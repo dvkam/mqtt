@@ -47,13 +47,14 @@ export interface BrowserClientOptions extends PublicationLimits, SubscriptionLim
   onQosTwoMessage?: NonNullable<PortableOptions['onQosTwoMessage']>;
 }
 
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `Readonly<BrowserClientOptions>` still fails the rule, because the options hold an AbortSignal and a Will with byte views. `ReadonlyDeep` would pass, but it is an internal type, and this signature is public, so it names only exported types. Exporting the deep type is left to the owner.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The only type the rule accepts here is `ReadonlyDeep<BrowserClientOptions>`, and `ReadonlyDeep` is not exported. A consumer who reads the declaration of `createBrowserClient`, or types a variable for its options, would meet a type they cannot import and would have to copy its definition.
 export function createBrowserClient(options: BrowserClientOptions): ClientFactory {
   return createByteClient(
     {
       name: 'WebSocket',
       supportsSharedSubscriptions: false,
-      async open(inbound: Readonly<ByteInbound>, context: ReadonlyDeep<OpenContext>) {
+      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The opener hands `inbound` to `openBrowserSocket`, which calls `end` and `fail` on it to end the session's input. The rule accepts only a read-only type, and that would be false for this parameter.
+      async open(inbound: ByteInbound, context: ReadonlyDeep<OpenContext>) {
         return openBrowserSocket(options, inbound, context);
       },
     },
@@ -65,7 +66,8 @@ export function createBrowserClient(options: BrowserClientOptions): ClientFactor
 /** Open a native WebSocket with the `mqtt` subprotocol and adapt it to the byte transport contract. */
 async function openBrowserSocket(
   options: ReadonlyDeep<BrowserClientOptions>,
-  inbound: Readonly<ByteInbound>,
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This function calls `end` and `fail` on `inbound`, which end the session's input. The rule accepts only a read-only type, and that would be false for this parameter.
+  inbound: ByteInbound,
   context: ReadonlyDeep<OpenContext>,
 ): Promise<ByteWriter> {
   const { timeoutMs } = context;

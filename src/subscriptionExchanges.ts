@@ -46,10 +46,7 @@ export class SubscriptionExchanges {
   private maximumPacketSize = maxMqttPacketBytes;
   private failure?: Error;
 
-  constructor(
-    options: Readonly<SubscriptionLimits>,
-    identifiers: Readonly<Pick<PacketIdentifiers, 'reserve'>> = new PacketIdentifiers(),
-  ) {
+  constructor(options: Readonly<SubscriptionLimits>, identifiers: Pick<PacketIdentifiers, 'reserve'> = new PacketIdentifiers()) {
     this.limits = resolveSubscriptionLimits(options);
     this.identifiers = identifiers;
   }

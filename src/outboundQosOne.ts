@@ -105,7 +105,7 @@ export class OutboundQosOne<Item> {
    */
   constructor(
     quota: number,
-    identifiers: Readonly<Pick<PacketIdentifiers, 'reserve'>>,
+    identifiers: Pick<PacketIdentifiers, 'reserve'>,
     transmit: Transmit<Item>,
     release: Release,
     twoPhase: (outgoing: Item) => boolean,
@@ -338,7 +338,12 @@ export class OutboundQosOne<Item> {
   }
 
   private start(publication: Publication<Item>, identifier: IdentifierLease, resent: boolean): void {
-    const { promise: acknowledgment, resolve: acknowledge, reject: rejectAck } = Promise.withResolvers<number>();
+    let acknowledge: Exchange<Item>['acknowledge'] = ignore;
+    let rejectAck: Exchange<Item>['rejectAck'] = ignore;
+    const acknowledgment = new Promise<number>((resolve, reject) => {
+      acknowledge = resolve;
+      rejectAck = reject;
+    });
     const exchange: Exchange<Item> = { publication, identifier, resent, acknowledge, rejectAck, acknowledgmentCode: undefined };
     this.active.set(identifier.messageId, exchange);
     void this.complete(exchange, acknowledgment);

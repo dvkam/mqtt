@@ -103,8 +103,9 @@ export class PacketFramer {
           this.flush();
           continue;
         }
-        // The loop condition proved that index is inside bytes, so the fallback never applies.
-        const digit = bytes[index++] ?? 0;
+        const digit = bytes[index++];
+        // The loop condition proved that index is inside bytes. A byte view yields undefined only past its end, where nothing is left to read.
+        if (digit === undefined) break;
         if (this.header === undefined) {
           this.header = digit;
           validateFixedHeader(digit);

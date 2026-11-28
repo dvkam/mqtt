@@ -95,7 +95,7 @@ export function createByteClient<Bytes extends Uint8Array>(
 ): ClientFactory {
   let connection: Promise<ClientSession> | undefined;
   return {
-    // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost developer experience. `connect` returns the one stored promise to every caller, which the comment of `createByteClient` documents as its contract. An async method would return a new promise on each call, so a caller could no longer compare the promises.
+    // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost developer experience. `connect` returns the one stored promise to every caller, which the comment of `createByteClient` documents and the test 'opens once however often the factory connects' in test/byte-transport-conformance.test.ts relies on. An async method would return a new promise on each call, so a caller could no longer compare the promises.
     connect() {
       if (connection) return connection;
       let start = () => {};
@@ -157,7 +157,8 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   const release = () => {
     signal?.removeEventListener('abort', abort);
   };
-  const forceClose = async (opened: Readonly<ByteWriter>): Promise<void> => {
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `forceClose` calls `close(true)` on `opened`, which releases the transport's connection. The rule accepts only a read-only type, and that would be false for this parameter.
+  const forceClose = async (opened: ByteWriter): Promise<void> => {
     if (forcedClose) return forcedClose;
     let start = () => {};
     forcedClose = new Promise<void>((resolve) => {

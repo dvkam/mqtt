@@ -418,7 +418,7 @@ function properties(packet: ReadonlyDeep<Exclude<WirePacket, { cmd: 'pingreq' | 
 
 /** MQTT 5 preview profile. Unsupported packet forms and properties are rejected. */
 export function encodePacket(
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `Readonly<WirePacket>` still fails the rule, because a CONNECT packet holds a Will with writable members. `ReadonlyDeep` would pass, but it is an internal type, and this signature is public through `mqtt/codec`, so it names only exported types. Exporting the deep type is left to the owner.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The only type the rule accepts here is `ReadonlyDeep<WirePacket>`, and `ReadonlyDeep` is not exported. A consumer who reads the declaration of `encodePacket`, or types a variable for its packet, would meet a type they cannot import and would have to copy its definition.
   packet: Readonly<WirePacket>,
   { sharedSubscriptions = false }: Readonly<{ sharedSubscriptions?: boolean }> = {},
 ): Uint8Array<ArrayBuffer> {
@@ -604,9 +604,10 @@ export function encodePacket(
 }
 
 class Reader {
-  private readonly bytes: ReadonlyBytes;
+  private readonly bytes: Uint8Array;
   offset = 0;
-  constructor(bytes: ReadonlyBytes) {
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The decoder returns views of these bytes as the payload, password, Will payload, Correlation Data and Authentication Data that the application owns and may write, so a read-only type would be false, and a true one needs a copy of every such field. test/bench/payload-view.ts measures about 15 ns and 128 bytes more for a 16-byte field and more than 1 microsecond for a 256-byte field (docs/measurements.md).
+  constructor(bytes: Uint8Array) {
     this.bytes = bytes;
   }
   get remaining(): number {
@@ -617,6 +618,12 @@ class Reader {
     const value = this.bytes.subarray(this.offset, this.offset + size);
     this.offset += size;
     return value;
+  }
+  /** Read a packet identifier. MQTT-2.2.1-3 forbids zero, which is a protocol error. */
+  packetIdentifier(): number {
+    const messageId = this.uint16();
+    if (messageId === 0) throw new ProtocolInputError('MQTT integer out of range', 0x82);
+    return messageId;
   }
   byte(): number {
     const value = this.bytes[this.offset];
@@ -683,11 +690,12 @@ function validateHeader(header: number): void {
   }
 }
 
-function decodeFrame(frame: ReadonlyBytes): WirePacket {
-  const reader = new Reader(frame);
-  const header = reader.byte();
-  reader.variable();
-  const packet = decodeBody(header, reader, true);
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The decoder returns views of these bytes as the payload, password, Will payload, Correlation Data and Authentication Data that the application owns and may write, so a read-only type would be false, and a true one needs a copy of every such field. test/bench/payload-view.ts measures about 15 ns and 128 bytes more for a 16-byte field and more than 1 microsecond for a 256-byte field (docs/measurements.md).
+function decodeFrame(frame: Uint8Array): WirePacket {
+  const header = frame[0];
+  // A byte view yields undefined only past its end, so this is the bounds check.
+  if (header === undefined) throw new Error('Truncated MQTT field');
+  const packet = decodeBody(header, frame, 1, true);
   // validateHeader already rejects the fixed headers outside the public profile. The guard narrows the type.
   if (!inPublicProfile(packet)) throw new Error('Unsupported MQTT packet or invalid fixed-header flags');
   return packet;
@@ -701,20 +709,17 @@ function inPublicProfile(packet: ReadonlyDeep<FramedPacket>): packet is WirePack
  * Decode one packet from its fixed-header byte and the bytes that follow it, starting at the Remaining Length.
  * The caller owns the fixed-header checks, the direction check and the Topic Alias policy.
  */
-export function decodeFramedPacket(header: number, lengthAndBody: ReadonlyBytes): FramedPacket {
-  const reader = new Reader(lengthAndBody);
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The decoder returns views of these bytes as the payload, password, Will payload, Correlation Data and Authentication Data that the application owns and may write, so a read-only type would be false, and a true one needs a copy of every such field. test/bench/payload-view.ts measures about 15 ns and 128 bytes more for a 16-byte field and more than 1 microsecond for a 256-byte field (docs/measurements.md).
+export function decodeFramedPacket(header: number, lengthAndBody: Uint8Array): FramedPacket {
+  return decodeBody(header, lengthAndBody, 0, false);
+}
+
+/** Decode the packet whose Remaining Length starts at `start`. */
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The decoder returns views of these bytes as the payload, password, Will payload, Correlation Data and Authentication Data that the application owns and may write, so a read-only type would be false, and a true one needs a copy of every such field. test/bench/payload-view.ts measures about 15 ns and 128 bytes more for a 16-byte field and more than 1 microsecond for a 256-byte field (docs/measurements.md).
+function decodeBody(header: number, bytes: Uint8Array, start: number, checkInboundTopic: boolean): FramedPacket {
+  const reader = new Reader(bytes);
+  reader.offset = start;
   reader.variable();
-  return decodeBody(header, reader, false);
-}
-
-/** Read a packet identifier. MQTT-2.2.1-3 forbids zero, which is a protocol error. */
-function packetIdentifier(reader: Readonly<Reader>): number {
-  const messageId = reader.uint16();
-  if (messageId === 0) throw new ProtocolInputError('MQTT integer out of range', 0x82);
-  return messageId;
-}
-
-function decodeBody(header: number, reader: Readonly<Reader>, checkInboundTopic: boolean): FramedPacket {
   let packet: FramedPacket;
   switch (header) {
     case 0x10: {
@@ -773,7 +778,7 @@ function decodeBody(header: number, reader: Readonly<Reader>, checkInboundTopic:
     case 0x3c:
     case 0x3d: {
       const name = reader.publishTopic();
-      const messageId = (header & 6) === 0 ? undefined : packetIdentifier(reader);
+      const messageId = (header & 6) === 0 ? undefined : reader.packetIdentifier();
       const props = reader.properties('publish');
       // The public decoder rejects any Topic Alias here. The framed decode leaves that policy to its caller.
       if (checkInboundTopic) validateInboundTopic(name, props.topicAlias !== undefined);
@@ -789,7 +794,7 @@ function decodeBody(header: number, reader: Readonly<Reader>, checkInboundTopic:
       break;
     }
     case 0x40: {
-      const messageId = packetIdentifier(reader);
+      const messageId = reader.packetIdentifier();
       const reasonCode = reader.remaining === 0 ? 0 : reader.byte();
       if (!isAcknowledgmentReason('puback', reasonCode)) throw new Error('Invalid PUBACK reason code');
       const props = reader.remaining === 0 ? {} : reader.properties('puback');
@@ -799,7 +804,7 @@ function decodeBody(header: number, reader: Readonly<Reader>, checkInboundTopic:
     case 0x82:
     case 0xa2: {
       const cmd = header === 0x82 ? 'subscribe' : 'unsubscribe';
-      const messageId = packetIdentifier(reader);
+      const messageId = reader.packetIdentifier();
       const props = reader.properties(cmd);
       const topics = [];
       let qos: 0 | 1 | 2 | undefined;
@@ -824,7 +829,7 @@ function decodeBody(header: number, reader: Readonly<Reader>, checkInboundTopic:
     case 0x90:
     case 0xb0: {
       const cmd = header === 0x90 ? 'suback' : 'unsuback';
-      const messageId = packetIdentifier(reader);
+      const messageId = reader.packetIdentifier();
       const props = reader.properties(cmd);
       const granted = Array.from(reader.take(reader.remaining));
       if (granted.length === 0) throw new ProtocolInputError('Invalid ' + cmd.toUpperCase(), 0x81);
@@ -843,7 +848,7 @@ function decodeBody(header: number, reader: Readonly<Reader>, checkInboundTopic:
     case 0x62:
     case 0x70: {
       const cmd = header === 0x50 ? 'pubrec' : header === 0x62 ? 'pubrel' : 'pubcomp';
-      const messageId = packetIdentifier(reader);
+      const messageId = reader.packetIdentifier();
       const reasonCode = reader.remaining === 0 ? 0 : reader.byte();
       if (!isAcknowledgmentReason(cmd, reasonCode)) throw new Error('Invalid ' + cmd.toUpperCase() + ' reason code');
       const props = reader.remaining === 0 ? {} : reader.properties(cmd);
@@ -900,8 +905,9 @@ export class PacketDecoder {
     try {
       while (index < bytes.length) {
         if (!this.frame) {
-          // The loop condition proved that index is inside bytes, so the fallback never applies.
-          const digit = bytes[index++] ?? 0;
+          const digit = bytes[index++];
+          // The loop condition proved that index is inside bytes. A byte view yields undefined only past its end, where nothing is left to read.
+          if (digit === undefined) break;
           this.header.push(digit);
           if (this.header.length === 1) {
             validateHeader(digit);

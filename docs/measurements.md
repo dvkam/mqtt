@@ -145,6 +145,22 @@ The `async` form of a forwarding call allocates about 97 bytes more and takes 44
 node --expose-gc --max-semi-space-size=256 test/bench/promise-forwarding.ts
 ```
 
+### Payload view and payload copy
+
+The decoder returns the payload and every binary property as a view of the packet's bytes. [The benchmark](../test/bench/payload-view.ts) measures what a copy would cost for one field. Two runs under Node 26.13.0 on Linux x64 at a load of 2, 5,000,000 calls for each timing:
+
+| Field bytes | View, ns | Copy, ns | View, heap bytes | Copy, heap bytes |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 33.9, 35.2 | 51.0, 49.3 | 104 | 232 |
+| 256 | 36.3, 40.3 | 2,844.8, 2,306.3 | 104 | 200 and the 256 bytes outside the heap |
+| 1,024 | 40.8, 35.4 | 2,848.2, 1,268.8 | 104 | 200 and the 1,024 bytes outside the heap |
+
+A copy of a 16-byte field costs about 15 ns and 128 bytes more. From 256 bytes on the copy allocates its bytes outside the heap and costs more than a microsecond. The numbers are for the field alone.
+
+```sh
+node test/bench/payload-view.ts
+```
+
 ### Will codec comparison
 
 Five paired runs before and after the Will change measured steady echo with no Will configured. They checked 50,000 TCP and 5,000 Chromium echoes per process and QoS. Values are medians, with p99 ranges in parentheses. The observed timing ranges overlap. The broker checks separately registered and observed Will messages on all three transports. [Will checks](will-message.md)

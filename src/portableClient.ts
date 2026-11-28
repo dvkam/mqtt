@@ -46,7 +46,7 @@ export type { BrokerPacket, ClientPacket } from './wireCodec.js';
 /** Create a one-shot MQTT client with Uint8Array payloads over a custom transport. */
 export function createTransportClient(
   transport: Readonly<ByteTransport>,
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `Readonly<ByteClientOptions>` still fails the rule, because the options hold an AbortSignal and a Will with byte views. `ReadonlyDeep` would pass, but it is an internal type, and this signature is public, so it names only exported types. Exporting the deep type is left to the owner.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The only type the rule accepts here is `ReadonlyDeep<ByteClientOptions>`, and `ReadonlyDeep` is not exported. A consumer who reads the declaration of `createTransportClient`, or types a variable for its options, would meet a type they cannot import and would have to copy its definition.
   options: Readonly<ByteClientOptions>,
 ): ClientFactory {
   return createByteClient(transport, options, portablePlatform);

@@ -98,10 +98,9 @@ export function decodeUtf8(bytes: ReadonlyBytes, start: number, end: number): st
     let text = '';
     let index = start;
     for (; index < end; index++) {
-      // A read past the end of bytes yields 0, which the next line rejects like any other zero byte.
-      const byte = bytes[index] ?? 0;
-      // In well-formed UTF-8 a zero byte is always U+0000.
-      if (byte === 0) return undefined;
+      const byte = bytes[index];
+      // A byte view yields undefined only past its end, which is no text. In well-formed UTF-8 a zero byte is always U+0000.
+      if (byte === undefined || byte === 0) return undefined;
       if (byte > 127) break;
       text += String.fromCharCode(byte);
     }
@@ -127,10 +126,11 @@ export function responseTopic(value: string): string {
 class Section {
   offset: number;
   end: number;
-  private readonly bytes: ReadonlyBytes;
+  private readonly bytes: Uint8Array;
   private readonly name: string;
 
-  constructor(bytes: ReadonlyBytes, offset: number, name: string) {
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The decoder returns views of these bytes as the payload, password, Will payload, Correlation Data and Authentication Data that the application owns and may write, so a read-only type would be false, and a true one needs a copy of every such field. test/bench/payload-view.ts measures about 15 ns and 128 bytes more for a 16-byte field and more than 1 microsecond for a 256-byte field (docs/measurements.md).
+  constructor(bytes: Uint8Array, offset: number, name: string) {
     this.bytes = bytes;
     this.offset = offset;
     this.end = bytes.length;
@@ -143,8 +143,11 @@ class Section {
 
   byte(): number {
     this.need(1);
-    // need(1) proved that offset is before end, and end never exceeds the length of bytes, so the fallback never applies.
-    return this.bytes[this.offset++] ?? 0;
+    const value = this.bytes[this.offset];
+    // need(1) proved that offset is before end, and end never exceeds the length of bytes. A byte view yields undefined only past its end.
+    if (value === undefined) throw new Error('Truncated MQTT ' + this.name + ' property');
+    this.offset++;
+    return value;
   }
 
   flag(): 0 | 1 {
@@ -155,10 +158,12 @@ class Section {
 
   uint16(): number {
     this.need(2);
-    // need(2) proved that both offsets are before end, and end never exceeds the length of bytes, so the fallbacks never apply.
-    const value = (this.bytes[this.offset] ?? 0) * 256 + (this.bytes[this.offset + 1] ?? 0);
+    const high = this.bytes[this.offset];
+    const low = this.bytes[this.offset + 1];
+    // need(2) proved that both offsets are before end, and end never exceeds the length of bytes. A byte view yields undefined only past its end.
+    if (high === undefined || low === undefined) throw new Error('Truncated MQTT ' + this.name + ' property');
     this.offset += 2;
-    return value;
+    return high * 256 + low;
   }
 
   uint32(): number {
@@ -213,7 +218,8 @@ export type PropertySection = Readonly<{ properties: DecodedProperties; end: num
  * `end` is the offset after the section. Every rule of MQTT 5 section 2.2.2 for this profile is checked here, once,
  * for the Node and the browser decoder.
  */
-export function readProperties(bytes: ReadonlyBytes, start: number, kind: PropertyKind): PropertySection {
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The decoder returns views of these bytes as the payload, password, Will payload, Correlation Data and Authentication Data that the application owns and may write, so a read-only type would be false, and a true one needs a copy of every such field. test/bench/payload-view.ts measures about 15 ns and 128 bytes more for a 16-byte field and more than 1 microsecond for a 256-byte field (docs/measurements.md).
+export function readProperties(bytes: Uint8Array, start: number, kind: PropertyKind): PropertySection {
   const name = kind.toUpperCase();
   const bit = kinds[kind];
   const section = new Section(bytes, start, name);
