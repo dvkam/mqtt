@@ -1,7 +1,7 @@
 import { crc32 } from 'node:zlib';
 import type { OutgoingPublication } from './publication.js';
 import { publishSize } from './publicationAdmission.js';
-import { variableByteIntegerSize, type ReadonlyBytes, type ReadonlyDeep } from './util/bytes.js';
+import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 import { utf8Length } from './util/utf8.js';
 import { validateMqttString } from './util/validateTopic.js';
 import { decodeFramedPacket, encodePacket, type FramedPacket } from './wireCodec.js';
@@ -15,17 +15,21 @@ import { decodeUtf8 } from './wireProperties.js';
 
 /** The version byte this module writes and the only one it reads. */
 export const journalFormatVersion = 1;
-/** A segment starts with the ASCII text `MQTTJNL` and the version byte. */
-export const segmentPrefixBytes = 8;
-/** Magic, length, CRC-32, generation, batch, epoch and time. The records follow. */
+/** A segment starts with the ASCII text `MQTTJNL`, the version byte and the nonce of the segment. */
+export const segmentPrefixBytes = 16;
+/** Magic, length, CRC-32, nonce, batch, epoch and time. The records follow. */
 export const frameHeaderBytes = 36;
+/** The size of the random value that a writer draws for each segment. */
+export const segmentNonceBytes = 8;
 
 const recordHeaderBytes = 5;
 const prefixText: readonly number[] = [0x4d, 0x51, 0x54, 0x54, 0x4a, 0x4e, 0x4c];
 // The ASCII text `MQJF`.
 const frameMagic = 0x4d51_4a46;
+const versionAt = 7;
+const prefixNonceAt = 8;
 const checkedFrom = 12;
-const generationAt = 12;
+const nonceAt = 12;
 const batchAt = 20;
 const epochAt = 24;
 const timeAt = 28;
@@ -91,12 +95,15 @@ export interface JournalState {
 }
 
 /**
- * One change of the session state. A writer appends one record for each change that took effect, and recovery applies
- * the records in order. `segment` and `releasing` occur only in the snapshot, which is the first frame of a segment.
+ * One change of the session state, or the `segment` record that starts a snapshot. A writer appends one record for each
+ * change that took effect, and recovery applies the records in order. `segment` and `releasing` occur only in the
+ * snapshot, which is the first frame of a segment.
  */
 export type JournalRecord =
   | Readonly<{
       kind: 'segment';
+      /** The number in the file name of the segment. */
+      generation: number;
       owner: SegmentOwner;
       clientId: string;
       broker: string;
@@ -123,8 +130,11 @@ export type JournalRecord =
 
 /** One commit batch. A writer syncs a frame before it writes the next one. */
 export interface JournalFrame {
-  /** The generation of the segment, which is the number in its file name. */
-  readonly generation: number;
+  /**
+   * The eight random bytes of the segment. The prefix holds them and every frame repeats them. Bytes with another value
+   * are not a frame of the segment, whatever else they hold.
+   */
+  readonly nonce: ReadonlyBytes;
   /** Counts from 1 within a segment. */
   readonly batch: number;
   /** The session epoch before the first record of the frame. */
@@ -135,17 +145,20 @@ export interface JournalFrame {
 }
 
 /**
- * Why a segment cannot be read. `version` is a format version other than 1. `damaged` is a frame that fails its checks
- * while a later frame passes them, so a commit covered the damaged bytes. `record` is a record that this version does not
- * know, that is malformed, or that does not apply to the state before it. `epoch` is a frame or an `epoch` record that
- * does not continue the epoch before it.
+ * Why a segment cannot be read. `version` is a format version other than 1. `damaged` is a prefix or a frame that fails
+ * its checks while a frame after it passes them, so a commit covered the damaged bytes. `record` is a record that this
+ * version does not know, that is malformed, or that does not apply to the state before it. `epoch` is a frame or an
+ * `epoch` record that does not continue the epoch before it.
  */
 export type JournalDefect = 'version' | 'damaged' | 'record' | 'epoch';
 
 /** `offset` is the first byte of the prefix or of the frame that has the defect. */
 type Unreadable = Readonly<{ outcome: 'unreadable'; reason: JournalDefect; offset: number; detail: string }>;
 
-/** No frame of the segment is valid. Its writer stopped before the snapshot was written, so the segment holds no state. */
+/**
+ * The bytes hold no state of the segment that was asked for. Its writer stopped before the snapshot was written, or the
+ * bytes belong to another generation.
+ */
 type Incomplete = Readonly<{ outcome: 'incomplete' }>;
 
 /**
@@ -155,6 +168,7 @@ type Incomplete = Readonly<{ outcome: 'incomplete' }>;
 export type SegmentRead =
   | Readonly<{
       outcome: 'read';
+      nonce: ReadonlyBytes;
       frames: readonly JournalFrame[];
       offsets: readonly number[];
       tail: 'clean' | 'torn';
@@ -163,10 +177,14 @@ export type SegmentRead =
   | Incomplete
   | Unreadable;
 
-/** The state after the valid frames of a segment. `time` is the time of the last one, and `batches` their count. */
+/**
+ * The state after the valid frames of a segment. `time` is the time of the last one, and `batches` their count. A writer
+ * that appends to the segment uses `nonce` and the batch number `batches + 1`.
+ */
 export type SegmentRecovery =
   | Readonly<{
       outcome: 'recovered';
+      nonce: ReadonlyBytes;
       owner: SegmentOwner;
       state: JournalState;
       batches: number;
@@ -177,10 +195,25 @@ export type SegmentRecovery =
   | Incomplete
   | Unreadable;
 
-class Defect extends Error {
+/**
+ * The session state of a writer, kept current record by record. Recovery applies records with the same code, so a record
+ * that `apply` accepts is one that recovery accepts at that place.
+ */
+export interface JournalMirror {
+  /**
+   * Apply one change. Throws a RangeError and changes nothing when `record` does not apply to the state, so a writer
+   * calls it before it puts the record into a frame.
+   */
+  readonly apply: (record: JournalRecord) => void;
+  /** The state as plain data, for a snapshot. */
+  readonly state: () => JournalState;
+}
+
+/** A record that is malformed or does not apply. Recovery turns it into an unreadable result. */
+class Defect extends RangeError {
   readonly reason: JournalDefect;
-  constructor(reason: JournalDefect, message: string) {
-    super(message);
+  constructor(reason: JournalDefect, message: string, cause?: unknown) {
+    super(message, cause === undefined ? undefined : { cause });
     this.reason = reason;
   }
 }
@@ -194,6 +227,11 @@ function integer(value: number, maximum: number, name: string): number {
   return value;
 }
 
+function packetIdentifier(value: number): number {
+  if (integer(value, 65_535, 'Packet Identifier') === 0) throw new RangeError('Journal Packet Identifier is out of range');
+  return value;
+}
+
 function text(value: string, name: string): string {
   if (!validateMqttString(value)) throw new RangeError('Journal ' + name + ' is not an MQTT UTF-8 string');
   return value;
@@ -201,6 +239,11 @@ function text(value: string, name: string): string {
 
 function textBytes(value: string, name: string): number {
   return 2 + utf8Length(text(value, name));
+}
+
+function segmentNonce(value: ReadonlyBytes): ReadonlyBytes {
+  if (value.length !== segmentNonceBytes) throw new RangeError('Journal segment nonce must have 8 bytes');
+  return value;
 }
 
 /** The PUBLISH that stores `publication`, as the session first writes it, with its Packet Identifier and without DUP. */
@@ -224,7 +267,7 @@ export function recordBytes(record: JournalRecord): number {
   switch (record.kind) {
     case 'segment':
       body =
-        21 +
+        29 +
         textBytes(record.owner.host, 'host') +
         textBytes(record.owner.token, 'token') +
         textBytes(record.clientId, 'clientId') +
@@ -333,6 +376,11 @@ class FrameWriter {
     this.offset += written;
   }
 
+  raw(value: ReadonlyBytes): void {
+    this.bytes.set(value, this.offset);
+    this.offset += value.length;
+  }
+
   record(record: JournalRecord): void {
     const end = this.offset + recordBytes(record);
     this.uint8(recordTypes[record.kind]);
@@ -344,6 +392,7 @@ class FrameWriter {
   private fields(record: JournalRecord): void {
     switch (record.kind) {
       case 'segment':
+        this.uint53(integer(record.generation, Number.MAX_SAFE_INTEGER, 'generation'));
         this.uint32(integer(record.owner.processId, maxUint32, 'process ID'));
         this.uint32(integer(record.owner.uptime, maxUint32, 'uptime'));
         this.uint32(integer(record.epoch, maxUint32, 'epoch'));
@@ -355,13 +404,18 @@ class FrameWriter {
         this.string(record.broker);
         break;
       case 'publication': {
-        const packet = storedPacket(record.publication, record.messageId);
+        this.uint53(integer(record.sequence, Number.MAX_SAFE_INTEGER, 'sequence number'));
+        const messageId = packetIdentifier(record.messageId);
+        let packet: ReadonlyBytes;
+        try {
+          packet = storedPacket(record.publication, messageId);
+        } catch (cause) {
+          throw new RangeError('Journal publication is not one the PUBLISH encoder writes', { cause });
+        }
         // recordBytes sized the record from the byte counts of the publication, which admission also trusts.
         if (packet.length !== storedPacketBytes(record.publication))
           throw new RangeError('Journal publication does not have the size its byte counts give');
-        this.uint53(integer(record.sequence, Number.MAX_SAFE_INTEGER, 'sequence number'));
-        this.bytes.set(packet, this.offset);
-        this.offset += packet.length;
+        this.raw(packet);
         break;
       }
       case 'acknowledged':
@@ -397,19 +451,19 @@ class FrameWriter {
   }
 }
 
-function packetIdentifier(value: number): number {
-  if (integer(value, 65_535, 'Packet Identifier') === 0) throw new RangeError('Journal Packet Identifier is out of range');
-  return value;
-}
-
-/** The eight bytes that start a segment. */
-export function segmentPrefix(): Uint8Array<ArrayBuffer> {
-  return Uint8Array.of(...prefixText, journalFormatVersion);
+/** The sixteen bytes that start a segment. `nonce` is eight bytes from a cryptographic random source. */
+export function segmentPrefix(nonce: ReadonlyBytes): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(segmentPrefixBytes);
+  bytes.set(prefixText);
+  bytes[versionAt] = journalFormatVersion;
+  bytes.set(segmentNonce(nonce), prefixNonceAt);
+  return bytes;
 }
 
 /**
- * Encode one commit batch. Throws a RangeError for a value the format cannot hold, such as a text over 65,535 bytes or
- * a publication the PUBLISH encoder refuses.
+ * Encode one commit batch. Throws a RangeError, and no other error, for a value the format cannot hold. That is a
+ * number out of range, a text that is not an MQTT UTF-8 string of at most 65,535 bytes, or a publication the PUBLISH
+ * encoder refuses. The error of that encoder is then the `cause`.
  */
 export function encodeFrame(frame: JournalFrame): Uint8Array<ArrayBuffer> {
   const size = frameBytes(frame.records);
@@ -418,7 +472,7 @@ export function encodeFrame(frame: JournalFrame): Uint8Array<ArrayBuffer> {
   writer.uint32(integer(size - frameHeaderBytes, maxUint32, 'frame length'));
   // The CRC-32 follows once the bytes it covers are written.
   writer.uint32(0);
-  writer.uint53(integer(frame.generation, Number.MAX_SAFE_INTEGER, 'generation'));
+  writer.raw(segmentNonce(frame.nonce));
   writer.uint32(integer(frame.batch, maxUint32, 'batch'));
   writer.uint32(integer(frame.epoch, maxUint32, 'epoch'));
   writer.uint53(integer(frame.time, Number.MAX_SAFE_INTEGER, 'time'));
@@ -429,12 +483,13 @@ export function encodeFrame(frame: JournalFrame): Uint8Array<ArrayBuffer> {
 }
 
 /**
- * The records of a snapshot, which are everything `state` holds, with the `segment` record first. Recovery of a segment that
- * starts with them yields `state` again.
+ * The records of a snapshot in the order a writer puts them. The `segment` record is first. The connection, the facts,
+ * the publications in sequence order, the publications that wait for PUBCOMP and the inbound identifiers follow.
+ * Recovery of a segment that starts with them yields `state` again.
  */
-export function snapshotRecords(owner: SegmentOwner, state: JournalState): JournalRecord[] {
+export function snapshotRecords(generation: number, owner: SegmentOwner, state: JournalState): JournalRecord[] {
   const { clientId, broker, epoch, established, nextSequence, connection, requestedQos, grantedQos, subscribed } = state;
-  const records: JournalRecord[] = [{ kind: 'segment', owner, clientId, broker, epoch, established, nextSequence }];
+  const records: JournalRecord[] = [{ kind: 'segment', generation, owner, clientId, broker, epoch, established, nextSequence }];
   if (connection !== undefined) {
     records.push({ kind: 'connected', sessionExpiryInterval: connection.sessionExpiryInterval });
     if (connection.endedAt !== undefined) records.push({ kind: 'ended', time: connection.endedAt });
@@ -450,13 +505,15 @@ export function snapshotRecords(owner: SegmentOwner, state: JournalState): Journ
 /** The first bytes of a new segment, which are the prefix and the snapshot of `state` as frame 1. */
 export function encodeSegmentStart(
   generation: number,
+  nonce: ReadonlyBytes,
   owner: SegmentOwner,
   state: JournalState,
   time: number,
 ): Uint8Array<ArrayBuffer> {
-  const frame = encodeFrame({ generation, batch: 1, epoch: state.epoch, time, records: snapshotRecords(owner, state) });
+  const records = snapshotRecords(generation, owner, state);
+  const frame = encodeFrame({ nonce, batch: 1, epoch: state.epoch, time, records });
   const bytes = new Uint8Array(segmentPrefixBytes + frame.length);
-  bytes.set(segmentPrefix());
+  bytes.set(segmentPrefix(nonce));
   bytes.set(frame, segmentPrefixBytes);
   return bytes;
 }
@@ -481,6 +538,23 @@ export function emptyJournalState(clientId: string, broker: string): JournalStat
 }
 
 /**
+ * The state a writer starts from when it takes a journal that `recoverSegment` read. `time` is the `time` of that
+ * recovery. The journal is open again. A connection that the earlier writer left open has ended, because that writer is
+ * gone, and `time` is the last moment at which the connection is known to have been open.
+ */
+export function continuedJournalState(state: JournalState, time: number): JournalState {
+  const { connection } = state;
+  return {
+    ...state,
+    closed: false,
+    connection:
+      connection === undefined || connection.endedAt !== undefined
+        ? connection
+        : { sessionExpiryInterval: connection.sessionExpiryInterval, endedAt: time },
+  };
+}
+
+/**
  * A writer compacts a segment that is larger than this many bytes, which is 1 MiB, or four times its snapshot when that
  * is more.
  */
@@ -501,15 +575,13 @@ export function segmentBytesBound(snapshotBytes: number, largestFrameBytes: numb
   return compactionThreshold(snapshotBytes) + largestFrameBytes;
 }
 
-function sameBytes(first: ReadonlyBytes, second: ReadonlyBytes): boolean {
-  if (first.length !== second.length) return false;
-  for (let index = 0; index < first.length; index++) if (first[index] !== second[index]) return false;
-  return true;
-}
-
 /**
- * Decode a stored PUBLISH with the session's own decoder. The result must encode to the stored bytes again, so a stored
- * packet is exactly what `storedPacket` writes. It has QoS 1 or 2, no DUP, the full topic name and no Topic Alias.
+ * Decode a stored PUBLISH with the session's own decoder and check that the session can send it again as it first did.
+ * It has QoS 1 or 2, and the encoder accepts it. The encoder's packet for it must have the same fixed header and the
+ * same length, which leaves no room for a DUP flag, a Topic Alias or a Subscription Identifier, because the encoder
+ * writes none of them here. The order of the properties is free, so an encoder that orders them differently one day
+ * still reads this segment. The payload and the Correlation Data are copies, so the state does not keep the segment bytes
+ * in memory.
  */
 function storedPublication(packet: ReadonlyBytes): Readonly<{ messageId: number; publication: ReadonlyDeep<OutgoingPublication> }> {
   const header = packet[0];
@@ -517,14 +589,13 @@ function storedPublication(packet: ReadonlyBytes): Readonly<{ messageId: number;
   let decoded: FramedPacket;
   try {
     decoded = decodeFramedPacket(header, packet.subarray(1));
-  } catch {
-    throw malformed('Stored PUBLISH does not decode');
+  } catch (cause) {
+    throw new Defect('record', 'Stored PUBLISH does not decode', cause);
   }
   if (decoded.cmd !== 'publish' || (decoded.qos !== 1 && decoded.qos !== 2))
     throw malformed('Stored packet is not a QoS 1 or QoS 2 PUBLISH');
   const {
     topic,
-    payload,
     retain = false,
     qos,
     messageId,
@@ -532,9 +603,10 @@ function storedPublication(packet: ReadonlyBytes): Readonly<{ messageId: number;
     messageExpiryInterval,
     contentType,
     responseTopic,
-    correlationData,
-    userProperties,
   } = decoded;
+  const { userProperties } = decoded;
+  const payload = new Uint8Array(decoded.payload);
+  const correlationData = decoded.correlationData === undefined ? undefined : new Uint8Array(decoded.correlationData);
   const properties =
     payloadFormatIndicator === undefined &&
     messageExpiryInterval === undefined &&
@@ -544,20 +616,22 @@ function storedPublication(packet: ReadonlyBytes): Readonly<{ messageId: number;
     userProperties === undefined
       ? undefined
       : { payloadFormatIndicator, messageExpiryInterval, contentType, responseTopic, correlationData, userProperties };
-  // A Remaining Length of n bytes follows the fixed-header byte, and n is the size of the value it holds.
-  let lengthBytes = 1;
-  while (lengthBytes < 4 && variableByteIntegerSize(packet.length - 1 - lengthBytes) !== lengthBytes) lengthBytes++;
-  const propertyBytes = packet.length - 1 - lengthBytes - 4 - utf8Length(topic) - payload.length;
-  const captured = { topic, payload, payloadBytes: payload.length, retain, properties, propertyBytes };
-  const publication: ReadonlyDeep<OutgoingPublication> = qos === 2 ? { ...captured, qos } : captured;
+  const unsized = { topic, payload, payloadBytes: payload.length, retain, properties, propertyBytes: 1 };
   let encoded: ReadonlyBytes;
   try {
-    encoded = storedPacket(publication, messageId);
-  } catch {
-    throw malformed('Stored PUBLISH is not one the session writes');
+    encoded = storedPacket(qos === 2 ? { ...unsized, qos } : unsized, messageId);
+  } catch (cause) {
+    throw new Defect('record', 'Stored PUBLISH is not one the session can send', cause);
   }
-  if (!sameBytes(encoded, packet)) throw malformed('Stored PUBLISH is not one the session writes');
-  return { messageId, publication };
+  // The fixed header is the first byte and the Remaining Length, whose last byte has no continuation bit.
+  let fixedHeaderBytes = 2;
+  while (((encoded[fixedHeaderBytes - 1] ?? 0) & 0x80) !== 0) fixedHeaderBytes++;
+  if (encoded.length !== packet.length) throw malformed('Stored PUBLISH does not have the length of its fields');
+  for (let index = 0; index < fixedHeaderBytes; index++)
+    if (encoded[index] !== packet[index]) throw malformed('Stored PUBLISH has a DUP flag or a wrong Remaining Length');
+  const propertyBytes = packet.length - fixedHeaderBytes - 4 - utf8Length(topic) - payload.length;
+  const captured = { ...unsized, propertyBytes };
+  return { messageId, publication: qos === 2 ? { ...captured, qos } : captured };
 }
 
 class RecordReader {
@@ -628,6 +702,7 @@ class RecordReader {
   private body(type: number): JournalRecord {
     switch (type) {
       case recordTypes.segment: {
+        const generation = this.uint53();
         const processId = this.uint32();
         const uptime = this.uint32();
         const epoch = this.uint32();
@@ -637,6 +712,7 @@ class RecordReader {
         const token = this.string();
         return {
           kind: 'segment',
+          generation,
           owner: { processId, uptime, host, token },
           clientId: this.string(),
           broker: this.string(),
@@ -691,43 +767,41 @@ class RecordReader {
   }
 }
 
-/** The prefix, the frame checks and the search for a later frame, over one segment and its generation. */
+/** The prefix, the frame checks and the search for a later frame, over the bytes of one segment. */
 class SegmentReader {
   private readonly bytes: ReadonlyBytes;
   private readonly view: DataView;
-  private readonly generationHigh: number;
-  private readonly generationLow: number;
 
-  constructor(bytes: ReadonlyBytes, generation: number) {
+  constructor(bytes: ReadonlyBytes) {
     this.bytes = bytes;
     this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    this.generationHigh = Math.floor(generation / twoToThe32);
-    this.generationLow = generation % twoToThe32;
   }
 
-  hasPrefix(): boolean {
-    return this.bytes.length >= segmentPrefixBytes && prefixText.every((byte, index) => this.bytes[index] === byte);
+  /** Whether the bytes start with the text of a segment prefix and a version byte. */
+  hasPrefixText(): boolean {
+    return this.bytes.length > versionAt && prefixText.every((byte, index) => this.bytes[index] === byte);
   }
 
   version(): number {
-    return this.view.getUint8(segmentPrefixBytes - 1);
+    return this.view.getUint8(versionAt);
   }
 
   /**
-   * The offset after the frame at `offset`, or undefined when no frame of this segment starts there. A frame of another
-   * generation does not count, because a file system may hand a torn tail the blocks of a deleted segment.
+   * The offset after the frame at `offset`, or undefined when no frame starts there that carries the eight bytes at
+   * `nonce`. The nonce is compared before the CRC-32 is computed, so bytes that only look like a frame cost one
+   * comparison and no pass over the bytes after them.
    */
-  frameEnd(offset: number): number | undefined {
+  frameEnd(offset: number, nonce: number): number | undefined {
     const { bytes, view } = this;
     if (offset + frameHeaderBytes > bytes.length || view.getUint32(offset) !== frameMagic) return undefined;
-    const end = offset + frameHeaderBytes + view.getUint32(offset + 4);
     if (
-      end > bytes.length ||
-      view.getUint32(offset + generationAt) !== this.generationHigh ||
-      view.getUint32(offset + generationAt + 4) !== this.generationLow ||
-      crc32(bytes.subarray(offset + checkedFrom, end)) !== view.getUint32(offset + 8)
+      nonce + segmentNonceBytes > bytes.length ||
+      view.getUint32(offset + nonceAt) !== view.getUint32(nonce) ||
+      view.getUint32(offset + nonceAt + 4) !== view.getUint32(nonce + 4)
     )
       return undefined;
+    const end = offset + frameHeaderBytes + view.getUint32(offset + 4);
+    if (end > bytes.length || crc32(bytes.subarray(offset + checkedFrom, end)) !== view.getUint32(offset + 8)) return undefined;
     return end;
   }
 
@@ -736,12 +810,12 @@ class SegmentReader {
   }
 
   /** Decode the frame at `offset`, which `frameEnd` accepted. */
-  frame(offset: number, end: number, generation: number): JournalFrame {
+  frame(offset: number, end: number, nonce: ReadonlyBytes): JournalFrame {
     const { view } = this;
     const time = view.getUint32(offset + timeAt) * twoToThe32 + view.getUint32(offset + timeAt + 4);
     if (!Number.isSafeInteger(time)) throw malformed('Frame holds a time over 2^53');
     return {
-      generation,
+      nonce,
       batch: this.batch(offset),
       epoch: view.getUint32(offset + epochAt),
       time,
@@ -755,7 +829,7 @@ class SegmentReader {
    */
   hasLaterFrame(from: number, batch: number): boolean {
     for (let offset = from; offset + frameHeaderBytes <= this.bytes.length; offset++)
-      if (this.frameEnd(offset) !== undefined && this.batch(offset) >= batch) return true;
+      if (this.frameEnd(offset, prefixNonceAt) !== undefined && this.batch(offset) >= batch) return true;
     return false;
   }
 }
@@ -765,24 +839,33 @@ function unreadable(reason: JournalDefect, offset: number, detail: string): Unre
 }
 
 /**
- * Read the frames of a segment. `generation` is the number in the segment's file name. The frames end at the first one
- * that is short, fails its CRC-32, belongs to another generation or does not have the next batch number. When a valid
- * frame with that batch number or a higher one follows, the segment is damaged. Otherwise the rest is a torn tail.
+ * Read the frames of a segment. The nonce comes from the prefix. The frames end at the first one that is short, fails its
+ * CRC-32, carries another nonce or does not have the next batch number. When a frame of the segment with that batch
+ * number or a higher one starts there or later, the segment is damaged. Otherwise the rest is a torn tail.
+ *
+ * A damaged prefix leaves the nonce unknown, and then no later bytes can be trusted. Only the frame at the place of the
+ * snapshot speaks for itself, because no payload can lie there. When it passes its checks with the nonce it carries and
+ * the prefix does not agree with it, the prefix is damaged. When it does not pass them, the segment is incomplete.
  */
-export function readSegment(bytes: ReadonlyBytes, generation: number): SegmentRead {
-  const reader = new SegmentReader(bytes, integer(generation, Number.MAX_SAFE_INTEGER, 'generation'));
-  if (!reader.hasPrefix())
-    return reader.hasLaterFrame(0, 1) ? unreadable('damaged', 0, 'The segment prefix is damaged') : { outcome: 'incomplete' };
-  if (reader.version() !== journalFormatVersion)
+export function readSegment(bytes: ReadonlyBytes): SegmentRead {
+  const reader = new SegmentReader(bytes);
+  const prefixed = reader.hasPrefixText();
+  if (prefixed && reader.version() !== journalFormatVersion)
     return unreadable('version', 0, 'The segment has format version ' + String(reader.version()));
+  const first = segmentPrefixBytes;
+  const snapshotStands = reader.frameEnd(first, first + nonceAt) !== undefined && reader.batch(first) === 1;
+  if (!prefixed || (snapshotStands && reader.frameEnd(first, prefixNonceAt) === undefined))
+    return snapshotStands ? unreadable('damaged', 0, 'The segment prefix is damaged') : { outcome: 'incomplete' };
+  if (bytes.length < segmentPrefixBytes) return { outcome: 'incomplete' };
+  const nonce: ReadonlyBytes = bytes.slice(prefixNonceAt, segmentPrefixBytes);
   const frames: JournalFrame[] = [];
   const offsets: number[] = [];
-  let offset = segmentPrefixBytes;
+  let offset = first;
   while (offset < bytes.length) {
-    const end = reader.frameEnd(offset);
+    const end = reader.frameEnd(offset, prefixNonceAt);
     if (end === undefined || reader.batch(offset) !== frames.length + 1) break;
     try {
-      frames.push(reader.frame(offset, end, generation));
+      frames.push(reader.frame(offset, end, nonce));
     } catch (error) {
       if (error instanceof Defect) return unreadable(error.reason, offset, error.message);
       throw error;
@@ -793,17 +876,22 @@ export function readSegment(bytes: ReadonlyBytes, generation: number): SegmentRe
   if (offset < bytes.length && reader.hasLaterFrame(offset, frames.length + 1))
     return unreadable('damaged', offset, 'A frame is damaged and a later frame is valid');
   if (frames.length === 0) return { outcome: 'incomplete' };
-  return { outcome: 'read', frames, offsets, tail: offset === bytes.length ? 'clean' : 'torn', bytes: offset };
+  return { outcome: 'read', nonce, frames, offsets, tail: offset === bytes.length ? 'clean' : 'torn', bytes: offset };
 }
 
-/** Applies records in order. A record that does not fit the state before it is a defect, because no writer produces it. */
+/** What the `segment` record of a snapshot says about the state. */
+type StateBase = Pick<JournalState, 'clientId' | 'broker' | 'epoch' | 'established' | 'nextSequence'>;
+
+/**
+ * Applies records in order. A record that does not fit the state before it is refused, because no writer produces it.
+ * Each check runs before the first change, so a refused record leaves the state as it was.
+ */
 class Replay {
-  owner: SegmentOwner | undefined;
-  private clientId = '';
-  private broker = '';
-  epoch = 0;
-  private established = false;
-  private nextSequence = 0;
+  private readonly clientId: string;
+  private readonly broker: string;
+  epoch: number;
+  private established: boolean;
+  private nextSequence: number;
   private lastSnapshotSequence = -1;
   private readonly publications = new Map<number, StoredPublication>();
   private readonly releases = new Map<number, string>();
@@ -814,28 +902,28 @@ class Replay {
   private connection: JournalState['connection'];
   private closed = false;
 
+  constructor(base: StateBase) {
+    this.clientId = base.clientId;
+    this.broker = base.broker;
+    this.epoch = base.epoch;
+    this.established = base.established;
+    this.nextSequence = base.nextSequence;
+  }
+
   private publication(messageId: number): StoredPublication {
     const stored = this.publications.get(messageId);
     if (stored === undefined) throw malformed('Record names a publication that is not stored');
     return stored;
   }
 
-  /** `snapshot` is true for the records of frame 1. */
+  /** `snapshot` is true for the records of frame 1 after the `segment` record. */
   apply(record: JournalRecord, snapshot: boolean): void {
     if (this.closed) throw malformed('A record follows the closed record');
-    if ((record.kind === 'segment') !== (this.owner === undefined))
-      throw malformed('The segment record is not the first record of the segment');
     switch (record.kind) {
       case 'segment':
-        this.owner = record.owner;
-        this.clientId = record.clientId;
-        this.broker = record.broker;
-        this.epoch = record.epoch;
-        this.established = record.established;
-        this.nextSequence = record.nextSequence;
-        break;
+        throw malformed('The segment record is not the first record of the segment');
       case 'publication': {
-        const { sequence, messageId } = record;
+        const { sequence, messageId, publication } = record;
         if (this.publications.has(messageId) || this.releases.has(messageId))
           throw malformed('Publication record repeats a stored Packet Identifier');
         // A snapshot lists the stored publications, whose numbers have gaps. A later record takes the next number.
@@ -843,7 +931,7 @@ class Replay {
           throw malformed('Publication record is out of sequence');
         if (snapshot) this.lastSnapshotSequence = sequence;
         else this.nextSequence = sequence + 1;
-        this.publications.set(messageId, { sequence, messageId, publication: record.publication });
+        this.publications.set(messageId, { sequence, messageId, publication });
         break;
       }
       case 'acknowledged':
@@ -859,8 +947,9 @@ class Replay {
         break;
       }
       case 'releasing':
-        if (!snapshot || this.publications.has(record.messageId) || this.releases.has(record.messageId))
-          throw malformed('Releasing record is outside the snapshot or repeats a stored Packet Identifier');
+        if (!snapshot) throw malformed('Releasing record is outside the snapshot');
+        if (this.publications.has(record.messageId) || this.releases.has(record.messageId))
+          throw malformed('Releasing record repeats a stored Packet Identifier');
         this.releases.set(record.messageId, record.topic);
         break;
       case 'completed':
@@ -929,33 +1018,60 @@ class Replay {
 }
 
 /**
- * Read a segment and apply its records. The payload and the Correlation Data of a recovered publication are views of
- * `bytes`, so the caller keeps `bytes` unchanged while it uses the state.
+ * A mirror that starts at `state`. Throws a RangeError when no snapshot can hold `state`, for example because two
+ * publications have one Packet Identifier, or when `state` is closed. A writer that takes a recovered journal passes the
+ * result of `continuedJournalState`.
+ */
+export function journalMirror(state: JournalState): JournalMirror {
+  if (state.closed) throw new RangeError('Journal state is closed, so no record can follow it');
+  const replay = new Replay(state);
+  // The generation and the owner belong to the segment record, which the mirror does not apply.
+  const [, ...records] = snapshotRecords(0, { processId: 0, uptime: 0, host: '', token: '' }, state);
+  for (const record of records) replay.apply(record, true);
+  return {
+    apply(record) {
+      replay.apply(record, false);
+    },
+    state: () => replay.state(),
+  };
+}
+
+/**
+ * Read a segment and apply its records. `generation` is the number in the file name of the segment. A segment whose
+ * `segment` record names another generation holds no state of this one, so the result is `incomplete`. The state shares
+ * no memory with `bytes`.
  */
 export function recoverSegment(bytes: ReadonlyBytes, generation: number): SegmentRecovery {
-  const read = readSegment(bytes, generation);
+  integer(generation, Number.MAX_SAFE_INTEGER, 'generation');
+  const read = readSegment(bytes);
   if (read.outcome !== 'read') return read;
-  const replay = new Replay();
+  let replay: Replay | undefined;
+  let owner: SegmentOwner | undefined;
   let time = 0;
   for (const [index, frame] of read.frames.entries()) {
     try {
-      if (frame.batch !== 1 && frame.epoch !== replay.epoch)
+      let { records } = frame;
+      if (replay === undefined) {
+        const [segment, ...rest] = records;
+        if (segment?.kind !== 'segment') throw malformed('The segment record is missing');
+        if (segment.generation !== generation) return { outcome: 'incomplete' };
+        if (frame.epoch !== segment.epoch) throw new Defect('epoch', 'Snapshot frame and segment record name different epochs');
+        ({ owner } = segment);
+        replay = new Replay(segment);
+        records = rest;
+      } else if (frame.epoch !== replay.epoch)
         throw new Defect('epoch', 'Frame of epoch ' + String(frame.epoch) + ' follows epoch ' + String(replay.epoch));
-      for (const record of frame.records) {
-        replay.apply(record, frame.batch === 1);
-        if (record.kind === 'segment' && frame.epoch !== record.epoch)
-          throw new Defect('epoch', 'Snapshot frame and segment record name different epochs');
-      }
+      for (const record of records) replay.apply(record, index === 0);
     } catch (error) {
       if (error instanceof Defect) return unreadable(error.reason, read.offsets[index] ?? segmentPrefixBytes, error.message);
       throw error;
     }
     ({ time } = frame);
   }
-  const { owner } = replay;
-  if (owner === undefined) return unreadable('record', segmentPrefixBytes, 'The segment record is missing');
+  if (replay === undefined || owner === undefined) return { outcome: 'incomplete' };
   return {
     outcome: 'recovered',
+    nonce: read.nonce,
     owner,
     state: replay.state(),
     batches: read.frames.length,
