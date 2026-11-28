@@ -30,16 +30,38 @@ Question: how is a publication stored?
 
 | Option | Trade-off |
 | --- | --- |
-| As the MQTT 5 PUBLISH packet the client's encoder writes (chosen, recommended by the design) | No second encoding of topic, payload and properties. Recovery uses the client's decoder and returns the publication value that the in-memory state holds, so the session resume code applies one rule for a smaller Maximum Packet Size to both. The format depends on the encoder's byte output, which the codec tests pin against mqtt-packet. |
+| As the MQTT 5 PUBLISH packet the client's encoder writes (chosen, recommended by the design) | No second encoding of topic, payload and properties. Recovery uses the client's decoder and returns the publication value that the in-memory state holds, so the session resume code applies one rule for a smaller Maximum Packet Size to both. |
 | In a layout of its own | Independent of the wire codec. A second encoder and decoder for every PUBLISH property, with their own tests. |
 
 Reason given by the pull request author: the codec already encodes every property the client accepts, and its tests already pin those bytes.
 
+Question: how does recovery check a stored PUBLISH?
+
+| Option | Trade-off |
+| --- | --- |
+| The stored bytes must equal the bytes the encoder writes for the decoded publication | The strictest check, and the first version of the pull request had it. It ties format version 1 to the byte output of today's encoder. A later encoder that writes the properties in another order would make every older journal unreadable, with nothing in the journal tests to say so. |
+| Decode, then check the fields and the frame of the packet (chosen) | The packet must decode, have QoS 1 or 2, no DUP, no Topic Alias and no Subscription Identifier, and the encoder must accept the decoded publication and give it the same first byte, Remaining Length and length. The order of the properties is free, so the format version does not move with the encoder. A segment in hex with every property is in the tests, and a change that stops reading it fails there. |
+
+Reason given by the pull request author: a review of the pull request named the coupling, and a journal must stay readable across a release that only reorders bytes the decoder already accepts in any order.
+
+Question: how does a reader tell the frames of a segment from other bytes that look like frames?
+
+| Option | Trade-off |
+| --- | --- |
+| By the checks of the frame alone | A publication payload is stored inside a frame, and whoever supplies payloads can write a valid frame into one. A torn tail with such a payload then reads as damage, and a healthy journal cannot be opened. |
+| By the generation of the segment in every frame | The first version of the pull request had it, against blocks of a deleted segment in a torn tail. The generation is a small counter from the file name, so a payload can carry frames for a range of generations, and two journals on one file system both have a generation 1. |
+| By eight random bytes for each segment, in the prefix and in every frame (chosen, recommended by the review) | A payload author cannot know them, and no two segments share them. A reader compares them before it computes a CRC-32, so frame-shaped bytes cost one comparison where they cost a pass over the rest of the file before. A damaged prefix leaves them unknown. Only the first frame, where no payload can lie, then vouches for itself. |
+| The random bytes also in the file name | Catches a whole deleted segment that a file system leaves at the start of a new file. The writer lock of the design creates the file of the next generation by a name every opener can compute, which a random part in the name breaks. Left to the storage pull request. |
+
+Reason given by the pull request author: the review reproduced the denial with a planted frame in 5,072 of 5,256 cuts, and one mechanism answers it, the stale blocks of a same-numbered segment and the quadratic search.
+
 Consequences, added by the pull request author:
 
 - A frame is one commit batch and has one CRC-32, from `crc32` of `node:zlib`. A frame that fails its checks at the end of a segment is a torn tail, which recovery drops. A frame that fails them before a valid frame makes the segment unreadable, because a writer writes a frame only after it synced the one before.
-- Every frame carries the generation of its segment. The design had the generation only in the file name. Without it, frames of a deleted segment that a file system leaves in a torn tail would count as proof of a commit, and a segment would be unreadable after a power loss.
-- Recovery is strict. An unknown format version, an unknown record type, a record that does not apply to the state before it, and a frame of the wrong epoch each make the segment unreadable with a reason. No rule skips what it does not understand.
+- The generation is in the `segment` record of the snapshot. A segment that names another generation than its file name is incomplete, as a segment without a snapshot is.
+- Recovery is strict. An unknown format version, an unknown record type, a record that does not apply to the state before it, and a frame of the wrong epoch each make the segment unreadable with a reason. No rule skips what it does not understand. The module exports the code that applies records as a mirror, so a writer refuses a record that recovery would refuse before it writes it.
+- `encodeFrame` throws a RangeError and no other error for a value the format cannot hold. The error of the PUBLISH encoder is its cause.
+- A recovered publication holds copies of its payload and Correlation Data. A view would keep the whole segment in memory for as long as one small publication is stored.
 - Damage inside the last frame of a segment looks like a torn tail, and recovery drops that frame. A second sync for every commit would tell the two apart.
 - The module imports `node:zlib`, so it is for Node. `mqtt`, `mqtt/browser` and `mqtt/portable` do not import it, and the browser bundles do not change.
 
