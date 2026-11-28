@@ -11,6 +11,50 @@ Two terms used below:
 - The inbound rules are what the client does with each packet the broker sends: which packet types it accepts, how it shapes QoS 0 and QoS 1 messages, how it handles AUTH, and how it closes. At 351f172 the Node clients apply them in `src/nodePacketListener.ts` and `src/nodePacketInput.ts`, and the browser client has its own in `src/browserClient.ts` and `src/browserTransport.ts`.
 - A packet-level seam is a public hook for a custom transport that sends and receives decoded MQTT packets instead of bytes.
 
+## Subscribe on a resumed session unless the client knows that the session holds the subscriptions
+
+Written on 28 November 2026 (UTC), for the reconnect work of [#12](https://github.com/dvkam/mqtt/issues/12). The defect has no issue of its own. A probe over a scripted transport showed that a reconnecting client with `resume` and `subscriptions` could be connected without its subscriptions. When a connection ended before its SUBACK arrived and the broker then answered Session Present true, the client sent no SUBSCRIBE and no event reported it. The options below were not put to the owner as a question. The pull request author chose among them, and a review changed two of the choices, as the entry says. The owner has not accepted them yet. Status: in [#207](https://github.com/dvkam/mqtt/pull/207), not merged when this entry was written.
+
+Question: where does the client keep what it knows about the subscriptions of the session?
+
+| Option | Trade-off |
+| --- | --- |
+| One boolean in `createReconnectingClient` (chosen) | The value describes the `subscriptions` of one reconnecting client, and that client reads every CONNACK of its own attempts. With `resume` the client builds the session state itself, so both live equally long. `src/sessionState.ts` does not change. A CONNACK that another factory receives with the same `sessionState` stays unseen, so the guide says that such a state must serve no other factory while the reconnecting client runs. |
+| A value in the session state of `src/sessionState.ts` | It would be cleared with the stored publications when any connection of the state reads Session Present false. Two reconnecting clients with different `subscriptions` can use one state in turn, so the value would have to name the filters, and every factory would carry code that only the reconnecting client reads. |
+| Derive it from the earlier `connected` events | No new state, but a journal for #14 would have to replay events to restore it, and an attempt that failed between two events leaves no event to derive from. |
+
+Reason given by the pull request author: the supervisor is the only reader and the only writer, and one explicit value is what a journal can store with the session.
+
+Question: which failures end that knowledge?
+
+| Option | Trade-off |
+| --- | --- |
+| Every attempt starts without the knowledge and gets it back from a CONNACK with Session Present true or from a refused CONNACK (chosen) | A CONNECT that reaches a broker which lost the session starts a new, empty session. When the client never reads that CONNACK, the next attempt reads Session Present true for the empty session, so the client must not trust it. A refused CONNACK is different. Section 3.1.4 of MQTT 5 has the broker process Clean Start only for a CONNECT that it accepted, and MQTT-3.2.2-6 sets Session Present to 0 in a CONNACK with a reason code other than 0, so the session is as it was. The client cannot tell a lost CONNACK from a connection that never opened, so it subscribes again after both. The cost is one SUBSCRIBE for each subscription, and the matching retained messages again, on the resume after such an attempt. |
+| Only a CONNACK with Session Present false that the client read ends it | No repeated SUBSCRIBE after an outage. The lost CONNACK above then leaves the client connected without subscriptions, which is the defect again. A model broker that drives the client finds the sequence within three connections. |
+| Also keep the knowledge when the transport reports that it never opened | It would spare the repeated SUBSCRIBE after a refused TCP connection. `connect()` rejects with the transport's own error, and the supervisor has no field that says whether CONNECT was written. It would need a new signal from the core. |
+
+Reason given by the pull request author: a repeated SUBSCRIBE is legal and replaces the subscription (MQTT-3.8.4-3), while a missing one loses messages without an error. The first version of the pull request also ended the knowledge after a refused CONNACK. The review showed from section 3.1.4 that this was not needed.
+
+Question: which outcomes of a subscription let the client stop repeating it on a resume?
+
+| Option | Trade-off |
+| --- | --- |
+| A SUBACK, a refused SUBACK and `ERR_MQTT_INVALID_ARGUMENT` (chosen) | The broker has answered, or the client rejects the subscription from its own options and would do so on every connection. A subscription that can never succeed then does not make every resume repeat the others. `ERR_MQTT_CAPACITY` does not count, because the Maximum Packet Size of the next connection can let the SUBSCRIBE through. |
+| Only a SUBACK, granted or refused | The rule is one sentence. A QoS 1 subscription without `onQosOneMessage` then keeps the client from ever knowing, so every resume makes all the other subscriptions again and their retained messages arrive again. The first version of the pull request did this, and the review found it. |
+| Track each subscription on its own | Only the missing subscriptions would be repeated. The event's `subscriptions` would then list some entries and not others, which breaks its documented shape of one outcome for each entry. |
+
+Reason given by the pull request author: all or nothing keeps the event's shape, and the two settled errors are the ones no later connection changes.
+
+Consequences, added by the pull request author:
+
+- `resumed: true` no longer means that the `connected` event has no subscription outcome to check. The event lists outcomes, and among them a refused SUBACK, whenever the client subscribed. Code that read an empty `subscriptions` as another word for `resumed` is wrong now.
+- The client records the knowledge with the `connected` event and not with the last SUBACK. A session that ends between the two reported no outcome, so the next attempt subscribes again.
+- The client does not follow `unsubscribe()` calls. A filter that the application removed comes back on every connection on which the client makes its subscriptions. Before, that was only a CONNACK with Session Present false. Now it is also a resume after a failed attempt.
+- The client sends every SUBSCRIBE with Retain Handling 0, and `SubscribeOptions` has no field for another value. A repeated SUBSCRIBE therefore makes the broker send the matching retained messages again (MQTT-3.8.4-4).
+- `resetSession()` needs no rule of its own. It makes the next CONNECT send Clean Start true, and the CONNACK then carries Session Present false.
+
+What follows: a journal for #14 has to store the value with the session, and it has to treat a process that stops during an attempt as an attempt that failed. A Retain Handling option for subscriptions would let a caller avoid the repeated retained messages. [Reconnecting](reconnect.md#sessions) is the guide.
+
 ## QoS 2 in both directions
 
 Written on 28 November 2026 (UTC), for [#13](https://github.com/dvkam/mqtt/issues/13). The owner asked in a working session for QoS 2 on an active process. The request named both exchange directions, duplicate PUBLISH and PUBREL, a failed PUBREC that frees its quota slot, replay by phase after a resume and no second local delivery. The request left the handler shape, the delivery point, the meaning of PUBCOMP reason 0x92 and the content of the public codec to the pull request. The options below were not put to the owner as a question. The pull request author chose among them, and the owner has not accepted them yet. Status: in the pull request for `feat/qos2`, not merged when this entry was written.
@@ -105,7 +149,7 @@ What follows: the fenced journal that survives a process restart is #14, which w
 
 Update, 28 November 2026: [#196](https://github.com/dvkam/mqtt/pull/196) merged this work on 27 November 2026. In the working session of 26 November the owner had asked for it to follow the same flow as the reconnect work, which merges once review and CI pass. The options above were still not put to the owner as a question.
 
-Update, 28 November 2026: the pull request for `fix/reconnect-subscribes-after-early-end` changes when the reconnecting client subscribes. Before, it sent no SUBSCRIBE after a CONNACK with Session Present true, so a session whose connection ended before its SUBACK stayed without subscriptions. Now it subscribes unless it knows that the session holds the subscriptions, and the `connected` event can list outcomes in `subscriptions` while `resumed` is true. The client knows it from a `connected` event that listed a SUBACK for every subscription, granted or refused, until a CONNACK says Session Present false or an attempt fails. It keeps that knowledge as one value in `createReconnectingClient` and not in `src/sessionState.ts`. The value describes the subscriptions of one reconnecting client, which reads every CONNACK of its own attempts, and a `sessionState` from the caller would add only the CONNACK of another factory that shares it. The pull request author made these choices, and they were not put to the owner as a question. [Reconnecting](reconnect.md#sessions)
+Update, 28 November 2026: [#207](https://github.com/dvkam/mqtt/pull/207) changes when a resumed session gets its subscriptions, and the `connected` event can list outcomes in `subscriptions` while `resumed` is true. [Subscribe on a resumed session unless the client knows that the session holds the subscriptions](#subscribe-on-a-resumed-session-unless-the-client-knows-that-the-session-holds-the-subscriptions)
 
 ## Check a reconnecting client from an optional page lifecycle adapter
 
