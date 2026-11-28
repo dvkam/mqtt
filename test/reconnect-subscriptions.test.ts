@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { MqttError } from '../src/mqttError.js';
 import { createSessionState, createTransportClient, type ByteClientOptions } from '../src/portableClient.js';
 import { createReconnectingClient, type ReconnectEvent, type ReconnectOptions } from '../src/reconnect.js';
 import type { ClientFactory } from '../src/session.js';
@@ -45,8 +46,9 @@ function supervise(
       subscriptions: [{ topic: 'commands/#', qos: 1 }],
       ...mode.reconnect,
       ...reconnect,
-      onReconnect(event) {
+      async onReconnect(event) {
         events.push(event);
+        await reconnect.onReconnect?.(event);
       },
     },
   );
@@ -151,7 +153,7 @@ test.each(modes)('Session Present false clears what an earlier SUBACK told the c
   await client.disconnect();
 });
 
-test('resetSession() clears what an earlier SUBACK told the client', async () => {
+test('after resetSession() the CONNACK says Session Present false, so a SUBACK from before the call no longer counts', async () => {
   const { peer, client, events, reconnectAfter } = supervise(
     { sessionPresent: (connection) => connection > 2, suback: (_topic, connection) => (connection === 2 ? undefined : 1) },
     { reconnect: { resume: true }, factory: {} },
@@ -172,23 +174,26 @@ test('resetSession() clears what an earlier SUBACK told the client', async () =>
   await client.disconnect();
 });
 
-test.each(modes)('a refused SUBACK is an answer, so a resumed session gets no second SUBSCRIBE, with %s', async (_name, mode) => {
-  const { peer, client, events, reconnectAfter } = supervise(
-    { sessionPresent: (connection) => connection > 1, suback: (topic) => (topic === 'denied/#' ? 0x87 : 1) },
-    mode(),
-    { subscriptions: [{ topic: 'commands/#', qos: 1 }, { topic: 'denied/#' }] },
-  );
-  await client.session();
-  expect(events.at(-1)).toMatchObject({
-    kind: 'connected',
-    subscriptions: [granted, { topic: 'denied/#', qos: 0, error: { code: 'ERR_MQTT_REFUSED', reasonCode: 0x87, fatal: false } }],
-  });
-  await reconnectAfter(0);
-  await client.session();
-  expect(peer.received(1).commands).toEqual(['connect']);
-  expect(events.at(-1)).toMatchObject({ kind: 'connected', resumed: true, subscriptions: [] });
-  await client.disconnect();
-});
+test.each(modes)(
+  'a refused SUBACK settles its intent, so a resumed session gets no second SUBSCRIBE, with %s',
+  async (_name, mode) => {
+    const { peer, client, events, reconnectAfter } = supervise(
+      { sessionPresent: (connection) => connection > 1, suback: (topic) => (topic === 'denied/#' ? 0x87 : 1) },
+      mode(),
+      { subscriptions: [{ topic: 'commands/#', qos: 1 }, { topic: 'denied/#' }] },
+    );
+    await client.session();
+    expect(events.at(-1)).toMatchObject({
+      kind: 'connected',
+      subscriptions: [granted, { topic: 'denied/#', qos: 0, error: { code: 'ERR_MQTT_REFUSED', reasonCode: 0x87, fatal: false } }],
+    });
+    await reconnectAfter(0);
+    await client.session();
+    expect(peer.received(1).commands).toEqual(['connect']);
+    expect(events.at(-1)).toMatchObject({ kind: 'connected', resumed: true, subscriptions: [] });
+    await client.disconnect();
+  },
+);
 
 test.each(modes)('makes every subscription again when one SUBACK is missing, with %s', async (_name, mode) => {
   const { peer, client, events, reconnectAfter } = supervise(
@@ -217,27 +222,76 @@ test.each(modes)('makes every subscription again when one SUBACK is missing, wit
   await client.disconnect();
 });
 
-test.each(modes)('tries an intent again that the client rejected before it wrote a SUBSCRIBE, with %s', async (_name, mode) => {
-  const { peer, client, events, reconnectAfter } = supervise(
-    { sessionPresent: (connection) => connection > 1, suback: () => 1 },
-    mode(),
-    {
-      // The factory options have no onQosTwoMessage handler, so the client rejects the second intent itself.
-      subscriptions: [
-        { topic: 'commands/#', qos: 1 },
-        { topic: 'exact/#', qos: 2 },
-      ],
-    },
-  );
-  const outcomes = [granted, { topic: 'exact/#', qos: 2, error: { code: 'ERR_MQTT_INVALID_ARGUMENT', fatal: false } }];
-  await client.session();
-  expect(events.at(-1)).toMatchObject({ kind: 'connected', resumed: false, subscriptions: outcomes });
-  await reconnectAfter(0);
-  await client.session();
-  expect(peer.received(1).topics).toEqual(['commands/#']);
-  expect(events.at(-1)).toMatchObject({ kind: 'connected', resumed: true, subscriptions: outcomes });
-  await client.disconnect();
-});
+test.each(modes)(
+  'ERR_MQTT_INVALID_ARGUMENT settles its intent, so a resumed session gets no second SUBSCRIBE, with %s',
+  async (_name, mode) => {
+    const { peer, client, events, reconnectAfter } = supervise(
+      { sessionPresent: (connection) => connection > 1, suback: () => 1 },
+      mode(),
+      {
+        // The factory options have no onQosTwoMessage handler, so the client rejects the second intent on every connection.
+        subscriptions: [
+          { topic: 'commands/#', qos: 1 },
+          { topic: 'exact/#', qos: 2 },
+        ],
+      },
+    );
+    await client.session();
+    expect(peer.received(0).topics).toEqual(['commands/#']);
+    expect(events.at(-1)).toMatchObject({
+      kind: 'connected',
+      resumed: false,
+      subscriptions: [granted, { topic: 'exact/#', qos: 2, error: { code: 'ERR_MQTT_INVALID_ARGUMENT', fatal: false } }],
+    });
+    await reconnectAfter(0);
+    await client.session();
+    expect(peer.received(1).commands).toEqual(['connect']);
+    expect(events.at(-1)).toMatchObject({ kind: 'connected', resumed: true, subscriptions: [] });
+    await client.disconnect();
+  },
+);
+
+test.each(modes)(
+  'ERR_MQTT_CAPACITY does not settle its intent, so the next resume makes every subscription again, with %s',
+  async (_name, mode) => {
+    const long = 'alerts/building-7/floor-3';
+    const { peer, client, events, reconnectAfter } = supervise(
+      {
+        // The broker loses the session before the second connection, whose Maximum Packet Size is too small for the long filter.
+        sessionPresent: (connection) => connection > 2,
+        // The SUBSCRIBE for the long filter has 33 bytes and the one for commands/# has 18.
+        maximumPacketSize: (connection) => (connection === 2 ? 20 : undefined),
+        suback: () => 1,
+      },
+      mode(),
+      {
+        subscriptions: [
+          { topic: 'commands/#', qos: 1 },
+          { topic: long, qos: 1 },
+        ],
+      },
+    );
+    const both = [granted, { topic: long, qos: 1, result: { grantedQos: 1 } }];
+    await client.session();
+    expect(events.at(-1)).toMatchObject({ kind: 'connected', subscriptions: both });
+    await reconnectAfter(0);
+    await client.session();
+    expect(peer.received(1).topics).toEqual(['commands/#']);
+    expect(events.at(-1)).toMatchObject({
+      kind: 'connected',
+      resumed: false,
+      subscriptions: [granted, { topic: long, qos: 1, error: { code: 'ERR_MQTT_CAPACITY', fatal: false } }],
+    });
+    await reconnectAfter(1);
+    await client.session();
+    expect(peer.received(2).topics).toEqual(['commands/#', long]);
+    expect(events.at(-1)).toMatchObject({ kind: 'connected', resumed: true, subscriptions: both });
+    await reconnectAfter(2);
+    await client.session();
+    expect(peer.received(3).commands).toEqual(['connect']);
+    await client.disconnect();
+  },
+);
 
 test.each(modes)('subscribes on a session that the broker kept from an earlier client, with %s', async (_name, mode) => {
   const { reconnect, factory } = mode();
@@ -265,6 +319,105 @@ test.each(modes)('subscribes on a resumed session after an attempt whose CONNACK
   await reconnectAfter(0);
   expect(peer.received(1).commands).toEqual(['connect']);
   await reconnectAfter(1);
+  await client.session();
+  expect(peer.received(2).topics).toEqual(['commands/#']);
+  expect(events.at(-1)).toMatchObject({ kind: 'connected', generation: 2, resumed: true, subscriptions: [granted] });
+  await client.disconnect();
+});
+
+test.each(modes)(
+  'keeps what it knows through a refused CONNACK, so the resume after it gets no SUBSCRIBE, with %s',
+  async (_name, mode) => {
+    const { peer, client, events, reconnectAfter } = supervise(
+      { connack: (connection) => (connection === 2 ? 0x88 : 0), sessionPresent: (connection) => connection === 3, suback: () => 1 },
+      mode(),
+    );
+    await client.session();
+    await reconnectAfter(0);
+    expect(events.at(-1)).toMatchObject({ kind: 'retrying', error: { code: 'ERR_MQTT_REFUSED', reasonCode: 0x88 } });
+    await vi.advanceTimersByTimeAsync(50);
+    await client.session();
+    expect(peer.received(2).commands).toEqual(['connect']);
+    expect(events.at(-1)).toMatchObject({ kind: 'connected', generation: 2, resumed: true, subscriptions: [] });
+    await client.disconnect();
+  },
+);
+
+test.each(modes)(
+  'an attempt that retryNow() starts from the event of a refused CONNACK loses its own CONNACK, and the resume subscribes, with %s',
+  async (_name, mode) => {
+    let retryNow = (): boolean => false;
+    // The broker loses the session after the refusal. The third CONNECT starts a new one, and its CONNACK is lost.
+    const { peer, client, events } = supervise(
+      {
+        connack: (connection) => (connection === 2 ? 0x88 : connection === 3 ? undefined : 0),
+        sessionPresent: (connection) => connection === 4,
+        suback: () => 1,
+      },
+      mode(),
+      {
+        onReconnect(event) {
+          if (event.kind === 'retrying' && event.error instanceof MqttError && event.error.code === 'ERR_MQTT_REFUSED') retryNow();
+        },
+      },
+    );
+    retryNow = () => client.retryNow();
+    await client.session();
+    peer.connections[0]?.end();
+    await vi.advanceTimersByTimeAsync(50);
+    expect(peer.connections).toHaveLength(3);
+    expect(peer.received(2).commands).toEqual(['connect']);
+    peer.connections[2]?.end();
+    await vi.advanceTimersByTimeAsync(50);
+    await client.session();
+    expect(peer.received(3).topics).toEqual(['commands/#']);
+    expect(events.at(-1)).toMatchObject({ kind: 'connected', generation: 2, resumed: true, subscriptions: [granted] });
+    await client.disconnect();
+  },
+);
+
+test.each(modes)(
+  'a new session that ends with ERR_MQTT_REFUSED from a message handler is no refused CONNACK, and the resume subscribes, with %s',
+  async (_name, mode) => {
+    const { reconnect, factory } = mode();
+    const { peer, client, events, reconnectAfter } = supervise(
+      { sessionPresent: (connection) => connection === 3, suback: (_topic, connection) => (connection === 2 ? undefined : 1) },
+      {
+        reconnect,
+        factory: {
+          ...factory,
+          // A handler that passes on the refusal of a publish it made elsewhere, here Quota exceeded.
+          onMessage() {
+            throw new MqttError('ERR_MQTT_REFUSED', 'MQTT acknowledgment refused', { reasonCode: 0x97, fatal: false });
+          },
+        },
+      },
+    );
+    await client.session();
+    await reconnectAfter(0);
+    expect(peer.received(1).commands).toEqual(['connect', 'subscribe']);
+    peer.connections[1]?.deliver({ cmd: 'publish', topic: 'commands/1', payload: Uint8Array.of(1), qos: 0, retain: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(events.at(-1)).toMatchObject({ kind: 'retrying', error: { code: 'ERR_MQTT_REFUSED', reasonCode: 0x97, fatal: true } });
+    await vi.advanceTimersByTimeAsync(50);
+    await client.session();
+    expect(peer.received(2).topics).toEqual(['commands/#']);
+    expect(events.at(-1)).toMatchObject({ kind: 'connected', generation: 2, resumed: true, subscriptions: [granted] });
+    await client.disconnect();
+  },
+);
+
+test.each(modes)('subscribes again on the resume after a connection that never opened, with %s', async (_name, mode) => {
+  // The client cannot tell an open that failed from a CONNECT whose CONNACK was lost, so it treats both alike.
+  const { peer, client, events, reconnectAfter } = supervise(
+    { refuse: (connection) => connection === 2, sessionPresent: (connection) => connection === 3, suback: () => 1 },
+    mode(),
+  );
+  await client.session();
+  await reconnectAfter(0);
+  expect(peer.received(1).commands).toEqual([]);
+  expect(events.at(-1)).toMatchObject({ kind: 'retrying', error: { message: 'connect ECONNREFUSED' } });
+  await vi.advanceTimersByTimeAsync(50);
   await client.session();
   expect(peer.received(2).topics).toEqual(['commands/#']);
   expect(events.at(-1)).toMatchObject({ kind: 'connected', generation: 2, resumed: true, subscriptions: [granted] });

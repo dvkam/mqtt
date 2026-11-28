@@ -87,8 +87,8 @@ export type ReconnectEvent =
       previous?: SessionEnd;
       /**
        * One outcome for each entry of `subscriptions` in the options, in the same order. Empty when the client made
-       * none, because it knows that the session holds them. It can list outcomes while `resumed` is true, because the
-       * client subscribes on a resumed session when it does not know that.
+       * none, because it knows that the session holds them. The client also subscribes on a resumed session when it
+       * does not know that, so `resumed: true` does not mean that there is no outcome to check.
        */
       subscriptions: readonly SubscriptionRestore[];
       /** The CONNACK Session Present flag. True when the broker resumed the session that an earlier CONNECT started. */
@@ -156,10 +156,11 @@ export type ReconnectEvent =
 export interface ReconnectOptions {
   /**
    * The subscriptions the session is to hold. After a CONNACK the client sends one SUBSCRIBE for each, unless it knows
-   * that the session already holds them. It knows that once a `connected` event has listed a SUBACK for every entry,
-   * whether the SUBACK granted or refused the filter. It no longer knows after a CONNACK with Session Present false and
-   * after an attempt that failed. A SUBSCRIBE for a subscription that the session holds replaces it, and the broker
-   * sends the retained messages that match the filter again.
+   * that the session already holds them. It knows that once a `connected` event has listed a SUBACK, also a refused
+   * one, or an `ERR_MQTT_INVALID_ARGUMENT` error for every entry. It no longer knows after a CONNACK with Session
+   * Present false, and after an attempt that ended without a `connected` event unless a refused CONNACK ended it. A
+   * SUBSCRIBE for a subscription that the session holds replaces it, and the broker sends the retained messages that
+   * match the filter again.
    */
   readonly subscriptions?: readonly SubscriptionIntent[];
   /**
@@ -244,11 +245,15 @@ function stopReason(error: Readonly<Error>): 'refused' | 'fatal' | undefined {
 }
 
 /**
- * Whether the broker answered the intent with a SUBACK. A SUBACK that refuses the filter is an answer. A rejection that
- * came before the SUBSCRIBE was written, such as `ERR_MQTT_INVALID_ARGUMENT`, is not.
+ * Whether the client is done with the intent for this session. It is after a SUBACK, also a refused one, because the
+ * broker has answered. It is after `ERR_MQTT_INVALID_ARGUMENT`, which the client raises from its own options before it
+ * writes a SUBSCRIBE and would raise again on every connection. It is not after `ERR_MQTT_CAPACITY`, because the next
+ * connection can have other limits.
  */
-function answered(outcome: SubscriptionRestore): boolean {
-  return 'result' in outcome || (outcome.error instanceof MqttError && outcome.error.code === 'ERR_MQTT_REFUSED');
+function settled(outcome: SubscriptionRestore): boolean {
+  if ('result' in outcome) return true;
+  const { error } = outcome;
+  return error instanceof MqttError && (error.code === 'ERR_MQTT_REFUSED' || error.code === 'ERR_MQTT_INVALID_ARGUMENT');
 }
 
 function milliseconds(value: number | undefined, fallback: number, name: string): number {
@@ -283,9 +288,9 @@ function waiter(): Waiter {
  * Keep a connection to the broker. `create` builds a fresh one-shot factory for each attempt, such as
  * `(options) => createTcpClient(options)`. After a CONNACK, the client makes `subscriptions` unless it knows that the
  * session already holds them. A QoS 1 or QoS 2 publication that was in flight when a session ended is reported in the
- * next `connected` event. Without `resume`, the client never sends it again. With `resume`, a session the broker resumed continues its exchange
- * with its Packet Identifier. Throws a RangeError at once when an option in `reconnect` is invalid, or when `resume` is set and
- * `options` has no `sessionExpiryInterval` from 1 to 4,294,967,295.
+ * next `connected` event. Without `resume`, the client never sends it again. With `resume`, a session the broker resumed
+ * continues its exchange with its Packet Identifier. Throws a RangeError at once when an option in `reconnect` is
+ * invalid, or when `resume` is set and `options` has no `sessionExpiryInterval` from 1 to 4,294,967,295.
  */
 export function createReconnectingClient<Options extends Reconnectable>(
   create: (options: Options) => ClientFactory,
@@ -430,17 +435,27 @@ export function createReconnectingClient<Options extends Reconnectable>(
     if (stopped()) return;
     state = 'connecting';
     attempt++;
-    const thisAttempt = { ended: false };
-    const end = (event: SessionEnd): void => {
-      if (thisAttempt.ended) return;
-      thisAttempt.ended = true;
-      ended(event);
-    };
-    const superseded = (): boolean => thisAttempt.ended || stopped();
     // A CONNECT that reaches the broker can start a new session there even when its CONNACK never arrives. The client
     // therefore knows nothing about the subscriptions until this attempt reads Session Present true.
     const known = subscribed;
     subscribed = false;
+    const thisAttempt = { accepted: false, ended: false };
+    const end = (event: SessionEnd): void => {
+      if (thisAttempt.ended) return;
+      thisAttempt.ended = true;
+      // A refused CONNACK is the exception. The broker processes Clean Start only for a CONNECT that it accepts (MQTT 5
+      // section 3.1.4), so it started no session and the client still knows what it knew. A session that the broker
+      // accepted can end with the same error code, when a message handler rethrows a refused acknowledgment.
+      if (
+        !thisAttempt.accepted &&
+        event.kind === 'error' &&
+        event.error instanceof MqttError &&
+        event.error.code === 'ERR_MQTT_REFUSED'
+      )
+        subscribed = known;
+      ended(event);
+    };
+    const superseded = (): boolean => thisAttempt.ended || stopped();
     opening = new AbortController();
     const signal = userSignal === undefined ? opening.signal : AbortSignal.any([userSignal, opening.signal]);
     const onSessionEnd: SessionEndObserver = async (event) => {
@@ -474,6 +489,7 @@ export function createReconnectingClient<Options extends Reconnectable>(
         end({ kind: 'error', error: transportFailure(error, 'MQTT connection failed') });
         return;
       }
+      thisAttempt.accepted = true;
       if (superseded()) return;
       opening = undefined;
       current = session;
@@ -491,7 +507,7 @@ export function createReconnectingClient<Options extends Reconnectable>(
         } catch {
           return;
         }
-        holds = subscriptions.every(answered);
+        holds = subscriptions.every(settled);
       }
       if (superseded()) return;
       // Recorded with the connected event, so the application has received every outcome that the client relies on.

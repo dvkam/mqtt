@@ -27,9 +27,11 @@ export interface Script {
   pubackCode?: number;
   /** Sends the PUBACK for a QoS 1 PUBLISH and never settles the write of that PUBLISH. */
   holdPublishWrite?: boolean;
-  /** Rejects every open with ECONNREFUSED. */
-  refuse?: boolean;
+  /** Rejects every open with ECONNREFUSED, or the nth open, starting at 1, for which the function returns true. */
+  refuse?: boolean | ((connection: number) => boolean);
   receiveMaximum?: number;
+  /** The Maximum Packet Size of the CONNACK for the nth connection, starting at 1. Undefined sets none. */
+  maximumPacketSize?: (connection: number) => number | undefined;
 }
 
 // A broker over the byte transport. It answers CONNECT, SUBSCRIBE and QoS 1 PUBLISH, and records every packet it reads.
@@ -58,7 +60,8 @@ export function broker(script: Readonly<Script> = {}) {
         },
       };
       connections.push(connection);
-      if (script.refuse === true) throw new MqttError('ERR_MQTT_TRANSPORT', 'connect ECONNREFUSED');
+      if (script.refuse === true || (typeof script.refuse === 'function' && script.refuse(index)))
+        throw new MqttError('ERR_MQTT_TRANSPORT', 'connect ECONNREFUSED');
       return Promise.resolve({
         bufferedBytes: 0,
         async write(bytes: ReadonlyBytes) {
@@ -71,12 +74,15 @@ export function broker(script: Readonly<Script> = {}) {
             if (connection.silent) continue;
             if (packet.cmd === 'connect') {
               const reasonCode = script.connack === undefined ? 0 : script.connack(index);
+              const maximumPacketSize = script.maximumPacketSize?.(index);
               if (reasonCode !== undefined)
                 reply({
                   cmd: 'connack',
-                  sessionPresent: script.sessionPresent?.(index) ?? false,
+                  // MQTT-3.2.2-6: a CONNACK with a reason code other than 0 carries Session Present 0.
+                  sessionPresent: reasonCode === 0 && (script.sessionPresent?.(index) ?? false),
                   reasonCode,
                   ...(script.receiveMaximum === undefined ? {} : { receiveMaximum: script.receiveMaximum }),
+                  ...(maximumPacketSize === undefined ? {} : { maximumPacketSize }),
                 });
             } else if (packet.cmd === 'subscribe') {
               const [topic = ''] = packet.topics;
