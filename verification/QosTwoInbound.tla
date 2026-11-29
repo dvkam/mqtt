@@ -21,7 +21,9 @@
 \* acked holds the identifiers whose exchange got a PUBREC, or a PUBCOMP with reason 0 without one. Replaced is a
 \* Session Present true for a broker session that replaced the recorded one, which the client cannot tell from Resume.
 \* old holds the identifiers that the client still has recorded from the replaced session. The broker's first PUBLISH
-\* with such an identifier has DUP 0, which is how receiveQosOne tells it from a PUBLISH that is sent again.
+\* with such an identifier has DUP 0, which is how receiveQosOne tells it from a PUBLISH that is sent again. The
+\* transit configuration removes no guard of the client. It drops the assumption that this first PUBLISH arrives, and
+\* its violation of AcknowledgedIsDelivered is the known limit that docs/qos2.md describes.
 \* Not modeled: The opening and accepted phases, QoS 1 publications in the same slot, the PUBCOMP for an unknown
 \* identifier, a session that continues after a protocol error or a failed handler, more than one handler that
 \* outlives its connection, the operation deadline of a handler and of a wait, the microtask turns between a failed
@@ -65,9 +67,11 @@ Hold(id) == /\ slot' = "holding" /\ live' = id /\ window' = window \cup {id}
 \* PUBREC that follows answers it. The immediate fault answers the duplicate of an earlier connection's handler at
 \* once, as the client did before it held that PUBREC.
 \* An identifier in old arrives without DUP, so its PUBLISH is a new message and not a duplicate. The stale fault
-\* takes it for the duplicate that its identifier suggests, as the client did before it read the DUP flag.
-Publish == \E id \in Ids:
-  LET duplicate == Fault # "duplicate" /\ (id \notin old \/ Fault = "stale") IN
+\* takes it for the duplicate that its identifier suggests, as the client did before it read the DUP flag. With the
+\* transit configuration the first copy of that new message can be lost with its connection. The message then arrives
+\* with DUP (resent), and the client cannot tell it from the recorded publication.
+Publish == \E id \in Ids, resent \in (IF Fault = "transit" THEN BOOLEAN ELSE {FALSE}):
+  LET duplicate == Fault # "duplicate" /\ (id \notin old \/ Fault = "stale" \/ resent) IN
   /\ status = "active"
   /\ UNCHANGED <<orphan, stale, kept>>
   /\ IF id \in waiting /\ duplicate

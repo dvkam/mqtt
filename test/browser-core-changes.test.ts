@@ -86,15 +86,15 @@ test('a QoS 0 PUBLISH with DUP set is a protocol error answered with DISCONNECT 
   });
 });
 
-test('a QoS 2 PUBLISH without a QoS 1 or QoS 2 handler ends the session with DISCONNECT 0x82', async () => {
+test('a QoS 2 PUBLISH without a QoS 1 or QoS 2 handler ends the session with DISCONNECT 0x9B', async () => {
   vi.stubGlobal('WebSocket', ScriptedSocket);
   const onMessage = vi.fn<(message: unknown) => void>();
   const client = await createBrowserClient({ ...options, onMessage }).connect();
   ScriptedSocket.instance.receive([0x34, 6, 0, 1, 97, 0, 1, 0, 0x30, 5, 0, 1, 97, 0, 98]);
   await vi.waitFor(() => {
-    expect(ScriptedSocket.instance.sent[ScriptedSocket.instance.sent.length - 1]).toEqual([0xe0, 1, 0x82]);
+    expect(ScriptedSocket.instance.sent[ScriptedSocket.instance.sent.length - 1]).toEqual([0xe0, 1, 0x9b]);
   });
-  await expect(client.ping()).rejects.toMatchObject({ code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x82 });
+  await expect(client.ping()).rejects.toMatchObject({ code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x9b });
   expect(onMessage).not.toHaveBeenCalled();
 });
 

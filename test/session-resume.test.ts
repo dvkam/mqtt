@@ -959,3 +959,11 @@ test('without resume, resetSession() changes nothing and every attempt sends the
   expect(peer.commands(1)).toEqual(['connect', 'subscribe']);
   await reconnecting.disconnect();
 });
+
+test('drop() also resets the granted QoS, as the start of a new session does', () => {
+  const binding = bindSessionState();
+  binding.granted(2);
+  expect(binding.grantedQos()).toBe(2);
+  expect(binding.drop()).toEqual([]);
+  expect(binding.grantedQos()).toBe(0);
+});

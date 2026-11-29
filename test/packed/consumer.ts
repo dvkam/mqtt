@@ -72,8 +72,8 @@ export type ReconnectReportsEachAcknowledgment = RequireTrue<
   'puback' | 'pubrec' | 'pubcomp' extends ReconnectEvent['kind'] ? true : false
 >;
 export type ProtocolInputCodeIsSpecific = RequireFalse<IsAny<ProtocolInputCode>>;
-export type ProtocolInputCodeIsBounded = RequireTrue<ProtocolInputCode extends 0x81 | 0x82 | 0x94 ? true : false>;
-export type ProtocolInputCodeIsComplete = RequireTrue<0x81 | 0x82 | 0x94 extends ProtocolInputCode ? true : false>;
+export type ProtocolInputCodeIsBounded = RequireTrue<ProtocolInputCode extends 0x81 | 0x82 | 0x94 | 0x9b ? true : false>;
+export type ProtocolInputCodeIsComplete = RequireTrue<0x81 | 0x82 | 0x94 | 0x9b extends ProtocolInputCode ? true : false>;
 export type TransportProtocolCodeUsesNamedType = RequireTrue<
   ProtocolInputError['reasonCode'] extends ProtocolInputCode ? true : false
 >;

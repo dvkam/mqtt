@@ -126,8 +126,8 @@ test('ends the session on a QoS 1 publication without a QoS 1 handler, as on Nod
     const client = await createBrowserClient({ url: broker.url, clientId: 'qos-1-inbound', onMessage }).connect();
     // A QoS 1 publication, then a QoS 0 one with payload 'b'.
     broker.sendWire([0x32, 7, 0, 1, 97, 0, 1, 0, 255, 0x30, 5, 0, 1, 97, 0, 98]);
-    await expect.poll(() => broker.packets).toContainEqual(expect.objectContaining({ cmd: 'disconnect', reasonCode: 0x82 }));
-    await expect(client.ping()).rejects.toMatchObject({ code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x82 });
+    await expect.poll(() => broker.packets).toContainEqual(expect.objectContaining({ cmd: 'disconnect', reasonCode: 0x9b }));
+    await expect(client.ping()).rejects.toMatchObject({ code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x9b });
     expect(onMessage).not.toHaveBeenCalled();
     expect(broker.packets).not.toContainEqual(expect.objectContaining({ cmd: 'puback' }));
   } finally {

@@ -79,12 +79,12 @@ export interface SessionBinding {
   readonly granted: (qos: 0 | 1 | 2) => void;
   /**
    * The highest QoS that a SUBACK of this session granted, so the highest QoS at which the broker delivers to the
-   * subscriptions the state knows. An unsubscribe does not lower it. Session Present false resets it to 0.
+   * subscriptions the state knows. An unsubscribe does not lower it. Session Present false and `drop` reset it to 0.
    */
   readonly grantedQos: () => 0 | 1 | 2;
   /** The write budget refused a new publication before writing it, so the broker never saw it. */
   readonly forget: (messageId: number) => void;
-  /** Delete every stored publication and inbound Packet Identifier, and return the publications. */
+  /** Delete every stored publication and inbound Packet Identifier, reset the granted QoS, and return the publications. */
   readonly drop: () => readonly UncertainPublication[];
 }
 
@@ -213,6 +213,7 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
       publications.clear();
       releases.clear();
       inbound.clear();
+      grantedQos = 0;
       return dropped;
     },
   };

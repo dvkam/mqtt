@@ -19,7 +19,7 @@ The `models` job in `.github/workflows/ci.yml` runs the same command on every pu
 A row of the `models` table in `check.ts` names a module, a configuration file and, for an expected fault, an invariant.
 
 - A positive model has no invariant in its row. Its configuration removes no guard. Most modules write that as `Fault = "none"`. PingFence writes it as `UnsafeRetry = FALSE` and WebSocketOpen as `KeepOpenListener = FALSE`. TLC must visit every reachable state without a violation, and the runner prints the number of distinct states.
-- An expected fault is a configuration that removes one guard, for example `Fault = "budget"` or `UnsafeRetry = TRUE`. TLC must report that the named invariant is violated, and the runner prints `caught` with that invariant. An expected fault that passes means that no invariant depends on the guard.
+- An expected fault is a configuration that removes one guard, for example `Fault = "budget"` or `UnsafeRetry = TRUE`. TLC must report that the named invariant is violated, and the runner prints `caught` with that invariant. An expected fault that passes means that no invariant depends on the guard. `QosTwoInboundTransit` is the one row that removes an assumption about the broker and no guard of the client. Its violation is the known limit that [QoS 2](../docs/qos2.md#known-limit-a-new-message-that-first-arrives-with-dup) describes.
 
 ## Header format
 

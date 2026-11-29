@@ -213,6 +213,7 @@ const models: readonly VerificationCase[] = [
   ['QosTwoInbound', 'QosTwoInboundRelease', 'AcknowledgedIsFulfilled'],
   ['QosTwoInbound', 'QosTwoInboundSilent', 'HeldWaitsForHandler'],
   ['QosTwoInbound', 'QosTwoInboundStale', 'AcknowledgedIsDelivered'],
+  ['QosTwoInbound', 'QosTwoInboundTransit', 'AcknowledgedIsDelivered'],
   ['ParserAckNotice', 'ParserAckNotice'],
   ['ParserAckNotice', 'ParserAckNoticeRead', 'InputFenced'],
   ['ParserAckNotice', 'ParserAckNoticeOpening', 'NoticeOnActiveOnly'],

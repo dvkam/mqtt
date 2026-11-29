@@ -38,7 +38,8 @@ export interface SessionOptions {
   /**
    * The CONNECT Clean Start flag. True asks the broker to discard any session it keeps for the client identifier and start
    * a new one. False asks it to resume that session, and the CONNACK Session Present flag in `connection.sessionPresent`
-   * says whether it did. Defaults to true.
+   * says whether it did. Defaults to true. False needs a `sessionState`, and `connect()` rejects with
+   * `ERR_MQTT_INVALID_ARGUMENT` when a subscription of that state was granted a QoS that the client has no handler for.
    */
   cleanStart?: boolean;
   /**
@@ -51,7 +52,9 @@ export interface SessionOptions {
   /**
    * The QoS 1 and QoS 2 exchanges that a connection did not finish, kept for the next connection of the same session.
    * Pass the object `createSessionState()` returns. A connection with Clean Start false that the broker answers with
-   * Session Present true continues them before any new publication.
+   * Session Present true continues them before any new publication. The state also records the highest QoS that a
+   * subscription of the session was granted. A connection with Clean Start false needs the handlers for that QoS, and
+   * `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens without them.
    */
   sessionState?: SessionState;
 }

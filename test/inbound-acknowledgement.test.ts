@@ -45,21 +45,22 @@ const aboveHandlers = configurations.flatMap(({ name, handlers, acknowledges }) 
   ([1, 2] as const).filter((qos) => qos > acknowledges).map((qos) => ({ name, handlers, qos })),
 );
 
-// MQTT-4.5.0-2 and MQTT-3.3.4-1: every PUBLISH gets its acknowledgment. A client that cannot give it ends the session.
+// MQTT 5 section 3.3.4: a client that receives an Application Message above the QoS it supports uses DISCONNECT with
+// Reason Code 0x9B. The client never acknowledges a PUBLISH that no handler received.
 test.each(aboveHandlers)(
-  'a QoS $qos PUBLISH to a client with $name ends the session with DISCONNECT 0x82',
+  'a QoS $qos PUBLISH to a client with $name ends the session with DISCONNECT 0x9B',
   async ({ handlers, qos }: Readonly<{ handlers: Handlers; qos: 1 | 2 }>) => {
     const { session, connection, ends } = await open(handlers);
     connection.deliver(publication(qos));
     await settle();
-    expect(connection.frames).toEqual([[0xe0, 1, 0x82]]);
+    expect(connection.frames).toEqual([[0xe0, 1, 0x9b]]);
     expect(connection.closes).toEqual([true]);
     const failure = await session.ping().catch((reason: unknown) => reason);
     expect(failure).toBeInstanceOf(ProtocolInputError);
     expect(failure).toMatchObject({
       code: 'ERR_MQTT_PROTOCOL',
       fatal: true,
-      reasonCode: 0x82,
+      reasonCode: 0x9b,
       message: `Inbound QoS ${String(qos)} PUBLISH exceeds the QoS this client acknowledges`,
     });
     expect(ends).toEqual([{ kind: 'error', error: failure }]);
@@ -110,6 +111,36 @@ test.each(['createTransportClient', 'createTcpClient', 'createWebSocketClient', 
       code: 'ERR_MQTT_INVALID_ARGUMENT',
       fatal: false,
       message: 'MQTT onQosTwoMessage needs onQosOneMessage',
+    });
+    expect(peer.connections).toEqual([]);
+  },
+);
+
+const invalidHandlers = [
+  ['null', null],
+  ['a string', 'handler'],
+  ['an object', {}],
+  ['false', false],
+] as const;
+
+// A handler that is not a function would let the client acknowledge a message that no code received.
+test.each(
+  (['onQosOneMessage', 'onQosTwoMessage'] as const).flatMap((option) =>
+    invalidHandlers.map(([name, value]) => ({ option, name, value })),
+  ),
+)(
+  'an $option that is $name rejects before the transport opens',
+  async ({ option, value }: Readonly<{ option: string; value: unknown }>) => {
+    const peer = exchangeBroker();
+    const options: unknown = { clientId: 'receiver', onQosOneMessage: noop, onQosTwoMessage: noop, [option]: value };
+    const factory: unknown = Reflect.apply(createTransportClient, undefined, [peer.transport, options]);
+    if (typeof factory !== 'object' || factory === null || !('connect' in factory) || typeof factory.connect !== 'function')
+      throw new Error('Expected a client factory');
+    await expect(Reflect.apply(factory.connect, factory, [])).rejects.toMatchObject({
+      name: 'MqttError',
+      code: 'ERR_MQTT_INVALID_ARGUMENT',
+      fatal: false,
+      message: `MQTT ${option} must be a function`,
     });
     expect(peer.connections).toEqual([]);
   },
@@ -174,7 +205,7 @@ type Adapter = (typeof adapters)[number];
 test.each(
   adapters.flatMap((adapter) => aboveHandlers.map((vector: Readonly<(typeof aboveHandlers)[number]>) => ({ adapter, ...vector }))),
 )(
-  '$adapter ends the session with DISCONNECT 0x82 on a QoS $qos PUBLISH to a client with $name',
+  '$adapter ends the session with DISCONNECT 0x9B on a QoS $qos PUBLISH to a client with $name',
   async ({ adapter, handlers, qos }: Readonly<{ adapter: Adapter; handlers: Handlers; qos: 1 | 2 }>) => {
     const reply = [qos === 1 ? 0x32 : 0x34, 7, 0, 1, 0x61, 0, 7, 0, 0x68, 0x30, 4, 0, 1, 0x62, 0, 0xd0, 0];
     const onMessage = vi.fn<() => void>();
@@ -193,12 +224,12 @@ test.each(
       expect(failure).toBeInstanceOf(ProtocolInputError);
       expect(failure).toMatchObject({
         code: 'ERR_MQTT_PROTOCOL',
-        reasonCode: 0x82,
+        reasonCode: 0x9b,
         message: `Inbound QoS ${String(qos)} PUBLISH exceeds the QoS this client acknowledges`,
       });
       expect(onMessage).not.toHaveBeenCalled();
       await expect(client.ping()).rejects.toBe(failure);
-      await expect.poll(() => peer.disconnectReasons).toEqual([0x82]);
+      await expect.poll(() => peer.disconnectReasons).toEqual([0x9b]);
     } finally {
       await peer.close();
     }
@@ -337,6 +368,6 @@ test('a resumed broker session that the session state does not know ends on a PU
   expect(session.connection.sessionPresent).toBe(true);
   peer.connection(0).deliver(publication(2));
   await settle();
-  expect(peer.connection(0).frames).toEqual([[0xe0, 1, 0x82]]);
-  expect(ends).toMatchObject([{ kind: 'error', error: { code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x82 } }]);
+  expect(peer.connection(0).frames).toEqual([[0xe0, 1, 0x9b]]);
+  expect(ends).toMatchObject([{ kind: 'error', error: { code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x9b } }]);
 });

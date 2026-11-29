@@ -107,14 +107,24 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
 type InboundPhase = 'handling' | 'acknowledging' | 'releasing';
 type DeadlineOwner = 'operation' | 'inbound-publish' | 'outbound-publish' | 'auto-ping';
 
+/** Whether the option `name` holds a handler. A value that is neither undefined nor a function is an invalid argument. */
+function hasHandler(name: string, handler: unknown): boolean {
+  if (handler === undefined) return false;
+  if (typeof handler === 'function') return true;
+  throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT ' + name + ' must be a function');
+}
+
 /**
  * The highest QoS the handlers let the client acknowledge, which is the highest QoS it subscribes at. A QoS 2 subscription
  * also delivers QoS 1 publications (MQTT-3.8.4-8), so `onQosTwoMessage` without `onQosOneMessage` is an invalid argument.
+ * Only a function counts as a handler, because the client acknowledges a PUBLISH after it called one.
  */
 export function acknowledgedQos(handlers: Readonly<{ onQosOneMessage?: unknown; onQosTwoMessage?: unknown }>): 0 | 1 | 2 {
-  if (handlers.onQosOneMessage !== undefined) return handlers.onQosTwoMessage === undefined ? 1 : 2;
-  if (handlers.onQosTwoMessage === undefined) return 0;
-  throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT onQosTwoMessage needs onQosOneMessage');
+  const one = hasHandler('onQosOneMessage', handlers.onQosOneMessage);
+  const two = hasHandler('onQosTwoMessage', handlers.onQosTwoMessage);
+  if (two && !one) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT onQosTwoMessage needs onQosOneMessage');
+  if (two) return 2;
+  return one ? 1 : 0;
 }
 
 function disconnectReason(value: unknown): DisconnectOptions['reasonCode'] {
@@ -493,10 +503,10 @@ class PortableClient<Bytes extends Uint8Array> {
     if (this.transport.supportsSharedSubscriptions === false && topic.startsWith('$share/'))
       throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported shared subscription');
     if (qos !== 0 && qos !== 1 && qos !== 2) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported MQTT subscription QoS');
-    if (qos === 1 && !this.onQosOneMessage)
+    if (qos === 1 && this.acknowledgedQos < 1)
       throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'QoS 1 subscription requires onQosOneMessage');
     // The broker delivers a QoS 1 publication on a QoS 2 subscription at QoS 1 (MQTT 5 section 3.8.4).
-    if (qos === 2 && !(this.onQosTwoMessage && this.onQosOneMessage))
+    if (qos === 2 && this.acknowledgedQos < 2)
       throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'QoS 2 subscription requires onQosTwoMessage and onQosOneMessage');
     const subscribing = command === 'subscribe';
     const reservation = this.subscriptions.reserve(topic, subscribing ? 'suback' : 'unsuback', qos);
@@ -593,8 +603,10 @@ class PortableClient<Bytes extends Uint8Array> {
     const inbound = (this.inbound ??= inboundQosTwo());
     this.inboundExchange = messageId;
     let acknowledged = false;
+    // Declared outside the try block. A closure that captured a variable of the block would make each delivery allocate a
+    // context for it.
+    let deliver = true;
     try {
-      let deliver = true;
       if (started) {
         // The operation deadline covers the wait, as it covers a handler of this connection.
         deliver = !(await this.run(async () => inbound.outcome(messageId), 'inbound-publish'));
@@ -1039,16 +1051,18 @@ class PortableClient<Bytes extends Uint8Array> {
   }
 
   /**
-   * MQTT-4.5.0-2 and MQTT-3.3.4-1: every PUBLISH gets the acknowledgment of its QoS. This client has no handler for
-   * `qos`, so it cannot take the message and ends the session instead of leaving the PUBLISH unanswered. It subscribes
-   * at most at the QoS of its handlers, and the broker delivers at most at the granted QoS (MQTT-3.8.4-8). The PUBLISH
-   * therefore comes from a broker that broke that rule, or from a subscription that this client did not make.
+   * This client has no handler for `qos`, so it cannot take the message, and it never acknowledges a PUBLISH that no
+   * handler received. It subscribes at most at the QoS of its handlers, and the broker delivers at most at the granted
+   * QoS (MQTT-3.8.4-8), so the PUBLISH comes from a subscription that this client did not make or from a broker that
+   * broke that rule. MQTT 5 section 3.3.4 names the reason code for a client that receives an Application Message above
+   * the QoS it supports: 0x9B, QoS not supported. The reason code table of section 3.14.2.1 lists 0x9B for the server
+   * only, and the client follows the sentence that addresses this case.
    */
   private rejectUnacknowledged(qos: 1 | 2): void {
     if (this.activation === 'opening') this.rejectBeforeConnack('publish');
     else
       this.rejectProtocolInput(
-        new ProtocolInputError('Inbound QoS ' + String(qos) + ' PUBLISH exceeds the QoS this client acknowledges', 0x82),
+        new ProtocolInputError('Inbound QoS ' + String(qos) + ' PUBLISH exceeds the QoS this client acknowledges', 0x9b),
       );
   }
 

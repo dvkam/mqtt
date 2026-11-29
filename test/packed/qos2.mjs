@@ -340,7 +340,7 @@ try {
   const [end] = ends;
   assert.ok(end?.kind === 'error' && 'code' in end.error && 'reasonCode' in end.error);
   assert.equal(end.error.code, 'ERR_MQTT_PROTOCOL');
-  assert.equal(end.error.reasonCode, 0x82);
+  assert.equal(end.error.reasonCode, 0x9b);
   assert.equal(end.error.message, 'Inbound QoS 2 PUBLISH exceeds the QoS this client acknowledges');
   // A session state that saw the SUBACK knows the subscription, so a client without the handlers fails before it opens
   // a connection.

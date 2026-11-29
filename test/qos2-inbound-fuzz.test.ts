@@ -6,8 +6,9 @@ import { exchangeBroker, settle } from './experiments/exchange-broker.js';
 // because the client advertises Receive Maximum 1, and always uses Packet Identifier 1. After a resume it sends the
 // PUBLISH or the PUBREL again, whichever its exchange waits for. A broker that lost the session has forgotten the
 // exchange. It says so with Session Present false, or it answers Session Present true for the session that replaced the
-// lost one, as a client sees it that never read the CONNACK of the connection between. Handlers return at once or settle
-// at a random later step, also after their connection ended. Connections drop and disconnect at random steps.
+// lost one, as a client sees it that never read the CONNACK of the connection between. The first copy of a PUBLISH
+// arrives, or it may be lost with its connection, so that the message first arrives with DUP. Handlers return at once or
+// settle at a random later step, also after their connection ended. Connections drop and disconnect at random steps.
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
@@ -37,8 +38,10 @@ interface Call {
 }
 
 interface Outcome {
-  /** Each broken invariant, followed by the trace of the walk when there is one. */
+  /** Each broken invariant. */
   readonly violations: readonly string[];
+  /** What the broker, the client and the handlers did, in order. */
+  readonly trace: readonly string[];
   /** The messages whose exchange the broker finished. */
   readonly completed: number;
   readonly calls: number;
@@ -51,7 +54,7 @@ interface Outcome {
 /** Whether the broker loses the session at a reconnect, and whether the client learns of it. */
 type Loss = 'never' | 'told' | 'untold';
 
-async function walk(seed: number, steps: number, loss: Loss): Promise<Outcome> {
+async function walk(seed: number, steps: number, loss: Loss, firstCopyMayBeLost = false): Promise<Outcome> {
   const next = random(seed);
   const trace: string[] = [];
   const violations: string[] = [];
@@ -124,6 +127,13 @@ async function walk(seed: number, steps: number, loss: Loss): Promise<Outcome> {
       if (cursor >= frames.length) {
         if (open !== undefined) return;
         open = { message: nextMessage++, awaits: 'pubrec' };
+        if (firstCopyMayBeLost && next() < 0.3) {
+          // The broker wrote the PUBLISH, and the connection ended before the client read it.
+          trace.push(`broker PUBLISH ${name(open.message)}, lost with c${String(connection)}`);
+          peer.connection(connection).end();
+          await settle();
+          return;
+        }
         sendPublish(false);
         continue;
       }
@@ -217,7 +227,8 @@ async function walk(seed: number, steps: number, loss: Loss): Promise<Outcome> {
       violations.push(`a session ended with ${end.error.message}`);
   await session?.disconnect().catch(() => {});
   return {
-    violations: violations.length === 0 ? violations : [...violations, ...trace],
+    violations,
+    trace,
     completed: completed.size,
     calls: calls.length,
     concurrent,
@@ -225,32 +236,59 @@ async function walk(seed: number, steps: number, loss: Loss): Promise<Outcome> {
   };
 }
 
+const losses = ['never', 'told', 'untold'] as const;
+
+/** The outcomes of 200 walks against one broker model, each with its own seed. */
+async function walks(loss: Loss, firstCopyMayBeLost: boolean): Promise<Outcome[]> {
+  const outcomes: Outcome[] = [];
+  for (let seed = 1; seed <= 200; seed++)
+    outcomes.push(await walk(seed * 7919 + losses.indexOf(loss) + (firstCopyMayBeLost ? 3 : 0), 50, loss, firstCopyMayBeLost));
+  return outcomes;
+}
+
 // Two handlers run at once only after the broker lost the session, when the older one belongs to a forgotten message.
 test.each([
-  ['never loses the session', 'never', 0],
-  ['may lose the session and says so', 'told', Number.POSITIVE_INFINITY],
-  ['may lose the session and still answers Session Present true', 'untold', Number.POSITIVE_INFINITY],
+  ['never loses the session', 'never', false, 0],
+  ['never loses the session and may lose the first copy of a PUBLISH', 'never', true, 0],
+  ['may lose the session and says so', 'told', false, Number.POSITIVE_INFINITY],
+  ['may lose the session, says so, and may lose the first copy of a PUBLISH', 'told', true, Number.POSITIVE_INFINITY],
+  [
+    'may lose the session and still answers Session Present true, while every first copy of a PUBLISH arrives',
+    'untold',
+    false,
+    Number.POSITIVE_INFINITY,
+  ],
 ] as const)(
-  'inbound QoS 2 loses and repeats no message against a conforming broker that %s',
-  async (_name, loss, concurrentLimit) => {
-    const violations: (readonly string[])[] = [];
-    const totals = { completed: 0, calls: 0, concurrent: 0, held: 0 };
-    for (let seed = 1; seed <= 200; seed++) {
-      const outcome = await walk(seed * 7919 + ['never', 'told', 'untold'].indexOf(loss), 50, loss);
-      if (outcome.violations.length > 0) violations.push(outcome.violations);
-      totals.completed += outcome.completed;
-      totals.calls += outcome.calls;
-      totals.concurrent += outcome.concurrent;
-      totals.held += outcome.held;
-    }
-    expect(violations).toEqual([]);
+  'inbound QoS 2 acknowledges only a delivered message against a conforming broker that %s',
+  async (_name, loss, firstCopyMayBeLost, concurrentLimit) => {
+    const outcomes = await walks(loss, firstCopyMayBeLost);
+    expect(
+      outcomes
+        .filter((outcome: Readonly<Outcome>) => outcome.violations.length > 0)
+        .map((outcome: Readonly<Outcome>) => [...outcome.violations, ...outcome.trace]),
+    ).toEqual([]);
+    const total = (count: (outcome: Readonly<Outcome>) => number): number =>
+      outcomes.reduce((sum: number, outcome: Readonly<Outcome>) => sum + count(outcome), 0);
     // The walks reach the cases they are for: finished exchanges, and duplicates that wait for an earlier handler.
-    expect(totals.completed).toBeGreaterThan(1000);
-    expect(totals.held).toBeGreaterThan(100);
-    expect(totals.concurrent).toBeLessThanOrEqual(concurrentLimit);
+    expect(total((outcome: Readonly<Outcome>) => outcome.completed)).toBeGreaterThan(1000);
+    expect(total((outcome: Readonly<Outcome>) => outcome.held)).toBeGreaterThan(100);
+    expect(total((outcome: Readonly<Outcome>) => outcome.concurrent)).toBeLessThanOrEqual(concurrentLimit);
   },
 );
 
+// The known limit of docs/qos2.md. Three things have to coincide: the broker replaced the session, the client never
+// read the CONNACK that said so, and the first copy of a new message under a stored Packet Identifier was lost. That
+// message then arrives with DUP, as MQTT-3.3.1-1 requires, and nothing on the wire tells it from the stored one. This
+// test fails when the client stops losing it, and the five broker models above show that no other combination loses.
+test('known limit: a message that first arrives with DUP under an identifier of a replaced session gets PUBREC without a handler call', async () => {
+  const outcomes = await walks('untold', true);
+  const violations = outcomes.flatMap((outcome: Readonly<Outcome>) => outcome.violations);
+  expect(violations.length).toBeGreaterThan(0);
+  expect(
+    violations.filter((violation) => !/^(?:PUBREC for m\d+ without a fulfilled handler call|m\d+ is lost)$/v.test(violation)),
+  ).toEqual([]);
+});
+
 test('a seed names one walk', async () => {
-  expect(await walk(7919, 50, 'untold')).toEqual(await walk(7919, 50, 'untold'));
+  expect(await walk(7919, 50, 'untold', true)).toEqual(await walk(7919, 50, 'untold', true));
 });

@@ -6,6 +6,7 @@ import {
   type ClientSession,
   type SessionEnd,
 } from '../src/portableClient.js';
+import { createReconnectingClient, type ReconnectEvent } from '../src/reconnect.js';
 import { acknowledge, exchangeBroker, settle, type Delivery, type ExchangeScript } from './experiments/exchange-broker.js';
 
 beforeEach(() => {
@@ -564,3 +565,40 @@ test.each(Array.from({ length: 16 }, (_, turns) => turns))(
     await session.disconnect();
   },
 );
+
+test('a handler that never settles makes a reconnecting client use up its attempts, each connection ending at the deadline', async () => {
+  // The broker sends A with the CONNACK of each connection, as a duplicate from the second one on.
+  const peer = exchangeBroker({
+    connack: (index) => ({ sessionPresent: index >= 2 }),
+    answer: (packet, index) => (packet.cmd === 'connect' ? [message('A', 1, index >= 2)] : undefined),
+  });
+  const events: ReconnectEvent[] = [];
+  let calls = 0;
+  createReconnectingClient<ByteClientOptions>(
+    createTransportClient.bind(undefined, peer.transport),
+    {
+      clientId: 'receiver',
+      sessionExpiryInterval: 60,
+      onQosOneMessage() {},
+      async onQosTwoMessage() {
+        calls += 1;
+        await new Promise<void>(() => {});
+      },
+    },
+    {
+      resume: true,
+      onReconnect(event) {
+        events.push(event);
+      },
+    },
+  );
+  await vi.advanceTimersByTimeAsync(600_000);
+  const stopped = events.filter((event: Readonly<ReconnectEvent>) => event.kind === 'stopped');
+  expect(stopped).toMatchObject([{ kind: 'stopped', reason: 'exhausted', error: { code: 'ERR_MQTT_TIMEOUT' } }]);
+  // The default maxAttempts is 10. Each connection lasted the default timeoutMs of 3,000 and ended without DISCONNECT.
+  expect(peer.connections).toHaveLength(10);
+  expect(peer.connections.map((connection: Readonly<{ frames: readonly unknown[] }>) => connection.frames.length)).toEqual(
+    Array.from({ length: 10 }, () => 0),
+  );
+  expect(calls).toBe(1);
+});
