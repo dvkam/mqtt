@@ -426,6 +426,34 @@ test('a session that ends while a publication waits for its record rejects the p
   }
 });
 
+test('a session that ends while a PUBREL waits for the record of its PUBREC leaves no unhandled rejection', async () => {
+  const unhandled: unknown[] = [];
+  const listener = (reason: unknown): void => {
+    unhandled.push(reason);
+  };
+  process.on('unhandledRejection', listener);
+  try {
+    const { store, peer, session, ends, sent } = await open({ answer: acknowledge });
+    const publishing = track(session.publish('a', 'x', { qos: 2 }));
+    await settle();
+    store.flush();
+    await settle();
+    expect(store.changes().at(-1)).toBe('received 1');
+    peer.connection(0).end();
+    await expect(publishing.promise).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+    store.flush();
+    for (let turn = 0; turn < 3; turn++)
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+    expect(unhandled).toEqual([]);
+    expect(sent()).toEqual(['publish a qos 2 id 1']);
+    expect(ends).toMatchObject([{ kind: 'error', uncertain: [{ topic: 'a', messageId: 1, qos: 2, acknowledged: true }] }]);
+  } finally {
+    process.off('unhandledRejection', listener);
+  }
+});
+
 test('a store that fails after the session ended leaves no unhandled rejection', async () => {
   const unhandled: unknown[] = [];
   const listener = (reason: unknown): void => {
