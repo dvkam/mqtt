@@ -319,13 +319,13 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
             return stored;
           }
           // MQTT-3.2.2-4: a client without session state must close the connection. After a DISCONNECT with reason 0 the
-          // broker keeps its session for the Session Expiry Interval of this CONNECT, so the caller can still adopt it or
+          // broker keeps its session for the Session Expiry Interval in effect, so the caller can still adopt it or
           // replace it with Clean Start true. The message names both, because a reconnecting client stops with this
           // error.
           if (owner === undefined && !adopt)
             return new MqttError(
               'ERR_MQTT_SESSION_MISSING',
-              'MQTT broker resumed a session that the session state does not hold. Set adoptBrokerSession to continue it, or send Clean Start true to replace it',
+              'MQTT broker resumed a session that the session state does not hold. Set adoptBrokerSession to continue it, or cleanStart: true to replace it',
               { reasonCode: 0 },
             );
           owner = connection.clientId;

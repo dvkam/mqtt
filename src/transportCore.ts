@@ -67,7 +67,8 @@ export interface SessionOptions {
    * it when a new process or a reloaded page has to keep the subscriptions and the queued messages of a session that an
    * earlier one opened. The state then starts empty, so it knows nothing of the exchanges the earlier one left open. A
    * QoS 2 publication that gets the Packet Identifier of one of them is answered by the broker and never delivered, and
-   * an inbound QoS 2 message whose handler already ran can reach the handler again. With Clean Start true it has no
+   * an inbound QoS 2 message whose handler already ran can reach the handler again. Without a `sessionExpiryInterval`
+   * above 0 the broker ends the adopted session when the connection closes. With Clean Start true the option has no
    * effect. Defaults to false.
    */
   adoptBrokerSession?: boolean;
@@ -102,11 +103,18 @@ function captureSessionOptions(
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT cleanStart false needs a sessionState');
   // A CONNECT without a Session Expiry Interval, or with 0, makes the broker end the session when this connection
   // closes (MQTT 5 section 3.1.2.11.2). The client would refuse to continue a session that the state does not hold, and
-  // the broker would discard that session all the same.
-  if (!cleanStart && !adoptBrokerSession && binding?.holdsSession() === false && (sessionExpiryInterval ?? 0) === 0)
+  // the broker would discard that session all the same. A CONNACK can lower the interval (section 3.2.2.3.2), which
+  // this check cannot see. An empty `clientId` is left to `claim`, which reports it.
+  if (
+    !cleanStart &&
+    !adoptBrokerSession &&
+    clientId !== '' &&
+    binding?.holdsSession() === false &&
+    (sessionExpiryInterval ?? 0) === 0
+  )
     throw new MqttError(
       'ERR_MQTT_INVALID_ARGUMENT',
-      'MQTT cleanStart false needs a sessionExpiryInterval above 0 or adoptBrokerSession while the sessionState holds no session',
+      'MQTT cleanStart: false with a sessionState that holds no session needs a sessionExpiryInterval above 0 or adoptBrokerSession. Use cleanStart: true otherwise',
     );
   // The broker delivers to the subscriptions of the resumed session at the QoS it granted them, so the handlers for that
   // QoS have to exist before the first PUBLISH arrives. Clean Start true makes the broker discard those subscriptions.

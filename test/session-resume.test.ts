@@ -333,7 +333,7 @@ test('MQTT-3.2.2-4: Session Present true for a session state that holds no sessi
       fatal: true,
       reasonCode: 0,
       message:
-        'MQTT broker resumed a session that the session state does not hold. Set adoptBrokerSession to continue it, or send Clean Start true to replace it',
+        'MQTT broker resumed a session that the session state does not hold. Set adoptBrokerSession to continue it, or cleanStart: true to replace it',
     });
     // After DISCONNECT with reason 0 the broker keeps its session for the Session Expiry Interval of this CONNECT.
     expect(peer.commands(index)).toEqual(['connect', 'disconnect']);
@@ -427,8 +427,13 @@ test.each([
       code: 'ERR_MQTT_INVALID_ARGUMENT',
       fatal: false,
       message:
-        'MQTT cleanStart false needs a sessionExpiryInterval above 0 or adoptBrokerSession while the sessionState holds no session',
+        'MQTT cleanStart: false with a sessionState that holds no session needs a sessionExpiryInterval above 0 or adoptBrokerSession. Use cleanStart: true otherwise',
     });
+    expect(peer.connections).toHaveLength(0);
+    // An empty Client Identifier is the first thing to report.
+    await expect(
+      createTransportClient(peer.transport, { clientId: '', cleanStart: false, sessionState, ...expiry }).connect(),
+    ).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT', message: 'MQTT sessionState needs a clientId' });
     expect(peer.connections).toHaveLength(0);
     // A caller that adopts the broker's session may end it with the connection.
     const adopting = await client(peer.transport, {
@@ -1084,7 +1089,7 @@ test('the reconnecting client stops when it asked to continue a session and the 
   await expect(reconnecting.session()).rejects.toMatchObject({
     code: 'ERR_MQTT_SESSION_MISSING',
     message:
-      'MQTT broker resumed a session that the session state does not hold. Set adoptBrokerSession to continue it, or send Clean Start true to replace it',
+      'MQTT broker resumed a session that the session state does not hold. Set adoptBrokerSession to continue it, or cleanStart: true to replace it',
   });
   await vi.advanceTimersByTimeAsync(60_000);
   // The application asked for Clean Start false, so the client never sends Clean Start true, which would make the broker
