@@ -10,7 +10,7 @@ export async function probeReceive(url: string) {
       timeoutMs: 1000,
       maxPacketBytes: 8,
       maxWebSocketMessageBytes: mode === 'mqtt-split' ? 4 : mode === 'coalesced' ? 16 : 8,
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The packed callback verifies the native mutable publication contract.
+      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `message` is typed `BrowserMessage`, and `Readonly<BrowserMessage>` still fails the rule, so the accepted type would be a hand-written list of the members used here, which has to change with every new use of `message`. The deep read-only type in `src/util/bytes.ts` is not part of the published package, which is all this file imports. `BrowserMessage` is declared in `src/browserClient.ts`.
       onMessage(message) {
         messages.push(new TextDecoder().decode(message.payload));
       },

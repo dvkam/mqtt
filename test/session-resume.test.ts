@@ -54,7 +54,8 @@ function broker(script: Readonly<Script> = {}) {
   const connections: Connection[] = [];
   const transport: ByteTransport = {
     name: 'Session broker',
-    async open(inbound: Readonly<ByteInbound>) {
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This fixture calls `end` on `inbound`, which ends the session's input, as the transport it scripts would. The rule accepts only a read-only type, and that would be false for this parameter.
+    async open(inbound: ByteInbound) {
       const decoder = new PacketDecoder();
       const index = connections.length + 1;
       const reply = (packet: ReadonlyDeep<BrokerPacket>): void => {

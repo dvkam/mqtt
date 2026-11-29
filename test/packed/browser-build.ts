@@ -101,7 +101,7 @@ if (engines.length > 0) {
   const playwright = await import('playwright');
   const peer = await startProtocolPeer();
   const receivePeer = await startReceivePeer();
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The fixture writes and ends the native HTTP response.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `request` is typed `IncomingMessage`, and `Readonly<IncomingMessage>` still fails the rule, so the accepted type would be a hand-written list of the members used here, which has to change with every new use of `request`. The deep read-only type in `src/util/bytes.ts` is not part of the published package, which is all this file imports. `IncomingMessage` is declared in `node:http`. Removing it would cost developer experience. `response` is typed `ServerResponse<IncomingMessage> & { req: IncomingMessage; }`, and `Readonly<ServerResponse<IncomingMessage> & { req: IncomingMessage; }>` still fails the rule, so the accepted type would be a hand-written list of the members used here, which has to change with every new use of `response`. The deep read-only type in `src/util/bytes.ts` is not part of the published package, which is all this file imports. `ServerResponse` is declared in `node:http`.
   const server = createServer((request, response) => {
     if (request.url === '/trace.js') response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(code);
     else if (request.url === '/streams.js') response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(comparisonCode);
@@ -216,7 +216,7 @@ if (engines.length > 0) {
             }
           }, peer.url);
           assert.deepEqual(
-            // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Normalize the browser's serialized resource observations for the assertion.
+            // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The callback destructures an element of the sustained results, whose inferred type holds lists. A read-only type for the pattern would have to restate that whole inferred shape by hand and change with every field the page reports.
             sustained.map(({ settled: { expired, ...resources }, ...run }) => {
               const activeExpiries = run.mode === 'timeout' ? 1 : 0;
               // Two QoS 0 control writes can leave idle timer callbacks. The outcome checks the real ping timeout.
