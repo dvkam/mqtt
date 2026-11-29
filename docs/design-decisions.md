@@ -11,6 +11,107 @@ Two terms used below:
 - The inbound rules are what the client does with each packet the broker sends: which packet types it accepts, how it shapes QoS 0 and QoS 1 messages, how it handles AUTH, and how it closes. At 351f172 the Node clients apply them in `src/nodePacketListener.ts` and `src/nodePacketInput.ts`, and the browser client has its own in `src/browserClient.ts` and `src/browserTransport.ts`.
 - A packet-level seam is a public hook for a custom transport that sends and receives decoded MQTT packets instead of bytes.
 
+## The session journal is a segment of checksummed commit frames
+
+Written on 28 November 2026 (UTC), for [#14](https://github.com/dvkam/mqtt/issues/14). A design for the session journal was written in a working session, with options and a recommendation for each choice, and the pull requests for #14 follow it. The options below were not put to the owner as a question. The pull request author chose among them, and the owner has not accepted them yet. Status: in the pull request for `feat/journal-format`, not merged when this entry was written. That pull request adds the format and its recovery rules as functions over bytes. Nothing reads or writes a file yet, and no entry point exports the module.
+
+Question: what does the journal keep on disk, and how does it change with each publish?
+
+| Option | Trade-off |
+| --- | --- |
+| One file per session, rewritten atomically: write a temporary file, sync, rename, sync the directory | The whole state and two syncs for each change, which is too slow for a publish. |
+| A snapshot file and a separate log file | One sync per batch, and two files that must agree. |
+| An append-only segment whose first frame is a snapshot (chosen, recommended by the design) | One write and one sync per batch, and one file is the truth at any time. Compaction writes the next segment. The format and its recovery are code this repository owns and tests. |
+| A database file through `node:sqlite` | Atomic commits and kernel locks without new code. The module is at stability 1.2, release candidate, in the Node 26 documentation, it has only a synchronous API, so each commit stops the event loop, and a test cannot stop it between a write and a sync. |
+
+Reason given by the pull request author: a publish must cost one sync that it can share with other publishes, and the kill-point tests of #14 need a storage they can stop at every step.
+
+Question: how is a publication stored?
+
+| Option | Trade-off |
+| --- | --- |
+| As the MQTT 5 PUBLISH packet the client's encoder writes (chosen, recommended by the design) | No second encoding of topic, payload and properties. Recovery uses the client's decoder and returns the publication value that the in-memory state holds, so the session resume code applies one rule for a smaller Maximum Packet Size to both. |
+| In a layout of its own | Independent of the wire codec. A second encoder and decoder for every PUBLISH property, with their own tests. |
+
+Reason given by the pull request author: the codec already encodes every property the client accepts, and its tests already pin those bytes.
+
+Question: how does recovery check a stored PUBLISH?
+
+| Option | Trade-off |
+| --- | --- |
+| The stored bytes must equal the bytes the encoder writes for the decoded publication | The strictest check, and the first version of the pull request had it. It ties format version 1 to the byte output of today's encoder. A later encoder that writes the properties in another order would make every older journal unreadable, with nothing in the journal tests to say so. |
+| Decode, then check the fields and the frame of the packet (chosen) | The packet must decode, have QoS 1 or 2, no DUP, no Topic Alias and no Subscription Identifier, and the encoder must accept the decoded publication and give it the same first byte, Remaining Length and length. The order of the properties is free, so the format version does not move with the encoder. A segment in hex with every property is in the tests, and a change that stops reading it fails there. |
+
+Reason given by the pull request author: a review of the pull request named the coupling, and a journal must stay readable across a release that only reorders bytes the decoder already accepts in any order.
+
+Question: how does a reader tell the frames of a segment from other bytes that look like frames?
+
+| Option | Trade-off |
+| --- | --- |
+| By the checks of the frame alone | A publication payload is stored inside a frame, and whoever supplies payloads can write a valid frame into one. A torn tail with such a payload then reads as damage, and a healthy journal cannot be opened. |
+| By the generation of the segment in every frame | The first version of the pull request had it, against blocks of a deleted segment in a torn tail. The generation is a small counter from the file name, so a payload can carry frames for a range of generations, and two journals on one file system both have a generation 1. |
+| By eight random bytes for each segment, in the prefix and in every frame (chosen, recommended by the review) | A payload author cannot know them, and no two segments share them. A reader compares them before it computes a CRC-32, so frame-shaped bytes cost one comparison where they cost a pass over the rest of the file before. A damaged prefix leaves them unknown. Only the first frame, where a writer puts no payload, then vouches for itself. |
+| The random bytes also in the file name | Catches a whole deleted segment that a file system leaves at the start of a new file. The writer lock of the design creates the file of the next generation by a name every opener can compute, which a random part in the name breaks. Not needed, because [the storage rules](journal.md#what-a-storage-layer-must-do) never use a generation number twice, so such a segment names another generation and reads as incomplete. |
+
+Reason given by the pull request author: the review reproduced the denial with a planted frame in 5,072 of 5,256 cuts, and one mechanism answers it, the stale blocks of a same-numbered segment and the quadratic search.
+
+Consequences, added by the pull request author:
+
+- A frame is one commit batch and has one CRC-32, from `crc32` of `node:zlib`. A frame that fails its checks at the end of a segment is a torn tail, which recovery drops. A frame that fails them before a valid frame makes the segment unreadable, because a writer writes a frame only after it synced the one before.
+- The generation is in the `segment` record of the snapshot. A segment that names another generation than its file name is incomplete, as a segment without a snapshot is.
+- Recovery is strict. An unknown format version, an unknown record type, a record that does not apply to the state before it, and a frame of the wrong epoch each make the segment unreadable with a reason. No rule skips what it does not understand. The module exports the code that applies records as a mirror, which also runs the value checks of the frame encoder, so a writer refuses a record before it writes it whenever the encoder or recovery would refuse it. The mirror keeps its own copy of a publication's payload and Correlation Data, as the in-memory session state does.
+- `encodeFrame` throws a RangeError and no other error for a value the format cannot hold. The error of the PUBLISH encoder is its cause.
+- A recovered publication holds copies of its payload and Correlation Data. A view would keep the whole segment in memory for as long as one small publication is stored.
+- A stored PUBLISH that is marked as text must hold UTF-8, on the way in and at recovery, as `capturePublication` requires. The check is `isUtf8` of `node:buffer`, which builds no string.
+- Damage inside the last frame of a segment looks like a torn tail, and recovery drops that frame. A second sync for every commit would tell the two apart.
+- The module imports `node:zlib`, so it is for Node. `mqtt`, `mqtt/browser` and `mqtt/portable` do not import it, and the browser bundles do not change.
+
+What follows: [Session journal](journal.md) describes the format. The storage that reads and writes the segments, the lock, the entry point and the client changes are later pull requests for #14. The durability level, the session expiry rule, the error codes, the entry point name, the fields of a recovered publication, the inbound Receive Maximum and the takeover option are choices of those pull requests, and each records its own entry.
+## Subscribe on a resumed session unless the client knows that the session holds the subscriptions
+
+Written on 28 November 2026 (UTC), for the reconnect work of [#12](https://github.com/dvkam/mqtt/issues/12). The defect has no issue of its own. A probe over a scripted transport showed that a reconnecting client with `resume` and `subscriptions` could be connected without its subscriptions. When a connection ended before its SUBACK arrived and the broker then answered Session Present true, the client sent no SUBSCRIBE and no event reported it. The options below were not put to the owner as a question. The pull request author chose among them, and a review changed two of the choices, as the entry says. The owner has not accepted them yet. Status: in [#207](https://github.com/dvkam/mqtt/pull/207), not merged when this entry was written.
+
+Question: where does the client keep what it knows about the subscriptions of the session?
+
+| Option | Trade-off |
+| --- | --- |
+| One boolean in `createReconnectingClient` (chosen) | The value describes the `subscriptions` of one reconnecting client, and that client reads every CONNACK of its own attempts. With `resume` the client builds the session state itself, so both live equally long. `src/sessionState.ts` does not change. A CONNACK that another factory receives with the same `sessionState` stays unseen, so the guide says that such a state must serve no other factory while the reconnecting client runs. |
+| A value in the session state of `src/sessionState.ts` | It would be cleared with the stored publications when any connection of the state reads Session Present false. Two reconnecting clients with different `subscriptions` can use one state in turn, so the value would have to name the filters, and every factory would carry code that only the reconnecting client reads. |
+| Derive it from the earlier `connected` events | No new state, but a journal for #14 would have to replay events to restore it, and an attempt that failed between two events leaves no event to derive from. |
+
+Reason given by the pull request author: the supervisor is the only reader and the only writer, and one explicit value is what a journal can store with the session.
+
+Question: which failures end that knowledge?
+
+| Option | Trade-off |
+| --- | --- |
+| Every attempt starts without the knowledge and gets it back from a CONNACK with Session Present true or from a refused CONNACK (chosen) | A CONNECT that reaches a broker which lost the session starts a new, empty session. When the client never reads that CONNACK, the next attempt reads Session Present true for the empty session, so the client must not trust it. A refused CONNACK is different. Section 3.1.4 of MQTT 5 has the broker process Clean Start only for a CONNECT that it accepted, and MQTT-3.2.2-6 sets Session Present to 0 in a CONNACK with a reason code other than 0, so the session is as it was. The client cannot tell a lost CONNACK from a connection that never opened, so it subscribes again after both. The cost is one SUBSCRIBE for each subscription, and the matching retained messages again, on the resume after such an attempt. |
+| Only a CONNACK with Session Present false that the client read ends it | No repeated SUBSCRIBE after an outage. The lost CONNACK above then leaves the client connected without subscriptions, which is the defect again. A model broker that drives the client finds the sequence within three connections. |
+| Also keep the knowledge when the transport reports that it never opened | It would spare the repeated SUBSCRIBE after a refused TCP connection. `connect()` rejects with the transport's own error, and the supervisor has no field that says whether CONNECT was written. It would need a new signal from the core. |
+
+Reason given by the pull request author: a repeated SUBSCRIBE is legal and replaces the subscription (MQTT-3.8.4-3), while a missing one loses messages without an error. The first version of the pull request also ended the knowledge after a refused CONNACK. The review showed from section 3.1.4 that this was not needed.
+
+Question: which outcomes of a subscription let the client stop repeating it on a resume?
+
+| Option | Trade-off |
+| --- | --- |
+| A SUBACK, a refused SUBACK and `ERR_MQTT_INVALID_ARGUMENT` (chosen) | The broker has answered, or the client rejects the subscription from its own options and would do so on every connection. A subscription that can never succeed then does not make every resume repeat the others. `ERR_MQTT_CAPACITY` does not count, because the Maximum Packet Size of the next connection can let the SUBSCRIBE through. |
+| Only a SUBACK, granted or refused | The rule is one sentence. A QoS 1 subscription without `onQosOneMessage` then keeps the client from ever knowing, so every resume makes all the other subscriptions again and their retained messages arrive again. The first version of the pull request did this, and the review found it. |
+| Track each subscription on its own | Only the missing subscriptions would be repeated. The event's `subscriptions` would then list some entries and not others, which breaks its documented shape of one outcome for each entry. |
+
+Reason given by the pull request author: all or nothing keeps the event's shape, and the two settled errors are the ones no later connection changes.
+
+Consequences, added by the pull request author:
+
+- `resumed: true` no longer means that the `connected` event has no subscription outcome to check. The event lists outcomes, and among them a refused SUBACK, whenever the client subscribed. Code that read an empty `subscriptions` as another word for `resumed` is wrong now.
+- The client records the knowledge with the `connected` event and not with the last SUBACK. A session that ends between the two reported no outcome, so the next attempt subscribes again.
+- The client does not follow `unsubscribe()` calls. A filter that the application removed comes back on every connection on which the client makes its subscriptions. Before, that was only a CONNACK with Session Present false. Now it is also a resume after a failed attempt.
+- The client sends every SUBSCRIBE with Retain Handling 0, and `SubscribeOptions` has no field for another value. A repeated SUBSCRIBE therefore makes the broker send the matching retained messages again (MQTT-3.8.4-4).
+- No field of the error names a refused CONNACK, and this pull request adds none. The client takes an attempt for refused when it ends before `connect()` resolves with a fatal `ERR_MQTT_REFUSED` error that has no `cause`. A refused SUBACK, PUBACK or PUBREC is not fatal, and the fatal copy that ends a session after a handler rethrew one has the original as its `cause`. A review found both cases as holes of a check on the code alone. An error with those three properties that the application throws before `connect()` resolves still counts as a refused CONNACK.
+- `resetSession()` needs no rule of its own. It makes the next CONNECT send Clean Start true, and the CONNACK then carries Session Present false.
+
+What follows: a journal for #14 has to store the value with the session, and it has to treat a process that stops during an attempt as an attempt that failed. A Retain Handling option for subscriptions would let a caller avoid the repeated retained messages. [Reconnecting](reconnect.md#sessions) is the guide.
+
 ## QoS 2 in both directions
 
 Written on 28 November 2026 (UTC), for [#13](https://github.com/dvkam/mqtt/issues/13). The owner asked in a working session for QoS 2 on an active process. The request named both exchange directions, duplicate PUBLISH and PUBREL, a failed PUBREC that frees its quota slot, replay by phase after a resume and no second local delivery. The request left the handler shape, the delivery point, the meaning of PUBCOMP reason 0x92 and the content of the public codec to the pull request. The options below were not put to the owner as a question. The pull request author chose among them, and the owner has not accepted them yet. Status: in the pull request for `feat/qos2`, not merged when this entry was written.
@@ -104,6 +205,8 @@ Consequences, added by the pull request author:
 What follows: the fenced journal that survives a process restart is #14, which waits for QoS 2 in #13. The finite models in `verification/` still assume Clean Start true.
 
 Update, 28 November 2026: [#196](https://github.com/dvkam/mqtt/pull/196) merged this work on 27 November 2026. In the working session of 26 November the owner had asked for it to follow the same flow as the reconnect work, which merges once review and CI pass. The options above were still not put to the owner as a question.
+
+Update, 28 November 2026: [#207](https://github.com/dvkam/mqtt/pull/207) changes when a resumed session gets its subscriptions, and the `connected` event can list outcomes in `subscriptions` while `resumed` is true. [Subscribe on a resumed session unless the client knows that the session holds the subscriptions](#subscribe-on-a-resumed-session-unless-the-client-knows-that-the-session-holds-the-subscriptions)
 
 ## Check a reconnecting client from an optional page lifecycle adapter
 
