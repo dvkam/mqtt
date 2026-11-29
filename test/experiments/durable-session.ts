@@ -39,6 +39,11 @@ export interface DurableSession {
   readonly batches: () => number;
   /** Make every change so far durable and fulfill the commits that wait. */
   readonly flush: () => void;
+  /**
+   * The next `commit` calls `flush` before it answers and then returns undefined, as a store that writes in the call
+   * does. The commits that wait are fulfilled, and the code that waits for them has not resumed yet.
+   */
+  readonly flushInNextCommit: () => void;
   /** The storage fails. Every commit that waits rejects with `error`, and so does every later one. */
   readonly fail: (error: Readonly<Error>) => void;
   /** Resolves once no batch waits or runs. */
@@ -119,8 +124,22 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
     });
   };
 
+  const flush = (): void => {
+    const batch = waiting;
+    waiting = undefined;
+    if (batch === undefined && durableCount === log.length) return;
+    batches += 1;
+    durableCount = log.length;
+    batch?.resolve();
+  };
+  let flushInCommit = false;
+
   const commit = (): Promise<void> | undefined => {
     if (failure !== undefined) return Promise.reject(failure);
+    if (flushInCommit) {
+      flushInCommit = false;
+      flush();
+    }
     if (running !== undefined && log.length <= running.upTo) return running.promise;
     if (durableCount === log.length && running === undefined) return undefined;
     let batch = waiting;
@@ -281,13 +300,9 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
     changes: () => log.map(describe),
     durable: () => log.slice(0, durableCount).map(describe),
     batches: () => batches,
-    flush() {
-      const batch = waiting;
-      waiting = undefined;
-      if (batch === undefined && durableCount === log.length) return;
-      batches += 1;
-      durableCount = log.length;
-      batch?.resolve();
+    flush,
+    flushInNextCommit() {
+      flushInCommit = true;
     },
     fail(error) {
       failure = error;

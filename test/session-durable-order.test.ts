@@ -137,6 +137,23 @@ test.each([1, 2] as const)('the record of a QoS %i publication is durable before
   await Promise.all([first.promise, second.promise]);
 });
 
+test.each([1, 2] as const)(
+  'MQTT-4.6.0-1: a QoS %i PUBLISH waits for the PUBLISH before it, also when the store made both records durable at once',
+  async (qos) => {
+    const { store, session, sent } = await open({ answer: acknowledge });
+    const first = session.publish('a', 'x', { qos });
+    // The store fulfills the wait of the first record inside the commit of the second, which then returns undefined.
+    store.flushInNextCommit();
+    const second = session.publish('b', 'x', { qos });
+    await settle();
+    store.flush();
+    await settle();
+    expect(sent().slice(0, 2)).toEqual([`publish a qos ${String(qos)} id 1`, `publish b qos ${String(qos)} id 2`]);
+    store.flush();
+    await Promise.all([first, second]);
+  },
+);
+
 test('MQTT-4.3.3-6: the PUBREC of a publication is durable before its PUBREL', async () => {
   const { store, peer, session, sent } = await open({
     answer: (packet) => (packet.cmd === 'pubrel' ? acknowledge(packet) : undefined),
@@ -225,6 +242,37 @@ test('MQTT-4.3.3-8 and MQTT-4.3.3-12: an inbound delivery is durable before its 
   await settle();
   expect(sent()).toEqual(['pubrec 7', 'pubcomp 7']);
   expect(restarted(store).phase(7)).toBeUndefined();
+});
+
+test('MQTT-4.6.0-3: the PUBREC of the next inbound message follows the PUBCOMP before it, also when its commit returns undefined', async () => {
+  const handled: number[] = [];
+  const { store, peer, sent } = await open(
+    {},
+    {
+      onQosOneMessage() {},
+      onQosTwoMessage({ messageId }: Readonly<{ messageId: number }>) {
+        handled.push(messageId);
+      },
+    },
+  );
+  peer.connection(0).deliver(inbound(7));
+  await settle();
+  store.flush();
+  await settle();
+  expect(sent()).toEqual(['pubrec 7']);
+  // The receive slot holds the second message until the PUBCOMP of the first is written, so its handler and its commit
+  // come after that write.
+  peer.connection(0).deliver({ cmd: 'pubrel', messageId: 7, reasonCode: 0 });
+  peer.connection(0).deliver(inbound(8));
+  await settle();
+  expect(handled).toEqual([7]);
+  expect(sent()).toEqual(['pubrec 7']);
+  // The store fulfills the wait of the PUBCOMP, and the commit of the second delivery returns undefined.
+  store.flushInNextCommit();
+  store.flush();
+  await settle();
+  expect(handled).toEqual([7, 8]);
+  expect(sent()).toEqual(['pubrec 7', 'pubcomp 7', 'pubrec 8']);
 });
 
 test('the PUBCOMP for a PUBREL that arrives with the CONNACK of a resumed session waits for the release', async () => {

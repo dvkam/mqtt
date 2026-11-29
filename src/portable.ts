@@ -818,6 +818,10 @@ class PortableClient<Bytes extends Uint8Array> {
    * may then publish the message again, and a restarted process must not send the stored copy as well (MQTT-4.4.0-2).
    */
   private transmitDurable(transmit: Transmit): Transmit {
+    // The end of the last wait. A store may fulfill one wait and make the next record durable in the same turn, and its
+    // commit then returns undefined. Each wait therefore follows the one before, so the PUBLISH packets keep the order of
+    // their records, which is the order a resumed session sends them again in (MQTT-4.6.0-1).
+    let turn: Promise<void> | undefined;
     return async (
       // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `publication` carries the caller's payload, which `transmit` puts into the PUBLISH packet without a copy and hands to `PacketTransport.send` as writable (`packetTransport` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
       publication,
@@ -826,7 +830,13 @@ class PortableClient<Bytes extends Uint8Array> {
     ) => {
       // The session can end during the first wait. The queue then rejects this promise, and `transmit` never observes it.
       acknowledgment.catch(ignore);
-      await this.commitStep('outbound-publish');
+      const earlier = turn;
+      const wait = (async () => {
+        if (earlier !== undefined) await earlier;
+        await this.commitStep('outbound-publish');
+      })();
+      turn = wait.catch(ignore);
+      await wait;
       // MQTT-3.14.4-1: nothing follows a DISCONNECT that became due during the wait. The record stays for a resume.
       if (this.writesEnded) throw this.writesEnded;
       let code: number | undefined;
@@ -876,7 +886,11 @@ class PortableClient<Bytes extends Uint8Array> {
    * delivery, and the window in which the handler runs twice lasts until the PUBREC reaches the broker. A PUBCOMP leaves
    * once the end of its exchange is durable. Otherwise a restarted process keeps a Packet Identifier that the broker has
    * freed, and a new message that reuses it gets PUBREC without a delivery. Both callers change the session state before
-   * they write, in the same turn.
+   * they write, in the same turn. These waits need no chain as the PUBLISH and PUBREL waits have. The client sends
+   * Receive Maximum 1, and the receive slot holds the next inbound message until the PUBCOMP before it is written, so the
+   * PUBREC of a new message starts its wait after that PUBCOMP left (MQTT-4.6.0-3). Only a repeated PUBREC for a
+   * duplicate of the same message, or a PUBCOMP for an exchange outside the slot, can wait beside it, and no ordering
+   * rule covers them.
    */
   private sendDurably(send: PacketTransport<Bytes>['send']): PacketTransport<Bytes>['send'] {
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` goes to `PacketTransport.send`, and the transport receives it as its own with writable fields and a writable payload (`packetTransport` in test/types/mutable-contracts.ts replaces the payload). A read-only parameter type would be false.
