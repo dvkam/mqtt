@@ -284,18 +284,18 @@ const cases: readonly Case[] = [
       };
       // The first session of a state starts in the epoch that the state has.
       const first = claim(store);
-      const epoch = first.epoch;
+      const epoch = first.epoch();
       first.resume(absent, false);
-      expect(first.epoch).toBe(epoch);
+      expect(first.epoch()).toBe(epoch);
       await commit(store, first);
       first.record(publication('a'), 1);
       await disconnect(store, first);
 
       // MQTT-3.2.2-5: the broker replaced the session, so the state drops what it stored.
       const second = claim(store);
-      expect(second.epoch).toBe(epoch);
+      expect(second.epoch()).toBe(epoch);
       second.resume(absent, false);
-      expect(second.epoch).toBe(epoch + 1);
+      expect(second.epoch()).toBe(epoch + 1);
       await commit(store, second);
       expect(store.binding.state.inFlight).toEqual([]);
       late(first);
@@ -313,9 +313,9 @@ const cases: readonly Case[] = [
 
       // A lease that is held when drop runs ends with it.
       const third = claim(store);
-      expect(third.epoch).toBe(epoch + 2);
+      expect(third.epoch()).toBe(epoch + 2);
       third.resume(absent, false);
-      expect(third.epoch).toBe(epoch + 2);
+      expect(third.epoch()).toBe(epoch + 2);
       await commit(store, third);
       third.record(publication('c'), 1);
       expect(store.binding.drop()).toEqual([{ topic: 'c', messageId: 1, qos: 1, acknowledged: false }]);
@@ -327,7 +327,7 @@ const cases: readonly Case[] = [
       await disconnect(store, third);
       expect(store.binding.state.inFlight).toEqual([]);
       const fourth = claim(store);
-      expect(fourth.epoch).toBe(epoch + 3);
+      expect(fourth.epoch()).toBe(epoch + 3);
       expect(fourth.resume(present, false)).toMatchObject({ code: 'ERR_MQTT_SESSION_MISSING' });
       await disconnect(store, fourth);
     },

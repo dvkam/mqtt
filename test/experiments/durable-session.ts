@@ -172,9 +172,7 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
     };
     const { inbound } = inner;
     return {
-      get epoch() {
-        return inner.epoch;
-      },
+      epoch: inner.epoch,
       resume(connection, adopt) {
         const stored = inner.resume(connection, adopt);
         if (stored instanceof MqttError) return stored;

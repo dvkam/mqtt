@@ -63,11 +63,12 @@ export type StoredExchange = readonly [messageId: number, publication: OutgoingP
  */
 export interface SessionLease {
   /**
-   * The session epoch that the lease writes to. The epoch counts the broker sessions that the state has held. It goes up
-   * when a CONNACK with Session Present false replaces a session that the state held, and when `drop` runs. A call
-   * through a lease of an earlier epoch changes nothing.
+   * Returns the session epoch that the lease writes to. The epoch counts the broker sessions that the state has held. It
+   * goes up when a CONNACK with Session Present false replaces a session that the state held, and when `drop` runs.
+   * `resume` with Session Present false moves the lease to the next epoch with the state. After `drop` the lease keeps
+   * the epoch it had. A call through a lease of an earlier epoch changes nothing.
    */
-  readonly epoch: number;
+  readonly epoch: () => number;
   /**
    * Continue the stored session after CONNACK. Session Present false drops everything stored, and the state then holds
    * the new session of the connection's Client Identifier. With Session Present true, returns the stored exchanges in the
@@ -296,15 +297,16 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
         return invalid('MQTT session state holds the session of another Client Identifier');
       claimed = true;
       let released = false;
+      let leaseEpoch = epoch;
       const { publications: own, releases: ownReleases, clear, steps } = exchanges(publications, releases, events);
       publications = own;
       releases = ownReleases;
-      // A plain object with a field for the epoch and each member written out. V8 keeps the properties of an object
-      // literal with an accessor or a spread in a hash table, and every call of a step would look its function up there.
-      const lease: SessionLease & { epoch: number } = {
-        epoch,
+      // A plain object with each member written out. V8 keeps the properties of an object literal with an accessor or a
+      // spread in a hash table, and every call of a step would look its function up there.
+      return {
+        epoch: () => leaseEpoch,
         resume(connection, adopt) {
-          if (released || lease.epoch !== epoch) return conflict('MQTT session state no longer serves this connection');
+          if (released || leaseEpoch !== epoch) return conflict('MQTT session state no longer serves this connection');
           const stored: StoredExchange[] = [];
           if (!connection.sessionPresent) {
             clear();
@@ -312,7 +314,7 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
             grantedQos = 0;
             // MQTT-3.2.2-5: the broker replaced the session that the state held, so the next epoch starts. A state that
             // held none gets its first session in the epoch it has.
-            if (owner !== undefined) lease.epoch = epoch += 1;
+            if (owner !== undefined) leaseEpoch = epoch += 1;
             owner = connection.clientId;
             return stored;
           }
@@ -349,7 +351,7 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
         forget: steps.forget,
         inbound,
         granted(qos) {
-          if (lease.epoch === epoch && qos > grantedQos) grantedQos = qos;
+          if (leaseEpoch === epoch && qos > grantedQos) grantedQos = qos;
         },
         release() {
           if (released) return undefined;
@@ -357,14 +359,13 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
           claimed = false;
           // A lease that `drop` ended has nothing to leave. Any other leaves copies, so its own maps are no longer the
           // state.
-          if (lease.epoch === epoch) {
+          if (leaseEpoch === epoch) {
             publications = new Map(own);
             releases = new Map(ownReleases);
           }
           return undefined;
         },
       };
-      return lease;
     },
     grantedQos: () => grantedQos,
     holdsSession: () => owner !== undefined,
