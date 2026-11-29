@@ -73,6 +73,7 @@ The first frame of a segment has batch number 1 and is the snapshot. Its records
 4. One `publication` for each stored publication, in rising sequence order. The numbers have gaps where publications ended, and each is below the next sequence number of the `segment` record.
 5. One `releasing` for each publication that waits for PUBCOMP, in the order the PUBRECs arrived.
 6. One `delivered` for each stored inbound Packet Identifier.
+7. `closed`, when the state is closed. A writer that closes a journal appends `closed` to its segment, so only a snapshot of a state that was read from a closed segment and not continued has it.
 
 After the snapshot each record is one change, and a `publication` carries exactly the next sequence number. A reader accepts the records of a snapshot in any order that the rules for single records allow.
 
@@ -84,6 +85,7 @@ A reader decodes the packet with the client's decoder and refuses it unless all 
 
 - It is a PUBLISH with QoS 1 or 2 and without DUP.
 - It has no Topic Alias and no Subscription Identifier.
+- A payload that the Payload Format Indicator marks as text is UTF-8, as the client requires of a caller's bytes.
 - The client's encoder accepts the decoded publication, and the packet it writes for it has the same first byte, the same Remaining Length and the same length.
 
 The order of the properties is free for a reader. An encoder that orders them differently in a later release therefore still reads a segment of today, and the format version does not change with the encoder. `test/journal-format.test.ts` holds a segment in hex with a publication that carries every property. A change that makes that segment unreadable fails the test.
@@ -107,7 +109,7 @@ Recovery takes the bytes of a segment and its generation from the file name. It 
 | A record type this version does not know, a record whose body does not match its type, or a record that does not apply to the state before it | Unreadable, reason `record` |
 | A frame whose epoch is not the epoch the frames before it lead to, or an `epoch` record that does not carry the next epoch | Unreadable, reason `epoch` |
 
-The first frame is the only one that vouches for itself when the prefix is damaged. It starts at offset 16, where no payload can lie, and the prefix and its header are written together.
+The first frame is the only one that vouches for itself when the prefix is damaged. It starts at offset 16, where a writer puts no payload, and the prefix and its header are written together. Foreign bytes can still lie there, when a file system leaves a block of a deleted file at the start of a segment that was never written. If those bytes hold a frame with batch number 1 that passes its checks with the nonce it carries, the result is `damaged`. That is the loud result, and the journal below it is not touched.
 
 A record applies only to the state it changes.
 
@@ -121,20 +123,24 @@ A writer appends one record for each change that took effect, so a record that f
 
 ### What a storage layer must do
 
-The module does no input or output. These rules are for the code that reads and writes the files.
+The module does no input or output. These rules are for the code that reads and writes the files. The recovery rules above rely on them.
 
-- Draw a new nonce for every segment from a cryptographic random source.
-- Keep the state in a mirror from `journalMirror` and apply each record to it before the record goes into a frame. The mirror runs the code that recovery runs, and it throws for a record that recovery would refuse. A record is written only when the mirror took it.
+- Draw a new nonce for every segment from a cryptographic random source, also for the segment that a compaction or a new writer starts. A nonce that two segments share lets the frames of one count in the other.
+- Create each segment file with mode 0600, so that only the owner reads the nonce. On Windows a file mode does not restrict readers, and the access control list of the directory decides who can read the files.
+- Draw the first generation of a new journal directory at random, for example a random multiple of 2^32. The next generation is one above the highest number among all segment files of the directory, incomplete ones included, and no number is ever created twice. A deleted and recreated directory then does not repeat a generation, so a whole older segment that a file system leaves at the start of a new file names another generation and reads as `incomplete`.
+- Treat `incomplete` as "use the generation below". When no generation below can be read, the journal is new only if the file is no longer than the first write of a new journal, which is the prefix and the snapshot of an empty state. A longer file held more than that, so the journal is unreadable. Damage to the only frame of a segment and a lost first block both read as `incomplete`, and this rule keeps them from being taken for a fresh journal.
+- Write a second frame, which can be empty, after a snapshot and before the generation below is deleted. Damage to the snapshot then reads as `damaged`.
+- Keep the state in a mirror from `journalMirror` and apply each record to it before the record goes into a frame. The mirror runs the code that recovery runs and the value checks that `encodeFrame` runs, and it throws for a record that either would refuse. A record is written only when the mirror took it.
+- Hand the mirror the publication as the caller gave it. `apply` keeps a copy of the payload and the Correlation Data, as `record` of the in-memory session state does, because the caller may reuse those bytes once the publish settles and a later snapshot still encodes them.
 - The in-memory session state on `main` is more tolerant than the mirror in two places, so a storage layer cannot write a record for every call it sees. `inbound.release` reports an identifier as known when only a running handler held it, and that identifier was never `delivered`. `settle`, `completed` and `forget` ignore an identifier that is not stored.
-- Treat `incomplete` as "use the generation below". When the segment is not the first generation of the journal and no generation below it can be read, the journal is unreadable, because damage to the only frame of a segment also reads as `incomplete`. Write a second frame, which can be empty, after a snapshot and before the generation below is deleted. Damage to the snapshot then reads as `damaged`.
-- Start a snapshot for a new writer from `continuedJournalState`. It clears `closed`, and it ends a connection that the earlier writer left open at the time of the last frame.
+- Start a snapshot for a new writer from `continuedJournalState`. It clears `closed`, and it ends a connection that the earlier writer left open at the time of the last frame. No writer appends to a segment that it recovered.
 
 ### Limits
 
 - Damage inside the last frame of a segment, with nothing after it, looks like a torn tail. Recovery drops that frame. Telling the two apart would take a second sync for every commit.
-- The nonce is in the file. It does not protect against a party that can read the segment, and that party can also change it.
-- The nonce does not tell a fresh segment from a whole older one. When a file system leaves the first block of a deleted segment at the start of a new file, the prefix, the nonce and the snapshot of the deleted segment agree with each other. The generation in the `segment` record catches a segment of another generation, and the Client Identifier and broker name catch another session. A deleted segment of the same journal directory with the same generation and identity is not caught. The storage layer decides whether to start generations at a random number or to bind the nonce to the file name.
-- `encodeFrame` asks the PUBLISH encoder for a packet and copies it into the frame, which is one allocation and one copy of the payload more than writing in place would need. The encoder has no way to write into a given buffer.
+- The nonce is in the file. A party that can read the segment file and also supplies payloads can plant frames that carry it. Such a party can make a torn tail of that segment read as `damaged`, so the journal does not open, and can make recovery slow, because each planted frame header then costs a CRC-32 over the bytes after it. A crafted tail of 4 MiB took a reviewer 114 seconds. That party cannot get a planted frame applied as a commit, because recovery never returns the state after a frame that follows a damaged one. It also cannot plant for the next segment, whose nonce does not exist yet. The file mode in the storage rules keeps other users of the machine from reading the nonce.
+- The nonce does not tell a fresh segment from a whole older one. When a file system leaves the first block of a deleted segment at the start of a new file, the prefix, the nonce and the snapshot of the deleted segment agree with each other. The generation in the `segment` record catches it as long as no generation number is used twice, which the storage rules require, and the Client Identifier and broker name catch a segment of another session.
+- A publication is encoded twice on its way into a segment. `apply` of the mirror encodes it to check it and keeps the payload of that packet as its copy, and `encodeFrame` encodes it again and copies the packet into the frame. The PUBLISH encoder has no way to write into a given buffer. The storage change measures the journaled publish and decides whether one encoding is worth a second code path.
 
 ### Size
 
