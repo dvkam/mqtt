@@ -53,7 +53,7 @@ export type { MqttErrorCode, MqttErrorDetails } from './mqttError.js';
 /** Create a one-shot MQTT client with Buffer payloads over a custom transport. */
 export function createTransportClient(
   transport: Readonly<ByteTransport>,
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ByteClientOptions holds a native AbortSignal and Buffer callbacks, and Readonly<> cannot hide their mutable members. createByteClient in src/transportCore.ts takes the same type.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The only type the rule accepts here is `ReadonlyDeep<ByteClientOptions<Buffer>>`, and `ReadonlyDeep` is not exported. A consumer who reads the declaration of `createTransportClient`, or types a variable for its options, would meet a type they cannot import and would have to copy its definition.
   options: Readonly<ByteClientOptions<Buffer>>,
 ): ClientFactory {
   return createByteClient(transport, options, nodePlatform);

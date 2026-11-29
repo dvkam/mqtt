@@ -88,7 +88,7 @@ export class OutboundQosOne<Item> {
   private holding = false;
   private readonly active = new Map<number, Exchange<Item>>();
   private readonly quota: number;
-  private readonly identifiers: Readonly<Pick<PacketIdentifiers, 'reserve'>>;
+  private readonly identifiers: Pick<PacketIdentifiers, 'reserve'>;
   private readonly transmit: Transmit<Item>;
   private readonly dispatched: ((outgoing: Item, messageId: number) => void) | undefined;
   private readonly release: Release;
@@ -105,7 +105,7 @@ export class OutboundQosOne<Item> {
    */
   constructor(
     quota: number,
-    identifiers: Readonly<Pick<PacketIdentifiers, 'reserve'>>,
+    identifiers: Pick<PacketIdentifiers, 'reserve'>,
     transmit: Transmit<Item>,
     release: Release,
     twoPhase: (outgoing: Item) => boolean,
@@ -137,7 +137,7 @@ export class OutboundQosOne<Item> {
         detach();
         if (queue.delete(publication)) releaseBudget();
         const reason: unknown = cancellation?.reason;
-        // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- AbortSignal.reason can be a symbol. The queued cancellation regression checks that callers receive it unchanged.
+        // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Removing it would cost developer experience. The publish promise rejects with `AbortSignal.reason` as the caller set it, which may be a symbol or a string, and the queued cancellation test in test/qos1-publish.test.ts checks that the caller catches that same value. `cancel` settles a promise that another function created, so it cannot throw the value instead.
         reject(reason);
       }
       function cancelIfAborted(): boolean {
@@ -338,8 +338,8 @@ export class OutboundQosOne<Item> {
   }
 
   private start(publication: Publication<Item>, identifier: IdentifierLease, resent: boolean): void {
-    let acknowledge!: Exchange<Item>['acknowledge'];
-    let rejectAck!: Exchange<Item>['rejectAck'];
+    let acknowledge: Exchange<Item>['acknowledge'] = ignore;
+    let rejectAck: Exchange<Item>['rejectAck'] = ignore;
     const acknowledgment = new Promise<number>((resolve, reject) => {
       acknowledge = resolve;
       rejectAck = reject;

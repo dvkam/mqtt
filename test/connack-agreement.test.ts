@@ -8,6 +8,7 @@ import { createBrowserClient } from '../src/browser.js';
 import { PacketDecoder, encodePacket } from '../src/codec.js';
 import { startTcpPacketPeer } from './experiments/tcp-packet-peer.js';
 import { startWebSocketPacketPeer } from './experiments/websocket-packet-peer.js';
+import { entryAt } from './experiments/entry.js';
 
 function decodedPeer(onListen?: () => void) {
   let receive: Parameters<PacketTransport['listen']>[0] | undefined;
@@ -164,7 +165,7 @@ test('exposes the validated assigned identifier and a frozen broker capability s
   };
   peer.receive()?.(reply);
   reply.assignedClientIdentifier = 'changed';
-  userProperties[0]![1] = 'changed';
+  entryAt(userProperties, 0)[1] = 'changed';
   const client = await opening;
   expect(client.connection).toMatchObject({
     clientId: 'assigned-id',
@@ -327,12 +328,12 @@ test('delivers the accepted prefix and fences input when the pending CONNECT wri
   const factory = createTransportClient(
     {
       name: 'opening write peer',
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Store the native endpoint so the fixture can send coalesced bytes.
+      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The fixture keeps `input` and delivers the broker's bytes to the session through it later, so it does not only read it. The rule accepts only a read-only type, and that would be false for this parameter.
       async open(input) {
         inbound = input;
         return Promise.resolve({
           bufferedBytes: 0,
-          // oxlint-disable-next-line typescript/promise-function-async -- Expose the actual native write rejection without an extra async wrapper.
+          // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost developer experience. `write` returns the test's own pending promise. An async method would deliver its rejection two microtasks later, and this test checks that the core fences input one microtask after the write rejects, so the check would have to be loosened.
           write() {
             startedWriting();
             return pendingWrite;

@@ -20,7 +20,8 @@ export function createTcpClient(options: Readonly<TcpClientOptions>): ClientFact
   return createByteClient(
     {
       name: 'TCP',
-      async open(inbound: Readonly<ByteInbound>, context: ReadonlyDeep<OpenContext>) {
+      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The opener hands `inbound` to `openTcpSocket`, which calls `end` and `fail` on it to end the session's input. The rule accepts only a read-only type, and that would be false for this parameter.
+      async open(inbound: ByteInbound, context: ReadonlyDeep<OpenContext>) {
         return openTcpSocket(options, inbound, context);
       },
     },
@@ -33,7 +34,8 @@ export function createTcpClient(options: Readonly<TcpClientOptions>): ClientFact
 async function openTcpSocket(
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `TcpClientOptions.tls` holds the caller's `ca`, `cert` and `key` as `Buffer` values. `ReadonlyDeep<TcpClientOptions>` turns them into `ReadonlyBytes`, which `tls.connect` in `openTcpSocket` rejects (TS2769), so the adapter would have to copy each TLS buffer before the handshake.
   options: Readonly<TcpClientOptions>,
-  inbound: Readonly<ByteInbound>,
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This function calls `end` and `fail` on `inbound`, which end the session's input. The rule accepts only a read-only type, and that would be false for this parameter.
+  inbound: ByteInbound,
   context: ReadonlyDeep<OpenContext>,
 ): Promise<ByteWriter> {
   const tlsOptions = options.tls;
@@ -97,7 +99,8 @@ async function openTcpSocket(
       }
       return new Promise((resolve, reject) => {
         socket.write(bytes, (error?: Readonly<Error> | null) => {
-          error ? reject(error) : resolve();
+          if (error) reject(error);
+          else resolve();
         });
       });
     },

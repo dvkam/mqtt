@@ -41,15 +41,12 @@ type Receipt = Readonly<{ cmd: SubscriptionAckKind; messageId?: number; granted:
 export class SubscriptionExchanges {
   private readonly limits: ReturnType<typeof resolveSubscriptionLimits>;
   private readonly entries = new Map<number, Entry>();
-  private readonly identifiers: Readonly<Pick<PacketIdentifiers, 'reserve'>>;
+  private readonly identifiers: Pick<PacketIdentifiers, 'reserve'>;
   private bytes = 0;
   private maximumPacketSize = maxMqttPacketBytes;
   private failure?: Error;
 
-  constructor(
-    options: Readonly<SubscriptionLimits>,
-    identifiers: Readonly<Pick<PacketIdentifiers, 'reserve'>> = new PacketIdentifiers(),
-  ) {
+  constructor(options: Readonly<SubscriptionLimits>, identifiers: Pick<PacketIdentifiers, 'reserve'> = new PacketIdentifiers()) {
     this.limits = resolveSubscriptionLimits(options);
     this.identifiers = identifiers;
   }
@@ -70,12 +67,7 @@ export class SubscriptionExchanges {
       throw new MqttError('ERR_MQTT_CAPACITY', 'MQTT subscription capacity exceeded');
     const identifier = this.identifiers.reserve();
     const { messageId } = identifier;
-    let resolve!: Entry['resolve'];
-    let reject!: Entry['reject'];
-    const acknowledged = new Promise<Acknowledgment>((accept, refuse) => {
-      resolve = accept;
-      reject = refuse;
-    });
+    const { promise: acknowledged, resolve, reject } = Promise.withResolvers<Acknowledgment>();
     const entry: Entry = { bytes, identifier, kind, requestedQos, accepted: false, resolve, reject };
     this.entries.set(messageId, entry);
     this.bytes += bytes;

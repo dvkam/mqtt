@@ -103,7 +103,9 @@ export class PacketFramer {
           this.flush();
           continue;
         }
-        const digit = bytes[index++]!;
+        const digit = bytes[index++];
+        // The loop condition proved that index is inside bytes. A byte view yields undefined only past its end, where nothing is left to read.
+        if (digit === undefined) break;
         if (this.header === undefined) {
           this.header = digit;
           validateFixedHeader(digit);
