@@ -48,7 +48,7 @@ export class QosZeroWrites {
         return true;
       };
       const failed = (reason: unknown) => {
-        // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Preserve the writer's rejection by identity.
+        // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Removing it would cost developer experience. The publish promise rejects with the writer's own rejection value, which may be of any type, and the write failure case in test/byte-transport-conformance.test.ts checks with `toBe` that the caller catches that value. `failed` settles a promise from inside its executor, so it cannot throw the value instead.
         if (finish()) reject(reason);
       };
       try {

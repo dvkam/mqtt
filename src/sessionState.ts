@@ -4,6 +4,7 @@ import type { OutgoingPublication } from './publication.js';
 import { publishSize } from './publicationAdmission.js';
 import type { ConnectionInfo, UncertainPublication } from './session.js';
 import { utf8Length } from './util/utf8.js';
+import type { ReadonlyDeep } from './util/bytes.js';
 
 const sessionStateBrand: unique symbol = Symbol('SessionState');
 
@@ -62,8 +63,7 @@ export interface SessionBinding {
    * Store a copy of a new QoS 1 or QoS 2 publication before its first write, because the caller may reuse its payload
    * and Correlation Data once the publish settles. Throws instead of replacing a stored publication.
    */
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- prefer-readonly-parameter-types needs every member deeply read-only, and the Uint8Array payload and Correlation Data of OutgoingPublication (src/publication.ts) have mutable index signatures that no readonly type removes.
-  readonly record: (publication: OutgoingPublication, messageId: number) => void;
+  readonly record: (publication: ReadonlyDeep<OutgoingPublication>, messageId: number) => void;
   /** A PUBACK arrived. `resent` says whether the connection sent the publication again after a resume. */
   readonly settle: (messageId: number, reasonCode: number, resent: boolean) => void;
   /**
@@ -157,8 +157,7 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
       }
       return stored;
     },
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- prefer-readonly-parameter-types needs every member deeply read-only, and the Uint8Array payload and Correlation Data of OutgoingPublication (src/publication.ts) have mutable index signatures that no readonly type removes.
-    record(publication, messageId) {
+    record(publication: ReadonlyDeep<OutgoingPublication>, messageId) {
       // The client claims every stored identifier when it resumes, so no new publication can get one.
       if (publications.has(messageId) || releases.has(messageId))
         throw new Error('MQTT session state already stores Packet Identifier ' + String(messageId));
