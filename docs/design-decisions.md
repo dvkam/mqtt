@@ -21,7 +21,7 @@ MQTT-3.2.2-4 says: "If the Client does not have Session State and receives Sessi
 
 | Option | Trade-off |
 | --- | --- |
-| Close the connection with a new error (built as the default, not yet decided by the owner) | MQTT-3.2.2-4 is met for a state that never held a session and for a state after a reset, and the journal of #14 gets the same rule. A process that restarts with a new state and `cleanStart: false` no longer picks up the broker's session. That includes a reloaded browser page, which has no journal. It breaks callers that did this. One case stays open, and the consequences name it: a state whose session ended at the broker by its Session Expiry Interval still counts as holding it. |
+| Close the connection with a new error (built as the default, not yet decided by the owner) | MQTT-3.2.2-4 is met for a state that never held a session and for a state after a reset, and the journal of #14 gets the same rule. A process that restarts with a new state and `cleanStart: false` no longer picks up the broker's session. That includes a reloaded browser page, which has no journal. It breaks callers that did this. One case stays open, and the consequences name it. A state whose session ended at the broker by its Session Expiry Interval still counts as holding it. |
 | Continue the session, as before (not yet decided by the owner) | No break. The clause stays unmet. The state starts empty while the broker's session may hold exchanges of the earlier process. A new QoS 2 publication that takes the Packet Identifier of one of them gets PUBREC and is never delivered (MQTT-4.3.3-10), and nothing reports it. |
 | Close by default, and continue when the caller sets `adoptBrokerSession` (built, not yet decided by the owner) | The default is the first option. An application that needs the queued messages after a restart or a page reload sets the option and accepts the risk of the second option for the first connection of a state. One more option to explain, and the clause is not enforced where it is set. |
 
@@ -72,7 +72,7 @@ Question: how does the connection end?
 
 | Option | Trade-off |
 | --- | --- |
-| DISCONNECT with reason 0, then close, and a new code `ERR_MQTT_SESSION_MISSING` (chosen) | The broker discards the Will and keeps its session for the Session Expiry Interval of the CONNECT that failed, so the caller can still adopt the session or replace it. The broker did nothing wrong, so no error reason code fits. A code of its own lets a caller tell this end from every other. |
+| DISCONNECT with reason 0, then close, and a new code `ERR_MQTT_SESSION_MISSING` (chosen) | The broker discards the Will and keeps its session for the Session Expiry Interval in effect, so the caller can still adopt the session or replace it. The broker did nothing wrong, so no error reason code fits. A code of its own lets a caller tell this end from every other. |
 | Close without DISCONNECT | The clause asks only for the close. The broker would publish the Will of a client that never took part in the session. |
 | `ERR_MQTT_SESSION_CONFLICT` | That code means that the state holds the session and a stored publication no longer fits. A retry can heal it. This end never heals by a retry with the same options. |
 
@@ -85,7 +85,7 @@ MQTT 5 section 3.1.2.11.2 says that an absent interval counts as 0 and that the 
 | Option | Trade-off |
 | --- | --- |
 | Send it | When the broker keeps a session, the client refuses to continue it and the broker discards it at the close. The refusal protects nothing. When the broker keeps none, the result is that of Clean Start true. |
-| Reject it with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens, unless `adoptBrokerSession` is set (chosen after the review) | A CONNECT that can only end a session it refuses, or do what Clean Start true does, is not sent. It breaks a caller that passed `cleanStart: false` and a new state without an interval. With `adoptBrokerSession` the caller continues the session and may end it with the connection. |
+| Reject it with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens, unless `adoptBrokerSession` is set (chosen after the review) | A CONNECT that can only end a session it refuses, or do what Clean Start true does, is not sent. The check reads the interval of the options. A broker can set another interval in its CONNACK (section 3.2.2.3.2), and the check cannot see that. It breaks a caller that passed `cleanStart: false` and a new state without an interval. With `adoptBrokerSession` the caller continues the session and may end it with the connection. |
 
 Reason given by the pull request author: the strict rule exists so that a session survives the attempt that refused it, and this CONNECT is the one form in which it would not.
 

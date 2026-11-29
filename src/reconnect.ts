@@ -19,7 +19,9 @@ export interface Reconnectable {
    * send false, and true again after `resetSession()`. With `resume` and false, the client asks the broker to continue a
    * session that an earlier process left. Its state does not hold that session, so it stops with reason `fatal` and
    * `ERR_MQTT_SESSION_MISSING` when the broker keeps one, unless `adoptBrokerSession` is set. It never replaces a broker
-   * session that the application asked it to continue. Without `resume`, false needs a `sessionState`.
+   * session that the application asked it to continue. A CONNACK of the first CONNECT that is lost leaves such a session
+   * at the broker, so the client then stops too. Set false together with `adoptBrokerSession` unless that stop is
+   * wanted. Without `resume`, false needs a `sessionState`.
    */
   cleanStart?: boolean;
   /**
