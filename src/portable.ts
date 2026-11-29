@@ -906,14 +906,17 @@ class PortableClient<Bytes extends Uint8Array> {
   /**
    * Wait for a commit of the session state. A store that fails can no longer keep what the session promised, so the
    * session ends with the error of the store. The DISCONNECT with reason 0 leaves the broker's session to the connection
-   * that follows.
+   * that follows. A session that already ended has written its last packet and closed its transport, so a later failure
+   * changes nothing. Once a DISCONNECT is due, the session closes the transport without a second DISCONNECT
+   * (MQTT-3.14.4-1).
    */
   private async durable(committed: Readonly<Promise<void>>): Promise<void> {
     try {
       await committed;
     } catch (reason) {
       const failure = reason instanceof Error ? reason : new Error('MQTT session state failed', { cause: reason });
-      void this.abort(endingFailure(failure), 0).catch(ignore);
+      if (this.failure === undefined)
+        void this.abort(endingFailure(failure), this.writesEnded === undefined ? 0 : undefined).catch(ignore);
       // The session failed in the call above, unless it had failed before.
       throw this.failure ?? failure;
     }

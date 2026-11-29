@@ -408,6 +408,42 @@ test('a store that fails after the session ended leaves no unhandled rejection',
   }
 });
 
+test('MQTT-3.14.4-1: a store that fails after disconnect() wrote DISCONNECT writes nothing more and closes nothing again', async () => {
+  const { store, peer, session, ends, sent } = await open({ answer: acknowledge });
+  const publishing = track(session.publish('a', 'x', { qos: 1 }));
+  await settle();
+  const closing = track(session.disconnect({ drain: false }));
+  await settle();
+  expect(sent()).toEqual(['disconnect']);
+  expect(peer.connection(0).closes).toEqual([false]);
+  const failure = new Error('The disk is gone');
+  store.fail(failure);
+  // The last changes are not durable, and disconnect() says so.
+  await expect(closing.promise).rejects.toBe(failure);
+  await settle();
+  expect(sent()).toEqual(['disconnect']);
+  expect(peer.connection(0).closes).toEqual([false]);
+  await expect(publishing.promise).rejects.toMatchObject({ code: 'ERR_MQTT_CLOSING' });
+  expect(ends).toEqual([{ kind: 'disconnect' }]);
+});
+
+test('MQTT-3.14.4-1: a store that fails while DISCONNECT is written ends the session without a second DISCONNECT', async () => {
+  const { store, peer, session, ends, sent } = await open({ answer: acknowledge, hold: ({ cmd }) => cmd === 'disconnect' });
+  const publishing = track(session.publish('a', 'x', { qos: 1 }));
+  await settle();
+  const closing = track(session.disconnect({ drain: false }));
+  await settle();
+  expect(sent()).toEqual(['disconnect']);
+  const failure = new Error('The disk is gone');
+  store.fail(failure);
+  await expect(closing.promise).rejects.toBe(failure);
+  await expect(publishing.promise).rejects.toBe(failure);
+  await settle();
+  expect(sent()).toEqual(['disconnect']);
+  expect(peer.connection(0).closes).toEqual([true]);
+  expect(ends).toMatchObject([{ kind: 'error', error: failure }]);
+});
+
 test('a commit that outlasts the operation timeout ends the session, and no PUBLISH is written', async () => {
   const { store, session, ends, sent } = await open({ answer: acknowledge }, { timeoutMs: 50 });
   const publishing = track(session.publish('a', 'x', { qos: 1 }));

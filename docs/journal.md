@@ -39,7 +39,7 @@ The lease has a session epoch. The epoch counts the broker sessions that the sta
 | PUBCOMP | That the PUBREL arrived | Keeps a Packet Identifier that the broker has freed. The broker may give it to a new message (MQTT-4.3.3-12), which then gets PUBREC without a delivery. |
 | Any packet after a CONNACK that started or adopted a session | The new session | Continues, after a restart, the session that the broker replaced. |
 
-The client also waits before `publish()` rejects for a refusal by the broker or for a write budget error. The caller may publish the message again once it knows, and a restarted process must not send the stored copy as well (MQTT-4.4.0-2). `disconnect()` resolves once the last changes are durable.
+The client also waits before `publish()` rejects for a refusal by the broker or for a write budget error. The caller may publish the message again once it knows, and a restarted process must not send the stored copy as well (MQTT-4.4.0-2). `disconnect()` resolves once the last changes are durable. It waits for them after the DISCONNECT went out and the transport closed, and `onSessionEnd` has reported `disconnect` by then. When the store fails in that wait, `disconnect()` rejects with the error of the store, because the last changes are not durable and no other channel reports an error after the session ended. The client writes nothing more and closes nothing again.
 
 Nothing waits for the record of a PUBACK or a PUBCOMP. A process that stops before it is durable sends the PUBLISH again with DUP, which QoS 1 allows, or a PUBREL that the broker answers with PUBCOMP.
 
@@ -47,7 +47,7 @@ Four more rules for the wait:
 
 - The PUBRELs leave in the order the PUBRECs arrived (MQTT-4.6.0-4). Each wait before a PUBREL also waits for the one before it, because a store may fulfill one wait and make the next PUBREC durable in the same turn, and `commit()` then returns undefined for the next one.
 - The operation timeout covers it. A commit that outlasts `timeoutMs` ends the session with `ERR_MQTT_TIMEOUT`, and the packet is not written. The record can still reach the disk, and the next connection then sends the publication.
-- A commit that rejects ends the session with the error of the store. The client writes DISCONNECT with reason 0, so the broker keeps its session.
+- A commit that rejects ends the session with the error of the store. The client writes DISCONNECT with reason 0, so the broker keeps its session. When `disconnect()` already made its DISCONNECT due, the client writes no second one and closes the transport. A commit that rejects after the session ended changes nothing on the wire.
 - A DISCONNECT that became due during the wait is the last packet (MQTT-3.14.4-1). The change stays stored for the next connection.
 
 The state in memory has no `commit`. The waits sit in wrappers that the client installs only for a store with `commit`, so the message path of every other session is the code it was before the lease.
