@@ -50,7 +50,7 @@ Four more rules for the wait:
 - A commit that rejects ends the session with the error of the store. The client writes DISCONNECT with reason 0, so the broker keeps its session.
 - A DISCONNECT that became due during the wait is the last packet (MQTT-3.14.4-1). The change stays stored for the next connection.
 
-The state in memory has no `commit`. Its publish path at QoS 0 and QoS 1 is the code it was before the lease, and the three places on the QoS 2 path read one absent property.
+The state in memory has no `commit`. The waits sit in wrappers that the client installs only for a store with `commit`, so the message path of every other session is the code it was before the lease.
 
 ### What a store must get right
 
