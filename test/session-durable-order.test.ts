@@ -227,6 +227,34 @@ test('MQTT-4.3.3-8 and MQTT-4.3.3-12: an inbound delivery is durable before its 
   expect(restarted(store).phase(7)).toBeUndefined();
 });
 
+test('the PUBCOMP for a PUBREL that arrives with the CONNACK of a resumed session waits for the release', async () => {
+  const { store, peer, sent } = await open({}, { onQosOneMessage() {}, onQosTwoMessage() {} });
+  peer.connection(0).deliver(inbound(7));
+  await settle();
+  store.flush();
+  await settle();
+  expect(sent()).toEqual(['pubrec 7']);
+  const reopened = store.reopen();
+  const resumed = connect(
+    reopened,
+    {
+      connack: () => ({ sessionPresent: true }),
+      answer: ({ cmd }) => (cmd === 'connect' ? [{ cmd: 'pubrel', messageId: 7, reasonCode: 0 }] : undefined),
+    },
+    { cleanStart: false, onQosOneMessage() {}, onQosTwoMessage() {} },
+  );
+  await settle();
+  // The PUBREL reached the state before open() continued, and its PUBCOMP waits for the same commit as the session.
+  expect(reopened.changes().at(-1)).toBe('released 7');
+  expect(resumed.peer.sent(0)).toEqual([]);
+  expect(resumed.connecting.settled).toBe(false);
+  reopened.flush();
+  await resumed.connecting.promise;
+  await settle();
+  expect(resumed.peer.sent(0)).toEqual(['pubcomp 7']);
+  expect(restarted(reopened).phase(7)).toBeUndefined();
+});
+
 test('the PUBREC of a duplicate waits until the delivery that an earlier connection started is durable', async () => {
   const store = durableSession({ mode: 'hand' });
   let fulfill = (): void => {};
