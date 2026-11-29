@@ -189,6 +189,38 @@ test.each(configurations.flatMap(({ name, handlers }) => early.map((vector) => (
   },
 );
 
+test('a QoS 0 PUBLISH right behind the CONNACK reaches onMessage before connect() rejects for the session state', async () => {
+  // The client accepts the CONNACK when it reads it and compares it with the session state one step later. docs/errors.md
+  // lists this as a gap. A QoS 1 or QoS 2 PUBLISH waits for that step and is never delivered.
+  const peer = exchangeBroker({
+    connack: () => ({ sessionPresent: true }),
+    answer: ({ cmd }) =>
+      cmd === 'connect'
+        ? [
+            { cmd: 'publish', topic: 'zero', payload: 'x' },
+            { cmd: 'publish', topic: 'one', payload: 'x', qos: 1, messageId: 7 },
+          ]
+        : undefined,
+  });
+  const received: string[] = [];
+  const receive = ({ topic }: Readonly<{ topic: string }>): void => {
+    received.push(topic);
+  };
+  await expect(
+    createTransportClient(peer.transport, {
+      clientId: 'receiver',
+      cleanStart: false,
+      sessionExpiryInterval: 60,
+      sessionState: createSessionState(),
+      onMessage: receive,
+      onQosOneMessage: receive,
+    }).connect(),
+  ).rejects.toMatchObject({ code: 'ERR_MQTT_SESSION_MISSING' });
+  await settle();
+  expect(received).toEqual(['zero']);
+  expect(peer.sent(0)).toEqual(['disconnect']);
+});
+
 test('a DISCONNECT before CONNACK ends the attempt with the reason code the broker sent', async () => {
   const peer = exchangeBroker({ early: [0xe0, 1, 0x89] });
   await expect(createTransportClient(peer.transport, { clientId: 'receiver' }).connect()).rejects.toMatchObject({

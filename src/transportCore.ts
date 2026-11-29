@@ -42,6 +42,8 @@ export interface SessionOptions {
    * a new one. False asks it to resume that session, and the CONNACK Session Present flag in `connection.sessionPresent`
    * says whether it did. Defaults to true. False needs a `sessionState`, and `connect()` rejects with
    * `ERR_MQTT_INVALID_ARGUMENT` when a subscription of that state was granted a QoS that the client has no handler for.
+   * While the state holds no session, false also needs a `sessionExpiryInterval` above 0 or `adoptBrokerSession`,
+   * because the broker would end a session it keeps when a connection without an interval closes.
    */
   cleanStart?: boolean;
   /**
@@ -99,6 +101,14 @@ function captureSessionOptions(
   // MQTT-3.2.2-4: a client without session state must close on Session Present true, so Clean Start false needs one.
   if (!cleanStart && session === undefined)
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT cleanStart false needs a sessionState');
+  // A CONNECT without a Session Expiry Interval, or with 0, makes the broker end the session when this connection
+  // closes (MQTT 5 section 3.1.2.11.2). The client would refuse to continue a session that the state does not hold, and
+  // the broker would discard that session all the same.
+  if (!cleanStart && !adoptBrokerSession && session?.holdsSession() === false && (sessionExpiryInterval ?? 0) === 0)
+    throw new MqttError(
+      'ERR_MQTT_INVALID_ARGUMENT',
+      'MQTT cleanStart false needs a sessionExpiryInterval above 0 or adoptBrokerSession while the sessionState holds no session',
+    );
   // The broker delivers to the subscriptions of the resumed session at the QoS it granted them, so the handlers for that
   // QoS have to exist before the first PUBLISH arrives. Clean Start true makes the broker discard those subscriptions.
   const granted = cleanStart ? 0 : (session?.grantedQos() ?? 0);

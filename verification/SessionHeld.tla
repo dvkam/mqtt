@@ -15,8 +15,10 @@
 \* Not modeled: A second program that connects under the same Client Identifier while the state holds the session,
 \* which the client cannot see. The claim of one connection at a time, the stored exchanges themselves, and the empty
 \* Client Identifier, which claim refuses. Session Present true after Clean Start true, which
-\* SessionPresentAgreement covers. The reconnecting client, which sends Clean Start true after
-\* ERR_MQTT_SESSION_MISSING and after a reset.
+\* SessionPresentAgreement covers. The reconnecting client, which stops on ERR_MQTT_SESSION_MISSING and sends Clean
+\* Start true after a reset. The Session Expiry Interval: captureSessionOptions refuses Clean Start false without an
+\* interval for a state that holds no session, and the client does not notice a session that another program opens
+\* after its own expired at the broker.
 CONSTANT Fault
 Clients == {"a", "b"}
 VARIABLES owner, held, broker, unheld, refusedHeld, lost

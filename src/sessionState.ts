@@ -19,11 +19,13 @@ const sessionStateBrand: unique symbol = Symbol('SessionState');
  * with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. When the broker answers with Session Present false, the
  * client drops everything stored. Only `createSessionState` makes one, and one connection uses it at a time.
  *
- * A state holds a session from the first CONNACK with reason 0 that a connection with it receives. Until then, and again
- * after a reconnecting client reset it, it holds none. A CONNACK with Session Present true then ends the connection with
- * `ERR_MQTT_SESSION_MISSING`, because the broker continues a session the client knows nothing of (MQTT-3.2.2-4). From
- * that CONNACK on the state belongs to the Client Identifier of the connection, and `connect()` with another `clientId`
- * rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens (MQTT-3.1.3-2).
+ * A state holds a session from the first CONNACK that a connection with it accepts. That is a CONNACK with Session
+ * Present false, or one with Session Present true when `adoptBrokerSession` is set. Until then, and again after a
+ * reconnecting client reset it, it holds none. A CONNACK with Session Present true then ends the connection with
+ * `ERR_MQTT_SESSION_MISSING`, because the broker continues a session the client knows nothing of (MQTT-3.2.2-4), and
+ * the state still holds none. From the CONNACK that it accepts, the state belongs to the Client Identifier of the
+ * connection, and `connect()` with another `clientId` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport
+ * opens (MQTT-3.1.3-2).
  */
 export interface SessionState {
   /** A key that no caller can name, so only `createSessionState` makes a `SessionState`. */
@@ -95,9 +97,11 @@ export interface SessionBinding {
   readonly grantedQos: () => 0 | 1 | 2;
   /** The write budget refused a new publication before writing it, so the broker never saw it. */
   readonly forget: (messageId: number) => void;
+  /** Whether the state holds a session: a connection with it accepted a CONNACK, and no `drop` followed. */
+  readonly holdsSession: () => boolean;
   /**
    * Delete every stored publication and inbound Packet Identifier, reset the granted QoS, and return the publications.
-   * The state then holds no session until the next CONNACK.
+   * The state then holds no session until a connection with it accepts a CONNACK.
    */
   readonly drop: () => readonly UncertainPublication[];
 }
@@ -133,7 +137,8 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
     return list;
   };
   let claimed = false;
-  // The Client Identifier whose session the state holds. A CONNACK with reason 0 sets it, and `drop` clears it.
+  // The Client Identifier whose session the state holds. A CONNACK that the connection accepts sets it, and `drop`
+  // clears it.
   let owner: string | undefined;
   const state: SessionState = {
     [sessionStateBrand]: true,
@@ -145,8 +150,8 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
     state: Object.freeze(state),
     claim(clientId) {
       if (claimed) return invalid('MQTT session state is in use by another connection');
-      // A broker gives a connection without a Client Identifier a new one each time, so no later connection could name
-      // the session that the state would hold.
+      // A broker gives a connection without a Client Identifier a new one each time, so a later connection with the same
+      // options could not name the session that the state would hold.
       if (clientId === '') return invalid('MQTT sessionState needs a clientId');
       if (owner !== undefined && owner !== clientId)
         return invalid('MQTT session state holds the session of another Client Identifier');
@@ -168,12 +173,15 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
         owner = connection.clientId;
         return stored;
       }
-      // MQTT-3.2.2-4: a client without session state must close the connection. A DISCONNECT with reason 0 leaves the
-      // broker's session as it is, so the caller can still adopt it or replace it with Clean Start true.
+      // MQTT-3.2.2-4: a client without session state must close the connection. After a DISCONNECT with reason 0 the
+      // broker keeps its session for the Session Expiry Interval of this CONNECT, so the caller can still adopt it or
+      // replace it with Clean Start true. The message names both, because a reconnecting client stops with this error.
       if (owner === undefined && !adopt)
-        return new MqttError('ERR_MQTT_SESSION_MISSING', 'MQTT broker resumed a session that the session state does not hold', {
-          reasonCode: 0,
-        });
+        return new MqttError(
+          'ERR_MQTT_SESSION_MISSING',
+          'MQTT broker resumed a session that the session state does not hold. Set adoptBrokerSession to continue it, or send Clean Start true to replace it',
+          { reasonCode: 0 },
+        );
       owner = connection.clientId;
       // A PUBREL fits every Maximum Packet Size the client accepts, and no CONNACK capability applies to it.
       for (const [messageId, publication] of releases) stored.push([messageId, publication, true]);
@@ -238,6 +246,7 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
       if (qos > grantedQos) grantedQos = qos;
     },
     grantedQos: () => grantedQos,
+    holdsSession: () => owner !== undefined,
     forget(messageId) {
       publications.delete(messageId);
     },

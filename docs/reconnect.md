@@ -71,7 +71,7 @@ const client = createReconnectingClient(
 );
 ```
 
-The first attempt sends the factory's `cleanStart` flag, true by default. Once a session has connected, every later attempt sends Clean Start false. All attempts share one session state, which holds each QoS 1 publication from its first write until its PUBACK arrives, and each QoS 2 publication until its PUBCOMP or a refusing PUBREC arrives. It also holds the Packet Identifier of each inbound QoS 2 publication that reached `onQosTwoMessage` and waits for PUBREL, and the highest QoS that a subscription of the session was granted. The client copies the payload and the Correlation Data into the state, so the caller may reuse its bytes once the publish promise settles. `createReconnectingClient` throws a RangeError when `resume` is set and `sessionExpiryInterval` is missing, 0 or not an integer up to 4,294,967,295. The broker can lower the interval in CONNACK, and `session.connection.sessionExpiryInterval` holds the value in effect.
+Until a session has connected, each attempt sends the factory's `cleanStart` flag, true by default. Once a session has connected, every later attempt sends Clean Start false. All attempts share one session state, which holds each QoS 1 publication from its first write until its PUBACK arrives, and each QoS 2 publication until its PUBCOMP or a refusing PUBREC arrives. It also holds the Packet Identifier of each inbound QoS 2 publication that reached `onQosTwoMessage` and waits for PUBREL, and the highest QoS that a subscription of the session was granted. The client copies the payload and the Correlation Data into the state, so the caller may reuse its bytes once the publish promise settles. `createReconnectingClient` throws a RangeError when `resume` is set and `sessionExpiryInterval` is missing, 0 or not an integer up to 4,294,967,295. The broker can lower the interval in CONNACK, and `session.connection.sessionExpiryInterval` holds the value in effect.
 
 | CONNACK | What the client does |
 | --- | --- |
@@ -80,7 +80,7 @@ The first attempt sends the factory's `cleanStart` flag, true by default. Once a
 | Session Present true, and a stored publication is larger than the new Maximum Packet Size | The client sends no PUBLISH. It writes DISCONNECT with reason 0, so the broker keeps the session and discards the Will, and the attempt fails with `ERR_MQTT_SESSION_CONFLICT`. The client keeps the stored publication and retries under the policy below. |
 | Session Present true, and the broker's Maximum QoS is now below the QoS of a stored PUBLISH | The same conflict, because that PUBLISH cannot be sent again. A QoS 2 publication that has its PUBREC continues with PUBREL and has no conflict. |
 | Session Present true, a stored publication is retained, and CONNACK sets Retain Available 0 | The same conflict, because the broker no longer accepts the retained publication. |
-| Session Present true, and the session state holds no session | The client writes DISCONNECT with reason 0 and the attempt fails with `ERR_MQTT_SESSION_MISSING`. The next attempt sends Clean Start true. [A session that the state does not hold](#a-session-that-the-state-does-not-hold) |
+| Session Present true, and the session state holds no session | The client writes DISCONNECT with reason 0, the attempt fails with `ERR_MQTT_SESSION_MISSING`, and the client stops with reason `fatal`. Only a client whose factory options set `cleanStart: false` can get this answer. [A session that the state does not hold](#a-session-that-the-state-does-not-hold) |
 | Session Present true after Clean Start true | `ERR_MQTT_PROTOCOL` with reason 0x82, as before. A refused CONNACK with Session Present true still fails decoding with `Invalid CONNACK`. |
 
 The original publish promise rejected when its session ended, and the client does not settle it again. A caller reads the outcome of a continued publication from its events. A `puback` event ends a QoS 1 publication. A `pubrec` event with a reason of 0x80 or above ends a QoS 2 publication that the broker refused, and a `pubcomp` event ends one that the broker released. If the resumed session ends first, the publication is in `previous.uncertain` of the next `connected` event and stays stored.
@@ -93,7 +93,7 @@ Inbound QoS 1 messages that the broker sends again after a resume arrive at `onQ
 
 The session state lives in memory, so a restarted process starts with one that holds no session. [A session that the state does not hold](#a-session-that-the-state-does-not-hold) describes what happens when the broker still keeps the session of the earlier process. A journal that survives a restart is [#14](https://github.com/dvkam/mqtt/issues/14).
 
-A one-shot factory can resume too. Pass the same `createSessionState()` object as `sessionState`, with `cleanStart: false` and a `sessionExpiryInterval`, to each factory of the session. When the broker still keeps a session from before the state existed, the first `connect()` rejects with `ERR_MQTT_SESSION_MISSING`. [A session that the state does not hold](#a-session-that-the-state-does-not-hold) `cleanStart: false` without a `sessionState` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens, because MQTT-3.2.2-4 makes a client without session state close on Session Present true. A second connection that passes a state another connection holds rejects the same way and opens no transport. So does a connection whose `clientId` is empty or differs from the Client Identifier of the session that the state holds, because MQTT-3.1.3-2 has the Client Identifier name the session state on both sides. A broker assigns a new identifier to each connection that sends an empty one, so no later connection could name that session. So does a connection with `cleanStart: false` whose handlers are below the highest QoS that a subscription of the session was granted, because the broker delivers to the subscriptions of a resumed session at once. [Inbound QoS 1](qos1-receive.md#resumed-sessions)
+A one-shot factory can resume too. Pass the same `createSessionState()` object as `sessionState`, with `cleanStart: false` and a `sessionExpiryInterval`, to each factory of the session. When the broker still keeps a session from before the state existed, the first `connect()` rejects with `ERR_MQTT_SESSION_MISSING`. [A session that the state does not hold](#a-session-that-the-state-does-not-hold) `cleanStart: false` without a `sessionState` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens, because MQTT-3.2.2-4 makes a client without session state close on Session Present true. A second connection that passes a state another connection holds rejects the same way and opens no transport. So does a connection whose `clientId` is empty or differs from the Client Identifier of the session that the state holds, because MQTT-3.1.3-2 has the Client Identifier name the session state on both sides. A broker assigns a new identifier to each connection that sends an empty one, so a later connection with the same options could not name that session. So does a connection with `cleanStart: false` whose handlers are below the highest QoS that a subscription of the session was granted, because the broker delivers to the subscriptions of a resumed session at once. [Inbound QoS 1](qos1-receive.md#resumed-sessions)
 
 Two cases stop or wear down a reconnecting client, and neither heals by a retry.
 
@@ -102,17 +102,20 @@ Two cases stop or wear down a reconnecting client, and neither heals by a retry.
 
 ### A session that the state does not hold
 
-A session state holds a session from the first CONNACK with reason 0 that a connection with it receives. A state from `createSessionState()` holds none before that, and neither does the state of a reconnecting client before its first session or after `resetSession()`. The state then belongs to the Client Identifier of that connection until a reconnecting client resets it.
+A session state holds a session from the first CONNACK that a connection with it accepts. That is a CONNACK with Session Present false, which starts a session, or one with Session Present true when `adoptBrokerSession` is set. A state from `createSessionState()` holds none before that, and neither does the state of a reconnecting client before its first session or after `resetSession()`. From that CONNACK on the state belongs to the Client Identifier of the connection, until a reconnecting client resets it.
 
-A broker can keep a session that such a state does not hold. An earlier process or an earlier page load opened it under the same Client Identifier with a Session Expiry Interval, and the new one connects with `cleanStart: false`. The broker answers with Session Present true. MQTT-3.2.2-4 says what a client without session state does then: it closes the Network Connection. The client writes DISCONNECT with reason 0, which leaves the broker's session as it is, and `connect()` rejects with `ERR_MQTT_SESSION_MISSING`.
+A broker can keep a session that such a state does not hold. An earlier process or an earlier page load opened it under the same Client Identifier with a Session Expiry Interval, and the new one connects with `cleanStart: false`. The broker answers with Session Present true. MQTT-3.2.2-4 says what a client without session state does then. It closes the Network Connection. The client writes DISCONNECT with reason 0, `connect()` rejects with `ERR_MQTT_SESSION_MISSING`, and the state still holds no session.
+
+The broker keeps its session after that close for the Session Expiry Interval that the failed CONNECT carried, whatever interval the session had before. An attempt with a shorter interval shortens the life of the session. A CONNECT without an interval, or with 0, makes the broker end the session at the close (MQTT 5 section 3.1.2.11.2), so the client does not send that one. `connect()` with `cleanStart: false`, a state that holds no session and no `sessionExpiryInterval` above 0 rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens, unless `adoptBrokerSession` is set.
 
 | Client | What follows |
 | --- | --- |
 | One-shot factory | `connect()` rejects. Connect again with `cleanStart: true` to replace the broker's session, or with `adoptBrokerSession: true` to continue it. |
-| Reconnecting client with `resume` | It reports `retrying` with the error, and the next attempt sends Clean Start true. The broker discards its session, with its subscriptions and the messages it queued, and the client makes the `subscriptions` again. |
-| Reconnecting client without `resume` | It stops with reason `fatal`. Its attempts all send the factory's `cleanStart: false`, so a retry would get the same answer. |
+| Reconnecting client | It stops with reason `fatal`, and `session()` rejects with the error. It does not send Clean Start true by itself, because that makes the broker discard the session with its subscriptions and the messages it queued, and the application had asked to continue that session. |
 
-Set `adoptBrokerSession: true` in the factory options to continue the broker's session instead. The client then takes the session as its own on Session Present true, and the broker delivers what it queued for the subscriptions of that session. A reloaded browser page needs this to keep receiving those messages, because its memory starts empty. A reconnecting client makes its `subscriptions` on the adopted session, because it does not know which ones the session holds.
+A reconnecting client with `resume` gets this answer only when its factory options set `cleanStart: false`. Without that option its first attempts send Clean Start true, and its later attempts continue a session that its state holds. With `cleanStart: false` and without `adoptBrokerSession`, a CONNACK that is lost on the way leads here too. The broker started a session for that CONNECT, the state never saw it, and the next attempt meets it. Set both options together unless the application wants that stop.
+
+Set `adoptBrokerSession: true` in the factory options to continue the broker's session. The client then takes the session as its own on Session Present true, and the broker delivers what it queued for the subscriptions of that session. A reloaded browser page needs this to keep receiving those messages, because its memory starts empty. A reconnecting client makes its `subscriptions` on the adopted session, because it does not know which ones the session holds.
 
 With that option the client does not enforce MQTT-3.2.2-4 for the first connection of a state. The state starts empty while the broker's session may hold exchanges of the earlier process, and three things follow.
 
@@ -121,6 +124,8 @@ With that option the client does not enforce MQTT-3.2.2-4 for the first connecti
 - A QoS 1 or QoS 2 publication that the earlier process wrote without reading its acknowledgment is not sent again.
 
 A journal that survives the restart removes all three, and is [#14](https://github.com/dvkam/mqtt/issues/14).
+
+The state keeps no clock and does not read the Session Expiry Interval. A session that the broker ended at its interval, which is at the close of the connection when the interval is 0, still counts as held. The broker answers the next CONNECT with Session Present false then, and the client drops what it stored. When another program opened a session under the same Client Identifier in between, the broker answers Session Present true, and the client continues that session with what it stored. Give each program its own Client Identifier.
 
 ## Retries
 
@@ -131,15 +136,13 @@ The delay before attempt `n + 1` is drawn from half to all of `min(maxDelayMs, i
 | Outcome | Next step |
 | --- | --- |
 | `ERR_MQTT_TRANSPORT`, `ERR_MQTT_TIMEOUT` or `ERR_MQTT_SESSION_CONFLICT` | Retry |
-| `ERR_MQTT_SESSION_MISSING` with `resume` | Retry with Clean Start true |
-| `ERR_MQTT_SESSION_MISSING` without `resume` | Stop with reason `fatal`, because every attempt would send the same CONNECT |
 | An error that is neither an `MqttError` nor a `RangeError` | Retry |
 | A `RangeError` for broker input over a receive limit: a packet over `maxPacketBytes`, the browser receive message limit, or a `ws` message over its limit | Retry |
 | CONNACK Server unavailable (0x88), Server busy (0x89), Quota exceeded (0x97) or Connection rate exceeded (0x9F) | Retry |
 | Any other CONNACK refusal | Stop with reason `refused` |
 | Broker DISCONNECT Malformed Packet (0x81), Protocol Error (0x82), Not authorized (0x87), Session taken over (0x8E), Use another server (0x9C) or Server moved (0x9D) | Stop with reason `fatal` |
 | Any other broker DISCONNECT | Retry |
-| Any other `MqttError` code, such as `ERR_MQTT_PROTOCOL` or `ERR_MQTT_INVALID_ARGUMENT` | Stop with reason `fatal` |
+| Any other `MqttError` code, such as `ERR_MQTT_PROTOCOL`, `ERR_MQTT_INVALID_ARGUMENT` or `ERR_MQTT_SESSION_MISSING` | Stop with reason `fatal` |
 | Any other `RangeError`, such as one for an invalid factory option like `timeoutMs` | Stop with reason `fatal` |
 | Any error thrown by `create` | Stop with reason `fatal` |
 | `maxAttempts` attempts since the last stable session | Stop with reason `exhausted` |
