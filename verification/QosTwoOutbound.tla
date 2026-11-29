@@ -19,7 +19,9 @@
 \* Not modeled: The settlement of a write apart from the write, the step between a PUBREC and its PUBREL write and so a
 \* PUBCOMP that arrives in it, reason codes, the identifier allocator, the order of the resends and QoS 1 exchanges in
 \* the same queue. Resume assumes a state that holds the session. For a state that holds none, resume in the session
-\* state returns an error or adopts the broker's session, which SessionHeld covers.
+\* state returns an error or adopts the broker's session, which SessionHeld covers. With a session state that makes its
+\* changes durable, the first PUBLISH waits for the commit of its record, and answerPubrec waits for the commit of the
+\* PUBREC in the step before the PUBREL write.
 EXTENDS Naturals, FiniteSets
 CONSTANT Fault
 VARIABLES connection, quota, phase, stored, outcome, accepted, completed, released, sealed, live, carried, drops

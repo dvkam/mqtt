@@ -129,7 +129,8 @@ test.each([1, 2] as const)('the record of a QoS %i publication is durable before
   expect(first.settled || second.settled).toBe(false);
   store.flush();
   await settle();
-  // MQTT-4.6.0-1 and MQTT-4.6.0-3: the PUBLISH packets leave in the order of the calls.
+  // The PUBLISH packets leave in the order of the calls, which is also the order a resumed session sends them again in
+  // (MQTT-4.6.0-1).
   expect(sent().slice(0, 2)).toEqual([`publish a qos ${String(qos)} id 1`, `publish b qos ${String(qos)} id 2`]);
   expect(restarted(store).inFlight).toEqual([stored('a', 1, qos), stored('b', 2, qos)]);
   store.flush();
@@ -167,7 +168,7 @@ test('MQTT-4.3.3-6: the PUBREC of a publication is durable before its PUBREL', a
   expect(store.durable()).toHaveLength(5);
 });
 
-test('MQTT-4.3.3-8 and MQTT-4.3.3-11: an inbound delivery is durable before its PUBREC, and its release before its PUBCOMP', async () => {
+test('MQTT-4.3.3-8 and MQTT-4.3.3-12: an inbound delivery is durable before its PUBREC, and its release before its PUBCOMP', async () => {
   const handled: string[] = [];
   const { store, peer, sent } = await open(
     {},

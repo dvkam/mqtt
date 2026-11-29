@@ -29,7 +29,9 @@
 \* outlives its connection, the operation deadline of a handler and of a wait, the microtask turns between a failed
 \* handler of an earlier connection and the handler call that follows it, and a broker that sends a PUBLISH again
 \* without the DUP flag against MQTT-3.3.1-1. Resume assumes a state that holds the session. For a state that holds
-\* none, resume returns an error or adopts the broker's session, which SessionHeld covers.
+\* none, resume returns an error or adopts the broker's session, which SessionHeld covers. With a session state that
+\* makes its changes durable, deliverQosTwo and answer wait for its commit between the record and the PUBREC or
+\* PUBCOMP write. HandlerSuccess and CompleteSettled take the record and the write as one step.
 EXTENDS Naturals, FiniteSets
 CONSTANT Fault
 VARIABLES status, slot, live, follower, owner, waiting, handled, failed, window, drops, orphan, stale, kept, acked, old

@@ -4,7 +4,7 @@
 \* answers Session Present false for the Client Identifier or a reconnecting client resets the state.
 \* Source: src/sessionState.ts (bindSessionState, claim, resume, drop, owner)
 \* Source: src/transportCore.ts (captureSessionOptions, adoptBrokerSession)
-\* Tests: test/session-resume.test.ts
+\* Tests: test/session-resume.test.ts, test/session-store.test.ts
 \* Mapping: Connect is one connection, from captureSessionOptions to its end. Its first conjunct is the owner check in
 \* claim, which runs before the transport opens. The broker answers Session Present true when Clean Start is false and
 \* it keeps a session of the Client Identifier. resume sets owner on Session Present false. On Session Present true it
@@ -13,8 +13,9 @@
 \* session. The source has no variable for held. It names the Client Identifier whose broker session the stored
 \* exchanges belong to.
 \* Not modeled: A second program that connects under the same Client Identifier while the state holds the session,
-\* which the client cannot see. The claim of one connection at a time, the stored exchanges themselves, and the empty
-\* Client Identifier, which claim refuses. Session Present true after Clean Start true, which
+\* which the client cannot see. The lease that claim returns: one connection at a time, the session epoch, and that a
+\* lease which was released or dropped changes nothing. test/session-store-conformance.ts states those rules. The
+\* stored exchanges themselves, and the empty Client Identifier, which claim refuses. Session Present true after Clean Start true, which
 \* SessionPresentAgreement covers. The reconnecting client, which sends Clean Start true after
 \* ERR_MQTT_SESSION_MISSING and after a reset.
 CONSTANT Fault
