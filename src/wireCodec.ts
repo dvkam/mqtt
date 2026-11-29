@@ -3,7 +3,7 @@ import { ProtocolInputError } from './protocolInputError.js';
 import { isSubscriptionReason } from './subscriptionReason.js';
 import { isAcknowledgmentReason } from './pubackReason.js';
 import { captureWill, validateWillPayload, type WillMessage } from './will.js';
-import { isBytes, ownByteLength, variableByteIntegerSize, type ReadonlyBytes } from './util/bytes.js';
+import { isBytes, ownByteLength, variableByteIntegerSize, type ReadonlyBytes, type ReadonlyDeep } from './util/bytes.js';
 import { loneSurrogate, utf8Length } from './util/utf8.js';
 import {
   decodeUtf8,
@@ -374,10 +374,7 @@ function encodeWill(will: EncodableWill): Uint8Array<ArrayBuffer> {
   return join([propertySection(parts), utf8(will.topic), payload]);
 }
 
-function properties(
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Native byte views retain mutable backing buffers; the codec preserves those input and output types.
-  packet: Readonly<Exclude<WirePacket, { cmd: 'pingreq' | 'pingresp' }>>,
-): Uint8Array<ArrayBuffer> {
+function properties(packet: ReadonlyDeep<Exclude<WirePacket, { cmd: 'pingreq' | 'pingresp' }>>): Uint8Array<ArrayBuffer> {
   const parts: Uint8Array[] = [];
   for (const [key, value] of packet.userProperties ?? []) parts.push(Uint8Array.of(0x26), utf8(key), utf8(value));
   if ((packet.cmd === 'connect' || packet.cmd === 'connack') && packet.receiveMaximum !== undefined)
@@ -421,7 +418,7 @@ function properties(
 
 /** MQTT 5 preview profile. Unsupported packet forms and properties are rejected. */
 export function encodePacket(
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Native byte views retain mutable backing buffers; the codec preserves those input and output types.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The only type the rule accepts here is `ReadonlyDeep<WirePacket>`, and `ReadonlyDeep` is not exported. A consumer who reads the declaration of `encodePacket`, or types a variable for its packet, would meet a type they cannot import and would have to copy its definition.
   packet: Readonly<WirePacket>,
   { sharedSubscriptions = false }: Readonly<{ sharedSubscriptions?: boolean }> = {},
 ): Uint8Array<ArrayBuffer> {
@@ -609,8 +606,8 @@ export function encodePacket(
 class Reader {
   private readonly bytes: Uint8Array;
   offset = 0;
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Native byte views retain mutable backing buffers; the codec preserves those input and output types.
-  constructor(bytes: Readonly<Uint8Array>) {
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The decoder returns views of these bytes as the payload, password, Will payload, Correlation Data and Authentication Data that the application owns and may write, so a read-only type would be false, and a true one needs a copy of every such field. test/bench/payload-view.ts measures about 15 ns and 128 bytes more for a 16-byte field and more than 1 microsecond for a 256-byte field (docs/measurements.md).
+  constructor(bytes: Uint8Array) {
     this.bytes = bytes;
   }
   get remaining(): number {
@@ -622,9 +619,18 @@ class Reader {
     this.offset += size;
     return value;
   }
+  /** Read a packet identifier. MQTT-2.2.1-3 forbids zero, which is a protocol error. */
+  packetIdentifier(): number {
+    const messageId = this.uint16();
+    if (messageId === 0) throw new ProtocolInputError('MQTT integer out of range', 0x82);
+    return messageId;
+  }
   byte(): number {
-    if (this.offset >= this.bytes.length) throw new Error('Truncated MQTT field');
-    return this.bytes[this.offset++]!;
+    const value = this.bytes[this.offset];
+    // A byte view yields undefined only past its end, so this is the bounds check.
+    if (value === undefined) throw new Error('Truncated MQTT field');
+    this.offset++;
+    return value;
   }
   uint16(): number {
     return this.byte() * 256 + this.byte();
@@ -684,19 +690,18 @@ function validateHeader(header: number): void {
   }
 }
 
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Native byte views retain mutable backing buffers; the codec preserves those input and output types.
-function decodeFrame(frame: Readonly<Uint8Array>): WirePacket {
-  const reader = new Reader(frame);
-  const header = reader.byte();
-  reader.variable();
-  const packet = decodeBody(header, reader, true);
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The decoder returns views of these bytes as the payload, password, Will payload, Correlation Data and Authentication Data that the application owns and may write, so a read-only type would be false, and a true one needs a copy of every such field. test/bench/payload-view.ts measures about 15 ns and 128 bytes more for a 16-byte field and more than 1 microsecond for a 256-byte field (docs/measurements.md).
+function decodeFrame(frame: Uint8Array): WirePacket {
+  const header = frame[0];
+  // A byte view yields undefined only past its end, so this is the bounds check.
+  if (header === undefined) throw new Error('Truncated MQTT field');
+  const packet = decodeBody(header, frame, 1, true);
   // validateHeader already rejects the fixed headers outside the public profile. The guard narrows the type.
   if (!inPublicProfile(packet)) throw new Error('Unsupported MQTT packet or invalid fixed-header flags');
   return packet;
 }
 
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Native byte views retain mutable backing buffers; the codec preserves those input and output types.
-function inPublicProfile(packet: FramedPacket): packet is WirePacket {
+function inPublicProfile(packet: ReadonlyDeep<FramedPacket>): packet is WirePacket {
   return packet.cmd !== 'auth';
 }
 
@@ -704,21 +709,17 @@ function inPublicProfile(packet: FramedPacket): packet is WirePacket {
  * Decode one packet from its fixed-header byte and the bytes that follow it, starting at the Remaining Length.
  * The caller owns the fixed-header checks, the direction check and the Topic Alias policy.
  */
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Native byte views retain mutable backing buffers; the codec preserves those input and output types.
-export function decodeFramedPacket(header: number, lengthAndBody: Readonly<Uint8Array>): FramedPacket {
-  const reader = new Reader(lengthAndBody);
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The decoder returns views of these bytes as the payload, password, Will payload, Correlation Data and Authentication Data that the application owns and may write, so a read-only type would be false, and a true one needs a copy of every such field. test/bench/payload-view.ts measures about 15 ns and 128 bytes more for a 16-byte field and more than 1 microsecond for a 256-byte field (docs/measurements.md).
+export function decodeFramedPacket(header: number, lengthAndBody: Uint8Array): FramedPacket {
+  return decodeBody(header, lengthAndBody, 0, false);
+}
+
+/** Decode the packet whose Remaining Length starts at `start`. */
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The decoder returns views of these bytes as the payload, password, Will payload, Correlation Data and Authentication Data that the application owns and may write, so a read-only type would be false, and a true one needs a copy of every such field. test/bench/payload-view.ts measures about 15 ns and 128 bytes more for a 16-byte field and more than 1 microsecond for a 256-byte field (docs/measurements.md).
+function decodeBody(header: number, bytes: Uint8Array, start: number, checkInboundTopic: boolean): FramedPacket {
+  const reader = new Reader(bytes);
+  reader.offset = start;
   reader.variable();
-  return decodeBody(header, reader, false);
-}
-
-/** Read a packet identifier. MQTT-2.2.1-3 forbids zero, which is a protocol error. */
-function packetIdentifier(reader: Readonly<Reader>): number {
-  const messageId = reader.uint16();
-  if (messageId === 0) throw new ProtocolInputError('MQTT integer out of range', 0x82);
-  return messageId;
-}
-
-function decodeBody(header: number, reader: Readonly<Reader>, checkInboundTopic: boolean): FramedPacket {
   let packet: FramedPacket;
   switch (header) {
     case 0x10: {
@@ -777,7 +778,7 @@ function decodeBody(header: number, reader: Readonly<Reader>, checkInboundTopic:
     case 0x3c:
     case 0x3d: {
       const name = reader.publishTopic();
-      const messageId = (header & 6) === 0 ? undefined : packetIdentifier(reader);
+      const messageId = (header & 6) === 0 ? undefined : reader.packetIdentifier();
       const props = reader.properties('publish');
       // The public decoder rejects any Topic Alias here. The framed decode leaves that policy to its caller.
       if (checkInboundTopic) validateInboundTopic(name, props.topicAlias !== undefined);
@@ -793,7 +794,7 @@ function decodeBody(header: number, reader: Readonly<Reader>, checkInboundTopic:
       break;
     }
     case 0x40: {
-      const messageId = packetIdentifier(reader);
+      const messageId = reader.packetIdentifier();
       const reasonCode = reader.remaining === 0 ? 0 : reader.byte();
       if (!isAcknowledgmentReason('puback', reasonCode)) throw new Error('Invalid PUBACK reason code');
       const props = reader.remaining === 0 ? {} : reader.properties('puback');
@@ -803,7 +804,7 @@ function decodeBody(header: number, reader: Readonly<Reader>, checkInboundTopic:
     case 0x82:
     case 0xa2: {
       const cmd = header === 0x82 ? 'subscribe' : 'unsubscribe';
-      const messageId = packetIdentifier(reader);
+      const messageId = reader.packetIdentifier();
       const props = reader.properties(cmd);
       const topics = [];
       let qos: 0 | 1 | 2 | undefined;
@@ -828,7 +829,7 @@ function decodeBody(header: number, reader: Readonly<Reader>, checkInboundTopic:
     case 0x90:
     case 0xb0: {
       const cmd = header === 0x90 ? 'suback' : 'unsuback';
-      const messageId = packetIdentifier(reader);
+      const messageId = reader.packetIdentifier();
       const props = reader.properties(cmd);
       const granted = Array.from(reader.take(reader.remaining));
       if (granted.length === 0) throw new ProtocolInputError('Invalid ' + cmd.toUpperCase(), 0x81);
@@ -847,7 +848,7 @@ function decodeBody(header: number, reader: Readonly<Reader>, checkInboundTopic:
     case 0x62:
     case 0x70: {
       const cmd = header === 0x50 ? 'pubrec' : header === 0x62 ? 'pubrel' : 'pubcomp';
-      const messageId = packetIdentifier(reader);
+      const messageId = reader.packetIdentifier();
       const reasonCode = reader.remaining === 0 ? 0 : reader.byte();
       if (!isAcknowledgmentReason(cmd, reasonCode)) throw new Error('Invalid ' + cmd.toUpperCase() + ' reason code');
       const props = reader.remaining === 0 ? {} : reader.properties(cmd);
@@ -889,8 +890,7 @@ export class PacketDecoder {
   constructor({ maxPacketBytes = 1024 * 1024 }: Readonly<{ maxPacketBytes?: number }> = {}) {
     this.maxPacketBytes = integer(maxPacketBytes, 268_435_460, 2);
   }
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Native byte views retain mutable backing buffers; the codec preserves those input and output types.
-  push(bytes: Readonly<Uint8Array>): WirePacket[] {
+  push(bytes: ReadonlyBytes): WirePacket[] {
     const batch = this.pushBatch(bytes);
     if (!Array.isArray(batch)) throw batch.error;
     return batch;
@@ -905,7 +905,9 @@ export class PacketDecoder {
     try {
       while (index < bytes.length) {
         if (!this.frame) {
-          const digit = bytes[index++]!;
+          const digit = bytes[index++];
+          // The loop condition proved that index is inside bytes. A byte view yields undefined only past its end, where nothing is left to read.
+          if (digit === undefined) break;
           this.header.push(digit);
           if (this.header.length === 1) {
             validateHeader(digit);
