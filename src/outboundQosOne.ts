@@ -88,7 +88,7 @@ export class OutboundQosOne<Item> {
   private holding = false;
   private readonly active = new Map<number, Exchange<Item>>();
   private readonly quota: number;
-  private readonly identifiers: Readonly<Pick<PacketIdentifiers, 'reserve'>>;
+  private readonly identifiers: Pick<PacketIdentifiers, 'reserve'>;
   private readonly transmit: Transmit<Item>;
   private readonly dispatched: ((outgoing: Item, messageId: number) => void) | undefined;
   private readonly release: Release;

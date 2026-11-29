@@ -41,7 +41,7 @@ type Receipt = Readonly<{ cmd: SubscriptionAckKind; messageId?: number; granted:
 export class SubscriptionExchanges {
   private readonly limits: ReturnType<typeof resolveSubscriptionLimits>;
   private readonly entries = new Map<number, Entry>();
-  private readonly identifiers: Readonly<Pick<PacketIdentifiers, 'reserve'>>;
+  private readonly identifiers: Pick<PacketIdentifiers, 'reserve'>;
   private bytes = 0;
   private maximumPacketSize = maxMqttPacketBytes;
   private failure?: Error;

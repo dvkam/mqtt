@@ -24,6 +24,20 @@ test('the framer stops at the last real byte of a view that claims more', () => 
   expect(commands).toEqual(['pingresp']);
 });
 
+test('the framer delivers no packet for a header whose length byte is not there', () => {
+  const commands: string[] = [];
+  const framer = new PacketFramer({
+    onPacket(packet: Readonly<{ cmd: string }>) {
+      commands.push(packet.cmd);
+    },
+  });
+  framer.push(overlong([0xd0], 1));
+  expect(commands).toEqual([]);
+  expect(() => {
+    framer.finish();
+  }).toThrow('Truncated MQTT packet at end of input');
+});
+
 test('the portable decoder stops at the last real byte of a view that claims more', () => {
   expect(new PacketDecoder().push(overlong([0xd0, 0], 3))).toEqual([{ cmd: 'pingresp' }]);
 });
@@ -40,6 +54,11 @@ test('the property section rejects a one-byte value that is not there', () => {
 test('the property section rejects a two-byte value that is not there', () => {
   // Property length 3, then Receive Maximum (0x21) without its two bytes.
   expect(() => readProperties(overlong([3, 0x21], 2), 0, 'connack')).toThrow('Truncated MQTT CONNACK property');
+});
+
+test('the property section rejects a two-byte value with one byte missing', () => {
+  // Property length 3, then Receive Maximum (0x21) with the first of its two bytes.
+  expect(() => readProperties(overlong([3, 0x21, 7], 1), 0, 'connack')).toThrow('Truncated MQTT CONNACK property');
 });
 
 test('decodeUtf8 rejects a range that ends past the bytes', () => {
