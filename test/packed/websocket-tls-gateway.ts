@@ -11,7 +11,7 @@ const server = createServer(
     key: readFileSync(keyPath),
     ALPNProtocols: ['http/1.1'],
   },
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Piping and destroying the real TLSSocket exercise the gateway's duplex shutdown behavior.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This code calls `destroy` on `client`, which is how it answers or ends the connection it scripts. The rule accepts only a read-only type, and that would be false for this parameter.
   (client) => {
     const broker = createConnection(18884, '127.0.0.1');
     client.on('error', () => {

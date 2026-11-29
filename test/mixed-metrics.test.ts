@@ -49,7 +49,7 @@ test('metric shutdown failure preserves its cause and still closes the peer', as
 
 test('metric setup failure leaves native write ownership available for another run', async () => {
   const marker = new Error('metric setup rejected');
-  // oxlint-disable-next-line typescript/unbound-method -- The test compares and restores exact native method identity.
+  // oxlint-disable-next-line typescript/unbound-method -- Removing it would cost developer experience. The test compares `Socket.prototype.write` with the method it read before the probe ran, to check that the probe restored it. The form the rule accepts for that read is `Reflect.get`, which returns `any`, so the comparison and the restore would lose their types.
   const original = Socket.prototype.write;
   const observe = vi.spyOn(PerformanceObserver.prototype, 'observe').mockImplementation(() => {
     throw marker;
@@ -67,7 +67,7 @@ test('metric setup failure leaves native write ownership available for another r
 
 test('native observation measures a known corked write and restores its hook', async () => {
   let peer: Socket | undefined;
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The fixture owns this native TCP connection.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This code calls `resume` on `socket`, which is how it answers or ends the connection it scripts. The rule accepts only a read-only type, and that would be false for this parameter.
   const server = createServer((socket) => {
     peer = socket;
     socket.resume();

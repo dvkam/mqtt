@@ -172,7 +172,7 @@ function decode(bytes: readonly number[], split: number) {
   return packets;
 }
 
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The fixture exercises native mutable objects and packet buffers with their declared API types.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` is typed `Packet`. `Readonly<Packet>` still fails the rule, and with `ReadonlyDeep<Packet>` this code stops compiling (TS2345, Argument of type 'ReadonlyDeep<Packet>' is not assignable to parameter of type 'Packet'), so `packet` would need a copy or a second hand-written type before it is passed on. `Packet` is declared in `mqtt-packet`.
 test.each(brokerPackets)('decodes %s from mqtt-packet bytes at every split', (_name, packet, expected) => {
   const bytes = Array.from(generate(packet, { protocolVersion: 5 }));
   for (let split = 0; split <= bytes.length; split++) expect(decode(bytes, split)).toStrictEqual([expected]);
