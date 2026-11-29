@@ -298,16 +298,15 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
         return invalid('MQTT session state holds the session of another Client Identifier');
       claimed = true;
       let released = false;
-      let leaseEpoch = epoch;
       const { publications: own, releases: ownReleases, clear, steps } = exchanges(publications, releases, events);
       publications = own;
       releases = ownReleases;
-      return {
-        get epoch() {
-          return leaseEpoch;
-        },
+      // A plain object with a field for the epoch and each member written out. V8 keeps the properties of an object
+      // literal with an accessor or a spread in a hash table, and every call of a step would look its function up there.
+      const lease: SessionLease & { epoch: number } = {
+        epoch,
         resume(connection, adopt) {
-          if (released || leaseEpoch !== epoch) return conflict('MQTT session state no longer serves this connection');
+          if (released || lease.epoch !== epoch) return conflict('MQTT session state no longer serves this connection');
           const stored: StoredExchange[] = [];
           if (!connection.sessionPresent) {
             clear();
@@ -315,7 +314,7 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
             grantedQos = 0;
             // MQTT-3.2.2-5: the broker replaced the session that the state held, so the next epoch starts. A state that
             // held none gets its first session in the epoch it has.
-            if (owner !== undefined) leaseEpoch = epoch += 1;
+            if (owner !== undefined) lease.epoch = epoch += 1;
             owner = connection.clientId;
             return stored;
           }
@@ -345,10 +344,14 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
           }
           return stored;
         },
-        ...steps,
+        record: steps.record,
+        settle: steps.settle,
+        received: steps.received,
+        completed: steps.completed,
+        forget: steps.forget,
         inbound,
         granted(qos) {
-          if (leaseEpoch === epoch && qos > grantedQos) grantedQos = qos;
+          if (lease.epoch === epoch && qos > grantedQos) grantedQos = qos;
         },
         release() {
           if (released) return undefined;
@@ -356,13 +359,14 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
           claimed = false;
           // A lease that `drop` ended has nothing to leave. Any other leaves copies, so its own maps are no longer the
           // state.
-          if (leaseEpoch === epoch) {
+          if (lease.epoch === epoch) {
             publications = new Map(own);
             releases = new Map(ownReleases);
           }
           return undefined;
         },
       };
+      return lease;
     },
     grantedQos: () => grantedQos,
     holdsSession: () => owner !== undefined,
