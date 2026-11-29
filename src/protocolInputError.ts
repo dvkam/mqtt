@@ -1,6 +1,10 @@
 import { MqttError } from './mqttError.ts';
 
-export type ProtocolInputCode = 0x81 | 0x82 | 0x94;
+/**
+ * The DISCONNECT reason of a `ProtocolInputError`: Malformed Packet, Protocol Error, Topic Alias invalid, or QoS not
+ * supported for a PUBLISH above the QoS that the client's handlers support.
+ */
+export type ProtocolInputCode = 0x81 | 0x82 | 0x94 | 0x9b;
 
 /** Malformed or out-of-profile input from the broker. It ends the session, and `reasonCode` is the DISCONNECT reason. */
 export class ProtocolInputError extends MqttError {

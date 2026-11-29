@@ -11,6 +11,84 @@ Two terms used below:
 - The inbound rules are what the client does with each packet the broker sends: which packet types it accepts, how it shapes QoS 0 and QoS 1 messages, how it handles AUTH, and how it closes. At 351f172 the Node clients apply them in `src/nodePacketListener.ts` and `src/nodePacketInput.ts`, and the browser client has its own in `src/browserClient.ts` and `src/browserTransport.ts`.
 - A packet-level seam is a public hook for a custom transport that sends and receives decoded MQTT packets instead of bytes.
 
+## End the session on a PUBLISH the client cannot acknowledge, and hold the PUBREC of a duplicate
+
+Written on 28 November 2026 (UTC), for [#148](https://github.com/dvkam/mqtt/issues/148) and for the open case of the entry "QoS 2 in both directions". Two reviews of the QoS 2 pull request found that a client without the handler for a QoS dropped a PUBLISH of that QoS without an acknowledgment, and that a resumed session could lose a QoS 2 message. The owner asked in a working session for both to be fixed and named the target behavior: a protocol error with a DISCONNECT for a PUBLISH above the handlers, the same end for every packet before CONNACK, and a PUBREC that waits for a handler of an earlier connection. The request named reason code 0x82 for that DISCONNECT and asked for it to be checked against the specification. A review then found the sentence of section 3.3.4 that names 0x9B, and the owner has been told of the change to 0x9B and has not explicitly accepted it. The rule that `onQosTwoMessage` needs `onQosOneMessage` was proposed to the owner in that session, and the owner did not object. The owner has not explicitly accepted it. The other options below were not put to the owner as a question. The pull request author chose among them, and the owner has not accepted them yet. Two reviews of that pull request on 29 November 2026 changed the reason code, the treatment of a handler option that is no function and the statement about the DUP flag, and this entry has their result. Status: in the pull request for `fix/inbound-acknowledgements`, not merged when this entry was written.
+
+Question: what does a client do with a QoS 1 or QoS 2 PUBLISH that it has no handler for?
+
+| Option | Trade-off |
+| --- | --- |
+| End the session with `ERR_MQTT_PROTOCOL` and a DISCONNECT (chosen) | The application learns at once that messages arrive which it cannot take, and the broker is told why the connection ends. A session that used to stall without an error now ends. The PUBLISH gets no acknowledgment, so MQTT-4.5.0-2 is not met by its letter, and section 3.3.4 prescribes the DISCONNECT for this case. |
+| Acknowledge the PUBLISH and discard the message | MQTT-4.5.0-2 allows an acknowledgment "regardless of whether it elects to process the Application Message". The session would go on, and every such message would be lost without a trace, at a QoS that promises delivery. |
+| Drop the PUBLISH without an acknowledgment, as before | The broker's send quota fills, delivery of every QoS 1 and QoS 2 message stops, and nothing reports it. It breaks MQTT-4.5.0-2. |
+
+Reason given by the pull request author: a QoS 1 or QoS 2 message that no code receives must not look delivered, and a stalled session is worse than an ended one.
+
+Question: which reason code does that DISCONNECT carry?
+
+| Option | Trade-off |
+| --- | --- |
+| 0x9B, QoS not supported (chosen after a review, the owner has been told and has not explicitly accepted it) | MQTT 5 section 3.3.4 addresses this case: "If a Client receives an unsolicited Application Message (not resulting from a subscription) which has a QoS greater than Maximum QoS, it uses a DISCONNECT packet with Reason Code 0x9B (QoS not supported) as described in section 4.13 Handling errors." A conforming broker reaches this code through a subscription that it assigned or that another program left in the session, which is no protocol error of the broker. The reason code table of section 3.14.2.1 lists 0x9B with the sender "Server" and the description "The Client specified a QoS greater than the QoS specified in a Maximum QoS in the CONNACK", so the specification disagrees with itself, and a broker that follows the table may log an unexpected code. |
+| 0x82, Protocol Error (the code the request named, and the first version of this change) | The table lets a client send it. It blames the broker for a PUBLISH that a conforming broker can send. |
+| 0x83, Implementation specific error | The table lets a client send it, and it says the packet is valid. No sentence of the specification names it for this case. |
+
+Reason given by the pull request author: the sentence of section 3.3.4 is the only one that addresses a client that gets a QoS it does not support, and the table row describes the other direction. The error keeps the code `ERR_MQTT_PROTOCOL` and the class `ProtocolInputError`, and its `reasonCode` is 0x9B. 0x82 stays for the packets that a conforming broker cannot send, such as a PUBREL before the client's PUBREC.
+
+Question: may a client set `onQosTwoMessage` without `onQosOneMessage`?
+
+| Option | Trade-off |
+| --- | --- |
+| No. `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens (chosen, proposed to the owner and not objected to) | The handlers then give one number, the highest QoS the client acknowledges, and `subscribe` already required both handlers for `qos: 2`. A caller that set only `onQosTwoMessage` must add a handler. |
+| Yes, and a QoS 1 PUBLISH ends the session | It keeps existing callers working until a publisher uses QoS 1 on a topic they subscribed to at QoS 2. That is a failure in production that the options could have shown at start. |
+
+Question: how does a resumed session learn that its subscriptions need a handler the new client lacks?
+
+| Option | Trade-off |
+| --- | --- |
+| The session state records the highest QoS that a SUBACK granted, and `connect()` with Clean Start false rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens (chosen) | One number in the state and one comparison per connection. The mistake shows before any packet, as the other session options do. The record does not fall when a subscription ends, so a client that unsubscribed from its only QoS 2 filter still needs both handlers to resume. |
+| Reject after CONNACK with `ERR_MQTT_SESSION_CONFLICT` | It rejects only when the broker really resumed the session. That code tells a reconnecting client to retry, and a retry cannot add a handler, so the client would retry until its attempts run out. |
+| Record each filter with its granted QoS | Exact for the subscriptions the state has seen, and it falls after an unsubscribe. It costs memory per subscription and still misses the subscriptions below. |
+| Also record the requested QoS before the SUBSCRIBE is written (not implemented) | It closes the case of a SUBACK that never arrived, because the broker may hold a subscription that the state has not seen granted. It rejects a later connection also when the broker granted less than the request, and the record cannot fall once the SUBACK is lost. |
+| No record. The first PUBLISH above the handlers ends the session | Nothing to store. The mistake in the client's options then shows only when a message arrives. |
+
+Reason given by the pull request author: the chosen record is the smallest one that turns the common mistake into an argument error. No record in the client is complete. The state does not know a subscription of another process under the same Client Identifier, of an earlier process whose state is gone, one whose SUBACK never arrived, or one the broker assigned. For those the first PUBLISH above the handlers still ends the session with DISCONNECT 0x9B, and [Error codes](errors.md#gaps) lists the case. `drop()` of the session state resets the record, as the start of a new session does.
+
+Question: what does a resumed session do with the duplicate of a QoS 2 PUBLISH whose handler an earlier connection started and that still runs?
+
+| Option | Trade-off |
+| --- | --- |
+| Hold the PUBREC until that handler settles, in the one receive slot (chosen, as the owner asked) | The broker cannot finish the exchange before the handler fulfilled, so a handler that fails gets the message again, and no second message arrives beside a running handler. A handler that never settles ends each connection that waits for it at the operation deadline. |
+| Send PUBREC at once, as before | The session moves on while the old handler runs. A handler that fails afterwards loses the message, and nothing reports it. In a fuzz run of the review, every lost message came through this path. |
+| Call the handler again at once | No wait, and two calls for one delivery run at the same time. |
+
+Question: is a QoS 2 PUBLISH without DUP a duplicate when an earlier connection stored its Packet Identifier?
+
+This question came from a reproduction on `main`. A broker loses its session, the CONNACK with Session Present false is lost with its connection, and the next CONNACK says Session Present true for the broker's new session. A new message under a stored identifier then got PUBREC and never reached the handler.
+
+| Option | Trade-off |
+| --- | --- |
+| No. It is a new message, and its delivery replaces the record (chosen) | A new message of the replaced session reaches the handler when its first copy arrives. When that first copy is lost with its connection, the broker sends the message again with DUP, as MQTT-3.3.1-1 requires, and the client still takes it for the stored one. That part of the loss stays, as a known limit. A broker that breaks MQTT-3.3.1-1 and sends a PUBLISH again without DUP on a resumed session gets its message delivered twice. MQTT-4.3.3-10 does not name the DUP flag, so the client relies on the sender's clause where the receiver's clause is silent. |
+| Yes, as before | The client never delivers twice, whatever the broker does. With a conforming broker it loses a message without an error in the case above. |
+| Drop the stored identifiers after a connection attempt that wrote CONNECT and read no CONNACK | It needs no DUP flag. Most such attempts fail for a network reason while the broker keeps its session. The broker then sends its PUBLISH again with DUP, and the client, which dropped the identifier, delivers the message a second time with a conforming broker. Another branch uses this rule for subscriptions, where making a subscription again does no harm. A second delivery does. |
+| End the session with a protocol error | It reports the mismatch. The broker did nothing wrong in the case above, and after the reconnect it sends the message again with DUP under the stored identifier, which loses it as before. |
+
+Reason given by the pull request author: section 3.3.1.1 defines DUP 0 as the first attempt to send the packet, and MQTT-2.2.1-4 and MQTT-4.4.0-1 leave a conforming sender no way to send DUP 0 under an identifier that the receiver recorded on an earlier connection of the same session. The rule applies only to identifiers of earlier connections, because a session cannot change within a connection. The rule closes the loss for a first copy that arrives and not for one that is lost, because the specification gives a receiver nothing to tell a new message with DUP from the stored one: "The receiver of an MQTT Control Packet that contains the DUP flag set to 1 cannot assume that it has seen an earlier copy of this packet." [QoS 2](qos2.md#a-publish-without-dup-for-a-stored-identifier) quotes the clauses and states the known limit with its three conditions.
+
+Consequences, added by the pull request author:
+
+- A handler option that is neither undefined nor a function, such as `null`, rejects at `connect()` with `ERR_MQTT_INVALID_ARGUMENT`. Before, the client took `null` for a handler and acknowledged a PUBLISH that no code received. The declared types already refused such a value.
+- A session that stalled now ends. A client without `onQosOneMessage` that received a QoS 1 PUBLISH kept running and got no further QoS 1 or QoS 2 message. It now ends with `ERR_MQTT_PROTOCOL`, and a reconnecting client stops with the reason `fatal`.
+- A packet other than CONNACK before CONNACK ends the attempt for every QoS and handler set. Before, a QoS 0 PUBLISH, an acknowledgment or a PINGRESP before CONNACK was ignored and `connect()` succeeded. The error of a QoS 1 or QoS 2 PUBLISH before CONNACK is now a `ProtocolInputError` with reason 0x82. Its message changed to `MQTT PUBLISH arrived before CONNACK`.
+- The client still sends no DISCONNECT before CONNACK. MQTT 5 section 4.13.1 says a client SHOULD send one with the reason code and section 3.1.4 lets a client send packets before CONNACK, so the text allows the DISCONNECT and does not require it. The documented behavior stays, as for every other protocol error in that phase.
+- A DISCONNECT before CONNACK keeps its own outcome, `ERR_MQTT_BROKER_DISCONNECT` with the broker's reason code, although MQTT-3.2.0-1 forbids the packet. The reason code tells a reconnecting client whether to retry.
+- A PUBREL for a publication whose handler still runs is a protocol error with reason 0x82 on every connection of the session. Before, that held only for a handler of the current connection, and the PUBREL for a handler of an earlier connection got PUBCOMP.
+- The duplicate that waits takes the receive slot of its connection. A broker that sends a second QoS 1 or QoS 2 PUBLISH beside it gets DISCONNECT 0x93. Before, identifiers of earlier connections never held the slot.
+- The packet listener of a transport no longer filters by handler. It forwards a PUBLISH of every QoS, and the session decides.
+- The QoS 2 guide said that a duplicate is recognized "with or without the DUP flag". That now holds only on the connection that received the first PUBLISH.
+
+What follows: [Inbound QoS 1](qos1-receive.md#a-publish-the-client-cannot-acknowledge) states the rule for a PUBLISH above the handlers, and [QoS 2](qos2.md#handler-failures) the held PUBREC. A journal for #14 has to store the granted QoS with the session.
+
 ## The session journal is a segment of checksummed commit frames
 
 Written on 28 November 2026 (UTC), for [#14](https://github.com/dvkam/mqtt/issues/14). A design for the session journal was written in a working session, with options and a recommendation for each choice, and the pull requests for #14 follow it. The options below were not put to the owner as a question. The pull request author chose among them, and the owner has not accepted them yet. Status: in the pull request for `feat/journal-format`, not merged when this entry was written. That pull request adds the format and its recovery rules as functions over bytes. Nothing reads or writes a file yet, and no entry point exports the module.
@@ -67,6 +145,7 @@ Consequences, added by the pull request author:
 - The module imports `node:zlib`, so it is for Node. `mqtt`, `mqtt/browser` and `mqtt/portable` do not import it, and the browser bundles do not change.
 
 What follows: [Session journal](journal.md) describes the format. The storage that reads and writes the segments, the lock, the entry point and the client changes are later pull requests for #14. The durability level, the session expiry rule, the error codes, the entry point name, the fields of a recovered publication, the inbound Receive Maximum and the takeover option are choices of those pull requests, and each records its own entry.
+
 ## Subscribe on a resumed session unless the client knows that the session holds the subscriptions
 
 Written on 28 November 2026 (UTC), for the reconnect work of [#12](https://github.com/dvkam/mqtt/issues/12). The defect has no issue of its own. A probe over a scripted transport showed that a reconnecting client with `resume` and `subscriptions` could be connected without its subscriptions. When a connection ended before its SUBACK arrived and the broker then answered Session Present true, the client sent no SUBSCRIBE and no event reported it. The options below were not put to the owner as a question. The pull request author chose among them, and a review changed two of the choices, as the entry says. The owner has not accepted them yet. Status: in [#207](https://github.com/dvkam/mqtt/pull/207), not merged when this entry was written.
@@ -152,6 +231,10 @@ Consequences, added by the pull request author:
 - The client answers no PUBREC and no PUBREL once `disconnect()` was called, also during the drain. MQTT-4.3.3-4 and MQTT-4.3.3-11 ask for those answers, so [QoS 2](qos2.md#known-limit) lists this as a known limit.
 
 What follows: [QoS 2](qos2.md) is the guide. The journal that survives a process restart is #14, and it has to store the same phases and inbound identifiers. The session binding reports each step of an inbound delivery, so a journal can store a Packet Identifier when the handler fulfilled and not before.
+
+Update, 28 November 2026: [#204](https://github.com/dvkam/mqtt/pull/204) merged this work on 28 November 2026.
+
+Update, 28 November 2026: the entry "End the session on a PUBLISH the client cannot acknowledge, and hold the PUBREC of a duplicate" closes the open case of the first consequence. A resumed session now holds the PUBREC of the duplicate until the handler of the earlier connection settles. It also makes `onQosTwoMessage` without `onQosOneMessage` an argument error, where this entry required both handlers only at `subscribe`.
 
 ## Target ES2025 and support Node 26 only
 
