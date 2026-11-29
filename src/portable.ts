@@ -826,7 +826,7 @@ class PortableClient<Bytes extends Uint8Array> {
    */
   private transmitDurable(transmit: Transmit): Transmit {
     return async (
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- OutgoingPublication carries the caller's Uint8Array payload, which the PUBLISH must reference without a copy (src/publication.ts).
+      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `publication` carries the caller's payload, which `transmit` puts into the PUBLISH packet without a copy and hands to `PacketTransport.send` as writable (`packetTransport` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
       publication,
       messageId,
       acknowledgment,
@@ -1328,12 +1328,7 @@ function publishPacket(publication: OutgoingPublication, messageId?: number, dup
   };
 }
 
-type Transmit = (
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- OutgoingPublication carries the caller's Uint8Array payload, which the PUBLISH must reference without a copy (src/publication.ts).
-  publication: OutgoingPublication,
-  messageId: number,
-  acknowledgment: Readonly<Promise<number>>,
-) => Promise<number>;
+type Transmit = ConstructorParameters<typeof OutboundQosOne<OutgoingPublication>>[2];
 
 function ignore(): void {}
 
