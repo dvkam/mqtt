@@ -966,9 +966,8 @@ class PortableClient<Bytes extends Uint8Array> {
     try {
       await committed;
     } catch (reason) {
-      const failure = reason instanceof Error ? reason : new Error('MQTT session state failed', { cause: reason });
-      if (this.failure === undefined)
-        void this.abort(endingFailure(failure), this.writesEnded === undefined ? 0 : undefined).catch(ignore);
+      const failure = storeFailure(reason);
+      if (this.failure === undefined) void this.abort(failure, this.writesEnded === undefined ? 0 : undefined).catch(ignore);
       // The session failed in the call above, unless it had failed before.
       throw this.failure ?? failure;
     }
@@ -1293,6 +1292,8 @@ class PortableClient<Bytes extends Uint8Array> {
     });
     try {
       await Promise.race([released, deadline]);
+    } catch (reason) {
+      throw storeFailure(reason);
     } finally {
       clearTimeout(timer);
     }
@@ -1455,6 +1456,14 @@ function uncertainPublication(
 
 function sessionError(error: Readonly<Error>, uncertain: readonly UncertainPublication[] | undefined): SessionEnd {
   return uncertain === undefined || uncertain.length === 0 ? { kind: 'error', error } : { kind: 'error', error, uncertain };
+}
+
+/**
+ * The error that a failed store ends the session with: its own Error, a plain Error with a value that is not one as the
+ * cause, and a fatal copy of a non-fatal `MqttError`.
+ */
+function storeFailure(reason: unknown): Error {
+  return endingFailure(reason instanceof Error ? reason : new Error('MQTT session state failed', { cause: reason }));
 }
 
 function closingError(): MqttError {

@@ -565,6 +565,19 @@ test('MQTT-3.14.4-1: a store that fails after disconnect() wrote DISCONNECT writ
   expect(ends).toEqual([{ kind: 'disconnect' }]);
 });
 
+test('disconnect() rejects with a fatal copy when the store fails with a non-fatal MqttError after DISCONNECT', async () => {
+  const { store, session } = await open({ answer: acknowledge });
+  const publishing = session.publish('a', 'x', { qos: 1 });
+  await settle();
+  store.flush();
+  await publishing;
+  const closing = track(session.disconnect());
+  await settle();
+  const failure = new MqttError('ERR_MQTT_CAPACITY', 'The store is full', { fatal: false });
+  store.fail(failure);
+  await expect(closing.promise).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY', fatal: true, cause: failure });
+});
+
 test('MQTT-3.14.4-1: a store that fails while DISCONNECT is written ends the session without a second DISCONNECT', async () => {
   const { store, peer, session, ends, sent } = await open({ answer: acknowledge, hold: ({ cmd }) => cmd === 'disconnect' });
   const publishing = track(session.publish('a', 'x', { qos: 1 }));
