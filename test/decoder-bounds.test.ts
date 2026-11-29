@@ -64,3 +64,26 @@ test('the property section rejects a two-byte value with one byte missing', () =
 test('decodeUtf8 rejects a range that ends past the bytes', () => {
   expect(decodeUtf8(Uint8Array.of(0x61), 0, 2)).toBeUndefined();
 });
+
+test('the framer does not complete a packet with bytes that a view claims and does not hold', () => {
+  const commands: string[] = [];
+  const framer = new PacketFramer({
+    onPacket(packet: Readonly<{ cmd: string }>) {
+      commands.push(packet.cmd);
+    },
+  });
+  // PUBLISH with Remaining Length 4, of which two bytes arrived.
+  framer.push(overlong([0x30, 4, 0, 1], 3));
+  expect(commands).toEqual([]);
+  expect(() => {
+    framer.finish();
+  }).toThrow('Truncated MQTT packet at end of input');
+});
+
+test('the portable decoder does not complete a frame with bytes that a view claims and does not hold', () => {
+  const decoder = new PacketDecoder();
+  expect(decoder.push(overlong([0x30, 4, 0, 1], 3))).toEqual([]);
+  expect(() => {
+    decoder.finish();
+  }).toThrow('Truncated MQTT packet at end of input');
+});

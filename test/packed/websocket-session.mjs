@@ -5,7 +5,7 @@ import { checkWills } from './will-scenario.mjs';
 
 /** @param {string} url */
 export async function mqttWillNotifications(url) {
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `options` is typed `WillClientOptions`, which this file cannot write in a read-only form by name, so the accepted type would be a hand-written copy of it. The deep read-only type in `src/util/bytes.ts` is not part of the published package, which is all this file imports.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `options` holds an AbortSignal and a Will with byte views, so `Readonly<WillClientOptions>` still fails the rule. The deep read-only type is internal and this file imports only the published package, so the accepted type would be a hand-written copy of the option type.
   return checkWills((options) => createBrowserClient({ ...options, url }));
 }
 
@@ -37,11 +37,11 @@ export async function mqttClientSession(url) {
   const client = await createBrowserClient({
     url,
     clientId: 'browser-client-ci',
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` is typed `BrowserMessage`, which this file cannot write in a read-only form by name, so the accepted type would be a hand-written copy of it. The deep read-only type in `src/util/bytes.ts` is not part of the published package, which is all this file imports. `BrowserMessage` is declared in `src/browserClient.ts`.
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` is the message the client delivers, whose payload is a writable byte view, so `Readonly<...>` of its type still fails the rule. The deep read-only type is internal and this file imports only the published package, so the accepted type would be a hand-written copy of the message type with a read-only payload.
     onMessage(packet) {
       receive?.({ topic: packet.topic, payload: Array.from(packet.payload) });
     },
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` is typed `BrowserQosOneMessage`, which this file cannot write in a read-only form by name, so the accepted type would be a hand-written copy of it. The deep read-only type in `src/util/bytes.ts` is not part of the published package, which is all this file imports. `BrowserQosOneMessage` is declared in `src/browserClient.ts`.
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` is the message the client delivers, whose payload is a writable byte view, so `Readonly<...>` of its type still fails the rule. The deep read-only type is internal and this file imports only the published package, so the accepted type would be a hand-written copy of the message type with a read-only payload.
     async onQosOneMessage(packet) {
       if (!(packet.payload instanceof Uint8Array) || packet.messageId <= 0) throw new Error('Unexpected browser QoS 1 message');
       inbound.push(new TextDecoder().decode(packet.payload));

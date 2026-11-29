@@ -3,7 +3,7 @@ import { encodePacket, PacketDecoder } from 'mqtt/codec';
 export { createBrowserClient } from 'mqtt/browser';
 
 /** @param {import('mqtt/codec').WirePacket} packet */
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The fixture exercises native mutable objects and packet buffers with their declared API types.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `Readonly<WirePacket>` still fails the rule, because a CONNECT packet holds a Will with writable members. The deep read-only type is internal and this file imports only the published package, so the accepted type would be a hand-written copy of the packet type.
 export function codecRoundTrip(packet) {
   return new PacketDecoder().push(encodePacket(packet));
 }
@@ -21,7 +21,7 @@ export async function exchange(url) {
       const options = { once: true, signal: listeners.signal };
       socket.addEventListener(
         'message',
-        // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The fixture exercises native mutable objects and packet buffers with their declared API types.
+        // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `event` is typed `MessageEvent<any>`, and `Readonly<MessageEvent<any>>` still fails the rule, so the accepted type would be a hand-written list of the members used here, which has to change with every new use of `event`. The deep read-only type in `src/util/bytes.ts` is not part of the published package, which is all this file imports. `MessageEvent` is declared in `the DOM library`.
         (event) => {
           resolve(Array.from(new Uint8Array(checkedArrayBuffer(event.data))));
         },
