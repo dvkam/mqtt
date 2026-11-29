@@ -914,9 +914,10 @@ class PortableClient<Bytes extends Uint8Array> {
           } finally {
             if (turn === ended) turn = undefined;
           }
-          // MQTT-3.14.4-1: nothing follows a DISCONNECT that became due during the wait.
-          if (this.writesEnded) throw this.writesEnded;
         }
+        // MQTT-3.14.4-1: nothing follows a DISCONNECT that became due during the wait. A session that ended before the
+        // call has no wait, and its change may not be durable either.
+        if (this.writesEnded) throw this.writesEnded;
       }
       await send(packet);
     };

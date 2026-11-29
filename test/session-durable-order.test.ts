@@ -738,6 +738,28 @@ test('disconnect() waits for the last changes no longer than the operation timeo
   expect(peer.connection(0).closes).toEqual([false]);
 });
 
+test.each([
+  ['a second CONNACK', [0x20, 3, 0, 0, 0], ['pubrec 7', 'disconnect']],
+  ['a DISCONNECT of the broker', [0xe0, 0], ['pubrec 7']],
+] as const)('no PUBCOMP leaves once %s ended the session while the release was not durable', async (_, ending, wire) => {
+  const { store, peer, sent } = await open({}, { onQosOneMessage() {}, onQosTwoMessage() {} });
+  peer.connection(0).deliver(inbound(7));
+  await settle();
+  store.flush();
+  await settle();
+  expect(sent()).toEqual(['pubrec 7']);
+  const commits = store.commits();
+  peer.connection(0).deliver({ cmd: 'pubrel', messageId: 7, reasonCode: 0 });
+  peer.connection(0).deliverBytes(ending);
+  await settle();
+  expect(sent()).toEqual(wire);
+  // A session that ended commits nothing more.
+  expect(store.commits()).toBe(commits);
+  store.flush();
+  await settle();
+  expect(sent()).toEqual(wire);
+});
+
 test('MQTT-3.14.4-1: no PUBLISH follows a DISCONNECT that became due while its record was written', async () => {
   const { store, peer, session, sent } = await open({ answer: acknowledge, hold: ({ cmd }) => cmd === 'disconnect' });
   const publishing = track(session.publish('a', 'x', { qos: 1 }));
