@@ -97,8 +97,10 @@ export class PacketFramer {
       while (index < bytes.length) {
         if (this.remainder) {
           const count = Math.min(this.remainder.length - this.offset, bytes.length - index);
-          this.remainder.set(bytes.subarray(index, index + count), this.offset);
-          this.offset += count;
+          const part = bytes.subarray(index, index + count);
+          this.remainder.set(part, this.offset);
+          // A view never yields more bytes than it holds, so only the bytes that arrived fill the packet.
+          this.offset += part.length;
           index += count;
           this.flush();
           continue;
