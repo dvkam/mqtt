@@ -88,6 +88,7 @@ Consequences, added by the pull request author:
 - The QoS 2 guide said that a duplicate is recognized "with or without the DUP flag". That now holds only on the connection that received the first PUBLISH.
 
 What follows: [Inbound QoS 1](qos1-receive.md#a-publish-the-client-cannot-acknowledge) states the rule for a PUBLISH above the handlers, and [QoS 2](qos2.md#handler-failures) the held PUBREC. A journal for #14 has to store the granted QoS with the session.
+
 ## The session journal is a segment of checksummed commit frames
 
 Written on 28 November 2026 (UTC), for [#14](https://github.com/dvkam/mqtt/issues/14). A design for the session journal was written in a working session, with options and a recommendation for each choice, and the pull requests for #14 follow it. The options below were not put to the owner as a question. The pull request author chose among them, and the owner has not accepted them yet. Status: in the pull request for `feat/journal-format`, not merged when this entry was written. That pull request adds the format and its recovery rules as functions over bytes. Nothing reads or writes a file yet, and no entry point exports the module.
@@ -144,6 +145,7 @@ Consequences, added by the pull request author:
 - The module imports `node:zlib`, so it is for Node. `mqtt`, `mqtt/browser` and `mqtt/portable` do not import it, and the browser bundles do not change.
 
 What follows: [Session journal](journal.md) describes the format. The storage that reads and writes the segments, the lock, the entry point and the client changes are later pull requests for #14. The durability level, the session expiry rule, the error codes, the entry point name, the fields of a recovered publication, the inbound Receive Maximum and the takeover option are choices of those pull requests, and each records its own entry.
+
 ## Subscribe on a resumed session unless the client knows that the session holds the subscriptions
 
 Written on 28 November 2026 (UTC), for the reconnect work of [#12](https://github.com/dvkam/mqtt/issues/12). The defect has no issue of its own. A probe over a scripted transport showed that a reconnecting client with `resume` and `subscriptions` could be connected without its subscriptions. When a connection ended before its SUBACK arrived and the broker then answered Session Present true, the client sent no SUBSCRIBE and no event reported it. The options below were not put to the owner as a question. The pull request author chose among them, and a review changed two of the choices, as the entry says. The owner has not accepted them yet. Status: in [#207](https://github.com/dvkam/mqtt/pull/207), not merged when this entry was written.
