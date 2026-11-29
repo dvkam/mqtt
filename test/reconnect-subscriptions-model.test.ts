@@ -272,7 +272,8 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
       onSessionEnd() {
         connections.at(-1)?.sessionEnd.resolve();
       },
-      ...(mode === 'resume' ? {} : { cleanStart: false }),
+      // The broker can hold a session of an earlier client, which a state of this client does not hold.
+      ...(mode === 'resume' ? {} : { cleanStart: false, adoptBrokerSession: true }),
       ...(mode === 'a sessionState in the factory options' ? { sessionState: createSessionState() } : {}),
     },
     {

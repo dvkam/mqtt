@@ -16,7 +16,10 @@ import { bindSessionState, isSessionExpiryInterval, type SessionState } from './
 export interface Reconnectable {
   /**
    * The Clean Start flag of each attempt. With `resume`, only the first attempt uses it. Later attempts send false once a
-   * session connected, and true again after `resetSession()`. Without `resume`, false needs a `sessionState`.
+   * session connected, and true again after `resetSession()`. They also send true after an attempt that ended with
+   * `ERR_MQTT_SESSION_MISSING`, which a first attempt with false gets when the broker still keeps a session of an
+   * earlier process. Set `adoptBrokerSession` to continue that session instead. Without `resume`, false needs a
+   * `sessionState`.
    */
   cleanStart?: boolean;
   /**
@@ -234,8 +237,11 @@ const wsMessageTooLong = 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH';
 
 type StopReason = Extract<ReconnectEvent, { kind: 'stopped' }>['reason'];
 
-function stopReason(error: Readonly<Error>): 'refused' | 'fatal' | undefined {
+function stopReason(error: Readonly<Error>, resuming: boolean): 'refused' | 'fatal' | undefined {
   if (error instanceof MqttError) {
+    // With `resume` the next attempt sends Clean Start true, which the caller of this function arranges. Without it
+    // every attempt would send the same CONNECT and get the same answer.
+    if (error.code === 'ERR_MQTT_SESSION_MISSING') return resuming ? undefined : 'fatal';
     if (error.code === 'ERR_MQTT_REFUSED') return retryRefusals.has(error.reasonCode) ? undefined : 'refused';
     if (error.code === 'ERR_MQTT_BROKER_DISCONNECT') return stopDisconnects.has(error.reasonCode) ? 'fatal' : undefined;
     return retryCodes.has(error.code) ? undefined : 'fatal';
@@ -407,7 +413,10 @@ export function createReconnectingClient<Options extends Reconnectable>(
     }
     if (userSignal?.aborted === true) return;
     const { error } = event;
-    const reason = stopReason(error);
+    // MQTT-3.2.2-4: the broker continued a session that the session state does not hold, and the connection closed. The
+    // client is to keep a connection, so the next attempt starts a new session, as MQTT 5 section 3.2.2.1.1 suggests.
+    if (shared !== undefined && error instanceof MqttError && error.code === 'ERR_MQTT_SESSION_MISSING') cleanStart = true;
+    const reason = stopReason(error, shared !== undefined);
     if (reason !== undefined) {
       stop(reason, error);
       return;

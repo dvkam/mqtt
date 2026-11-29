@@ -9,8 +9,9 @@
 \* the onMessage call.
 \* Not modeled: Clean Start false and stored session state. With cleanStart false, receiveConnack accepts Session
 \* Present true with reason code 0 only, and open resumes the stored publications. A refused CONNACK with Session
-\* Present true stays a protocol error. No model covers that path. test/session-resume.test.ts checks it. Packet
-\* bytes and the notice are also left out.
+\* Present true stays a protocol error. No model covers that check. test/session-resume.test.ts checks it.
+\* SessionHeld covers whether the session state then continues the broker's session. Packet bytes and the notice are
+\* also left out.
 CONSTANT Fault
 VARIABLES phase, cause, presentObserved, refusedPresent, delivered
 vars == <<phase, cause, presentObserved, refusedPresent, delivered>>

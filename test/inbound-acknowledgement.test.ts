@@ -352,7 +352,7 @@ test('an unsubscribe does not lower what the session state was granted', async (
   });
 });
 
-test('a resumed broker session that the session state does not know ends on a PUBLISH above the handlers', async () => {
+test('an adopted broker session that the session state does not know ends on a PUBLISH above the handlers', async () => {
   // Another process subscribed at QoS 2 under this Client Identifier. The new state has no record of it.
   const peer = exchangeBroker({ connack: () => ({ sessionPresent: true }) });
   const ends: SessionEnd[] = [];
@@ -361,6 +361,7 @@ test('a resumed broker session that the session state does not know ends on a PU
     cleanStart: false,
     sessionExpiryInterval: 60,
     sessionState: createSessionState(),
+    adoptBrokerSession: true,
     onSessionEnd(event) {
       ends.push(event);
     },

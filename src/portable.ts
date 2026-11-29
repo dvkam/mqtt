@@ -82,6 +82,8 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
   session?: SessionBinding;
   /** Releases the claim on `session`. The client calls it when the connection ends. */
   releaseSession?: () => void;
+  /** Whether `session` takes a session that the broker kept and it does not hold. Defaults to false. */
+  adoptBrokerSession?: boolean;
   timeoutMs?: number;
   onDiagnostic?: DiagnosticObserver;
   onSessionEnd?: SessionEndObserver;
@@ -467,7 +469,7 @@ class PortableClient<Bytes extends Uint8Array> {
       this.session?.record,
     );
     this.outbound = outbound;
-    const resumed = this.session?.resume(connection);
+    const resumed = this.session?.resume(connection, this.options.adoptBrokerSession === true);
     if (resumed instanceof MqttError) {
       await this.abort(resumed, 0);
       throw resumed;

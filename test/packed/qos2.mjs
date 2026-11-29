@@ -316,19 +316,25 @@ try {
     { payload: 'after the held PUBREC', dup: false },
   ]);
 
-  // A broker session that another process left behind holds a QoS 2 subscription. A client without onQosTwoMessage
-  // resumes it with a new session state, which knows nothing of that subscription. The broker delivers at QoS 2, and
-  // the client ends the session instead of leaving the PUBLISH without an answer.
+  // A broker session that another process left behind holds a QoS 2 subscription. A new session state holds no
+  // session, so the client closes the connection when the broker resumes one (MQTT-3.2.2-4). With adoptBrokerSession
+  // a client without onQosTwoMessage continues that session with a state that knows nothing of the subscription. The
+  // broker delivers at QoS 2, and the client ends the session instead of leaving the PUBLISH without an answer.
   const leftBehind = { host, port: brokerPort, clientId: `packed-qos2-left-${process.pid}`, sessionExpiryInterval: 60 };
   const owner = await createTcpClient({ ...leftBehind, onQosOneMessage() {}, onQosTwoMessage() {} }).connect();
   assert.deepEqual(await owner.subscribe(`${topic}/left/#`, { qos: 2 }), { grantedQos: 2, reasonCode: 2 });
   await owner.disconnect();
+  await assert.rejects(
+    createTcpClient({ ...leftBehind, cleanStart: false, sessionState: createSessionState() }).connect(),
+    { code: 'ERR_MQTT_SESSION_MISSING' },
+  );
   /** @type {import('mqtt').SessionEnd[]} */
   const ends = [];
   const successor = await createTcpClient({
     ...leftBehind,
     cleanStart: false,
     sessionState: createSessionState(),
+    adoptBrokerSession: true,
     onQosOneMessage() {},
     onSessionEnd(event) {
       ends.push(event);
