@@ -81,6 +81,12 @@ function inbound(messageId: number, dup = false): Delivery {
 
 const stored = (topic: string, messageId: number, qos: 1 | 2) => ({ topic, messageId, qos, acknowledged: false });
 
+/** Run microtasks until the client has called `commit` `count` times in all. */
+async function untilCommits(store: DurableSession, count: number): Promise<void> {
+  for (let turn = 0; turn < 100 && store.commits() < count; turn++) await Promise.resolve();
+  expect(store.commits()).toBe(count);
+}
+
 test('a new session is durable before connect() resolves and before the client answers a packet', async () => {
   const store = durableSession({ mode: 'hand' });
   const received: string[] = [];
@@ -180,6 +186,58 @@ test('a wait in a chain commits nothing after the session ended', async () => {
       setImmediate(resolve);
     });
   expect(store.commits()).toBe(commits);
+});
+
+test('a written publication that the session end rejects commits nothing after the end', async () => {
+  const { store, peer, session, sent } = await open({});
+  const written = track(session.publish('a', 'x', { qos: 1 }));
+  await settle();
+  store.flush();
+  await settle();
+  expect(sent()).toEqual(['publish a qos 1 id 1']);
+  const commits = store.commits();
+  peer.connection(0).end();
+  await expect(written.promise).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+  await settle();
+  expect(store.commits()).toBe(commits);
+});
+
+test('MQTT-4.6.0-1: a PUBLISH waits for an earlier wait that is still open when the one before both ended', async () => {
+  const { store, session, sent } = await open({ answer: acknowledge });
+  const first = session.publish('a', 'x', { qos: 1 });
+  // The first wait is fulfilled, and the second record goes to the next batch before the first wait ends.
+  store.flush();
+  const second = session.publish('b', 'x', { qos: 1 });
+  await settle();
+  expect(sent()).toEqual(['publish a qos 1 id 1']);
+  // The store fulfills the second wait inside the commit of the third, which then returns undefined.
+  store.flushInNextCommit();
+  const third = session.publish('c', 'x', { qos: 1 });
+  await Promise.all([first, second, third]);
+  expect(sent()).toEqual(['publish a qos 1 id 1', 'publish b qos 1 id 2', 'publish c qos 1 id 3']);
+});
+
+test('MQTT-4.6.0-4: a PUBREL waits for an earlier wait that is still open when the one before both ended', async () => {
+  const { store, peer, session, sent } = await open({
+    answer: (packet) => (packet.cmd === 'pubrel' ? acknowledge(packet) : undefined),
+  });
+  const publishing = ['a', 'b', 'c'].map(async (topic) => session.publish(topic, 'x', { qos: 2 }));
+  await settle();
+  store.flush();
+  await settle();
+  const before = store.commits();
+  peer.connection(0).deliver({ cmd: 'pubrec', messageId: 1, reasonCode: 0 });
+  await untilCommits(store, before + 1);
+  // The first wait is fulfilled, and the second PUBREC goes to the next batch before the first wait ends.
+  store.flush();
+  peer.connection(0).deliver({ cmd: 'pubrec', messageId: 2, reasonCode: 0 });
+  await untilCommits(store, before + 2);
+  await settle();
+  expect(sent().slice(3)).toEqual(['pubrel 1']);
+  store.flushInNextCommit();
+  peer.connection(0).deliver({ cmd: 'pubrec', messageId: 3, reasonCode: 0 });
+  await Promise.all(publishing);
+  expect(sent().slice(3)).toEqual(['pubrel 1', 'pubrel 2', 'pubrel 3']);
 });
 
 test('MQTT-4.3.3-6: the PUBREC of a publication is durable before its PUBREL', async () => {
@@ -335,6 +393,42 @@ test('MQTT-4.6.0-3: the PUBREC for a resent PUBLISH that an earlier connection d
   await settle();
   expect(second.peer.sent(0).filter((packet) => packet.startsWith('pubrec'))).toEqual(['pubrec 7', 'pubrec 8']);
   expect(second.peer.sent(0)).toContain('publish p qos 1 id 1');
+});
+
+test('MQTT-4.6.0-3: a PUBREC waits for an earlier wait that is still open when the one before both ended', async () => {
+  const store = durableSession({ mode: 'hand' });
+  const options: Options = { cleanStart: false, onQosOneMessage() {}, onQosTwoMessage() {} };
+  const script: ExchangeScript = { connack: () => ({ sessionPresent: store.durable().length > 0 }) };
+  const first = connect(store, script, options);
+  await settle();
+  store.flush();
+  await first.connecting.promise;
+  first.peer.connection(0).deliver(inbound(7));
+  await settle();
+  store.flush();
+  await settle();
+  first.peer.connection(0).end();
+  await settle();
+
+  const second = connect(store, script, options);
+  const session = await second.connecting.promise;
+  void session.publish('p', 'x', { qos: 1 }).catch(() => {});
+  await settle();
+  const before = store.commits();
+  second.peer.connection(0).deliver(inbound(7, true));
+  await untilCommits(store, before + 1);
+  // The PUBREC of the resent PUBLISH is fulfilled, and the delivery of the next message goes to the next batch before
+  // that wait ends.
+  store.flush();
+  second.peer.connection(0).deliver(inbound(8));
+  await untilCommits(store, before + 2);
+  await settle();
+  expect(second.peer.sent(0).filter((packet) => packet.startsWith('pubrec'))).toEqual(['pubrec 7']);
+  // The store fulfills the wait of PUBREC 8 inside the commit of the next PUBREC, which then returns undefined.
+  store.flushInNextCommit();
+  second.peer.connection(0).deliver(inbound(7, true));
+  await settle();
+  expect(second.peer.sent(0).filter((packet) => packet.startsWith('pubrec'))).toEqual(['pubrec 7', 'pubrec 8', 'pubrec 7']);
 });
 
 test('the PUBCOMP for a PUBREL that arrives with the CONNACK of a resumed session waits for the release', async () => {
