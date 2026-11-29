@@ -33,7 +33,7 @@ Question: where does the wait before the first PUBLISH sit?
 | In a wrapper around that function, which `open` installs only for a lease with `commit` (chosen) | The functions of the QoS 0 and QoS 1 publish path stay byte identical in the build. A session with a durable store calls one more function for each publish. |
 | In a wrapper around the packet writer, for every packet type | Every message path function stays identical. The client marks a PUBREL as handed over before it calls the writer, so a PUBCOMP that arrived during the wait would end an exchange whose PUBREL had not left. |
 
-Reason given by the pull request author: the proof by identity is stronger than a measurement, and it covers the path that most publishes take. The three places on the QoS 2 path, before PUBREL, PUBREC and PUBCOMP, have no function to wrap that is called at the right moment, so each got two lines, and the pull request measures them.
+Reason given by the pull request author: the proof by identity is stronger than a measurement, and it covers the path that most publishes take. The three places on the QoS 2 path, before PUBREL, PUBREC and PUBCOMP, have no function to wrap that is called at the right moment, so each got a test for `commit` and the wait behind it, and the pull request measures them. Before PUBREL the wait is a separate method that also waits for the wait of the PUBREC before, so the PUBRELs keep the order of their PUBRECs when a store returns undefined for a later one.
 
 Question: how does the state keep a connection that ended from changing it?
 

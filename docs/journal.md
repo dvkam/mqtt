@@ -43,8 +43,9 @@ The client also waits before `publish()` rejects for a refusal by the broker or 
 
 Nothing waits for the record of a PUBACK or a PUBCOMP. A process that stops before it is durable sends the PUBLISH again with DUP, which QoS 1 allows, or a PUBREL that the broker answers with PUBCOMP.
 
-Three more rules for the wait:
+Four more rules for the wait:
 
+- The PUBRELs leave in the order the PUBRECs arrived (MQTT-4.6.0-4). Each wait before a PUBREL also waits for the one before it, because a store may fulfill one wait and make the next PUBREC durable in the same turn, and `commit()` then returns undefined for the next one.
 - The operation timeout covers it. A commit that outlasts `timeoutMs` ends the session with `ERR_MQTT_TIMEOUT`, and the packet is not written. The record can still reach the disk, and the next connection then sends the publication.
 - A commit that rejects ends the session with the error of the store. The client writes DISCONNECT with reason 0, so the broker keeps its session.
 - A DISCONNECT that became due during the wait is the last packet (MQTT-3.14.4-1). The change stays stored for the next connection.
