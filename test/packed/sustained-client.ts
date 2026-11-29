@@ -43,7 +43,7 @@ async function runSession(
     clientId: 'sustained-' + mode,
     signal: controller.signal,
     timeoutMs: 1000,
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The browser message carries a mutable Correlation Data view.
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` already has a read-only type with an unknown payload, and the rule still reports it, because the Correlation Data of the message is a writable byte view. The deep read-only type is internal and this file imports only the published package, so the accepted type would be a hand-written copy of the message type.
     onMessage(packet: Readonly<Omit<BrowserMessage, 'payload'>> & Readonly<{ payload: unknown }>) {
       if (packet.topic === 'load/midpoint') midpoint.finish();
       if (packet.topic === 'load/end') ended.finish();
@@ -215,7 +215,7 @@ async function runBatchNetwork(url: string, mode: 'iterator' | 'batch-16') {
       clientId: 'packed-ready-' + mode,
       signal: controller.signal,
       timeoutMs: 1000,
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The browser message carries a mutable Correlation Data view.
+      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` already has a read-only type with an unknown payload, and the rule still reports it, because the Correlation Data of the message is a writable byte view. The deep read-only type is internal and this file imports only the published package, so the accepted type would be a hand-written copy of the message type.
       onMessage(packet: Readonly<Omit<BrowserMessage, 'payload'>> & Readonly<{ payload: unknown }>) {
         if (packet.topic === 'load/midpoint') midpoint.finish();
         if (packet.topic === 'load/end') end.finish();

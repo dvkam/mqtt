@@ -1,9 +1,7 @@
 /** @typedef {Pick<Readonly<import('mqtt/browser').BrowserClientOptions>, 'clientId' | 'signal' | 'will' | 'onMessage'>} WillClientOptions */
 
-export async function checkWills(
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The factory uses a native AbortSignal and mutable byte options.
-  /** @type {(options: WillClientOptions) => import('mqtt').ClientFactory} */ create,
-) {
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `options` holds an AbortSignal and a Will with byte views, so `Readonly<WillClientOptions>` still fails the rule. The deep read-only type is internal and this file imports only the published package, so the accepted type would be a hand-written copy of the option type.
+export async function checkWills(/** @type {(options: WillClientOptions) => import('mqtt').ClientFactory} */ create) {
   const decoded = new TextDecoder();
   /** @type {{topic: string, payload: string}[]} */
   const messages = [];
@@ -11,7 +9,7 @@ export async function checkWills(
   let arrived;
   const observer = await create({
     clientId: 'packed-will-observer',
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The callback receives the original mutable payload view.
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` is the message the client delivers, whose payload is a writable byte view, so `Readonly<...>` of its type still fails the rule. The deep read-only type is internal and this file imports only the published package, so the accepted type would be a hand-written copy of the message type with a read-only payload.
     onMessage(packet) {
       messages.push({ topic: packet.topic, payload: decoded.decode(packet.payload) });
       arrived?.();

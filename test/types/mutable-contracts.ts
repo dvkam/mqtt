@@ -19,7 +19,7 @@ export type PacketErrorMessageIsWritable = RequireTrue<
 export type WriterBytesAreWritable = RequireTrue<Same<Parameters<ByteWriter['write']>[0], Uint8Array<ArrayBuffer>>>;
 
 export const packetTransport: PacketTransport = {
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The assignment below checks that packed transport adapters can replace the payload.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This fixture writes `the payload of `packet`` on purpose, to check that the published types keep it writable for a consumer. A read-only parameter type would be false and would remove that check.
   async send(packet) {
     const admitted = await Promise.resolve(packet);
     if (admitted.cmd === 'publish') admitted.payload = new Uint8Array();
@@ -35,12 +35,12 @@ export const packetTransport: PacketTransport = {
 export const browserFactory = createBrowserClient({
   url: 'wss://localhost/mqtt',
   clientId: 'mutable-consumer',
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The fixture exercises native mutable objects and packet buffers with their declared API types.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This fixture writes `the topic and the payload of `message`` on purpose, to check that the published types keep it writable for a consumer. A read-only parameter type would be false and would remove that check.
   onMessage(message) {
     message.topic = 'consumer-normalized';
     message.payload = new Uint8Array();
   },
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Developer experience: this handler is the evidence that an application may write a QoS 2 message, which the suppression on onQosTwoMessage in src/portable.ts cites. A readonly parameter could not make these assignments.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This fixture writes `the payload of `message`` on purpose, to check that the published types keep it writable for a consumer. A read-only parameter type would be false and would remove that check.
   onQosTwoMessage(message) {
     message.payload = new Uint8Array();
     message.messageId = 0;

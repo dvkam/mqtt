@@ -6,7 +6,7 @@ let observing = false;
 export function observeProbe(port: number) {
   if (observing) throw new Error('Probe observations must run sequentially');
   let stopped = false;
-  // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply forwards the original native receiver and arguments.
+  // oxlint-disable-next-line typescript/unbound-method -- Removing it would cost developer experience. The probe wraps `Socket.prototype.write` in a `Proxy`, which needs the method without a receiver. The form the rule accepts for that read is `Reflect.get`, which returns `any`, so the proxy target and the restored method would lose their types.
   const original = Socket.prototype.write;
   let nativeWriteSamples = 0;
   let nativeObservedPeakBytes = 0;

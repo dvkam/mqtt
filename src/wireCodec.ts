@@ -925,9 +925,11 @@ export class PacketDecoder {
           this.header = [];
         }
         const size = Math.min(this.frame.length - this.offset, bytes.length - index);
-        this.frame.set(bytes.subarray(index, index + size), this.offset);
+        const part = bytes.subarray(index, index + size);
+        this.frame.set(part, this.offset);
         index += size;
-        this.offset += size;
+        // A view never yields more bytes than it holds, so only the bytes that arrived fill the frame.
+        this.offset += part.length;
         if (this.offset === this.frame.length) {
           const frame = this.frame;
           this.frame = undefined;

@@ -114,8 +114,8 @@ function memoryPeer(script: Script = broker) {
 }
 
 /** Adapt a Node Duplex to the byte transport contract. */
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The returned writer pushes the force flag of each close onto `closes`, which is how a case reads what the core requested, and the rule accepts no parameter that is written. The helper would have to return the list and every caller would have to merge it into its `Peer`. Removing it would cost developer experience. The adapter calls `end`, `destroy` and `write` on `stream`. It writes the client's bytes to the stream and destroys the stream on a forced close, which is what the conformance cases observe. The rule accepts only a read-only type, and that would be false for this parameter.
-function adaptDuplex(stream: Duplex, inbound: Readonly<ByteInbound>, closes: boolean[]): ByteWriter {
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The returned writer pushes the force flag of each close onto `closes`, which is how a case reads what the core requested, and the rule accepts no parameter that is written. The helper would have to return the list and every caller would have to merge it into its `Peer`. Removing it would cost developer experience. The adapter calls `end`, `destroy` and `write` on `stream`. It writes the client's bytes to the stream and destroys the stream on a forced close, which is what the conformance cases observe. The rule accepts only a read-only type, and that would be false for this parameter. Removing it would cost developer experience. This fixture calls `end` and `fail` on `inbound`, which ends the session's input, as the transport it scripts would. The rule accepts only a read-only type, and that would be false for this parameter.
+function adaptDuplex(stream: Duplex, inbound: ByteInbound, closes: boolean[]): ByteWriter {
   stream.on('data', (chunk: Readonly<Buffer<Readonly<ArrayBufferLike>>>) => {
     inbound.bytes(chunk);
   });
@@ -738,7 +738,8 @@ describe('the core while it opens a transport', () => {
 
   test('rejects with the first failure the transport delivered before its open rejected', async () => {
     const failure = new Error('handshake broke');
-    const { transport } = scriptedTransport(async (inbound: Readonly<ByteInbound>) => {
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This fixture calls `end` and `fail` on `inbound`, which ends the session's input, as the transport it scripts would. The rule accepts only a read-only type, and that would be false for this parameter.
+    const { transport } = scriptedTransport(async (inbound: ByteInbound) => {
       inbound.fail(failure);
       inbound.end(new Error('closed after the failure'));
       return Promise.reject(new Error('socket closed before connecting'));
@@ -751,7 +752,8 @@ describe('the core while it opens a transport', () => {
   test('closes a writer that arrives after the transport already ended', async () => {
     const close = vi.fn<(force: boolean) => Promise<void>>(async () => {});
     const write = vi.fn<(chunk: ReadonlyBytes) => Promise<void>>(async () => {});
-    const { transport } = scriptedTransport(async (inbound: Readonly<ByteInbound>) => {
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This fixture calls `end` on `inbound`, which ends the session's input, as the transport it scripts would. The rule accepts only a read-only type, and that would be false for this parameter.
+    const { transport } = scriptedTransport(async (inbound: ByteInbound) => {
       inbound.end(new Error('ended while opening'));
       return Promise.resolve({ bufferedBytes: 0, write, close });
     });

@@ -164,7 +164,6 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
         held = true;
         return stored;
       },
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- prefer-readonly-parameter-types needs every member deeply read-only, and the Uint8Array payload and Correlation Data of OutgoingPublication (src/publication.ts) have mutable index signatures that no readonly type removes.
       record(publication, messageId) {
         inner.record(publication, messageId);
         note({ kind: 'record', messageId, publication: copied(publication) });

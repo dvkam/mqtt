@@ -44,10 +44,7 @@ test.each([
 );
 
 function gate() {
-  let release!: () => void;
-  const promise = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise, resolve: release } = Promise.withResolvers<void>();
   return { release, promise };
 }
 
@@ -57,8 +54,13 @@ async function peer(
   grant = 1,
   disconnectWrite?: Readonly<Promise<void>>,
 ) {
-  let receive!: Parameters<PacketTransport['listen']>[0];
-  let retire!: Parameters<PacketTransport['listen']>[1];
+  // The session replaces both when it listens. A fixture that used one earlier would fail here.
+  let receive: Parameters<PacketTransport['listen']>[0] = () => {
+    throw new Error('The session has not listened yet');
+  };
+  let retire: Parameters<PacketTransport['listen']>[1] = () => {
+    throw new Error('The session has not listened yet');
+  };
   const sent: ReadonlyDeep<ClientPacket>[] = [];
   const closes: Array<boolean | undefined> = [];
   const transport: PacketTransport = {
@@ -273,7 +275,9 @@ test('retains the first QoS 1 PUBLISH arriving with CONNACK while CONNECT send s
   const sent = gate();
   const acks: number[] = [];
   const delivered: number[] = [];
-  let receive!: Parameters<PacketTransport['listen']>[0];
+  let receive: Parameters<PacketTransport['listen']>[0] = () => {
+    throw new Error('The session has not listened yet');
+  };
   const opening = connectPortable(
     {
       listen(onPacket) {
@@ -372,10 +376,7 @@ test('the inbound deadline does not supersede an in-progress graceful disconnect
 
 test('the incoming ACK write failure owns retirement and discards its waiting follower', async () => {
   const failure = new Error('PUBACK send failed');
-  let rejectWrite!: (reason: Readonly<Error>) => void;
-  const write = new Promise<void>((_resolve, reject) => {
-    rejectWrite = reject;
-  });
+  const { promise: write, reject: rejectWrite } = Promise.withResolvers<void>();
   const delivered: number[] = [];
   const broker = await peer(
     {
