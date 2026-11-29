@@ -9,7 +9,6 @@ import {
   type SessionState,
 } from '../src/portableClient.js';
 import { createReconnectingClient, type ReconnectEvent, type ReconnectOptions } from '../src/reconnect.js';
-import { bindSessionState } from '../src/sessionState.js';
 import type { PublishMessage } from '../src/messageProperties.js';
 import type { QosOneMessage } from '../src/session.js';
 import type { ReadonlyBytes, ReadonlyDeep } from '../src/util/bytes.js';
@@ -817,16 +816,6 @@ test('after the resends, waiting QoS 0 writes go first and queued QoS 1 publicat
   await second.disconnect();
 });
 
-test('the store refuses a new publication whose Packet Identifier a stored publication holds', () => {
-  const binding = bindSessionState();
-  const stored = { topic: 'a', payload: Uint8Array.of(1), payloadBytes: 1, retain: false, properties: undefined, propertyBytes: 1 };
-  binding.record(stored, 1);
-  expect(() => {
-    binding.record({ ...stored, topic: 'b' }, 1);
-  }).toThrow('MQTT session state already stores Packet Identifier 1');
-  expect(binding.state.inFlight).toEqual([{ topic: 'a', messageId: 1, qos: 1, acknowledged: false }]);
-});
-
 test('a resumed session whose broker no longer allows QoS 1 ends before any PUBLISH', async () => {
   const peer = broker({
     puback: (index) => index !== 1,
@@ -1042,15 +1031,7 @@ test('without resume, resetSession() changes nothing and every attempt sends the
   await reconnecting.disconnect();
 });
 
-test('drop() also resets the granted QoS, as the start of a new session does', () => {
-  const binding = bindSessionState();
-  binding.granted(2);
-  expect(binding.grantedQos()).toBe(2);
-  expect(binding.drop()).toEqual([]);
-  expect(binding.grantedQos()).toBe(0);
-});
-
-test('a reset session state holds no session and belongs to no Client Identifier', async () => {
+test('the attempt after a reset sends Clean Start true, so it cannot continue a session that the state does not hold', async () => {
   const peer = broker({ connack: (index) => (index === 2 ? { sessionPresent: true } : {}) });
   const { client: reconnecting, events } = supervise(peer.transport, { subscriptions: [] });
   await reconnecting.session();
@@ -1060,15 +1041,6 @@ test('a reset session state holds no session and belongs to no Client Identifier
   await vi.advanceTimersByTimeAsync(1000);
   expect(peer.connect(1)).toMatchObject({ cleanStart: true });
   expect(events.at(-1)).toMatchObject({ kind: 'stopped', reason: 'fatal', error: { message: 'Unexpected MQTT Session Present' } });
-  const binding = bindSessionState();
-  const present = { ...(await client(peer.transport).connect()).connection, sessionPresent: true };
-  expect(binding.claim('a')).toBeTypeOf('function');
-  expect(binding.resume({ ...present, sessionPresent: false }, false)).toEqual([]);
-  expect(binding.resume(present, false)).toEqual([]);
-  binding.drop();
-  expect(binding.resume(present, false)).toMatchObject({ code: 'ERR_MQTT_SESSION_MISSING' });
-  expect(binding.resume(present, true)).toEqual([]);
-  expect(binding.resume(present, false)).toEqual([]);
 });
 
 test('the reconnecting client starts a new session after the broker resumed one that its state does not hold', async () => {

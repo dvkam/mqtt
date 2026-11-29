@@ -1,0 +1,494 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { MqttError } from '../src/mqttError.js';
+import { createTransportClient, type ByteClientOptions, type SessionEnd } from '../src/portableClient.js';
+import type { ReadonlyDeep } from '../src/util/bytes.js';
+import { durableSession, type DurableSession } from './experiments/durable-session.js';
+import {
+  acknowledge,
+  exchangeBroker,
+  settle,
+  type Delivery,
+  type ExchangeScript,
+  type ReadPacket,
+} from './experiments/exchange-broker.js';
+
+// These tests drive the public client over a scripted broker, with a session state whose commits the test resolves by
+// hand. `flush` makes every change so far durable. Each test stops between a change and its commit and checks what is on
+// the wire at that point and what a restarted process would find, through `reopen`.
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'] });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+interface Tracked<Value> {
+  readonly promise: Readonly<Promise<Value>>;
+  settled: boolean;
+}
+
+function track<Value>(promise: Readonly<Promise<Value>>): Tracked<Value> {
+  const tracked: Tracked<Value> = { promise, settled: false };
+  const settled = (): void => {
+    tracked.settled = true;
+  };
+  promise.then(settled, settled);
+  return tracked;
+}
+
+type Options = ReadonlyDeep<Partial<ByteClientOptions>>;
+
+function connect(store: DurableSession, script: Readonly<ExchangeScript>, options: Options = {}) {
+  const peer = exchangeBroker(script);
+  const ends: SessionEnd[] = [];
+  const connecting = track(
+    createTransportClient(peer.transport, {
+      clientId: 'client',
+      sessionExpiryInterval: 60,
+      sessionState: store.binding.state,
+      onSessionEnd(event) {
+        ends.push(event);
+      },
+      ...options,
+    }).connect(),
+  );
+  return { peer, ends, connecting };
+}
+
+/** Connect a client to a new broker session and make the start of that session durable. */
+async function open(script: Readonly<ExchangeScript> = {}, options: Options = {}) {
+  const store = durableSession({ mode: 'hand' });
+  const { peer, ends, connecting } = connect(store, script, options);
+  await settle();
+  store.flush();
+  const session = await connecting.promise;
+  return { store, peer, ends, session, sent: () => peer.sent(0) };
+}
+
+/** What a process that starts now finds in its store. */
+function restarted(store: DurableSession) {
+  const reopened = store.reopen();
+  const lease = reopened.binding.claim('client');
+  if (lease instanceof MqttError) throw lease;
+  return { inFlight: reopened.binding.state.inFlight, phase: lease.inbound.phase };
+}
+
+function inbound(messageId: number, dup = false): Delivery {
+  return { cmd: 'publish', topic: 'in', payload: 'x', qos: 2, messageId, dup };
+}
+
+const stored = (topic: string, messageId: number, qos: 1 | 2) => ({ topic, messageId, qos, acknowledged: false });
+
+test('a new session is durable before connect() resolves and before the client answers a packet', async () => {
+  const store = durableSession({ mode: 'hand' });
+  const received: string[] = [];
+  const { peer, connecting } = connect(
+    store,
+    {
+      answer: ({ cmd }) =>
+        cmd === 'connect' ? [{ cmd: 'publish', topic: 'early', payload: 'x', qos: 1, messageId: 5 }] : undefined,
+    },
+    {
+      onQosOneMessage({ topic }: Readonly<{ topic: string }>) {
+        received.push(topic);
+      },
+    },
+  );
+  await settle();
+  expect(store.changes()).toEqual(['session started']);
+  expect(store.durable()).toEqual([]);
+  expect(connecting.settled).toBe(false);
+  expect(received).toEqual([]);
+  expect(peer.sent(0)).toEqual([]);
+  // A process that stops here still holds no session, so it does not continue one that the broker replaced.
+  expect(store.reopen().binding.claim('other')).not.toBeInstanceOf(MqttError);
+  store.flush();
+  const session = await connecting.promise;
+  await settle();
+  expect(received).toEqual(['early']);
+  expect(peer.sent(0)).toEqual(['puback 5']);
+  expect(store.reopen().binding.claim('other')).toBeInstanceOf(MqttError);
+  const closing = session.disconnect();
+  await settle();
+  store.flush();
+  await closing;
+});
+
+test.each([1, 2] as const)('the record of a QoS %i publication is durable before its first PUBLISH', async (qos) => {
+  const { store, session, sent } = await open({ answer: acknowledge });
+  const first = track(session.publish('a', 'x', { qos }));
+  const second = track(session.publish('b', 'x', { qos }));
+  await settle();
+  expect(store.changes()).toEqual(['session started', 'record 1', 'record 2']);
+  expect(store.durable()).toEqual(['session started']);
+  // The split of a journal: a publication is in the store, or it never reached the wire.
+  expect(sent()).toEqual([]);
+  expect(restarted(store).inFlight).toEqual([]);
+  expect(first.settled || second.settled).toBe(false);
+  store.flush();
+  await settle();
+  // MQTT-4.6.0-1 and MQTT-4.6.0-3: the PUBLISH packets leave in the order of the calls.
+  expect(sent().slice(0, 2)).toEqual([`publish a qos ${String(qos)} id 1`, `publish b qos ${String(qos)} id 2`]);
+  expect(restarted(store).inFlight).toEqual([stored('a', 1, qos), stored('b', 2, qos)]);
+  store.flush();
+  await Promise.all([first.promise, second.promise]);
+});
+
+test('MQTT-4.3.3-6: the PUBREC of a publication is durable before its PUBREL', async () => {
+  const { store, peer, session, sent } = await open({
+    answer: (packet) => (packet.cmd === 'pubrel' ? acknowledge(packet) : undefined),
+  });
+  const first = track(session.publish('a', 'x', { qos: 2 }));
+  const second = track(session.publish('b', 'x', { qos: 2 }));
+  await settle();
+  store.flush();
+  await settle();
+  expect(sent()).toEqual(['publish a qos 2 id 1', 'publish b qos 2 id 2']);
+  peer.connection(0).deliver({ cmd: 'pubrec', messageId: 2, reasonCode: 0 });
+  peer.connection(0).deliver({ cmd: 'pubrec', messageId: 1, reasonCode: 0 });
+  await settle();
+  expect(store.changes().slice(3)).toEqual(['received 2', 'received 1']);
+  expect(store.durable()).toHaveLength(3);
+  expect(sent()).toHaveLength(2);
+  // A process that stops here sends each PUBLISH again. That is right, because no PUBREL has left.
+  expect(restarted(store).inFlight).toEqual([stored('a', 1, 2), stored('b', 2, 2)]);
+  store.flush();
+  // A process that stops from here on sends PUBREL and never the PUBLISH, so the broker releases the message once.
+  expect(restarted(store).inFlight).toEqual([
+    { topic: 'b', messageId: 2, qos: 2, acknowledged: true },
+    { topic: 'a', messageId: 1, qos: 2, acknowledged: true },
+  ]);
+  // MQTT-4.6.0-4: the PUBRELs leave in the order the PUBRECs arrived. The PUBCOMP ends the exchange without a wait.
+  await Promise.all([first.promise, second.promise]);
+  expect(sent().slice(2)).toEqual(['pubrel 2', 'pubrel 1']);
+  expect(store.changes().slice(5)).toEqual(['completed 2', 'completed 1']);
+  expect(store.durable()).toHaveLength(5);
+});
+
+test('MQTT-4.3.3-8 and MQTT-4.3.3-11: an inbound delivery is durable before its PUBREC, and its release before its PUBCOMP', async () => {
+  const handled: string[] = [];
+  const { store, peer, sent } = await open(
+    {},
+    {
+      onQosOneMessage() {},
+      onQosTwoMessage({ topic }: Readonly<{ topic: string }>) {
+        handled.push(topic);
+      },
+    },
+  );
+  peer.connection(0).deliver(inbound(7));
+  await settle();
+  expect(handled).toEqual(['in']);
+  expect(store.changes().slice(1)).toEqual(['delivered 7']);
+  expect(store.durable()).toHaveLength(1);
+  expect(sent()).toEqual([]);
+  // A process that stops here has no record of the delivery. The broker has no PUBREC, so it sends the PUBLISH again,
+  // and the handler runs again. Only this window, from the handler's return to the commit, can deliver twice.
+  expect(restarted(store).phase(7)).toBeUndefined();
+  store.flush();
+  await settle();
+  expect(sent()).toEqual(['pubrec 7']);
+  expect(restarted(store).phase(7)).toBe('delivered');
+
+  peer.connection(0).deliver({ cmd: 'pubrel', messageId: 7, reasonCode: 0 });
+  await settle();
+  expect(store.changes().slice(2)).toEqual(['released 7']);
+  expect(store.durable()).toHaveLength(2);
+  expect(sent()).toEqual(['pubrec 7']);
+  // A process that stops here still holds the Packet Identifier. The broker has no PUBCOMP, so it cannot have given the
+  // identifier to a new message.
+  expect(restarted(store).phase(7)).toBe('delivered');
+  store.flush();
+  await settle();
+  expect(sent()).toEqual(['pubrec 7', 'pubcomp 7']);
+  expect(restarted(store).phase(7)).toBeUndefined();
+});
+
+test('the PUBREC of a duplicate waits until the delivery that an earlier connection started is durable', async () => {
+  const store = durableSession({ mode: 'hand' });
+  let fulfill = (): void => {};
+  const handler = new Promise<void>((resolve) => {
+    fulfill = resolve;
+  });
+  const options: Options = { cleanStart: false, onQosOneMessage() {}, onQosTwoMessage: async () => handler };
+  const script: ExchangeScript = { connack: () => ({ sessionPresent: store.durable().length > 0 }) };
+  const first = connect(store, script, options);
+  await settle();
+  store.flush();
+  await first.connecting.promise;
+  first.peer.connection(0).deliver(inbound(7));
+  await settle();
+  first.peer.connection(0).end();
+  await settle();
+
+  const second = connect(store, script, options);
+  await second.connecting.promise;
+  second.peer.connection(0).deliver(inbound(7, true));
+  await settle();
+  fulfill();
+  await settle();
+  expect(store.changes().slice(1)).toEqual(['delivered 7']);
+  expect(store.durable()).toHaveLength(1);
+  expect(second.peer.sent(0)).toEqual([]);
+  store.flush();
+  await settle();
+  expect(second.peer.sent(0)).toEqual(['pubrec 7']);
+});
+
+function refusing(packet: ReadPacket): readonly Delivery[] | undefined {
+  const { cmd, qos, messageId, topic } = packet;
+  if (cmd !== 'publish' || messageId === undefined || topic !== 'refused') return acknowledge(packet);
+  return [{ cmd: qos === 1 ? 'puback' : 'pubrec', messageId, reasonCode: 0x87 }];
+}
+
+test.each([
+  [1, 'settle 1'],
+  [2, 'received 1'],
+] as const)('MQTT-4.4.0-2: a refusal at QoS %i is durable before publish() rejects', async (qos, change) => {
+  const { store, session } = await open({ answer: refusing });
+  const refused = track(session.publish('refused', 'x', { qos }));
+  await settle();
+  store.flush();
+  await settle();
+  expect(store.changes().slice(1)).toEqual(['record 1', change]);
+  expect(store.durable()).toHaveLength(2);
+  expect(refused.settled).toBe(false);
+  // A process that stops here sends the publication again, and the caller was never told that the broker refused it.
+  expect(restarted(store).inFlight).toEqual([stored('refused', 1, qos)]);
+  store.flush();
+  await expect(refused.promise).rejects.toMatchObject({ code: 'ERR_MQTT_REFUSED', reasonCode: 0x87, fatal: false });
+  expect(restarted(store).inFlight).toEqual([]);
+});
+
+test('a publication that the broker accepted resolves without a wait for the record of its PUBACK', async () => {
+  const { store, session } = await open({ answer: acknowledge });
+  const accepted = session.publish('a', 'x', { qos: 1 });
+  await settle();
+  store.flush();
+  await accepted;
+  expect(store.changes().slice(1)).toEqual(['record 1', 'settle 1']);
+  expect(store.durable()).toHaveLength(2);
+  // A process that stops here sends the PUBLISH again with DUP, which QoS 1 allows.
+  expect(restarted(store).inFlight).toEqual([stored('a', 1, 1)]);
+});
+
+test('a publication that the write budget turned away is forgotten durably before publish() rejects', async () => {
+  let buffered = 0;
+  const { store, session, sent } = await open(
+    { answer: acknowledge, buffered: () => buffered },
+    { maxBufferedBytes: 64, reservedControlBytes: 16 },
+  );
+  buffered = 48;
+  const refused = track(session.publish('a', 'hi', { qos: 1 }));
+  await settle();
+  store.flush();
+  await settle();
+  expect(store.changes().slice(1)).toEqual(['record 1', 'forget 1']);
+  expect(store.durable()).toHaveLength(2);
+  expect(refused.settled).toBe(false);
+  expect(restarted(store).inFlight).toEqual([stored('a', 1, 1)]);
+  store.flush();
+  await expect(refused.promise).rejects.toThrow('write budget exceeded');
+  expect(restarted(store).inFlight).toEqual([]);
+  // The session stays open.
+  buffered = 0;
+  const next = session.publish('b', 'hi', { qos: 1 });
+  await settle();
+  store.flush();
+  await next;
+  expect(sent()).toEqual(['publish b qos 1 id 2']);
+});
+
+test('a session that ends while a publication waits for its record rejects the publish, with no unhandled rejection', async () => {
+  const unhandled: unknown[] = [];
+  const listener = (reason: unknown): void => {
+    unhandled.push(reason);
+  };
+  process.on('unhandledRejection', listener);
+  try {
+    const { store, peer, session, ends, sent } = await open({ answer: acknowledge });
+    const publishing = track(session.publish('a', 'x', { qos: 1 }));
+    await settle();
+    peer.connection(0).end();
+    await expect(publishing.promise).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+    store.flush();
+    // Node reports a rejection that nothing handled once the microtasks of a turn ran.
+    for (let turn = 0; turn < 3; turn++)
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+    expect(unhandled).toEqual([]);
+    expect(sent()).toEqual([]);
+    // The publication has its Packet Identifier and its record, so the next connection of the session sends it.
+    expect(ends).toMatchObject([{ kind: 'error', uncertain: [stored('a', 1, 1)] }]);
+    expect(restarted(store).inFlight).toEqual([stored('a', 1, 1)]);
+  } finally {
+    process.off('unhandledRejection', listener);
+  }
+});
+
+test('a commit that outlasts the operation timeout ends the session, and no PUBLISH is written', async () => {
+  const { store, session, ends, sent } = await open({ answer: acknowledge }, { timeoutMs: 50 });
+  const publishing = track(session.publish('a', 'x', { qos: 1 }));
+  await settle();
+  await vi.advanceTimersByTimeAsync(50);
+  await expect(publishing.promise).rejects.toMatchObject({ code: 'ERR_MQTT_TIMEOUT' });
+  expect(ends).toMatchObject([{ kind: 'error', error: { code: 'ERR_MQTT_TIMEOUT' } }]);
+  expect(restarted(store).inFlight).toEqual([]);
+  // The write reaches the storage after all.
+  store.flush();
+  await settle();
+  expect(sent()).toEqual([]);
+  expect(restarted(store).inFlight).toEqual([stored('a', 1, 1)]);
+});
+
+test('a restarted process sends what its store holds, with DUP and the stored Packet Identifier', async () => {
+  const { store, session, ends } = await open({});
+  const lost = track(session.publish('a', 'x', { qos: 1 }));
+  await settle();
+  store.flush();
+  await settle();
+  const reopened = store.reopen();
+  const { peer, connecting } = connect(
+    reopened,
+    { connack: () => ({ sessionPresent: true }), answer: acknowledge },
+    { cleanStart: false },
+  );
+  // Nothing changed in the store, so nothing waits.
+  await connecting.promise;
+  await settle();
+  expect(peer.sent(0)).toEqual(['publish a qos 1 id 1 dup']);
+  expect(reopened.changes().at(-1)).toBe('settle 1');
+  expect(ends).toEqual([]);
+  expect(lost.settled).toBe(false);
+});
+
+test('a store that fails while the record of a publication is written ends the session with its error', async () => {
+  const { store, peer, session, ends, sent } = await open({ answer: acknowledge });
+  const publishing = track(session.publish('a', 'x', { qos: 1 }));
+  await settle();
+  const failure = new Error('The disk is gone');
+  store.fail(failure);
+  await expect(publishing.promise).rejects.toBe(failure);
+  await settle();
+  // DISCONNECT with reason 0 leaves the broker's session to the connection that follows.
+  expect(sent()).toEqual(['disconnect']);
+  expect(peer.connection(0).frames.at(-1)).toEqual([0xe0, 0]);
+  expect(ends).toMatchObject([{ kind: 'error', error: failure }]);
+  await expect(session.publish('b', 'x')).rejects.toBe(failure);
+});
+
+test('a store that fails while the PUBREC of a publication is written ends the session without a PUBREL', async () => {
+  const { store, session, ends, sent } = await open({ answer: acknowledge });
+  const publishing = track(session.publish('a', 'x', { qos: 2 }));
+  await settle();
+  store.flush();
+  await settle();
+  expect(store.changes().at(-1)).toBe('received 1');
+  const failure = new Error('The disk is gone');
+  store.fail(failure);
+  await expect(publishing.promise).rejects.toBe(failure);
+  await settle();
+  expect(sent()).toEqual(['publish a qos 2 id 1', 'disconnect']);
+  expect(ends).toMatchObject([
+    { kind: 'error', error: failure, uncertain: [{ topic: 'a', messageId: 1, qos: 2, acknowledged: true }] },
+  ]);
+});
+
+test('a store that fails while an inbound delivery is written ends the session without a PUBREC', async () => {
+  const { store, peer, ends, sent } = await open({}, { onQosOneMessage() {}, onQosTwoMessage() {} });
+  peer.connection(0).deliver(inbound(7));
+  await settle();
+  const failure = new Error('The disk is gone');
+  store.fail(failure);
+  await settle();
+  expect(sent()).toEqual(['disconnect']);
+  expect(ends).toMatchObject([{ kind: 'error', error: failure }]);
+});
+
+test('a store that fails while the release of an inbound message is written ends the session without a PUBCOMP', async () => {
+  const { store, peer, ends, sent } = await open({}, { onQosOneMessage() {}, onQosTwoMessage() {} });
+  peer.connection(0).deliver(inbound(7));
+  await settle();
+  store.flush();
+  await settle();
+  peer.connection(0).deliver({ cmd: 'pubrel', messageId: 7, reasonCode: 0 });
+  await settle();
+  const failure = new Error('The disk is gone');
+  store.fail(failure);
+  await settle();
+  expect(sent()).toEqual(['pubrec 7', 'disconnect']);
+  expect(ends).toMatchObject([{ kind: 'error', error: failure }]);
+});
+
+test('a store that fails while a new session is written rejects connect() with its error', async () => {
+  const store = durableSession({ mode: 'hand' });
+  const { peer, connecting } = connect(store, {});
+  await settle();
+  const failure = new Error('The disk is gone');
+  store.fail(failure);
+  await expect(connecting.promise).rejects.toBe(failure);
+  expect(peer.sent(0)).toEqual(['disconnect']);
+});
+
+test('disconnect() resolves once the last changes are durable, and the state can be claimed before that', async () => {
+  const { store, session, sent } = await open({ answer: acknowledge });
+  const publishing = session.publish('a', 'x', { qos: 1 });
+  await settle();
+  store.flush();
+  await publishing;
+  const closing = track(session.disconnect());
+  await settle();
+  expect(sent()).toEqual(['publish a qos 1 id 1', 'disconnect']);
+  expect(store.durable()).toEqual(['session started', 'record 1']);
+  expect(closing.settled).toBe(false);
+  const lease = store.binding.claim('client');
+  expect(lease).not.toBeInstanceOf(MqttError);
+  store.flush();
+  await closing.promise;
+  expect(store.durable()).toEqual(['session started', 'record 1', 'settle 1']);
+});
+
+test('MQTT-3.14.4-1: no PUBLISH follows a DISCONNECT that became due while its record was written', async () => {
+  const { store, peer, session, sent } = await open({ answer: acknowledge, hold: ({ cmd }) => cmd === 'disconnect' });
+  const publishing = track(session.publish('a', 'x', { qos: 1 }));
+  await settle();
+  const closing = track(session.disconnect({ drain: false }));
+  await settle();
+  // The DISCONNECT write is pending, and the record becomes durable now.
+  store.flush();
+  await settle();
+  expect(sent()).toEqual(['disconnect']);
+  peer.releaseWrites();
+  await settle();
+  store.flush();
+  await closing.promise;
+  await expect(publishing.promise).rejects.toMatchObject({ code: 'ERR_MQTT_CLOSING' });
+  expect(sent()).toEqual(['disconnect']);
+  // The record stays for the next connection of the session.
+  expect(restarted(store).inFlight).toEqual([stored('a', 1, 1)]);
+});
+
+test('MQTT-3.14.4-1: no PUBCOMP follows a DISCONNECT that became due while the release was written', async () => {
+  const { store, peer, session, ends, sent } = await open(
+    { hold: ({ cmd }) => cmd === 'disconnect' },
+    { onQosOneMessage() {}, onQosTwoMessage() {} },
+  );
+  peer.connection(0).deliver(inbound(7));
+  await settle();
+  store.flush();
+  await settle();
+  peer.connection(0).deliver({ cmd: 'pubrel', messageId: 7, reasonCode: 0 });
+  await settle();
+  const closing = track(session.disconnect({ drain: false }));
+  await settle();
+  store.flush();
+  await settle();
+  expect(sent()).toEqual(['pubrec 7', 'disconnect']);
+  peer.releaseWrites();
+  await closing.promise;
+  expect(sent()).toEqual(['pubrec 7', 'disconnect']);
+  expect(ends).toEqual([{ kind: 'disconnect' }]);
+});
