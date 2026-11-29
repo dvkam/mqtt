@@ -865,8 +865,7 @@ class PortableClient<Bytes extends Uint8Array> {
       })();
       turn = wait.catch(ignore);
       await wait;
-      // MQTT-3.14.4-1: nothing follows a DISCONNECT that became due during the wait. The exchange stays for a resume.
-      if (this.writesEnded) throw this.writesEnded;
+      // `answerPubrec` writes no PUBREL once a DISCONNECT is due (MQTT-3.14.4-1), also after this wait.
       return release(messageId, completion, resent);
     };
   }
