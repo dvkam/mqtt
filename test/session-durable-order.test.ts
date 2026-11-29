@@ -168,6 +168,26 @@ test('MQTT-4.3.3-6: the PUBREC of a publication is durable before its PUBREL', a
   expect(store.durable()).toHaveLength(5);
 });
 
+test('MQTT-4.6.0-4: a PUBREL waits for the PUBREL of an earlier PUBREC, also when the store made both records durable at once', async () => {
+  const { store, peer, session, sent } = await open({
+    answer: (packet) => (packet.cmd === 'pubrel' ? acknowledge(packet) : undefined),
+  });
+  const first = session.publish('a', 'x', { qos: 2 });
+  const second = session.publish('b', 'x', { qos: 2 });
+  await settle();
+  store.flush();
+  await settle();
+  peer.connection(0).deliver({ cmd: 'pubrec', messageId: 1, reasonCode: 0 });
+  await settle();
+  // The store fulfills the wait of the first PUBREC, and the second PUBREC arrives and becomes durable before that wait
+  // resumes. Its commit then returns undefined.
+  store.flush();
+  peer.connection(0).deliver({ cmd: 'pubrec', messageId: 2, reasonCode: 0 });
+  store.flush();
+  await Promise.all([first, second]);
+  expect(sent().slice(2)).toEqual(['pubrel 1', 'pubrel 2']);
+});
+
 test('MQTT-4.3.3-8 and MQTT-4.3.3-12: an inbound delivery is durable before its PUBREC, and its release before its PUBCOMP', async () => {
   const handled: string[] = [];
   const { store, peer, sent } = await open(

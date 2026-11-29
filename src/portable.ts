@@ -175,6 +175,8 @@ class PortableClient<Bytes extends Uint8Array> {
   private readonly session: SessionLease | undefined;
   // The last commit of a session state that makes its changes durable, from the release of the lease.
   private released?: Promise<void>;
+  // With such a state, the end of the last wait before a PUBREL, so the PUBRELs keep the order of their PUBRECs.
+  private releaseTurn?: Promise<void>;
   private resending?: Promise<unknown>;
   // Set while resends are unwritten: `unwritten` counts them, and `waiting` holds the QoS 0 publications that wait for
   // them. New QoS 1 and QoS 2 publications wait in the OutboundQosOne queue instead.
@@ -902,13 +904,29 @@ class PortableClient<Bytes extends Uint8Array> {
     // The packet listener stored the PUBREC in the session state in the turn before this one. That record is durable
     // before the PUBREL leaves. Otherwise a restarted process would send the PUBLISH again after the broker released
     // the message.
-    const committed = this.session?.commit?.();
-    if (committed !== undefined) await this.durable(committed);
+    if (this.session?.commit !== undefined) await this.releaseDurably();
     // MQTT-3.14.4-1: a PUBREC that arrives once DISCONNECT is due gets no PUBREL. The exchange stays for a resume.
     if (this.writesEnded) throw this.writesEnded;
     // Only a PUBCOMP that arrives from here on answers this PUBREL.
     this.outbound?.released(messageId);
     await this.sendIdentified({ cmd: 'pubrel', messageId, reasonCode: 0 }, 'MQTT publication release failed');
+  }
+
+  /**
+   * Wait until the PUBREC that `answerPubrec` answers is durable, and until the wait of each earlier PUBREC ended. A commit
+   * returns undefined once every change is durable, also when the store fulfilled the wait of an earlier PUBREC in the
+   * same turn and that wait has not resumed. Without the chain the later PUBREL would then leave first (MQTT-4.6.0-4).
+   */
+  private async releaseDurably(): Promise<void> {
+    const committed = this.session?.commit?.();
+    const earlier = this.releaseTurn;
+    const turn = (async () => {
+      if (earlier !== undefined) await earlier;
+      if (committed !== undefined) await this.durable(committed);
+    })();
+    // The next PUBREL waits for this wait to end, also when it failed.
+    this.releaseTurn = turn.catch(ignore);
+    await turn;
   }
 
   /**
