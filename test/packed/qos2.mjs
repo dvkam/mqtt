@@ -324,10 +324,9 @@ try {
   const owner = await createTcpClient({ ...leftBehind, onQosOneMessage() {}, onQosTwoMessage() {} }).connect();
   assert.deepEqual(await owner.subscribe(`${topic}/left/#`, { qos: 2 }), { grantedQos: 2, reasonCode: 2 });
   await owner.disconnect();
-  await assert.rejects(
-    createTcpClient({ ...leftBehind, cleanStart: false, sessionState: createSessionState() }).connect(),
-    { code: 'ERR_MQTT_SESSION_MISSING' },
-  );
+  await assert.rejects(createTcpClient({ ...leftBehind, cleanStart: false, sessionState: createSessionState() }).connect(), {
+    code: 'ERR_MQTT_SESSION_MISSING',
+  });
   /** @type {import('mqtt').SessionEnd[]} */
   const ends = [];
   const successor = await createTcpClient({

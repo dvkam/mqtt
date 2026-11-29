@@ -18,7 +18,8 @@
 \* the resend phase has no action, as received ignores it.
 \* Not modeled: The settlement of a write apart from the write, the step between a PUBREC and its PUBREL write and so a
 \* PUBCOMP that arrives in it, reason codes, the identifier allocator, the order of the resends and QoS 1 exchanges in
-\* the same queue.
+\* the same queue. Resume assumes a state that holds the session. For a state that holds none, resume in the session
+\* state returns an error or adopts the broker's session, which SessionHeld covers.
 EXTENDS Naturals, FiniteSets
 CONSTANT Fault
 VARIABLES connection, quota, phase, stored, outcome, accepted, completed, released, sealed, live, carried, drops

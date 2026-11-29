@@ -28,7 +28,8 @@
 \* identifier, a session that continues after a protocol error or a failed handler, more than one handler that
 \* outlives its connection, the operation deadline of a handler and of a wait, the microtask turns between a failed
 \* handler of an earlier connection and the handler call that follows it, and a broker that sends a PUBLISH again
-\* without the DUP flag against MQTT-3.3.1-1.
+\* without the DUP flag against MQTT-3.3.1-1. Resume assumes a state that holds the session. For a state that holds
+\* none, resume returns an error or adopts the broker's session, which SessionHeld covers.
 EXTENDS Naturals, FiniteSets
 CONSTANT Fault
 VARIABLES status, slot, live, follower, owner, waiting, handled, failed, window, drops, orphan, stale, kept, acked, old

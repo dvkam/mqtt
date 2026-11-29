@@ -20,6 +20,8 @@ export function brokerReason(error: unknown): string | undefined {
   return isMqttError(error, 'ERR_MQTT_BROKER_DISCONNECT') ? error.reasonString : undefined;
 }
 
+export const sessionMissing: MqttErrorCode = 'ERR_MQTT_SESSION_MISSING';
+
 // @ts-expect-error The code is a closed union.
 export const unknownCode: MqttErrorCode = 'ERR_MQTT_OTHER';
 

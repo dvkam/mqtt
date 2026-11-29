@@ -413,14 +413,15 @@ export function createReconnectingClient<Options extends Reconnectable>(
     }
     if (userSignal?.aborted === true) return;
     const { error } = event;
-    // MQTT-3.2.2-4: the broker continued a session that the session state does not hold, and the connection closed. The
-    // client is to keep a connection, so the next attempt starts a new session, as MQTT 5 section 3.2.2.1.1 suggests.
-    if (shared !== undefined && error instanceof MqttError && error.code === 'ERR_MQTT_SESSION_MISSING') cleanStart = true;
     const reason = stopReason(error, shared !== undefined);
     if (reason !== undefined) {
       stop(reason, error);
       return;
     }
+    // MQTT-3.2.2-4: the broker continued a session that the session state does not hold, and the connection closed. Only
+    // a client with `resume` gets here with that error. Its task is to keep a connection, so the next attempt starts a
+    // new session, as MQTT 5 section 3.2.2.1.1 suggests.
+    if (error instanceof MqttError && error.code === 'ERR_MQTT_SESSION_MISSING') cleanStart = true;
     if (attempt >= maxAttempts) {
       stop('exhausted', error);
       return;
