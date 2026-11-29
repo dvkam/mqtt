@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { crc32 } from 'node:zlib';
 import type { OutgoingPublication } from './publication.js';
 import { publishSize } from './publicationAdmission.js';
@@ -178,8 +179,8 @@ export type SegmentRead =
   | Unreadable;
 
 /**
- * The state after the valid frames of a segment. `time` is the time of the last one, and `batches` their count. A writer
- * that appends to the segment uses `nonce` and the batch number `batches + 1`.
+ * The state after the valid frames of a segment. `time` is the time of the last one, `batches` their count and `nonce`
+ * the nonce of the prefix. No writer appends to a recovered segment. The next writer starts a new one.
  */
 export type SegmentRecovery =
   | Readonly<{
@@ -201,11 +202,12 @@ export type SegmentRecovery =
  */
 export interface JournalMirror {
   /**
-   * Apply one change. Throws a RangeError and changes nothing when `record` does not apply to the state, so a writer
-   * calls it before it puts the record into a frame.
+   * Apply one change. Throws a RangeError and changes nothing when `record` does not apply to the state or holds a value
+   * that `encodeFrame` refuses, so a writer calls it before it puts the record into a frame. The mirror keeps its own
+   * copy of the payload and the Correlation Data of a publication, so the caller may reuse those bytes afterwards.
    */
   readonly apply: (record: JournalRecord) => void;
-  /** The state as plain data, for a snapshot. */
+  /** The state as plain data, for a snapshot. Its publications share their bytes with the mirror and must not be written. */
   readonly state: () => JournalState;
 }
 
@@ -232,13 +234,12 @@ function packetIdentifier(value: number): number {
   return value;
 }
 
-function text(value: string, name: string): string {
+function text(value: string, name: string): void {
   if (!validateMqttString(value)) throw new RangeError('Journal ' + name + ' is not an MQTT UTF-8 string');
-  return value;
 }
 
-function textBytes(value: string, name: string): number {
-  return 2 + utf8Length(text(value, name));
+function textBytes(value: string): number {
+  return 2 + utf8Length(value);
 }
 
 function segmentNonce(value: ReadonlyBytes): ReadonlyBytes {
@@ -261,17 +262,85 @@ function storedPacketBytes(publication: ReadonlyDeep<OutgoingPublication>): numb
   return publishSize(utf8Length(topic), payloadBytes, propertyBytes, qos);
 }
 
+/** A payload that its publication marks as text must be UTF-8, as `capturePublication` requires of the caller's bytes. */
+function textPayload(payload: ReadonlyBytes, payloadFormatIndicator: 0 | 1 | undefined): boolean {
+  // isUtf8 builds no string, where a TextDecoder would build one of the size of the payload.
+  return payloadFormatIndicator !== 1 || isUtf8(payload);
+}
+
+/**
+ * Check every value of `record` against what the format holds, and throw a RangeError for one it cannot hold. The frame
+ * encoder and the mirror both call this and nothing else, so the mirror refuses exactly the values the encoder refuses.
+ * Returns the stored PUBLISH of a `publication` record, because encoding it is the check of its topic and properties.
+ */
+function checkedRecord(record: JournalRecord): Uint8Array<ArrayBuffer> | undefined {
+  let packet: Uint8Array<ArrayBuffer> | undefined;
+  switch (record.kind) {
+    case 'segment':
+      integer(record.generation, Number.MAX_SAFE_INTEGER, 'generation');
+      integer(record.owner.processId, maxUint32, 'process ID');
+      integer(record.owner.uptime, maxUint32, 'uptime');
+      integer(record.epoch, maxUint32, 'epoch');
+      integer(record.nextSequence, Number.MAX_SAFE_INTEGER, 'sequence number');
+      text(record.owner.host, 'host');
+      text(record.owner.token, 'token');
+      text(record.clientId, 'clientId');
+      text(record.broker, 'broker');
+      break;
+    case 'publication': {
+      const { publication } = record;
+      integer(record.sequence, Number.MAX_SAFE_INTEGER, 'sequence number');
+      const messageId = packetIdentifier(record.messageId);
+      try {
+        packet = storedPacket(publication, messageId);
+      } catch (cause) {
+        throw new RangeError('Journal publication is not one the PUBLISH encoder writes', { cause });
+      }
+      // The record is sized from the byte counts of the publication, which admission also trusts.
+      if (publication.payload.length !== publication.payloadBytes || packet.length !== storedPacketBytes(publication))
+        throw new RangeError('Journal publication does not have the size its byte counts give');
+      if (!textPayload(publication.payload, publication.properties?.payloadFormatIndicator))
+        throw new RangeError('Journal publication is marked as text and its payload is not UTF-8');
+      break;
+    }
+    case 'acknowledged':
+    case 'received':
+    case 'completed':
+    case 'withdrawn':
+    case 'delivered':
+    case 'released':
+      packetIdentifier(record.messageId);
+      break;
+    case 'releasing':
+      packetIdentifier(record.messageId);
+      text(record.topic, 'topic');
+      break;
+    case 'epoch':
+      integer(record.epoch, maxUint32, 'epoch');
+      break;
+    case 'connected':
+      integer(record.sessionExpiryInterval, maxUint32, 'Session Expiry Interval');
+      break;
+    case 'ended':
+      integer(record.time, Number.MAX_SAFE_INTEGER, 'time');
+      break;
+    case 'fact':
+      integer(record.requestedQos, 2, 'requested QoS');
+      integer(record.grantedQos, 2, 'granted QoS');
+      break;
+    case 'closed':
+      break;
+  }
+  return packet;
+}
+
 /** The size of `record` in a frame, with its five-byte header. */
 export function recordBytes(record: JournalRecord): number {
   let body: number;
   switch (record.kind) {
     case 'segment':
       body =
-        29 +
-        textBytes(record.owner.host, 'host') +
-        textBytes(record.owner.token, 'token') +
-        textBytes(record.clientId, 'clientId') +
-        textBytes(record.broker, 'broker');
+        29 + textBytes(record.owner.host) + textBytes(record.owner.token) + textBytes(record.clientId) + textBytes(record.broker);
       break;
     case 'publication':
       body = 8 + storedPacketBytes(record.publication);
@@ -285,7 +354,7 @@ export function recordBytes(record: JournalRecord): number {
       body = 2;
       break;
     case 'releasing':
-      body = 2 + textBytes(record.topic, 'topic');
+      body = 2 + textBytes(record.topic);
       break;
     case 'epoch':
       body = 5;
@@ -381,73 +450,59 @@ class FrameWriter {
     this.offset += value.length;
   }
 
-  record(record: JournalRecord): void {
+  /** Write `record`, which `checkedRecord` accepted. `packet` is what it returned. */
+  record(record: JournalRecord, packet: ReadonlyBytes | undefined): void {
     const end = this.offset + recordBytes(record);
     this.uint8(recordTypes[record.kind]);
     this.uint32(end - this.offset - 4);
-    this.fields(record);
-    if (this.offset !== end) throw new RangeError('Journal record does not have the size recordBytes gives');
-  }
-
-  private fields(record: JournalRecord): void {
     switch (record.kind) {
       case 'segment':
-        this.uint53(integer(record.generation, Number.MAX_SAFE_INTEGER, 'generation'));
-        this.uint32(integer(record.owner.processId, maxUint32, 'process ID'));
-        this.uint32(integer(record.owner.uptime, maxUint32, 'uptime'));
-        this.uint32(integer(record.epoch, maxUint32, 'epoch'));
+        this.uint53(record.generation);
+        this.uint32(record.owner.processId);
+        this.uint32(record.owner.uptime);
+        this.uint32(record.epoch);
         this.uint8(record.established ? 1 : 0);
-        this.uint53(integer(record.nextSequence, Number.MAX_SAFE_INTEGER, 'sequence number'));
+        this.uint53(record.nextSequence);
         this.string(record.owner.host);
         this.string(record.owner.token);
         this.string(record.clientId);
         this.string(record.broker);
         break;
-      case 'publication': {
-        this.uint53(integer(record.sequence, Number.MAX_SAFE_INTEGER, 'sequence number'));
-        const messageId = packetIdentifier(record.messageId);
-        let packet: ReadonlyBytes;
-        try {
-          packet = storedPacket(record.publication, messageId);
-        } catch (cause) {
-          throw new RangeError('Journal publication is not one the PUBLISH encoder writes', { cause });
-        }
-        // recordBytes sized the record from the byte counts of the publication, which admission also trusts.
-        if (packet.length !== storedPacketBytes(record.publication))
-          throw new RangeError('Journal publication does not have the size its byte counts give');
-        this.raw(packet);
+      case 'publication':
+        this.uint53(record.sequence);
+        if (packet !== undefined) this.raw(packet);
         break;
-      }
       case 'acknowledged':
       case 'received':
       case 'completed':
       case 'withdrawn':
       case 'delivered':
       case 'released':
-        this.uint16(packetIdentifier(record.messageId));
+        this.uint16(record.messageId);
         break;
       case 'releasing':
-        this.uint16(packetIdentifier(record.messageId));
+        this.uint16(record.messageId);
         this.string(record.topic);
         break;
       case 'epoch':
-        this.uint32(integer(record.epoch, maxUint32, 'epoch'));
+        this.uint32(record.epoch);
         this.uint8(record.established ? 1 : 0);
         break;
       case 'connected':
-        this.uint32(integer(record.sessionExpiryInterval, maxUint32, 'Session Expiry Interval'));
+        this.uint32(record.sessionExpiryInterval);
         break;
       case 'ended':
-        this.uint53(integer(record.time, Number.MAX_SAFE_INTEGER, 'time'));
+        this.uint53(record.time);
         break;
       case 'fact':
-        this.uint8(integer(record.requestedQos, 2, 'requested QoS'));
-        this.uint8(integer(record.grantedQos, 2, 'granted QoS'));
+        this.uint8(record.requestedQos);
+        this.uint8(record.grantedQos);
         this.uint8(record.subscribed ? 1 : 0);
         break;
       case 'closed':
         break;
     }
+    if (this.offset !== end) throw new RangeError('Journal record does not have the size recordBytes gives');
   }
 }
 
@@ -466,6 +521,7 @@ export function segmentPrefix(nonce: ReadonlyBytes): Uint8Array<ArrayBuffer> {
  * encoder refuses. The error of that encoder is then the `cause`.
  */
 export function encodeFrame(frame: JournalFrame): Uint8Array<ArrayBuffer> {
+  const packets = frame.records.map(checkedRecord);
   const size = frameBytes(frame.records);
   const writer = new FrameWriter(size);
   writer.uint32(frameMagic);
@@ -476,7 +532,7 @@ export function encodeFrame(frame: JournalFrame): Uint8Array<ArrayBuffer> {
   writer.uint32(integer(frame.batch, maxUint32, 'batch'));
   writer.uint32(integer(frame.epoch, maxUint32, 'epoch'));
   writer.uint53(integer(frame.time, Number.MAX_SAFE_INTEGER, 'time'));
-  for (const record of frame.records) writer.record(record);
+  for (const [index, record] of frame.records.entries()) writer.record(record, packets[index]);
   const { bytes } = writer;
   new DataView(bytes.buffer).setUint32(8, crc32(bytes.subarray(checkedFrom)));
   return bytes;
@@ -607,6 +663,8 @@ function storedPublication(packet: ReadonlyBytes): Readonly<{ messageId: number;
   const { userProperties } = decoded;
   const payload = new Uint8Array(decoded.payload);
   const correlationData = decoded.correlationData === undefined ? undefined : new Uint8Array(decoded.correlationData);
+  if (!textPayload(payload, payloadFormatIndicator))
+    throw malformed('Stored PUBLISH is marked as text and its payload is not UTF-8');
   const properties =
     payloadFormatIndicator === undefined &&
     messageExpiryInterval === undefined &&
@@ -844,8 +902,10 @@ function unreadable(reason: JournalDefect, offset: number, detail: string): Unre
  * number or a higher one starts there or later, the segment is damaged. Otherwise the rest is a torn tail.
  *
  * A damaged prefix leaves the nonce unknown, and then no later bytes can be trusted. Only the frame at the place of the
- * snapshot speaks for itself, because no payload can lie there. When it passes its checks with the nonce it carries and
- * the prefix does not agree with it, the prefix is damaged. When it does not pass them, the segment is incomplete.
+ * snapshot speaks for itself, because a writer puts no payload there. When it passes its checks with the nonce it
+ * carries and the prefix does not agree with it, the result is `damaged`. That is also the result for foreign bytes at
+ * that place that hold such a frame, which a file system can leave there, and it is the loud one of the two. When the
+ * frame does not pass its checks, the segment is incomplete.
  */
 export function readSegment(bytes: ReadonlyBytes): SegmentRead {
   const reader = new SegmentReader(bytes);
@@ -1018,19 +1078,46 @@ class Replay {
 }
 
 /**
+ * The record as a mirror keeps it. A publication gets a payload and Correlation Data of its own, because the caller may
+ * reuse its bytes once the publish settles and a later snapshot still encodes them. The payload is the end of `packet`,
+ * the stored PUBLISH that `checkedRecord` returned, so it costs no second copy.
+ */
+function privateRecord(record: JournalRecord, packet: ReadonlyBytes | undefined): JournalRecord {
+  if (record.kind !== 'publication' || packet === undefined) return record;
+  const { publication } = record;
+  const { properties } = publication;
+  const correlationData = properties?.correlationData;
+  return {
+    ...record,
+    publication: {
+      ...publication,
+      payload: packet.subarray(packet.length - publication.payloadBytes),
+      properties:
+        properties === undefined || correlationData === undefined
+          ? properties
+          : { ...properties, correlationData: new Uint8Array(correlationData) },
+    },
+  };
+}
+
+/**
  * A mirror that starts at `state`. Throws a RangeError when no snapshot can hold `state`, for example because two
- * publications have one Packet Identifier, or when `state` is closed. A writer that takes a recovered journal passes the
- * result of `continuedJournalState`.
+ * publications have one Packet Identifier or a number is out of range, or when `state` is closed. A writer that takes a
+ * recovered journal passes the result of `continuedJournalState`.
  */
 export function journalMirror(state: JournalState): JournalMirror {
   if (state.closed) throw new RangeError('Journal state is closed, so no record can follow it');
   const replay = new Replay(state);
-  // The generation and the owner belong to the segment record, which the mirror does not apply.
-  const [, ...records] = snapshotRecords(0, { processId: 0, uptime: 0, host: '', token: '' }, state);
-  for (const record of records) replay.apply(record, true);
+  const take = (record: JournalRecord, snapshot: boolean): void => {
+    replay.apply(privateRecord(record, checkedRecord(record)), snapshot);
+  };
+  // The generation and the owner belong to the segment record, which the mirror checks and does not apply.
+  const [segment, ...records] = snapshotRecords(0, { processId: 0, uptime: 0, host: '', token: '' }, state);
+  if (segment !== undefined) checkedRecord(segment);
+  for (const record of records) take(record, true);
   return {
     apply(record) {
-      replay.apply(record, false);
+      take(record, false);
     },
     state: () => replay.state(),
   };

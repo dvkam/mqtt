@@ -364,6 +364,10 @@ test('the encoder refuses a value the format cannot hold with a RangeError and w
     return undefined;
   };
   const publication = qosOne('a', 'b');
+  const notText = {
+    ...capturePublication('a', 'b', { payloadFormatIndicator: 1 }, true, 100, 100, 1),
+    payload: Uint8Array.of(0xff),
+  };
   const properties = {
     payloadFormatIndicator: undefined,
     messageExpiryInterval: undefined,
@@ -386,6 +390,9 @@ test('the encoder refuses a value the format cannot hold with a RangeError and w
     [{ kind: 'publication', sequence: 0, messageId: 1, publication: { ...publication, topic: '' } }],
     [{ kind: 'publication', sequence: 0, messageId: 1, publication: { ...publication, topic: 'a\u0000' } }],
     [{ kind: 'publication', sequence: 0, messageId: 1, publication: { ...publication, properties, propertyBytes: 7 } }],
+    // Byte counts that are wrong and add up, and a payload that is marked as text and is not UTF-8.
+    [{ kind: 'publication', sequence: 0, messageId: 1, publication: { ...publication, payloadBytes: 0, propertyBytes: 2 } }],
+    [{ kind: 'publication', sequence: 0, messageId: 1, publication: notText }],
   ] satisfies JournalRecord[][]) {
     const error = refused(records);
     expect(error).toBeInstanceOf(RangeError);
@@ -563,6 +570,188 @@ test('a mirror accepts the records recovery accepts and refuses the records reco
   expect(() => journalMirror({ ...busy, delivered: [5, 5] })).toThrow(RangeError);
   expect(() => journalMirror({ ...busy, releases: [{ messageId: 9, topic: 't' }] })).toThrow(RangeError);
   expect(() => journalMirror({ ...busy, nextSequence: 8 })).toThrow(RangeError);
+  expect(() => journalMirror({ ...busy, delivered: [0] })).toThrow(RangeError);
+  expect(() => journalMirror({ ...busy, epoch: -1 })).toThrow(RangeError);
+  expect(() => journalMirror({ ...busy, clientId: 'a\u0000' })).toThrow(RangeError);
+});
+
+/** Records with values that the format cannot hold, and records that are fine when `state` allows them. */
+function candidates(state: JournalState): readonly unknown[] {
+  const publication = qosOne('n', 'x');
+  const text = capturePublication('n', 'x', { payloadFormatIndicator: 1 }, true, 100, 100, 1);
+  const next = { kind: 'publication', sequence: state.nextSequence, messageId: 40 };
+  return [
+    { kind: 'delivered', messageId: 0 },
+    { kind: 'delivered', messageId: 70_000 },
+    { kind: 'delivered', messageId: 1.5 },
+    { kind: 'delivered', messageId: 41 },
+    { kind: 'released', messageId: 65_536 },
+    { kind: 'acknowledged', messageId: -1 },
+    { kind: 'connected', sessionExpiryInterval: -1 },
+    { kind: 'connected', sessionExpiryInterval: 2 ** 32 },
+    { kind: 'connected', sessionExpiryInterval: 60 },
+    { kind: 'ended', time: -1 },
+    { kind: 'ended', time: 2 ** 53 },
+    { kind: 'ended', time: 5 },
+    { kind: 'fact', requestedQos: 3, grantedQos: 0, subscribed: false },
+    { kind: 'fact', requestedQos: 0, grantedQos: -1, subscribed: false },
+    { kind: 'fact', requestedQos: 2, grantedQos: 1, subscribed: true },
+    { kind: 'epoch', epoch: state.epoch + 1, established: true },
+    { kind: 'epoch', epoch: 2 ** 32, established: true },
+    { ...next, publication },
+    { ...next, publication: text },
+    { ...next, publication: { ...publication, topic: 'a/#' } },
+    { ...next, publication: { ...publication, payloadBytes: 99 } },
+    { ...next, publication: { ...publication, payloadBytes: 0, propertyBytes: 2 } },
+    { ...next, publication: { ...text, payload: Uint8Array.of(0xff) } },
+    { ...next, messageId: 0, publication },
+    { ...next, sequence: state.nextSequence + 0.5, publication },
+    { kind: 'closed' },
+  ];
+}
+
+test('a mirror accepts a record exactly when a frame can hold it and recovery accepts that frame', () => {
+  const next = random(12);
+  const wrong: string[] = [];
+  let accepted = 0;
+  let refused = 0;
+  for (let round = 0; round < 12; round++) {
+    const generated = generateSegment(next, 5);
+    for (const [index, reached] of generated.states.entries()) {
+      if (reached.closed) continue;
+      const start = encodeSegmentStart(generation, nonce, owner, reached, time);
+      for (const [number, record] of candidates(reached).entries()) {
+        const mirror = journalMirror(reached);
+        let taken = true;
+        try {
+          // The mirror takes a typed record. Reflect.apply hands it a value the type would not allow.
+          Reflect.apply(mirror.apply, undefined, [record]);
+        } catch (error) {
+          taken = false;
+          if (!(error instanceof RangeError)) wrong.push('not a RangeError');
+          else if (canonical(mirror.state()) !== canonical(reached)) wrong.push('a refused record changed the mirror');
+        }
+        let held = false;
+        try {
+          const written: unknown = Reflect.apply(encodeFrame, undefined, [
+            { nonce, batch: 2, epoch: reached.epoch, time, records: [record] },
+          ]);
+          held = written instanceof Uint8Array && recoverSegment(joined(start, written), generation).outcome === 'recovered';
+        } catch (error) {
+          if (!(error instanceof RangeError)) wrong.push('not a RangeError');
+        }
+        if (taken) accepted++;
+        else refused++;
+        if (taken !== held) wrong.push('round ' + String(round) + ' frame ' + String(index) + ' candidate ' + String(number));
+        // A mirror that took the record still has a state that a snapshot can hold.
+        if (taken && !mirror.state().closed) encodeSegmentStart(generation, nonce, owner, mirror.state(), time);
+      }
+    }
+  }
+  expect(wrong).toEqual([]);
+  expect(accepted).toBeGreaterThan(100);
+  expect(refused).toBeGreaterThan(500);
+});
+
+test('each value out of range is refused by the encoder and by the mirror', () => {
+  const publication = qosOne('n', 'x');
+  const segmentRecord = {
+    kind: 'segment',
+    generation,
+    owner,
+    clientId: 'c',
+    broker: 'b',
+    epoch: 0,
+    established: false,
+    nextSequence: 0,
+  };
+  const stored = { kind: 'publication', sequence: 0, messageId: 1, publication };
+  const outOfRange: readonly unknown[] = [
+    { kind: 'delivered', messageId: 0 },
+    { kind: 'released', messageId: 65_536 },
+    { kind: 'acknowledged', messageId: 1.5 },
+    { kind: 'received', messageId: -1 },
+    { kind: 'completed', messageId: Number.NaN },
+    { kind: 'withdrawn', messageId: 2 ** 32 + 1 },
+    { kind: 'releasing', messageId: 0, topic: 't' },
+    { kind: 'releasing', messageId: 1, topic: 'a\u0000' },
+    { kind: 'releasing', messageId: 1, topic: '\ud800' },
+    { kind: 'epoch', epoch: -1, established: true },
+    { kind: 'epoch', epoch: 2 ** 32, established: true },
+    { kind: 'connected', sessionExpiryInterval: -1 },
+    { kind: 'connected', sessionExpiryInterval: 2 ** 32 },
+    { kind: 'connected', sessionExpiryInterval: 0.5 },
+    { kind: 'ended', time: -1 },
+    { kind: 'ended', time: 2 ** 53 },
+    { kind: 'fact', requestedQos: 3, grantedQos: 0, subscribed: false },
+    { kind: 'fact', requestedQos: 0, grantedQos: 3, subscribed: false },
+    { ...stored, sequence: -1 },
+    { ...stored, sequence: 2 ** 53 },
+    { ...stored, messageId: 0 },
+    { ...stored, messageId: 65_536 },
+    { ...stored, publication: { ...publication, topic: 'a/#' } },
+    { ...stored, publication: { ...publication, payloadBytes: 99 } },
+    { ...stored, publication: { ...publication, propertyBytes: 2 } },
+    { ...segmentRecord, generation: -1 },
+    { ...segmentRecord, generation: 2 ** 53 },
+    { ...segmentRecord, owner: { ...owner, processId: -1 } },
+    { ...segmentRecord, owner: { ...owner, uptime: 2 ** 32 } },
+    { ...segmentRecord, owner: { ...owner, host: 'a\u0000' } },
+    { ...segmentRecord, owner: { ...owner, token: 'x'.repeat(65_536) } },
+    { ...segmentRecord, clientId: '\ud800' },
+    { ...segmentRecord, broker: 'a\u0000' },
+    { ...segmentRecord, epoch: 2 ** 32 },
+    { ...segmentRecord, nextSequence: -1 },
+  ];
+  const accepted: string[] = [];
+  for (const record of outOfRange) {
+    const mirror = journalMirror(empty);
+    for (const call of [
+      () => {
+        Reflect.apply(encodeFrame, undefined, [{ nonce, batch: 1, epoch: 0, time, records: [record] }]);
+      },
+      () => {
+        Reflect.apply(mirror.apply, undefined, [record]);
+      },
+    ]) {
+      let error: unknown;
+      try {
+        call();
+      } catch (thrown) {
+        error = thrown;
+      }
+      if (!(error instanceof RangeError)) accepted.push(JSON.stringify(record));
+    }
+    expect(mirror.state()).toEqual(empty);
+  }
+  expect(accepted).toEqual([]);
+  // A record with its value at the end of the range is written.
+  expect(
+    encodeFrame({ nonce, batch: 1, epoch: 0, time, records: [{ kind: 'connected', sessionExpiryInterval: 2 ** 32 - 1 }] }),
+  ).toHaveLength(frameHeaderBytes + 9);
+});
+
+test('a mirror keeps its own bytes of a publication', () => {
+  const payload = Uint8Array.of(1, 2, 3, 4);
+  const correlationData = Uint8Array.of(9, 9);
+  const captured = capturePublication('a', payload, { correlationData }, true, 100, 100, 1);
+  const expected = [
+    {
+      sequence: 0,
+      messageId: 1,
+      publication: capturePublication('a', Uint8Array.of(1, 2, 3, 4), { correlationData: Uint8Array.of(9, 9) }, true, 100, 100, 1),
+    },
+  ];
+  const mirror = journalMirror(empty);
+  mirror.apply({ kind: 'publication', sequence: 0, messageId: 1, publication: captured });
+  const loaded = journalMirror({ ...empty, nextSequence: 1, publications: [{ sequence: 0, messageId: 1, publication: captured }] });
+  // The application reuses its buffers once the publish settled, for example after a connection loss.
+  payload.fill(0xee);
+  correlationData.fill(0xee);
+  for (const state of [mirror.state(), loaded.state()]) {
+    expect(state.publications).toEqual(expected);
+    expect(recovered(encodeSegmentStart(generation, nonce, owner, state, time)).state.publications).toEqual(expected);
+  }
 });
 
 test('a new writer continues a journal after a clean close and after a kill', () => {
@@ -855,6 +1044,11 @@ test('a stored packet that is not a first PUBLISH of the session makes the segme
     Uint8Array.of(0x32, 9, 0, 1, 97, 0, 1, 3, 0x23, 0, 1, 1),
     // A Subscription Identifier, which only a broker sends.
     Uint8Array.of(0x32, 8, 0, 1, 97, 0, 1, 2, 0x0b, 1, 1),
+    // The same two with the Remaining Length the packet would have without them, so only its length gives them away.
+    Uint8Array.of(0x32, 7, 0, 1, 97, 0, 1, 3, 0x23, 0, 7, 1),
+    Uint8Array.of(0x32, 7, 0, 1, 97, 0, 1, 2, 0x0b, 1, 1),
+    // A payload that is marked as text and is not UTF-8.
+    Uint8Array.of(0x32, 9, 0, 1, 97, 0, 1, 2, 0x01, 1, 0xff),
     // A Remaining Length that is not the length of the packet.
     changed(1, (packet[1] ?? 0) + 1),
     changed(1, (packet[1] ?? 0) - 1),
