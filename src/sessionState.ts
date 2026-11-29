@@ -65,8 +65,9 @@ export interface SessionLease {
   /**
    * Returns the session epoch that the lease writes to. The epoch counts the broker sessions that the state has held. It
    * goes up when a CONNACK with Session Present false replaces a session that the state held, and when `drop` runs.
-   * `resume` with Session Present false moves the lease to the next epoch with the state. After `drop` the lease keeps
-   * the epoch it had. A call through a lease of an earlier epoch changes nothing.
+   * `resume` with Session Present false moves the lease to the next epoch with the state when the state held a session.
+   * When it held none, the lease keeps its epoch for the first session. After `drop` the lease keeps the epoch it had. A
+   * call through a lease of an earlier epoch changes nothing.
    */
   readonly epoch: () => number;
   /**
