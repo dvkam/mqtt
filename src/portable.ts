@@ -892,11 +892,11 @@ class PortableClient<Bytes extends Uint8Array> {
    * delivery, and the window in which the handler runs twice lasts until the PUBREC reaches the broker. A PUBCOMP leaves
    * once the end of its exchange is durable. Otherwise a restarted process keeps a Packet Identifier that the broker has
    * freed, and a new message that reuses it gets PUBREC without a delivery. Both callers change the session state before
-   * they write, in the same turn. Each wait follows the one before, as the waits before PUBLISH and PUBREL do. The
-   * receive slot holds a new message until the PUBCOMP before it is written, but a PUBLISH that the broker sends again
-   * for a delivery of an earlier connection gets its PUBREC without the slot. A store may fulfill the wait of that PUBREC
-   * inside the commit of the next delivery and return undefined, and the PUBRECs would then leave out of order
-   * (MQTT-4.6.0-3).
+   * they write, in the same turn. PUBREC and PUBCOMP share one chain, so each wait follows the wait of the PUBREC or
+   * PUBCOMP before it, as the waits before PUBLISH and PUBREL each follow the one before. The receive slot holds a new
+   * message until the PUBCOMP before it is written, but a PUBLISH that the broker sends again for a delivery of an
+   * earlier connection gets its PUBREC without the slot. A store may fulfill the wait of that PUBREC inside the commit
+   * of the next delivery and return undefined, and the PUBRECs would then leave out of order (MQTT-4.6.0-3).
    */
   private sendDurably(send: PacketTransport<Bytes>['send']): PacketTransport<Bytes>['send'] {
     // The last wait that has not ended.
