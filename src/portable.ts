@@ -818,9 +818,9 @@ class PortableClient<Bytes extends Uint8Array> {
    * may then publish the message again, and a restarted process must not send the stored copy as well (MQTT-4.4.0-2).
    */
   private transmitDurable(transmit: Transmit): Transmit {
-    // The end of the last wait. A store may fulfill one wait and make the next record durable in the same turn, and its
-    // commit then returns undefined. Each wait therefore follows the one before, so the PUBLISH packets keep the order of
-    // their records, which is the order a resumed session sends them again in (MQTT-4.6.0-1).
+    // The last wait that has not ended. A store may fulfill one wait and make the next record durable in the same turn,
+    // and its commit then returns undefined. Each wait therefore follows the one before, so the PUBLISH packets keep the
+    // order of their records, which is the order a resumed session sends them again in (MQTT-4.6.0-1).
     let turn: Promise<void> | undefined;
     return async (
       // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `publication` carries the caller's payload, which `transmit` puts into the PUBLISH packet without a copy and hands to `PacketTransport.send` as writable (`packetTransport` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
@@ -830,13 +830,16 @@ class PortableClient<Bytes extends Uint8Array> {
     ) => {
       // The session can end during the first wait. The queue then rejects this promise, and `transmit` never observes it.
       acknowledgment.catch(ignore);
-      const earlier = turn;
-      const wait = (async () => {
-        if (earlier !== undefined) await earlier;
-        await this.commitStep('outbound-publish');
-      })();
-      turn = wait.catch(ignore);
-      await wait;
+      const wait = this.commitAfter(turn, 'outbound-publish');
+      if (wait !== undefined) {
+        const ended = wait.catch(ignore);
+        turn = ended;
+        try {
+          await wait;
+        } finally {
+          if (turn === ended) turn = undefined;
+        }
+      }
       // MQTT-3.14.4-1: nothing follows a DISCONNECT that became due during the wait. The record stays for a resume.
       if (this.writesEnded) throw this.writesEnded;
       let code: number | undefined;
@@ -845,8 +848,8 @@ class PortableClient<Bytes extends Uint8Array> {
         return code;
       } finally {
         // A refusal by the broker removed the publication from the session state. So did a write budget error, which
-        // rejects `transmit` and leaves the session open.
-        if (code === undefined || code >= 128) await this.commitStep('outbound-publish');
+        // rejects `transmit` and leaves the session open. A session that ended commits nothing more.
+        if ((code === undefined || code >= 128) && this.failure === undefined) await this.commitStep('outbound-publish');
       }
     };
   }
@@ -859,22 +862,25 @@ class PortableClient<Bytes extends Uint8Array> {
    * continues an exchange whose PUBREC `open` made durable.
    */
   private releaseDurable(release: Release): Release {
-    // The end of the last wait. A store may fulfill one wait and make the next PUBREC durable in the same turn, and its
-    // commit then returns undefined. Each wait therefore follows the one before, so the PUBRELs keep the order of their
-    // PUBRECs (MQTT-4.6.0-4).
+    // The last wait that has not ended. A store may fulfill one wait and make the next PUBREC durable in the same turn,
+    // and its commit then returns undefined. Each wait therefore follows the one before, so the PUBRELs keep the order of
+    // their PUBRECs (MQTT-4.6.0-4).
     let turn: Promise<void> | undefined;
     return async (messageId, completion, resent) => {
       if (resent) return release(messageId, completion, resent);
       // The session can end during the wait. The queue then rejects this promise, and `release` never observes it.
       completion.catch(ignore);
-      const earlier = turn;
-      const wait = (async () => {
-        await Promise.resolve();
-        if (earlier !== undefined) await earlier;
-        await this.commitStep('outbound-publish');
-      })();
-      turn = wait.catch(ignore);
-      await wait;
+      await Promise.resolve();
+      const wait = this.commitAfter(turn, 'outbound-publish');
+      if (wait !== undefined) {
+        const ended = wait.catch(ignore);
+        turn = ended;
+        try {
+          await wait;
+        } finally {
+          if (turn === ended) turn = undefined;
+        }
+      }
       // `answerPubrec` writes no PUBREL once a DISCONNECT is due (MQTT-3.14.4-1), also after this wait.
       return release(messageId, completion, resent);
     };
@@ -886,25 +892,57 @@ class PortableClient<Bytes extends Uint8Array> {
    * delivery, and the window in which the handler runs twice lasts until the PUBREC reaches the broker. A PUBCOMP leaves
    * once the end of its exchange is durable. Otherwise a restarted process keeps a Packet Identifier that the broker has
    * freed, and a new message that reuses it gets PUBREC without a delivery. Both callers change the session state before
-   * they write, in the same turn. These waits need no chain as the PUBLISH and PUBREL waits have. The client sends
-   * Receive Maximum 1, and the receive slot holds the next inbound message until the PUBCOMP before it is written, so the
-   * PUBREC of a new message starts its wait after that PUBCOMP left (MQTT-4.6.0-3). Only a repeated PUBREC for a
-   * duplicate of the same message, or a PUBCOMP for an exchange outside the slot, can wait beside it, and no ordering
-   * rule covers them.
+   * they write, in the same turn. Each wait follows the one before, as the waits before PUBLISH and PUBREL do. The
+   * receive slot holds a new message until the PUBCOMP before it is written, but a PUBLISH that the broker sends again
+   * for a delivery of an earlier connection gets its PUBREC without the slot. A store may fulfill the wait of that PUBREC
+   * inside the commit of the next delivery and return undefined, and the PUBRECs would then leave out of order
+   * (MQTT-4.6.0-3).
    */
   private sendDurably(send: PacketTransport<Bytes>['send']): PacketTransport<Bytes>['send'] {
+    // The last wait that has not ended.
+    let turn: Promise<void> | undefined;
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` goes to `PacketTransport.send`, and the transport receives it as its own with writable fields and a writable payload (`packetTransport` in test/types/mutable-contracts.ts replaces the payload). A read-only parameter type would be false.
     return async (packet) => {
       if (packet.cmd === 'pubrec' || packet.cmd === 'pubcomp') {
-        const committed = this.session?.commit?.();
-        if (committed !== undefined) {
-          await this.durable(committed);
+        // The callers have deadlines of their own.
+        const wait = this.commitAfter(turn, undefined);
+        if (wait !== undefined) {
+          const ended = wait.catch(ignore);
+          turn = ended;
+          try {
+            await wait;
+          } finally {
+            if (turn === ended) turn = undefined;
+          }
           // MQTT-3.14.4-1: nothing follows a DISCONNECT that became due during the wait.
           if (this.writesEnded) throw this.writesEnded;
         }
       }
       await send(packet);
     };
+  }
+
+  /**
+   * Commit the changes made so far and return the wait for that commit, which also waits for `earlier`, the wait of the
+   * packet before. The commit starts in the caller's turn, so a change of that turn joins the batch that waits. Returns
+   * undefined when nothing waits, and when the session ended, because a session that ended commits nothing more. With
+   * `deadlineOwner` the wait runs under the operation deadline.
+   */
+  private commitAfter(
+    earlier: Readonly<Promise<void>> | undefined,
+    deadlineOwner: DeadlineOwner | undefined,
+  ): Promise<void> | undefined {
+    if (this.failure !== undefined) return undefined;
+    const committed = this.session?.commit?.();
+    if (committed === undefined && earlier === undefined) return undefined;
+    const durable = committed === undefined ? undefined : this.durable(committed);
+    // The wait can end first, at its deadline or with the session, and nothing else observes this promise then.
+    durable?.catch(ignore);
+    const wait = async (): Promise<void> => {
+      if (earlier !== undefined) await earlier;
+      if (durable !== undefined) await durable;
+    };
+    return deadlineOwner === undefined ? wait() : this.run(wait, deadlineOwner);
   }
 
   /** Wait under the operation deadline until the session state has made its changes durable. */

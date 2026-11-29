@@ -37,6 +37,8 @@ export interface DurableSession {
   readonly durable: () => readonly string[];
   /** How many batches the store wrote. */
   readonly batches: () => number;
+  /** How many times a lease called `commit`. */
+  readonly commits: () => number;
   /** Make every change so far durable and fulfill the commits that wait. */
   readonly flush: () => void;
   /**
@@ -133,6 +135,7 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
     batch?.resolve();
   };
   let flushInCommit = false;
+  let commitCalls = 0;
 
   const commit = (): Promise<void> | undefined => {
     if (failure !== undefined) return Promise.reject(failure);
@@ -220,7 +223,10 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
         inner.granted(qos);
         if (memory.grantedQos() !== before) log.push({ kind: 'granted', qos });
       },
-      commit,
+      commit(): Promise<void> | undefined {
+        commitCalls += 1;
+        return commit();
+      },
       release(): Promise<void> | undefined {
         ended = true;
         void inner.release();
@@ -298,6 +304,7 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
     changes: () => log.map(describe),
     durable: () => log.slice(0, durableCount).map(describe),
     batches: () => batches,
+    commits: () => commitCalls,
     flush,
     flushInNextCommit() {
       flushInCommit = true;
