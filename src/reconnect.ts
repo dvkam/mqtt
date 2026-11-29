@@ -256,6 +256,15 @@ function settled(outcome: SubscriptionRestore): boolean {
   return error instanceof MqttError && (error.code === 'ERR_MQTT_REFUSED' || error.code === 'ERR_MQTT_INVALID_ARGUMENT');
 }
 
+/**
+ * Whether `error` is the rejection of `connect()` after a refused CONNACK. That is the only error of the client with
+ * this code that is fatal and has no cause, because the refusal of any other acknowledgment is not fatal, and the fatal
+ * copy that ends a session when a handler rethrows such a refusal has the original as its cause.
+ */
+function refusedConnack(error: Readonly<Error>): boolean {
+  return error instanceof MqttError && error.code === 'ERR_MQTT_REFUSED' && error.fatal && error.cause === undefined;
+}
+
 function milliseconds(value: number | undefined, fallback: number, name: string): number {
   if (value === undefined) return fallback;
   if (!(Number.isFinite(value) && value >= 0)) throw new RangeError(name + ' must be a finite number of 0 or more');
@@ -444,15 +453,9 @@ export function createReconnectingClient<Options extends Reconnectable>(
       if (thisAttempt.ended) return;
       thisAttempt.ended = true;
       // A refused CONNACK is the exception. The broker processes Clean Start only for a CONNECT that it accepts (MQTT 5
-      // section 3.1.4), so it started no session and the client still knows what it knew. A session that the broker
-      // accepted can end with the same error code, when a message handler rethrows a refused acknowledgment.
-      if (
-        !thisAttempt.accepted &&
-        event.kind === 'error' &&
-        event.error instanceof MqttError &&
-        event.error.code === 'ERR_MQTT_REFUSED'
-      )
-        subscribed = known;
+      // section 3.1.4), so it started no session and the client still knows what it knew. Once connect() resolved, the
+      // broker accepted the CONNECT, and an error that then looks like a refused CONNACK comes from the application.
+      if (!thisAttempt.accepted && event.kind === 'error' && refusedConnack(event.error)) subscribed = known;
       ended(event);
     };
     const superseded = (): boolean => thisAttempt.ended || stopped();

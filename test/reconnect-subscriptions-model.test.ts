@@ -16,17 +16,28 @@ type Plan =
       /**
        * `openFails`: the transport does not open. `connectLost`: CONNECT never reaches the broker. `connackLost`: the
        * broker processes CONNECT and its CONNACK never arrives. `connackRefused`: the broker answers 0x88.
-       * `endsBeforeEvent`: every SUBACK arrives and the connection ends before the client reads the last result. `up`:
-       * nothing fails.
+       * `endsBeforeEvent`: every SUBACK arrives and the connection ends before the client reads the last result.
+       * `birthRefused`: the factory that `create` returns publishes at QoS 1 before it resolves `connect()`, and the
+       * broker refuses that PUBLISH with 0x97. `handlerEarly`: a QoS 1 PUBLISH follows the CONNACK at once, whatever the
+       * session holds, and the handler rethrows the refusal of a publish it made elsewhere. `up`: nothing fails.
        */
-      kind: 'openFails' | 'connectLost' | 'connackLost' | 'connackRefused' | 'endsBeforeEvent' | 'up';
+      kind:
+        | 'openFails'
+        | 'connectLost'
+        | 'connackLost'
+        | 'connackRefused'
+        | 'endsBeforeEvent'
+        | 'birthRefused'
+        | 'handlerEarly'
+        | 'up';
     }>
   | Readonly<{
       /**
        * `writeFails`: the write of the SUBSCRIBE rejects. `subscribeLost`: the SUBSCRIBE never reaches the broker.
-       * `subackLost`: the broker processes the SUBSCRIBE and its SUBACK never arrives.
+       * `subackLost`: the broker processes the SUBSCRIBE and its SUBACK never arrives. `handlerLate`: a QoS 1 PUBLISH
+       * follows the SUBACK, and the handler throws an error with the code and the flags of a refused CONNACK.
        */
-      kind: 'writeFails' | 'subscribeLost' | 'subackLost';
+      kind: 'writeFails' | 'subscribeLost' | 'subackLost' | 'handlerLate';
       /** Which SUBSCRIBE of the connection, counted from 0. */
       index: number;
     }>;
@@ -35,8 +46,11 @@ interface Step {
   readonly plan: Plan;
   /** The broker loses the session before this connection. */
   readonly lose: boolean;
-  /** What the application calls before this connection. */
-  readonly action: 'none' | 'resetSession' | 'retryNow';
+  /**
+   * What the application calls before this connection. `retryNow in the event` calls `retryNow()` from the `retrying`
+   * event of the connection before, so this attempt starts while that one still ends.
+   */
+  readonly action: 'none' | 'resetSession' | 'retryNow' | 'retryNow in the event';
 }
 
 type Mode = 'resume' | 'resume with Clean Start false' | 'a sessionState in the factory options';
@@ -79,6 +93,8 @@ interface Connection {
   /** The filters of the SUBSCRIBE packets that the broker processed. */
   readonly subscribed: string[];
   ended: boolean;
+  /** Whether a connected event reported this connection. */
+  connected: boolean;
   /** The Session Present flag the broker chose. Undefined when it processed no CONNECT. */
   sessionPresent: boolean | undefined;
   subscribeWrites: number;
@@ -113,6 +129,7 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
         sessionEnd: Promise.withResolvers<void>(),
         subscribed: [],
         ended: false,
+        connected: false,
         sessionPresent: undefined,
         subscribeWrites: 0,
       };
@@ -123,6 +140,9 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
         });
       };
       const { kind } = connection.plan;
+      const publish = (): void => {
+        reply({ cmd: 'publish', topic: 'commands/1', payload: Uint8Array.of(1), qos: 1, messageId: 1, dup: false });
+      };
       if (kind === 'openFails') {
         connection.ended = true;
         throw new MqttError('ERR_MQTT_TRANSPORT', 'connect ECONNREFUSED');
@@ -144,6 +164,7 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
                 reported.clear();
               }
               if (kind !== 'connackLost') reply({ cmd: 'connack', sessionPresent: connection.sessionPresent, reasonCode: 0 });
+              if (kind === 'handlerEarly') publish();
             } else if (packet.cmd === 'subscribe') {
               const index = connection.subscribeWrites;
               connection.subscribeWrites += 1;
@@ -159,6 +180,9 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
                 messageId: packet.messageId,
                 granted: [topic === refusedByBroker ? 0x87 : (packet.qos ?? 0)],
               });
+              if (here && kind === 'handlerLate') publish();
+            } else if (packet.cmd === 'publish' && packet.messageId !== undefined) {
+              reply({ cmd: 'puback', messageId: packet.messageId, reasonCode: kind === 'birthRefused' ? 0x97 : 0 });
             }
           }
           // The write settles one microtask after the broker read the packets.
@@ -171,6 +195,44 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
 
   const events: ReconnectEvent[] = [];
   const reconnect: ReconnectOptions = mode === 'a sessionState in the factory options' ? {} : { resume: true };
+  /** How many steps have started their attempt. */
+  let started = 0;
+  /** What the broker and the application do before the attempt of `step`. */
+  const prepare = (step: ReadonlyDeep<Step>): void => {
+    if (step.lose) session = undefined;
+    ({ plan } = step);
+  };
+  /** Compares a connected event with the model session. It runs inside the event, before anything else changes. */
+  const inspect = (
+    event: ReadonlyDeep<Extract<ReconnectEvent, { kind: 'connected' }>>,
+    connection: ReadonlyDeep<Connection>,
+  ): void => {
+    const say = (what: string): void => {
+      found.push(`connection ${String(connections.length)}: ${what}`);
+    };
+    const outcomes = event.subscriptions;
+    if (event.resumed !== connection.sessionPresent) say('resumed differs from the Session Present flag of the broker');
+    if (outcomes.length !== 0 && outcomes.length !== intents.length) say('an outcome list that covers only some intents');
+    if (knows && event.resumed && connection.subscribeWrites > 0)
+      say('a SUBSCRIBE on a resume that only refused CONNACKs separate from a connected session');
+    knows = true;
+    for (const { topic } of intents) {
+      const outcome = outcomes.find((entry) => entry.topic === topic);
+      const granted = outcome !== undefined && 'result' in outcome;
+      if (outcome === undefined && !reported.has(topic))
+        say(`no outcome for ${topic}, and no earlier event of this session listed one`);
+      reported.add(topic);
+      if (topic === refusedByBroker || topic === rejectedByClient) {
+        if (granted) say(`a granted outcome for ${topic}`);
+        continue;
+      }
+      const held = session?.has(topic) === true;
+      if (outcome !== undefined && !granted) say(`an error outcome for ${topic}`);
+      if (granted && !held) say(`a granted outcome for ${topic}, which the session does not hold`);
+      if (outcome === undefined && !held) say(`connected without ${topic} and without an outcome for it`);
+      if (outcome === undefined && connection.subscribed.includes(topic)) say(`a SUBSCRIBE for ${topic} without an outcome`);
+    }
+  };
   const client = createReconnectingClient<ByteClientOptions>(
     (options: ReadonlyDeep<ByteClientOptions>) => {
       const attempt = connections.length;
@@ -179,6 +241,7 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
         async connect() {
           const opened = await inner.connect();
           const connection = connections[attempt];
+          if (connection?.plan.kind === 'birthRefused') await opened.publish('status/model', 'online', { qos: 1 });
           if (connection?.plan.kind !== 'endsBeforeEvent') return opened;
           let calls = 0;
           return {
@@ -200,7 +263,12 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
     {
       clientId: 'model',
       sessionExpiryInterval: 600,
-      onQosOneMessage() {},
+      onQosOneMessage() {
+        const kind = connections.at(-1)?.plan.kind;
+        if (kind === 'handlerEarly')
+          throw new MqttError('ERR_MQTT_REFUSED', 'MQTT publication refused', { reasonCode: 0x97, fatal: false });
+        if (kind === 'handlerLate') throw new MqttError('ERR_MQTT_REFUSED', 'Quota exceeded elsewhere', { reasonCode: 0x97 });
+      },
       onSessionEnd() {
         connections.at(-1)?.sessionEnd.resolve();
       },
@@ -217,45 +285,25 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
       ...reconnect,
       onReconnect(event) {
         events.push(event);
+        const connection = connections.at(-1);
+        if (connection === undefined) throw new Error('An event without a connection');
+        if (event.kind === 'stopped' && event.reason !== 'disconnect') found.push(`stopped with reason ${event.reason}`);
+        if (event.kind === 'connected') {
+          connection.connected = true;
+          inspect(event, connection);
+        }
+        if (event.kind !== 'retrying') return;
+        if (!connection.connected && connection.plan.kind !== 'connackRefused') knows = false;
+        const next = steps[started];
+        if (next?.action !== 'retryNow in the event' || scenario.disconnectAt === started) return;
+        // A connection whose attempt the client gave up can still be open, and it then holds the session state.
+        connection.end();
+        started += 1;
+        prepare(next);
+        if (!client.retryNow()) found.push('retryNow() returned false inside the retrying event');
       },
     },
   );
-
-  let seen = 0;
-  const check = (step: number): void => {
-    const say = (what: string): void => {
-      found.push(`step ${String(step)}: ${what}`);
-    };
-    for (; seen < events.length; seen += 1) {
-      const event = events[seen];
-      if (event?.kind === 'stopped') say(`stopped with reason ${event.reason}`);
-      if (event?.kind !== 'connected') continue;
-      const connection = connections.at(-1);
-      if (connection === undefined) throw new Error('A connected event without a connection');
-      const outcomes = event.subscriptions;
-      if (event.resumed !== connection.sessionPresent) say('resumed differs from the Session Present flag of the broker');
-      if (outcomes.length !== 0 && outcomes.length !== intents.length) say('an outcome list that covers only some intents');
-      if (knows && event.resumed && connection.subscribeWrites > 0)
-        say('a SUBSCRIBE on a resume that only refused CONNACKs separate from a connected session');
-      knows = true;
-      for (const { topic } of intents) {
-        const outcome = outcomes.find((entry) => entry.topic === topic);
-        const granted = outcome !== undefined && 'result' in outcome;
-        if (outcome === undefined && !reported.has(topic))
-          say(`no outcome for ${topic}, and no earlier event of this session listed one`);
-        reported.add(topic);
-        if (topic === refusedByBroker || topic === rejectedByClient) {
-          if (granted) say(`a granted outcome for ${topic}`);
-          continue;
-        }
-        const held = session?.has(topic) === true;
-        if (outcome !== undefined && !granted) say(`an error outcome for ${topic}`);
-        if (granted && !held) say(`a granted outcome for ${topic}, which the session does not hold`);
-        if (outcome === undefined && !held) say(`connected without ${topic} and without an outcome for it`);
-        if (outcome === undefined && connection.subscribed.includes(topic)) say(`a SUBSCRIBE for ${topic} without an outcome`);
-      }
-    }
-  };
 
   let disconnected = false;
   for (const [index, step] of steps.entries()) {
@@ -264,33 +312,35 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
       disconnected = true;
       break;
     }
-    if (step.lose) session = undefined;
-    if (step.action === 'resetSession') client.resetSession();
-    ({ plan } = step);
-    const before = connections.length;
     const last = connections.at(-1);
-    if (last === undefined) await vi.advanceTimersByTimeAsync(0);
-    else {
-      if (!last.ended) {
+    if (index < started) {
+      // The retrying event of an earlier connection has started this attempt.
+    } else if (step.action === 'retryNow in the event') {
+      // The connection before this one is connected. Its end reports the retrying event that starts this attempt.
+      last?.end();
+      await vi.advanceTimersByTimeAsync(0);
+    } else {
+      prepare(step);
+      if (step.action === 'resetSession') client.resetSession();
+      if (last !== undefined && !last.ended) {
         last.end();
         await vi.advanceTimersByTimeAsync(0);
       }
-      if (step.action === 'retryNow') {
+      started = index + 1;
+      if (last === undefined) await vi.advanceTimersByTimeAsync(0);
+      else if (step.action === 'retryNow') {
         if (!client.retryNow()) found.push(`step ${String(index)}: retryNow() returned false while the client waited`);
         await vi.advanceTimersByTimeAsync(0);
       } else await vi.advanceTimersByTimeAsync(50);
     }
-    if (connections.length !== before + 1)
-      found.push(`step ${String(index)}: ${String(connections.length - before)} new connections`);
-    check(index);
     // A connection whose plan withholds an answer stays open until the driver ends it.
     const current = connections.at(-1);
-    if (current !== undefined && !current.ended && events.at(-1)?.kind !== 'connected') {
+    if (current !== undefined && !current.ended && !current.connected) {
       current.end();
       await vi.advanceTimersByTimeAsync(0);
-      check(index);
     }
-    if (current?.ended === true && plan.kind !== 'connackRefused') knows = false;
+    if (started <= index || connections.length !== started)
+      found.push(`step ${String(index)}: ${String(started)} attempts started and ${String(connections.length)} connections opened`);
   }
   if (!disconnected) await client.disconnect();
   const total = events.length;
@@ -331,6 +381,15 @@ function plans(count: number, lost: boolean): Plan[] {
   }
   return list;
 }
+
+/** The plans in which an attempt ends with `ERR_MQTT_REFUSED`, and the lost CONNACK that a wrong reading of them exposes. */
+const refusals: readonly Plan[] = [
+  { kind: 'connackRefused' },
+  { kind: 'connackLost' },
+  { kind: 'birthRefused' },
+  { kind: 'handlerEarly' },
+  { kind: 'handlerLate', index: 0 },
+];
 
 function* sequences(alphabet: readonly Step[], length: number): Generator<Step[]> {
   if (length === 0) {
@@ -379,6 +438,31 @@ test.each(modes)(
   120_000,
 );
 
+test.each(modes)(
+  'only a refused CONNACK keeps what the client knew, in every order of two refusals after a connected session, with %s',
+  async (mode) => {
+    const inEvent: readonly Step['action'][] = ['none', 'retryNow in the event'];
+    const alphabet: Step[] = [];
+    for (const plan of refusals)
+      for (const lose of [false, true]) for (const action of inEvent) alphabet.push({ plan, lose, action });
+    const up: Step = { plan: { kind: 'up' }, lose: false, action: 'none' };
+    const failed: string[] = [];
+    let count = 0;
+    for (let length = 0; length <= 2; length += 1) {
+      for (const middle of sequences(alphabet, length)) {
+        const scenario: Scenario = { mode, initial: 'no session', intents: one, steps: [up, ...middle, up] };
+        const found = await violations(scenario);
+        count += 1;
+        if (found.length > 0) failed.push(`${describe(scenario)} => ${found.join('; ')}`);
+      }
+    }
+    expect(failed.slice(0, 5)).toEqual([]);
+    // 20 steps for a connection, so 1 + 20 + 400 sequences between the two connected sessions.
+    expect(count).toBe(421);
+  },
+  120_000,
+);
+
 test('after seeded random sequences of up to ten connections the session holds what a connected event implies', async () => {
   // The Lehmer generator of Park and Miller, so a failure names a sequence that every run draws again.
   let state = 20_261_128;
@@ -399,9 +483,11 @@ test('after seeded random sequences of up to ten connections the session holds w
     for (let index = 0; index < length; index += 1) {
       // The first step has no wait that retryNow() could end.
       const action = pick<Step['action']>(
-        index === 0 ? ['none', 'none', 'resetSession'] : ['none', 'none', 'none', 'resetSession', 'retryNow'],
+        index === 0
+          ? ['none', 'none', 'resetSession']
+          : ['none', 'none', 'none', 'resetSession', 'retryNow', 'retryNow in the event'],
       );
-      const plan: Plan = random() < 0.4 ? { kind: 'up' } : pick(plans(Math.max(1, intents.length), true));
+      const plan: Plan = random() < 0.4 ? { kind: 'up' } : pick([...plans(Math.max(1, intents.length), true), ...refusals]);
       steps.push({ plan, lose: random() < 0.25, action });
     }
     const scenario: Scenario = {

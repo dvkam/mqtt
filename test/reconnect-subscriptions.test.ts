@@ -377,7 +377,73 @@ test.each(modes)(
 );
 
 test.each(modes)(
-  'a new session that ends with ERR_MQTT_REFUSED from a message handler is no refused CONNACK, and the resume subscribes, with %s',
+  'a refused PUBACK that rejects connect() of a factory from create is no refused CONNACK, and the resume subscribes, with %s',
+  async (_name, mode) => {
+    // The broker loses the session before the second connection and refuses every QoS 1 PUBLISH with Quota exceeded.
+    const { peer, client, events, reconnectAfter } = supervise(
+      { sessionPresent: (connection) => connection === 3, suback: () => 1, pubackCode: 0x97 },
+      mode(),
+      {},
+      (inner, attempt) => ({
+        async connect() {
+          const session = await inner.connect();
+          // The second attempt publishes a birth message before it hands the session over.
+          if (attempt === 1) await session.publish('status/intents', 'online', { qos: 1 });
+          return session;
+        },
+      }),
+    );
+    await client.session();
+    await reconnectAfter(0);
+    expect(peer.received(1).commands).toEqual(['connect', 'publish']);
+    expect(events.at(-1)).toMatchObject({ kind: 'retrying', error: { code: 'ERR_MQTT_REFUSED', reasonCode: 0x97, fatal: false } });
+    await reconnectAfter(1);
+    await client.session();
+    expect(peer.received(2).topics).toEqual(['commands/#']);
+    expect(events.at(-1)).toMatchObject({ kind: 'connected', generation: 2, resumed: true, subscriptions: [granted] });
+    await client.disconnect();
+  },
+);
+
+test.each(modes)(
+  'a refusal that a handler rethrows before connect() resolves is no refused CONNACK, and the resume subscribes, with %s',
+  async (_name, mode) => {
+    const { reconnect, factory } = mode();
+    const { peer, client, events, reconnectAfter } = supervise(
+      {
+        sessionPresent: (connection) => connection === 3,
+        // The second connection starts a new session, and a PUBLISH follows its CONNACK at once.
+        afterConnack: (connection) =>
+          connection === 2 ? [{ cmd: 'publish', topic: 'commands/1', payload: Uint8Array.of(1), qos: 0, retain: false }] : [],
+        suback: () => 1,
+      },
+      {
+        reconnect,
+        factory: {
+          ...factory,
+          // A handler that passes on the refusal of a publish it made elsewhere, here Quota exceeded.
+          onMessage() {
+            throw new MqttError('ERR_MQTT_REFUSED', 'MQTT publication refused', { reasonCode: 0x97, fatal: false });
+          },
+        },
+      },
+    );
+    await client.session();
+    await reconnectAfter(0);
+    expect(peer.received(1).commands).toEqual(['connect']);
+    const retrying = events.at(-1);
+    expect(retrying).toMatchObject({ kind: 'retrying', error: { code: 'ERR_MQTT_REFUSED', reasonCode: 0x97, fatal: true } });
+    expect(retrying?.kind === 'retrying' ? retrying.error.cause : undefined).toMatchObject({ fatal: false });
+    await vi.advanceTimersByTimeAsync(50);
+    await client.session();
+    expect(peer.received(2).topics).toEqual(['commands/#']);
+    expect(events.at(-1)).toMatchObject({ kind: 'connected', generation: 2, resumed: true, subscriptions: [granted] });
+    await client.disconnect();
+  },
+);
+
+test.each(modes)(
+  'a fatal ERR_MQTT_REFUSED that ends a session after connect() resolved is no refused CONNACK, and the resume subscribes, with %s',
   async (_name, mode) => {
     const { reconnect, factory } = mode();
     const { peer, client, events, reconnectAfter } = supervise(
@@ -386,9 +452,9 @@ test.each(modes)(
         reconnect,
         factory: {
           ...factory,
-          // A handler that passes on the refusal of a publish it made elsewhere, here Quota exceeded.
+          // An error that the application builds itself, with the fatal flag and without a cause, as a refused CONNACK has.
           onMessage() {
-            throw new MqttError('ERR_MQTT_REFUSED', 'MQTT acknowledgment refused', { reasonCode: 0x97, fatal: false });
+            throw new MqttError('ERR_MQTT_REFUSED', 'Quota exceeded elsewhere', { reasonCode: 0x97 });
           },
         },
       },
@@ -398,7 +464,9 @@ test.each(modes)(
     expect(peer.received(1).commands).toEqual(['connect', 'subscribe']);
     peer.connections[1]?.deliver({ cmd: 'publish', topic: 'commands/1', payload: Uint8Array.of(1), qos: 0, retain: true });
     await vi.advanceTimersByTimeAsync(0);
-    expect(events.at(-1)).toMatchObject({ kind: 'retrying', error: { code: 'ERR_MQTT_REFUSED', reasonCode: 0x97, fatal: true } });
+    const retrying = events.at(-1);
+    expect(retrying).toMatchObject({ kind: 'retrying', error: { code: 'ERR_MQTT_REFUSED', reasonCode: 0x97, fatal: true } });
+    expect(retrying?.kind === 'retrying' ? retrying.error.cause : 'no event').toBeUndefined();
     await vi.advanceTimersByTimeAsync(50);
     await client.session();
     expect(peer.received(2).topics).toEqual(['commands/#']);
