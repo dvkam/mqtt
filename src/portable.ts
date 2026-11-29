@@ -1229,8 +1229,21 @@ class PortableClient<Bytes extends Uint8Array> {
     }
     this.fail(new MqttError('ERR_MQTT_CLOSING', 'Client disconnected'), 'disconnect');
     await this.transport.close();
-    // `disconnect()` resolves once the session state has made the last changes durable.
-    if (this.released !== undefined) await this.released;
+    // `disconnect()` resolves once the session state has made the last changes durable. The session has ended, so the
+    // operation deadline rejects only this call.
+    const released = this.released;
+    if (released === undefined) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT operation timed out'));
+      }, this.timeoutMs);
+    });
+    try {
+      await Promise.race([released, deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async exchange(

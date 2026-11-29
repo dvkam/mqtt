@@ -566,6 +566,27 @@ test('disconnect() resolves once the last changes are durable, and the state can
   expect(store.durable()).toEqual(['session started', 'record 1', 'settle 1']);
 });
 
+test('disconnect() waits for the last changes no longer than the operation timeout', async () => {
+  const { store, peer, session, sent } = await open({ answer: acknowledge }, { timeoutMs: 50 });
+  const publishing = session.publish('a', 'x', { qos: 1 });
+  await settle();
+  store.flush();
+  await publishing;
+  const closing = track(session.disconnect());
+  await settle();
+  expect(sent()).toEqual(['publish a qos 1 id 1', 'disconnect']);
+  await vi.advanceTimersByTimeAsync(49);
+  expect(closing.settled).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  await expect(closing.promise).rejects.toMatchObject({ code: 'ERR_MQTT_TIMEOUT', fatal: true });
+  expect(store.durable()).toEqual(['session started', 'record 1']);
+  // The commit can still finish. It writes nothing and closes nothing.
+  store.flush();
+  await settle();
+  expect(sent()).toEqual(['publish a qos 1 id 1', 'disconnect']);
+  expect(peer.connection(0).closes).toEqual([false]);
+});
+
 test('MQTT-3.14.4-1: no PUBLISH follows a DISCONNECT that became due while its record was written', async () => {
   const { store, peer, session, sent } = await open({ answer: acknowledge, hold: ({ cmd }) => cmd === 'disconnect' });
   const publishing = track(session.publish('a', 'x', { qos: 1 }));
