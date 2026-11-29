@@ -15,11 +15,11 @@ import { bindSessionState, isSessionExpiryInterval, type SessionState } from './
 /** The factory options that `createReconnectingClient` reads, or replaces with its own on each attempt. */
 export interface Reconnectable {
   /**
-   * The Clean Start flag of each attempt. With `resume`, only the first attempt uses it. Later attempts send false once a
-   * session connected, and true again after `resetSession()`. They also send true after an attempt that ended with
-   * `ERR_MQTT_SESSION_MISSING`, which a first attempt with false gets when the broker still keeps a session of an
-   * earlier process. Set `adoptBrokerSession` to continue that session instead. Without `resume`, false needs a
-   * `sessionState`.
+   * The Clean Start flag of each attempt. With `resume`, the attempts use it until a session connected. Later attempts
+   * send false, and true again after `resetSession()`. With `resume` and false, the client asks the broker to continue a
+   * session that an earlier process left. Its state does not hold that session, so it stops with reason `fatal` and
+   * `ERR_MQTT_SESSION_MISSING` when the broker keeps one, unless `adoptBrokerSession` is set. It never replaces a broker
+   * session that the application asked it to continue. Without `resume`, false needs a `sessionState`.
    */
   cleanStart?: boolean;
   /**
@@ -237,11 +237,8 @@ const wsMessageTooLong = 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH';
 
 type StopReason = Extract<ReconnectEvent, { kind: 'stopped' }>['reason'];
 
-function stopReason(error: Readonly<Error>, resuming: boolean): 'refused' | 'fatal' | undefined {
+function stopReason(error: Readonly<Error>): 'refused' | 'fatal' | undefined {
   if (error instanceof MqttError) {
-    // With `resume` the next attempt sends Clean Start true, which the caller of this function arranges. Without it
-    // every attempt would send the same CONNECT and get the same answer.
-    if (error.code === 'ERR_MQTT_SESSION_MISSING') return resuming ? undefined : 'fatal';
     if (error.code === 'ERR_MQTT_REFUSED') return retryRefusals.has(error.reasonCode) ? undefined : 'refused';
     if (error.code === 'ERR_MQTT_BROKER_DISCONNECT') return stopDisconnects.has(error.reasonCode) ? 'fatal' : undefined;
     return retryCodes.has(error.code) ? undefined : 'fatal';
@@ -413,15 +410,11 @@ export function createReconnectingClient<Options extends Reconnectable>(
     }
     if (userSignal?.aborted === true) return;
     const { error } = event;
-    const reason = stopReason(error, shared !== undefined);
+    const reason = stopReason(error);
     if (reason !== undefined) {
       stop(reason, error);
       return;
     }
-    // MQTT-3.2.2-4: the broker continued a session that the session state does not hold, and the connection closed. Only
-    // a client with `resume` gets here with that error. Its task is to keep a connection, so the next attempt starts a
-    // new session, as MQTT 5 section 3.2.2.1.1 suggests.
-    if (error instanceof MqttError && error.code === 'ERR_MQTT_SESSION_MISSING') cleanStart = true;
     if (attempt >= maxAttempts) {
       stop('exhausted', error);
       return;

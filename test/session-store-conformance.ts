@@ -115,12 +115,17 @@ const cases: readonly Case[] = [
     'MQTT-3.2.2-4: Session Present true needs a session that the state holds',
     async (create) => {
       const store = create();
+      expect(store.binding.holdsSession()).toBe(false);
       const [first, missing] = await connect(store, present);
       expect(missing).toMatchObject({ code: 'ERR_MQTT_SESSION_MISSING', reasonCode: 0 });
+      // The CONNACK that the client refuses gives the state no session.
+      expect(store.binding.holdsSession()).toBe(false);
       await disconnect(store, first);
       const [second, started] = await connect(store, absent);
       expect(summary(started)).toEqual([]);
+      expect(store.binding.holdsSession()).toBe(true);
       await disconnect(store, second);
+      expect(store.binding.holdsSession()).toBe(true);
       const [third, resumed] = await connect(store, present);
       expect(summary(resumed)).toEqual([]);
       await disconnect(store, third);
@@ -128,6 +133,7 @@ const cases: readonly Case[] = [
       const adopting = create();
       const [fourth, adopted] = await connect(adopting, present, true);
       expect(summary(adopted)).toEqual([]);
+      expect(adopting.binding.holdsSession()).toBe(true);
       await disconnect(adopting, fourth);
       const [fifth, held] = await connect(adopting, present);
       expect(summary(held)).toEqual([]);
@@ -299,6 +305,7 @@ const cases: readonly Case[] = [
       await disconnect(store, second);
 
       expect(store.binding.drop()).toEqual([{ topic: 'b', messageId: 1, qos: 1, acknowledged: false }]);
+      expect(store.binding.holdsSession()).toBe(false);
       late(first);
       late(second);
       expect(store.binding.state.inFlight).toEqual([]);
@@ -523,6 +530,7 @@ const durableCases: readonly Case[] = [
       if (reopened === undefined) throw new Error('A durable store reopens');
       expect(reopened.binding.state.inFlight).toEqual(stored);
       expect(reopened.binding.grantedQos()).toBe(2);
+      expect(reopened.binding.holdsSession()).toBe(true);
       expect(reopened.binding.claim('other')).toBeInstanceOf(MqttError);
       const [next, resumed] = await connect(reopened, present);
       expect(summary(resumed)).toEqual([
@@ -547,6 +555,7 @@ const durableCases: readonly Case[] = [
       await disconnect(third, dropped);
       const fourth = third.durable?.reopen();
       expect(fourth?.binding.state.inFlight).toEqual([]);
+      expect(fourth?.binding.holdsSession()).toBe(false);
       expect(fourth?.binding.claim('other')).not.toBeInstanceOf(MqttError);
     },
   ],

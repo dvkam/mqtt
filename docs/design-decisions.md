@@ -76,15 +76,15 @@ What follows: [Session journal](journal.md#the-client-and-its-store) describes t
 
 ## Close on a broker session that the session state does not hold, and bind the state to a Client Identifier
 
-Written on 29 November 2026 (UTC), for [#14](https://github.com/dvkam/mqtt/issues/14). This is the first step of the journal design that the entry "The session journal is a segment of checksummed commit frames" describes. The first question below is with the owner and is not decided. The pull request builds its third option, so that the owner can keep the option `adoptBrokerSession` or delete it. The other questions were not put to the owner. The pull request author chose among them, and the owner has not accepted them yet. Status: in the pull request for `feat/session-identity`, not merged when this entry was written.
+Written on 29 November 2026 (UTC), for [#14](https://github.com/dvkam/mqtt/issues/14). This is the first step of the journal design that the entry "The session journal is a segment of checksummed commit frames" describes. The first question below is with the owner and is not decided. The pull request builds its third option, so that the owner can keep the option `adoptBrokerSession` or delete it. The other questions were not put to the owner. The pull request author chose among them, a review of the pull request changed two of the choices, and the owner has not accepted them yet. Status: in the pull request for `feat/session-identity`, not merged when this entry was written.
 
 Question: what does a client do when the broker answers Session Present true and its session state holds no session?
 
-MQTT-3.2.2-4 reads: "If the Client does not have Session State and receives Session Present set to 1 it MUST close the Network Connection." Before this change a new state from `createSessionState()` continued such a session, and a test pinned that.
+MQTT-3.2.2-4 says: "If the Client does not have Session State and receives Session Present set to 1 it MUST close the Network Connection." Before this change a new state from `createSessionState()` continued such a session, and a test pinned that.
 
 | Option | Trade-off |
 | --- | --- |
-| Close the connection with a new error (built as the default, not yet decided by the owner) | MQTT-3.2.2-4 is met for the in-memory state, and the journal of #14 gets the same rule. A process that restarts with a new state and `cleanStart: false` no longer picks up the broker's session, so the messages the broker queued for it are lost with the next Clean Start true. That includes a reloaded browser page, which has no journal. It breaks callers that did this. |
+| Close the connection with a new error (built as the default, not yet decided by the owner) | MQTT-3.2.2-4 is met for a state that never held a session and for a state after a reset, and the journal of #14 gets the same rule. A process that restarts with a new state and `cleanStart: false` no longer picks up the broker's session. That includes a reloaded browser page, which has no journal. It breaks callers that did this. One case stays open, and the consequences name it: a state whose session ended at the broker by its Session Expiry Interval still counts as holding it. |
 | Continue the session, as before (not yet decided by the owner) | No break. The clause stays unmet. The state starts empty while the broker's session may hold exchanges of the earlier process. A new QoS 2 publication that takes the Packet Identifier of one of them gets PUBREC and is never delivered (MQTT-4.3.3-10), and nothing reports it. |
 | Close by default, and continue when the caller sets `adoptBrokerSession` (built, not yet decided by the owner) | The default is the first option. An application that needs the queued messages after a restart or a page reload sets the option and accepts the risk of the second option for the first connection of a state. One more option to explain, and the clause is not enforced where it is set. |
 
@@ -95,7 +95,7 @@ Question: which session does a state hold?
 | Option | Trade-off |
 | --- | --- |
 | No record, as before | A state that stored the publications of one Client Identifier could be passed to a connection with another one. The broker then continued another session with those publications, or answered Session Present false and the client dropped them while their session lived on. |
-| The Client Identifier of the CONNACK that gave the state its session (chosen) | No new parameter. A connection with another `clientId` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens, which is the local error MQTT-3.1.3-2 leads to: the identifier names the session state on both sides. The state has no identity before its first CONNACK. |
+| The Client Identifier of the CONNACK that gave the state its session (chosen) | No new parameter. A connection with another `clientId` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. MQTT-3.1.3-2 leads to that local error, because it has the identifier name the session state on both sides. The state has no identity before the first CONNACK that it accepts. |
 | A `clientId` argument of `createSessionState` | The identity exists from the start. A second place for a value that the factory options already hold, and a breaking change to a call without arguments. |
 
 Reason given by the pull request author: the CONNACK is the moment the state begins to hold a session, so the same moment can name it. A broker name is not compared. The in-memory state has no place where a caller names a broker, and the client cannot derive one behind a custom transport or a load balancer. The journal takes a broker name when it opens and compares it there.
@@ -104,10 +104,11 @@ Question: can a state serve a connection with an empty `clientId`?
 
 | Option | Trade-off |
 | --- | --- |
-| Refuse it with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens (chosen) | The broker assigns a new identifier to each such connection, so a later connection with the same options could never name the session. The misconfiguration shows at the first `connect()`. A caller can no longer connect with an empty identifier, read the assigned one and pass it with the same state to the next factory. It breaks `resume` and `sessionState` with an empty `clientId`, which never resumed anything. |
+| Refuse it with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens (chosen) | The broker assigns a new identifier to each such connection, so a later connection with the same options could not name the session. The misconfiguration shows at the first `connect()`. A caller can no longer connect with an empty identifier, read the assigned one and pass it with the same state to the next factory, which a broker resumes. A reconnecting client with `resume` and an empty `clientId` now stops at its first attempt. Before, it ran and resumed nothing. |
 | Bind the state to the Assigned Client Identifier (the journal design named this for the in-memory state) | The flow with the assigned identifier keeps working. A reconnecting client with `resume` and an empty `clientId` would run until its first reconnect and then stop with an argument error, because its second CONNECT cannot name the session. |
+| Bind the state to the Assigned Client Identifier, and let a reconnecting client with `resume` send it on later attempts (found by the review, not taken now) | Both flows work. It needs a `clientId` member on the options type of the reconnecting client and about five lines there, and it relies on the broker accepting the identifier it assigned when a client sends it. |
 
-Reason given by the pull request author: an error at the first connect is easier to act on than one at the first reconnect, and the journal needs a named client in any case.
+Reason given by the pull request author: an error at the first connect is easier to act on than one at the first reconnect, and the journal needs a named client in any case. The third option can follow without a break, because it only accepts calls that the first refuses.
 
 Question: where does a caller set the opt-in?
 
@@ -120,30 +121,44 @@ Reason given by the pull request author: one option in one place serves both way
 
 Question: what does a reconnecting client do after `ERR_MQTT_SESSION_MISSING`?
 
+With `resume` the error can only follow an attempt that sent the `cleanStart: false` of the factory options before a session connected. Every other attempt sends Clean Start true, or continues a session that the state holds.
+
 | Option | Trade-off |
 | --- | --- |
-| With `resume`, send Clean Start true on the next attempt (chosen) | The client's task is to keep a connection, and section 3.2.2.1.1 of MQTT 5 names a new session as one way on. The broker discards its session, and the `retrying` event carries the error. It happens when the first attempt sends `cleanStart: false` and the broker keeps a session of an earlier process. |
-| With `resume`, stop with reason `fatal` | The application decides. Every start after a crash would stop until the application changed its options. |
-| With `resume`, continue the broker's session without being asked | That is the lenient option of the first question for every reconnecting client. |
-| Without `resume`, stop with reason `fatal` (chosen) | Every attempt sends the factory's `cleanStart: false` and would get the same answer, so retries would use up `maxAttempts` for nothing. |
+| Send Clean Start true on the next attempt (the first version of this pull request) | The client keeps a connection without help. The broker discards the session and every message it queued, although the application had asked to continue that session. A restarted consumer loses its backlog without a decision by anyone. |
+| Stop with reason `fatal` (chosen after a review, the owner has not decided between this and the option above) | The client never discards a broker session that the application did not ask it to discard. The error message names the two ways on, `adoptBrokerSession` and Clean Start true. A client with `cleanStart: false` and without `adoptBrokerSession` also stops when the CONNACK of its first CONNECT was lost, because the broker started a session that the state never saw. |
+| Continue the broker's session without being asked | That is the lenient option of the first question for every reconnecting client. |
 
-Reason given by the pull request author: `resume` already owns the Clean Start flag of each attempt, and without it the client must not change an option the caller set.
+Reason given by the pull request author: the review showed that the first version replaced a session in exactly the case in which the application had asked to keep it. Without `resume` the client stops too, because every attempt would send the same CONNECT. The client has no code of its own for this. `ERR_MQTT_SESSION_MISSING` stops it as any error does that is not listed for a retry, also when a handler lets such an error of another client escape from a connected session.
 
 Question: how does the connection end?
 
 | Option | Trade-off |
 | --- | --- |
-| DISCONNECT with reason 0, then close, and a new code `ERR_MQTT_SESSION_MISSING` (chosen) | The broker keeps its session and discards the Will, so the caller can still adopt the session or replace it. The broker did nothing wrong, so no error reason code fits. A code of its own lets a caller and the reconnecting client tell this end from every other. |
+| DISCONNECT with reason 0, then close, and a new code `ERR_MQTT_SESSION_MISSING` (chosen) | The broker discards the Will and keeps its session for the Session Expiry Interval of the CONNECT that failed, so the caller can still adopt the session or replace it. The broker did nothing wrong, so no error reason code fits. A code of its own lets a caller tell this end from every other. |
 | Close without DISCONNECT | The clause asks only for the close. The broker would publish the Will of a client that never took part in the session. |
 | `ERR_MQTT_SESSION_CONFLICT` | That code means that the state holds the session and a stored publication no longer fits. A retry can heal it. This end never heals by a retry with the same options. |
 
 Reason given by the pull request author: `ERR_MQTT_SESSION_CONFLICT` already ends a resume with DISCONNECT 0 for the same reason, and the two cases need different reactions.
 
+Question: what about a CONNECT with Clean Start false and no Session Expiry Interval, from a state that holds no session?
+
+MQTT 5 section 3.1.2.11.2 says that an absent interval counts as 0 and that the session then ends when the connection closes. The interval of a CONNECT applies to the session from then on, whatever an earlier CONNECT had set. The review reproduced the effect on Mosquitto, where a session with an interval of 300 and its queued messages were gone after one failing attempt without an interval.
+
+| Option | Trade-off |
+| --- | --- |
+| Send it | When the broker keeps a session, the client refuses to continue it and the broker discards it at the close. The refusal protects nothing. When the broker keeps none, the result is that of Clean Start true. |
+| Reject it with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens, unless `adoptBrokerSession` is set (chosen after the review) | A CONNECT that can only end a session it refuses, or do what Clean Start true does, is not sent. It breaks a caller that passed `cleanStart: false` and a new state without an interval. With `adoptBrokerSession` the caller continues the session and may end it with the connection. |
+
+Reason given by the pull request author: the strict rule exists so that a session survives the attempt that refused it, and this CONNECT is the one form in which it would not.
+
 Consequences, added by the pull request author:
 
-- A state holds a session from its first CONNACK with reason 0, also when it stores no exchange. `resetSession()` of a reconnecting client ends that, and the next attempt sends Clean Start true as before.
-- `SessionBinding.claim` takes the Client Identifier and returns the error that `connect()` rejects with. `SessionBinding.resume` takes the opt-in. Both are internal.
-- The knowledge of a reconnecting client about its `subscriptions` stays in the client, as the entry "Subscribe on a resumed session unless the client knows that the session holds the subscriptions" decided. An attempt that ends with `ERR_MQTT_SESSION_MISSING` ends before its `connected` event, so the client subscribes on the session that follows. On an adopted session it subscribes too.
+- A state holds a session from the first CONNACK that a connection with it accepts, also when it stores no exchange. That is a CONNACK with Session Present false, or one with Session Present true under `adoptBrokerSession`. `resetSession()` of a reconnecting client ends that, and the next attempt sends Clean Start true as before.
+- The state keeps no clock and does not read the Session Expiry Interval. A session that ended at the broker by its interval, which is at the close of the connection for an interval of 0, still counts as held. A broker then answers Session Present false, and the client drops what it stored. When another program opened a session under the Client Identifier in between, the broker answers Session Present true, and the client continues that session with what it stored. The review proposed to end the hold at the close of a connection with an interval of 0. That was not built. The stored publications of such a state are reported as `dropped` at the next CONNACK with Session Present false, and a rule that ended the hold earlier would need a second way to report them and a rule for adopting a session over them. The limit is in the guide.
+- A QoS 0 PUBLISH that the broker sends right behind its CONNACK reaches `onMessage` before `connect()` rejects with `ERR_MQTT_SESSION_MISSING`. The same holds for `ERR_MQTT_SESSION_CONFLICT`, before this change too, because the client compares the CONNACK with the session state one step after it accepted the CONNACK. [Error codes](errors.md#gaps) lists it.
+- `SessionBinding.claim` takes the Client Identifier and returns the error that `connect()` rejects with. `SessionBinding.resume` takes the opt-in, and `SessionBinding.holdsSession` is new. All are internal.
+- The knowledge of a reconnecting client about its `subscriptions` stays in the client, as the entry "Subscribe on a resumed session unless the client knows that the session holds the subscriptions" decided. On an adopted session the client subscribes, because it has seen no SUBACK of that session.
 - `test/packed/qos2.mjs` and four tests connected a new state to a session of an earlier client. They now set `adoptBrokerSession`.
 
 What follows: [Reconnecting](reconnect.md#a-session-that-the-state-does-not-hold) is the guide, and [error codes](errors.md) lists the code. The model `SessionHeld` in `verification/` covers the rule. The journal of #14 stores the Client Identifier, the broker name and whether a CONNACK gave it a session, and applies the same rule after a restart.

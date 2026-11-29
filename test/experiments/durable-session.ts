@@ -217,6 +217,7 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
     state: memory.state,
     claim,
     grantedQos: memory.grantedQos,
+    holdsSession: memory.holdsSession,
     drop() {
       const dropped = memory.drop();
       endLease?.();
