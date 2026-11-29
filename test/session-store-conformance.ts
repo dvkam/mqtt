@@ -88,11 +88,12 @@ const cases: readonly Case[] = [
       const first = claim(store);
       expect(store.binding.claim('client')).toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
       await disconnect(store, first);
-      // A second release changes nothing.
-      await disconnect(store, first);
       const second = claim(store);
+      // A second release of the first lease does not free the state that the second lease holds.
+      await disconnect(store, first);
       expect(store.binding.claim('client')).toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
       await disconnect(store, second);
+      await disconnect(store, claim(store));
     },
   ],
   [
@@ -250,11 +251,14 @@ const cases: readonly Case[] = [
         [1, 'a', false],
         [2, 'b', false],
       ]);
-      // The same holds while a later connection has the state.
+      // The same holds while a later connection has the state, also for a second release.
       lease.forget(1);
       lease.received(2, 0, false);
-      expect(store.binding.state.inFlight).toEqual(stored);
+      next.settle(1, 0, true);
+      await disconnect(store, lease);
+      expect(store.binding.state.inFlight).toEqual(stored.slice(1));
       await disconnect(store, next);
+      expect(store.binding.state.inFlight).toEqual(stored.slice(1));
     },
   ],
   [

@@ -480,8 +480,7 @@ class PortableClient<Bytes extends Uint8Array> {
     }
     // A session that this CONNACK started or that the state adopted is a change of the state. It is durable before any
     // packet follows the CONNACK, so a restarted process does not continue the session that the broker replaced.
-    const established = this.session?.commit?.();
-    if (established !== undefined) await this.run(async () => this.durable(established));
+    if (this.session?.commit !== undefined) await this.commitStep('operation');
     if (resumed !== undefined && resumed.length > 0) {
       const resends: Resumed<OutgoingPublication>[] = [];
       for (const [messageId, publication, released] of resumed) {
@@ -834,7 +833,7 @@ class PortableClient<Bytes extends Uint8Array> {
     ) => {
       // The session can end during the first wait. The queue then rejects this promise, and `transmit` never observes it.
       acknowledgment.catch(ignore);
-      await this.commitStep();
+      await this.commitStep('outbound-publish');
       // MQTT-3.14.4-1: nothing follows a DISCONNECT that became due during the wait. The record stays for a resume.
       if (this.writesEnded) throw this.writesEnded;
       let code: number | undefined;
@@ -844,15 +843,19 @@ class PortableClient<Bytes extends Uint8Array> {
       } finally {
         // A refusal by the broker removed the publication from the session state. So did a write budget error, which
         // rejects `transmit` and leaves the session open.
-        if ((code === undefined || code >= 128) && !this.failure) await this.commitStep();
+        if (code === undefined || code >= 128) await this.commitStep('outbound-publish');
       }
     };
   }
 
   /** Wait under the operation deadline until the session state has made its changes durable. */
-  private async commitStep(): Promise<void> {
+  private async commitStep(deadlineOwner: DeadlineOwner): Promise<void> {
     const committed = this.session?.commit?.();
-    if (committed !== undefined) await this.run(async () => this.durable(committed), 'outbound-publish');
+    if (committed === undefined) return;
+    const durable = this.durable(committed);
+    // The operation below can end first, at its deadline or with the session, and nothing else observes this promise then.
+    durable.catch(ignore);
+    await this.run(async () => durable, deadlineOwner);
   }
 
   /**

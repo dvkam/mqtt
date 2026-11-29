@@ -329,6 +329,36 @@ test('a session that ends while a publication waits for its record rejects the p
   }
 });
 
+test('a store that fails after the session ended leaves no unhandled rejection', async () => {
+  const unhandled: unknown[] = [];
+  const listener = (reason: unknown): void => {
+    unhandled.push(reason);
+  };
+  process.on('unhandledRejection', listener);
+  try {
+    const { store, peer, session, ends } = await open();
+    const written = track(session.publish('a', 'x', { qos: 1 }));
+    await settle();
+    store.flush();
+    await settle();
+    // The second publication waits for its record while the first waits for its PUBACK.
+    const waiting = track(session.publish('b', 'x', { qos: 1 }));
+    await settle();
+    peer.connection(0).end();
+    await expect(written.promise).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+    await expect(waiting.promise).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+    store.fail(new Error('The disk is gone'));
+    for (let turn = 0; turn < 3; turn++)
+      await new Promise<void>((resolve) => {
+        setImmediate(resolve);
+      });
+    expect(unhandled).toEqual([]);
+    expect(ends).toMatchObject([{ kind: 'error', error: { code: 'ERR_MQTT_TRANSPORT' } }]);
+  } finally {
+    process.off('unhandledRejection', listener);
+  }
+});
+
 test('a commit that outlasts the operation timeout ends the session, and no PUBLISH is written', async () => {
   const { store, session, ends, sent } = await open({ answer: acknowledge }, { timeoutMs: 50 });
   const publishing = track(session.publish('a', 'x', { qos: 1 }));
