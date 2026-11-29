@@ -11,6 +11,62 @@ Two terms used below:
 - The inbound rules are what the client does with each packet the broker sends: which packet types it accepts, how it shapes QoS 0 and QoS 1 messages, how it handles AUTH, and how it closes. At 351f172 the Node clients apply them in `src/nodePacketListener.ts` and `src/nodePacketInput.ts`, and the browser client has its own in `src/browserClient.ts` and `src/browserTransport.ts`.
 - A packet-level seam is a public hook for a custom transport that sends and receives decoded MQTT packets instead of bytes.
 
+## The session journal is a segment of checksummed commit frames
+
+Written on 28 November 2026 (UTC), for [#14](https://github.com/dvkam/mqtt/issues/14). A design for the session journal was written in a working session, with options and a recommendation for each choice, and the pull requests for #14 follow it. The options below were not put to the owner as a question. The pull request author chose among them, and the owner has not accepted them yet. Status: in the pull request for `feat/journal-format`, not merged when this entry was written. That pull request adds the format and its recovery rules as functions over bytes. Nothing reads or writes a file yet, and no entry point exports the module.
+
+Question: what does the journal keep on disk, and how does it change with each publish?
+
+| Option | Trade-off |
+| --- | --- |
+| One file per session, rewritten atomically: write a temporary file, sync, rename, sync the directory | The whole state and two syncs for each change, which is too slow for a publish. |
+| A snapshot file and a separate log file | One sync per batch, and two files that must agree. |
+| An append-only segment whose first frame is a snapshot (chosen, recommended by the design) | One write and one sync per batch, and one file is the truth at any time. Compaction writes the next segment. The format and its recovery are code this repository owns and tests. |
+| A database file through `node:sqlite` | Atomic commits and kernel locks without new code. The module is at stability 1.2, release candidate, in the Node 26 documentation, it has only a synchronous API, so each commit stops the event loop, and a test cannot stop it between a write and a sync. |
+
+Reason given by the pull request author: a publish must cost one sync that it can share with other publishes, and the kill-point tests of #14 need a storage they can stop at every step.
+
+Question: how is a publication stored?
+
+| Option | Trade-off |
+| --- | --- |
+| As the MQTT 5 PUBLISH packet the client's encoder writes (chosen, recommended by the design) | No second encoding of topic, payload and properties. Recovery uses the client's decoder and returns the publication value that the in-memory state holds, so the session resume code applies one rule for a smaller Maximum Packet Size to both. |
+| In a layout of its own | Independent of the wire codec. A second encoder and decoder for every PUBLISH property, with their own tests. |
+
+Reason given by the pull request author: the codec already encodes every property the client accepts, and its tests already pin those bytes.
+
+Question: how does recovery check a stored PUBLISH?
+
+| Option | Trade-off |
+| --- | --- |
+| The stored bytes must equal the bytes the encoder writes for the decoded publication | The strictest check, and the first version of the pull request had it. It ties format version 1 to the byte output of today's encoder. A later encoder that writes the properties in another order would make every older journal unreadable, with nothing in the journal tests to say so. |
+| Decode, then check the fields and the frame of the packet (chosen) | The packet must decode, have QoS 1 or 2, no DUP, no Topic Alias and no Subscription Identifier, and the encoder must accept the decoded publication and give it the same first byte, Remaining Length and length. The order of the properties is free, so the format version does not move with the encoder. A segment in hex with every property is in the tests, and a change that stops reading it fails there. |
+
+Reason given by the pull request author: a review of the pull request named the coupling, and a journal must stay readable across a release that only reorders bytes the decoder already accepts in any order.
+
+Question: how does a reader tell the frames of a segment from other bytes that look like frames?
+
+| Option | Trade-off |
+| --- | --- |
+| By the checks of the frame alone | A publication payload is stored inside a frame, and whoever supplies payloads can write a valid frame into one. A torn tail with such a payload then reads as damage, and a healthy journal cannot be opened. |
+| By the generation of the segment in every frame | The first version of the pull request had it, against blocks of a deleted segment in a torn tail. The generation is a small counter from the file name, so a payload can carry frames for a range of generations, and two journals on one file system both have a generation 1. |
+| By eight random bytes for each segment, in the prefix and in every frame (chosen, recommended by the review) | A payload author cannot know them, and no two segments share them. A reader compares them before it computes a CRC-32, so frame-shaped bytes cost one comparison where they cost a pass over the rest of the file before. A damaged prefix leaves them unknown. Only the first frame, where a writer puts no payload, then vouches for itself. |
+| The random bytes also in the file name | Catches a whole deleted segment that a file system leaves at the start of a new file. The writer lock of the design creates the file of the next generation by a name every opener can compute, which a random part in the name breaks. Not needed, because [the storage rules](journal.md#what-a-storage-layer-must-do) never use a generation number twice, so such a segment names another generation and reads as incomplete. |
+
+Reason given by the pull request author: the review reproduced the denial with a planted frame in 5,072 of 5,256 cuts, and one mechanism answers it, the stale blocks of a same-numbered segment and the quadratic search.
+
+Consequences, added by the pull request author:
+
+- A frame is one commit batch and has one CRC-32, from `crc32` of `node:zlib`. A frame that fails its checks at the end of a segment is a torn tail, which recovery drops. A frame that fails them before a valid frame makes the segment unreadable, because a writer writes a frame only after it synced the one before.
+- The generation is in the `segment` record of the snapshot. A segment that names another generation than its file name is incomplete, as a segment without a snapshot is.
+- Recovery is strict. An unknown format version, an unknown record type, a record that does not apply to the state before it, and a frame of the wrong epoch each make the segment unreadable with a reason. No rule skips what it does not understand. The module exports the code that applies records as a mirror, which also runs the value checks of the frame encoder, so a writer refuses a record before it writes it whenever the encoder or recovery would refuse it. The mirror keeps its own copy of a publication's payload and Correlation Data, as the in-memory session state does.
+- `encodeFrame` throws a RangeError and no other error for a value the format cannot hold. The error of the PUBLISH encoder is its cause.
+- A recovered publication holds copies of its payload and Correlation Data. A view would keep the whole segment in memory for as long as one small publication is stored.
+- A stored PUBLISH that is marked as text must hold UTF-8, on the way in and at recovery, as `capturePublication` requires. The check is `isUtf8` of `node:buffer`, which builds no string.
+- Damage inside the last frame of a segment looks like a torn tail, and recovery drops that frame. A second sync for every commit would tell the two apart.
+- The module imports `node:zlib`, so it is for Node. `mqtt`, `mqtt/browser` and `mqtt/portable` do not import it, and the browser bundles do not change.
+
+What follows: [Session journal](journal.md) describes the format. The storage that reads and writes the segments, the lock, the entry point and the client changes are later pull requests for #14. The durability level, the session expiry rule, the error codes, the entry point name, the fields of a recovered publication, the inbound Receive Maximum and the takeover option are choices of those pull requests, and each records its own entry.
 ## Subscribe on a resumed session unless the client knows that the session holds the subscriptions
 
 Written on 28 November 2026 (UTC), for the reconnect work of [#12](https://github.com/dvkam/mqtt/issues/12). The defect has no issue of its own. A probe over a scripted transport showed that a reconnecting client with `resume` and `subscriptions` could be connected without its subscriptions. When a connection ended before its SUBACK arrived and the broker then answered Session Present true, the client sent no SUBSCRIBE and no event reported it. The options below were not put to the owner as a question. The pull request author chose among them, and a review changed two of the choices, as the entry says. The owner has not accepted them yet. Status: in [#207](https://github.com/dvkam/mqtt/pull/207), not merged when this entry was written.
