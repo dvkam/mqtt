@@ -20,8 +20,9 @@
 \* PUBCOMP that arrives in it, reason codes, the identifier allocator, the order of the resends and QoS 1 exchanges in
 \* the same queue. Resume assumes a state that holds the session. For a state that holds none, resume in the session
 \* state returns an error or adopts the broker's session, which SessionHeld covers. With a session state that makes its
-\* changes durable, the first PUBLISH waits for the commit of its record, and answerPubrec waits for the commit of the
-\* PUBREC in the step before the PUBREL write.
+\* changes durable, the first PUBLISH waits in transmitDurable for the commit of its record, and the PUBREL waits in
+\* releaseDurable for the commit of the PUBREC before answerPubrec runs. Accept takes the record and the write as one
+\* step.
 EXTENDS Naturals, FiniteSets
 CONSTANT Fault
 VARIABLES connection, quota, phase, stored, outcome, accepted, completed, released, sealed, live, carried, drops
