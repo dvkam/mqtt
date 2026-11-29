@@ -587,11 +587,11 @@ test('MQTT-3.14.4-1: a store that fails while DISCONNECT is written ends the ses
   expect(sent()).toEqual(['disconnect']);
   const failure = new Error('The disk is gone');
   store.fail(failure);
-  await expect(closing.promise).rejects.toBe(failure);
-  await expect(publishing.promise).rejects.toBe(failure);
   await settle();
   expect(sent()).toEqual(['disconnect']);
   expect(peer.connection(0).closes).toEqual([true]);
+  await expect(closing.promise).rejects.toBe(failure);
+  await expect(publishing.promise).rejects.toBe(failure);
   expect(ends).toMatchObject([{ kind: 'error', error: failure }]);
 });
 
