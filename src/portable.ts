@@ -175,8 +175,6 @@ class PortableClient<Bytes extends Uint8Array> {
   private readonly session: SessionLease | undefined;
   // The last commit of a session state that makes its changes durable, from the release of the lease.
   private released?: Promise<void>;
-  // With such a state, the end of the last wait before a PUBREL, so the PUBRELs keep the order of their PUBRECs.
-  private releaseTurn?: Promise<void>;
   private resending?: Promise<unknown>;
   // Set while resends are unwritten: `unwritten` counts them, and `waiting` holds the QoS 0 publications that wait for
   // them. New QoS 1 and QoS 2 publications wait in the OutboundQosOne queue instead.
@@ -233,6 +231,9 @@ class PortableClient<Bytes extends Uint8Array> {
     this.will = options.will;
     this.cleanStart = options.cleanStart ?? true;
     this.session = options.session;
+    // Only a session state that makes its changes durable has `commit`. Every other session keeps the packet writer as it
+    // is. A PUBCOMP can follow a CONNACK before open() continues, so the wrapper is in place before the CONNECT.
+    if (this.session?.commit !== undefined) this.sendPacket = this.sendDurably(this.sendPacket);
     this.onQosOneMessage = options.onQosOneMessage;
     this.onQosTwoMessage = options.onQosTwoMessage;
     this.acknowledgedQos = acknowledgedQos(options);
@@ -463,14 +464,15 @@ class PortableClient<Bytes extends Uint8Array> {
       this.subscriptions.limitPacketSize(connection.maximumPacketSize);
     }
     const transmit = this.transmitter(false);
+    const release = this.releasePublication.bind(this);
     // A broker with Maximum QoS 0 still gets the PUBREL of a stored QoS 2 exchange that has its PUBREC.
     const outbound = new OutboundQosOne<OutgoingPublication>(
       receiveMaximum,
       this.identifiers,
-      // Only a session state that makes its changes durable has `commit`. Every other session keeps the transmit
-      // function as it is, so its publish path does not change.
+      // Only a session state that makes its changes durable has `commit`. Every other session keeps the transmit and
+      // release functions as they are, so its message path does not change.
       this.session?.commit === undefined ? transmit : this.transmitDurable(transmit),
-      this.releasePublication.bind(this),
+      this.session?.commit === undefined ? release : this.releaseDurable(release),
       isQosTwo,
       this.session?.record,
     );
@@ -637,9 +639,6 @@ class PortableClient<Bytes extends Uint8Array> {
           // this delivery, whatever became of this operation.
           inbound.delivered(messageId, delivery);
         }
-        // The delivery is durable before the PUBREC leaves, also when a handler of an earlier connection made it.
-        const committed = this.session?.commit?.();
-        if (committed !== undefined) await this.durable(committed);
         if (this.failure || this.closing) return false;
         this.inboundPhase = 'releasing';
         await this.sendPacket({ cmd: 'pubrec', messageId, reasonCode: 0 });
@@ -739,14 +738,6 @@ class PortableClient<Bytes extends Uint8Array> {
   private answer(packet: Readonly<Extract<ClientPacket, { cmd: 'pubrec' | 'pubrel' | 'pubcomp' }>>, freesSlot = false): void {
     void this.run(async () => {
       await Promise.resolve();
-      // The caller changed the session state in the turn before this one. A PUBCOMP leaves once the end of its exchange
-      // is durable, and the PUBREC of a duplicate once its delivery is.
-      const committed = this.session?.commit?.();
-      if (committed !== undefined) {
-        await this.durable(committed);
-        // MQTT-3.14.4-1: nothing follows a DISCONNECT that became due during the wait.
-        if (this.writesEnded) throw this.writesEnded;
-      }
       await this.sendPacket(packet);
     }, 'inbound-publish')
       .catch(this.failInbound.bind(this))
@@ -850,6 +841,59 @@ class PortableClient<Bytes extends Uint8Array> {
     };
   }
 
+  /**
+   * The release function for a session state that makes its changes durable. The record that the PUBREC arrived is
+   * durable before the PUBREL leaves. Otherwise a restarted process would send the PUBLISH again after the broker
+   * released the message, which delivers it twice. The queue calls this function while the PUBREC is handled, and the
+   * packet listener stores the PUBREC after that call, so the commit starts one microtask later. A resent PUBREL
+   * continues an exchange whose PUBREC `open` made durable.
+   */
+  private releaseDurable(release: Release): Release {
+    // The end of the last wait. A store may fulfill one wait and make the next PUBREC durable in the same turn, and its
+    // commit then returns undefined. Each wait therefore follows the one before, so the PUBRELs keep the order of their
+    // PUBRECs (MQTT-4.6.0-4).
+    let turn: Promise<void> | undefined;
+    return async (messageId, completion, resent) => {
+      if (resent) return release(messageId, completion, resent);
+      // The session can end during the wait. The queue then rejects this promise, and `release` never observes it.
+      completion.catch(ignore);
+      const earlier = turn;
+      const wait = (async () => {
+        await Promise.resolve();
+        if (earlier !== undefined) await earlier;
+        await this.commitStep('outbound-publish');
+      })();
+      turn = wait.catch(ignore);
+      await wait;
+      // MQTT-3.14.4-1: nothing follows a DISCONNECT that became due during the wait. The exchange stays for a resume.
+      if (this.writesEnded) throw this.writesEnded;
+      return release(messageId, completion, resent);
+    };
+  }
+
+  /**
+   * The packet writer for a session state that makes its changes durable. A PUBREC leaves once the delivery it confirms
+   * is durable, also when a handler of an earlier connection made it. Otherwise a restarted process has no record of the
+   * delivery, and the window in which the handler runs twice lasts until the PUBREC reaches the broker. A PUBCOMP leaves
+   * once the end of its exchange is durable. Otherwise a restarted process keeps a Packet Identifier that the broker has
+   * freed, and a new message that reuses it gets PUBREC without a delivery. Both callers change the session state before
+   * they write, in the same turn.
+   */
+  private sendDurably(send: PacketTransport<Bytes>['send']): PacketTransport<Bytes>['send'] {
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` goes to `PacketTransport.send`, and the transport receives it as its own with writable fields and a writable payload (`packetTransport` in test/types/mutable-contracts.ts replaces the payload). A read-only parameter type would be false.
+    return async (packet) => {
+      if (packet.cmd === 'pubrec' || packet.cmd === 'pubcomp') {
+        const committed = this.session?.commit?.();
+        if (committed !== undefined) {
+          await this.durable(committed);
+          // MQTT-3.14.4-1: nothing follows a DISCONNECT that became due during the wait.
+          if (this.writesEnded) throw this.writesEnded;
+        }
+      }
+      await send(packet);
+    };
+  }
+
   /** Wait under the operation deadline until the session state has made its changes durable. */
   private async commitStep(deadlineOwner: DeadlineOwner): Promise<void> {
     const committed = this.session?.commit?.();
@@ -901,32 +945,11 @@ class PortableClient<Bytes extends Uint8Array> {
    */
   private async answerPubrec(messageId: number): Promise<void> {
     await Promise.resolve();
-    // The packet listener stored the PUBREC in the session state in the turn before this one. That record is durable
-    // before the PUBREL leaves. Otherwise a restarted process would send the PUBLISH again after the broker released
-    // the message.
-    if (this.session?.commit !== undefined) await this.releaseDurably();
     // MQTT-3.14.4-1: a PUBREC that arrives once DISCONNECT is due gets no PUBREL. The exchange stays for a resume.
     if (this.writesEnded) throw this.writesEnded;
     // Only a PUBCOMP that arrives from here on answers this PUBREL.
     this.outbound?.released(messageId);
     await this.sendIdentified({ cmd: 'pubrel', messageId, reasonCode: 0 }, 'MQTT publication release failed');
-  }
-
-  /**
-   * Wait until the PUBREC that `answerPubrec` answers is durable, and until the wait of each earlier PUBREC ended. A commit
-   * returns undefined once every change is durable, also when the store fulfilled the wait of an earlier PUBREC in the
-   * same turn and that wait has not resumed. Without the chain the later PUBREL would then leave first (MQTT-4.6.0-4).
-   */
-  private async releaseDurably(): Promise<void> {
-    const committed = this.session?.commit?.();
-    const earlier = this.releaseTurn;
-    const turn = (async () => {
-      if (earlier !== undefined) await earlier;
-      if (committed !== undefined) await this.durable(committed);
-    })();
-    // The next PUBREL waits for this wait to end, also when it failed.
-    this.releaseTurn = turn.catch(ignore);
-    await turn;
   }
 
   /**
@@ -1347,6 +1370,7 @@ function publishPacket(publication: OutgoingPublication, messageId?: number, dup
 }
 
 type Transmit = ConstructorParameters<typeof OutboundQosOne<OutgoingPublication>>[2];
+type Release = ConstructorParameters<typeof OutboundQosOne<OutgoingPublication>>[3];
 
 function ignore(): void {}
 
