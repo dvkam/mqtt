@@ -29,7 +29,7 @@ Question: where do the waits sit?
 
 | Option | Trade-off |
 | --- | --- |
-| In the functions that write each packet, behind a test for `commit` | One place for each packet. Every publish of every client runs the test, and the functions are on the message path, so the change needs a measurement to show that it costs nothing. The first version of this pull request did this for PUBREL, PUBREC and PUBCOMP. |
+| In the functions that write each packet, behind a test for `commit` | One place for each packet. Every publish of every client runs the test, and the functions are on the message path, so the change needs a measurement to show that it costs nothing. An earlier commit of this branch did this for PUBREL, PUBREC and PUBCOMP. |
 | In wrappers that only a lease with `commit` gets (chosen) | `open` wraps the transmit function before the first PUBLISH and the release function before PUBREL, and the constructor wraps the packet writer before PUBREC and PUBCOMP. Every message path function stays byte identical in the build. A session with a durable store calls one or two more functions for each packet. |
 | In one wrapper around the packet writer, for every packet type | Every message path function stays identical. The client marks a PUBREL as handed over before it calls the writer, so a PUBCOMP that arrived during the wait would end an exchange whose PUBREL had not left. |
 
