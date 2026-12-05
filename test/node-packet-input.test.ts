@@ -1,9 +1,54 @@
 import { expect, test, vi } from 'vitest';
 import { NodePacketInput } from '../src/nodePacketInput.js';
 import { NodePacketDecoder } from '../src/nodePacketDecoder.js';
+import { nodePlatform } from '../src/nodePlatform.js';
+import * as inboundTopicAliases from '../src/inboundTopicAliases.js';
+import { PacketInput } from '../src/packetInput.js';
 import { connectPortable, type PacketTransport } from '../src/portable.js';
 
 const publication = Uint8Array.of(0x30, 6, 0, 1, 97, 0, 104, 105);
+
+test.each(['unlisten', 'error', 'abort', 'remote', 'protocol'] as const)(
+  'clears inbound alias bindings on %s while retaining the packet input',
+  (termination) => {
+    const createResolver = inboundTopicAliases.createInboundTopicResolver;
+    let captured: ReturnType<typeof createResolver> | undefined;
+    const resolver = vi.spyOn(inboundTopicAliases, 'createInboundTopicResolver').mockImplementation((maximum) => {
+      captured = createResolver(maximum);
+      return captured;
+    });
+    try {
+      const input = new PacketInput(undefined, nodePlatform, 2);
+      const unlisten = input.listen(
+        () => {},
+        () => {},
+        () => {},
+      );
+      const aliases = captured;
+      if (aliases === undefined) throw new Error('Expected inbound alias resolver');
+      input.push(Uint8Array.of(0x30, 7, 0, 1, 97, 3, 0x23, 0, 1));
+      expect(aliases.resolve('', 1)).toBe('a');
+      const reason = new Error('end of connection');
+      switch (termination) {
+        case 'unlisten':
+          unlisten();
+          break;
+        case 'remote':
+          input.remoteEnd(reason);
+          break;
+        case 'protocol':
+          input.push(Uint8Array.of(0x30, 6, 0, 0, 3, 0x23, 0, 2));
+          break;
+        case 'abort':
+        case 'error':
+          input.retire(termination, reason);
+      }
+      expect(() => aliases.resolve('', 1)).toThrow('Unbound MQTT Topic Alias');
+    } finally {
+      resolver.mockRestore();
+    }
+  },
+);
 
 test('an early input failure rejects core construction without writing CONNECT', async () => {
   const input = new NodePacketInput();

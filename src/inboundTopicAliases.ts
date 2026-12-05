@@ -9,9 +9,9 @@ export function resolveInboundTopicAliasMaximum(value: unknown): number {
   return value;
 }
 
-export function createInboundTopicResolver(maximum: number): (topic: string, alias: number | undefined) => string {
+export function createInboundTopicResolver(maximum: number) {
   const topics = new Map<number, string>();
-  return (topic, alias) => {
+  const resolve = (topic: string, alias: number | undefined): string => {
     if (alias === undefined) {
       validateInboundTopic(topic, false);
       return topic;
@@ -25,5 +25,11 @@ export function createInboundTopicResolver(maximum: number): (topic: string, ali
     const bound = topics.get(alias);
     if (bound === undefined) throw new ProtocolInputError('Unbound MQTT Topic Alias', 0x94);
     return bound;
+  };
+  return {
+    resolve,
+    clear: () => {
+      topics.clear();
+    },
   };
 }

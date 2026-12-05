@@ -1,14 +1,14 @@
 -------------------------- MODULE InboundTopicAliases --------------------------
 \* Rule: Inbound PUBLISH resolves only a valid alias within the advertised limit. A compact PUBLISH uses the latest
-\* binding on that connection, and alias rejection fences delivery and packet diagnostics.
+\* binding on that connection, and alias rejection fences delivery and packet diagnostics. Retirement clears bindings.
 \* Source: src/inboundTopicAliases.ts (createInboundTopicResolver)
-\* Source: src/packetInput.ts (PacketInput, receiveWithTopicAliases)
+\* Source: src/packetInput.ts (PacketInput, receiveWithTopicAliases, retire, remoteEnd, detachCore)
 \* Source: src/wireProperties.ts (readProperties)
 \* Source: src/transportCore.ts (connectOverBytes)
 \* Source: src/wireCodec.ts (encodeWithInboundTopicAliasMaximum)
-\* Tests: test/inbound-publish-topic.test.ts
+\* Tests: test/inbound-publish-topic.test.ts, test/node-packet-input.test.ts
 \* Mapping: Connect models a new PacketInput and its CONNECT advertisement. Receive models decoding, binding or looking
-\* up a topic before handing the packet to the listener. A failure stops this input.
+\* up a topic before handing the packet to the listener. A failure stops this input. Retire models other terminal paths.
 \* Not modeled: Malformed topic bytes, duplicate properties, QoS exchanges and actual DISCONNECT writes.
 EXTENDS Integers
 CONSTANT Fault
@@ -32,11 +32,16 @@ Receive(a, t) ==
      /\ rejected' = (found = "none")
      /\ valid' = (found = "none" \/ inRange)
      /\ correct' = (found = expected)
-     /\ table' = IF accepted /\ t # "none" THEN [table EXCEPT ![a] = t] ELSE table
+     /\ table' = IF found = "none" /\ Fault # "retain" THEN Empty
+                 ELSE IF accepted /\ t # "none" THEN [table EXCEPT ![a] = t] ELSE table
      /\ peer' = IF inRange /\ t # "none" THEN [peer EXCEPT ![a] = t] ELSE peer
      /\ UNCHANGED cap
-Next == Connect \/ (\E a \in 0..2, t \in Topics \cup {"none"}: Receive(a, t))
+Retire == /\ ~rejected /\ rejected' = TRUE
+          /\ table' = IF Fault = "retain" THEN table ELSE Empty
+          /\ UNCHANGED <<cap, peer, valid, correct>>
+Next == Connect \/ Retire \/ (\E a \in 0..2, t \in Topics \cup {"none"}: Receive(a, t))
 Spec == Init /\ [][Next]_vars
 AdvertisedLimit == valid
 BoundOnConnection == correct
+ReleasedOnRetirement == rejected => table = Empty
 =============================================================================

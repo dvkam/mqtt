@@ -34,6 +34,7 @@ const models: readonly VerificationCase[] = [
   ['InboundTopicAliases', 'InboundTopicAliasesLimit', 'AdvertisedLimit'],
   ['InboundTopicAliases', 'InboundTopicAliasesUnbound', 'BoundOnConnection'],
   ['InboundTopicAliases', 'InboundTopicAliasesCarry', 'BoundOnConnection'],
+  ['InboundTopicAliases', 'InboundTopicAliasesRetain', 'ReleasedOnRetirement'],
   ['OutboundTopicAliases', 'OutboundTopicAliases'],
   ['OutboundTopicAliases', 'OutboundTopicAliasesLimit', 'NegotiatedLimit'],
   ['OutboundTopicAliases', 'OutboundTopicAliasesSize', 'BindingFits'],

@@ -26,12 +26,15 @@ type Termination = Readonly<{ owner: 'input'; kind: 'error' | 'abort' | 'remote'
 export class PacketInput<Bytes extends Uint8Array> {
   private readonly decoder: PacketFramer;
   private readonly toBytes: BytePlatform<Bytes>['bytes'];
+  private readonly clearTopicAliases: (() => void) | undefined;
   private registration: Registration<Bytes> | undefined;
   private registered = false;
   private terminal: Termination | undefined;
 
   constructor(maxPacketBytes: number | undefined, platform: BytePlatform<Bytes>, topicAliasMaximum = 0) {
     this.toBytes = platform.bytes;
+    const aliases = topicAliasMaximum === 0 ? undefined : createInboundTopicResolver(topicAliasMaximum);
+    this.clearTopicAliases = aliases?.clear;
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The receiver of `packet` becomes its owner and delivers it to the application, which may write its fields (`PacketTopicIsWritable` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
     const receive: FramerFactoryOptions['onPacket'] = (packet) => {
       if (packet.cmd === 'publish') validateInboundTopic(packet.topic, packet.topicAlias !== undefined);
@@ -39,12 +42,13 @@ export class PacketInput<Bytes extends Uint8Array> {
     };
     this.decoder = platform.framer({
       maxPacketBytes,
-      onPacket: topicAliasMaximum === 0 ? receive : this.receiveWithTopicAliases(topicAliasMaximum),
+      onPacket: aliases === undefined ? receive : this.receiveWithTopicAliases(aliases.resolve),
     });
   }
 
-  private receiveWithTopicAliases(maximum: number): FramerFactoryOptions['onPacket'] {
-    const resolveTopic = createInboundTopicResolver(maximum);
+  private receiveWithTopicAliases(
+    resolveTopic: ReturnType<typeof createInboundTopicResolver>['resolve'],
+  ): FramerFactoryOptions['onPacket'] {
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The decoded packet needs a writable topic for alias resolution and the receiver owns its bytes. A read-only parameter would require copying the bytes before delivery.
     return (packet) => {
       const registration = this.registration;
@@ -100,6 +104,7 @@ export class PacketInput<Bytes extends Uint8Array> {
   retire(kind: 'error' | 'abort', reason: Readonly<Error>): Error | undefined {
     if (this.terminal) return this.reason;
     this.terminal = { owner: 'input', kind, reason };
+    this.clearTopicAliases?.();
     this.decoder.stop(reason);
     this.notify();
     return reason;
@@ -114,6 +119,7 @@ export class PacketInput<Bytes extends Uint8Array> {
       selected = failure instanceof Error ? failure : new Error('MQTT input completion failed');
     }
     this.terminal = { owner: 'input', kind: 'remote', reason: selected };
+    this.clearTopicAliases?.();
     this.notify();
     return selected;
   }
@@ -122,6 +128,7 @@ export class PacketInput<Bytes extends Uint8Array> {
     this.registration = undefined;
     if (this.terminal) return;
     this.terminal = { owner: 'core' };
+    this.clearTopicAliases?.();
     this.decoder.stop(new Error('MQTT packet decoder detached from core'));
   }
 
