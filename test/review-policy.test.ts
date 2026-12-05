@@ -61,6 +61,21 @@ test('counts fenced output as evidence without treating it as risk metadata', ()
   ).toEqual(['State whether the Door is one-way or two-way under Merge danger.', 'State the Blast radius under Merge danger.']);
 });
 
+test('ignores commented headings, content and risk fields', () => {
+  const body = completeBody.replace('## Evidence\nTests pass.', '<!--\n## Evidence\nTests pass.\n-->');
+  expect(bodyProblems(body)).toEqual(['Add a nonempty "Evidence" section.']);
+  expect(bodyProblems(completeBody.replace('Tests pass.', '<!-- Tests pass. -->'))).toEqual(['Add a nonempty "Evidence" section.']);
+  const risk = completeBody.replace(
+    'Door: two-way.\nBlast radius: TCP clients.',
+    '<!--\nDoor: two-way.\nBlast radius: TCP clients.\n-->\nNotes.',
+  );
+  expect(bodyProblems(risk)).toEqual([
+    'State whether the Door is one-way or two-way under Merge danger.',
+    'State the Blast radius under Merge danger.',
+  ]);
+  expect(bodyProblems(completeBody.replace('Tests pass.', '~~~html\n<!-- output -->\n~~~'))).toEqual([]);
+});
+
 function targetProblems(version: string, nodeRange: unknown, target: unknown): string[] {
   return [
     ...(/^26\.\d+\.\d+$/u.test(version) && nodeRange === `^${version}` ? [] : ['Use one matching Node 26 pin and range.']),
