@@ -7,7 +7,13 @@ import { createByteClient, flushNativeWrites, type ByteClientOptions, type ByteW
 import { MqttError } from './mqttError.js';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 
-export type TcpTlsOptions = Pick<ConnectionOptions, 'ca' | 'cert' | 'key' | 'servername'>;
+export interface TcpTlsOptions extends Pick<ConnectionOptions, 'ca' | 'cert' | 'key' | 'servername' | 'minVersion' | 'maxVersion'> {
+  /**
+   * The ALPN protocols to offer, as protocol names, as protocol name bytes or as one `Uint8Array` in ALPN wire format.
+   * When the list is not empty, the connection fails before MQTT CONNECT unless the server selects one of them.
+   */
+  ALPNProtocols?: ConnectionOptions['ALPNProtocols'] | readonly string[] | readonly Uint8Array[];
+}
 
 export interface TcpClientOptions extends ByteClientOptions<Buffer> {
   host: string;
@@ -39,20 +45,25 @@ async function openTcpSocket(
   context: ReadonlyDeep<OpenContext>,
 ): Promise<ByteWriter> {
   const tlsOptions = options.tls;
+  const alpn = tlsOptions === undefined ? undefined : alpnOffer(tlsOptions.ALPNProtocols);
   const connectionLabel = tlsOptions === undefined ? 'TCP' : 'TLS';
   const connectionEvent = tlsOptions === undefined ? 'connect' : 'secureConnect';
-  const socket =
+  const tlsSocket =
     tlsOptions === undefined
-      ? createConnection({ host: options.host, port: options.port ?? 1883 })
+      ? undefined
       : tls.connect({
           ca: tlsOptions.ca,
           cert: tlsOptions.cert,
           key: tlsOptions.key,
+          ...(alpn === undefined ? {} : { ALPNProtocols: alpn.protocols }),
+          ...(tlsOptions.minVersion === undefined ? {} : { minVersion: tlsOptions.minVersion }),
+          ...(tlsOptions.maxVersion === undefined ? {} : { maxVersion: tlsOptions.maxVersion }),
           rejectUnauthorized: true,
           host: options.host,
           port: options.port ?? 8883,
           servername: tlsOptions.servername ?? (isIP(options.host) === 0 ? options.host : undefined),
         });
+  const socket = tlsSocket ?? createConnection({ host: options.host, port: options.port ?? 1883 });
   socket.setNoDelay(true);
   socket.on('error', (error: Readonly<Error>) => {
     inbound.fail(error);
@@ -127,6 +138,11 @@ async function openTcpSocket(
       context.signal.removeEventListener('abort', cancel);
     };
     const connected = () => {
+      const selected = tlsSocket?.alpnProtocol;
+      if (alpn !== undefined && (typeof selected !== 'string' || !alpn.names.has(selected))) {
+        socket.destroy(new MqttError('ERR_MQTT_TRANSPORT', 'TLS server did not select an offered ALPN protocol'));
+        return;
+      }
       socket.off('close', failed);
       settle();
       resolve(writer);
@@ -139,4 +155,48 @@ async function openTcpSocket(
     socket.once(connectionEvent, connected);
     socket.once('close', failed);
   });
+}
+
+interface AlpnOffer {
+  protocols: string[] | Uint8Array;
+  /** The offered names in the Latin-1 form in which Node reports the selected protocol. */
+  names: ReadonlySet<string>;
+}
+
+/** The caller's ALPN protocols, or undefined when there are none to offer. */
+function alpnOffer(protocols: unknown): AlpnOffer | undefined {
+  if (protocols === undefined) return undefined;
+  if (protocols instanceof Uint8Array) return protocols.byteLength === 0 ? undefined : { protocols, names: wireNames(protocols) };
+  if (Array.isArray(protocols)) {
+    if (protocols.length === 0) return undefined;
+    if (protocols.every((protocol: unknown) => typeof protocol === 'string')) {
+      return { protocols, names: new Set(protocols.map((protocol) => Buffer.from(protocol).toString('latin1'))) };
+    }
+    // Node accepts only names as array entries, so byte entries are joined into the wire format here.
+    if (protocols.every(isAlpnNameBytes)) {
+      const parts: Uint8Array[] = [];
+      for (const protocol of protocols) parts.push(Buffer.of(protocol.byteLength), protocol);
+      const wire = Buffer.concat(parts);
+      return { protocols: wire, names: wireNames(wire) };
+    }
+  }
+  throw new MqttError(
+    'ERR_MQTT_INVALID_ARGUMENT',
+    'TLS ALPNProtocols must be a Uint8Array in ALPN wire format or an array of protocol names or of 1 to 255 bytes each',
+  );
+}
+
+function isAlpnNameBytes(protocol: unknown): protocol is Uint8Array {
+  return protocol instanceof Uint8Array && protocol.byteLength > 0 && protocol.byteLength < 256;
+}
+
+function wireNames(protocols: ReadonlyBytes): ReadonlySet<string> {
+  const wire = Buffer.from(protocols.buffer, protocols.byteOffset, protocols.byteLength);
+  const names = new Set<string>();
+  for (let start = 0; start < wire.length;) {
+    const end = start + 1 + (wire[start] ?? 0);
+    names.add(wire.toString('latin1', start + 1, end));
+    start = end;
+  }
+  return names;
 }

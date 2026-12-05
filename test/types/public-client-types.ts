@@ -10,8 +10,10 @@ import type {
   SessionEnd,
   SessionState,
   TcpClientOptions,
+  TcpTlsOptions,
   UserProperty,
 } from '../../dist/index.js';
+import type { ConnectionOptions } from 'node:tls';
 
 type RequireTrue<Value extends true> = Value;
 type RequireFalse<Value extends false> = Value;
@@ -41,6 +43,19 @@ export type NodePayloadFormatIsNumeric = RequireTrue<
 export type NodeQosOneKeepsProperties = RequireTrue<NodeQosOneMessage extends MessageProperties ? true : false>;
 export type NodeContentTypeIsOptionalText = RequireTrue<CallbackMessage['contentType'] extends string | undefined ? true : false>;
 export type PortRejectsText = RequireFalse<string extends NonNullable<TcpClientOptions['port']> ? true : false>;
+export type NativeTlsSettingsFit = RequireTrue<
+  Pick<ConnectionOptions, 'ALPNProtocols' | 'minVersion' | 'maxVersion'> extends Pick<
+    TcpTlsOptions,
+    'ALPNProtocols' | 'minVersion' | 'maxVersion'
+  >
+    ? true
+    : false
+>;
+export type TlsVersionRejectsText = RequireFalse<string extends NonNullable<TcpTlsOptions['minVersion']> ? true : false>;
+export const tlsSettings: TcpTlsOptions = { ALPNProtocols: ['mqtt'] as const, minVersion: 'TLSv1.2', maxVersion: 'TLSv1.3' };
+export const wireTlsSettings: TcpTlsOptions = { ALPNProtocols: Buffer.from('\x04mqtt', 'latin1') };
+// @ts-expect-error Certificate verification stays on, so the TLS settings do not include rejectUnauthorized.
+export const unverifiedTlsSettings: TcpTlsOptions = { rejectUnauthorized: false };
 export type SessionIsNamed = RequireTrue<Awaited<ReturnType<ClientFactory['connect']>> extends ClientSession ? true : false>;
 
 const tcpOptions: TcpClientOptions = {
