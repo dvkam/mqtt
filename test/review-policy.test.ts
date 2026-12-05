@@ -76,6 +76,17 @@ test('ignores commented headings, content and risk fields', () => {
   expect(bodyProblems(completeBody.replace('Tests pass.', '~~~html\n<!-- output -->\n~~~'))).toEqual([]);
 });
 
+test('retains unclosed HTML markers and literal markers in Markdown code', () => {
+  for (const text of [
+    'Unclosed <!-- marker.',
+    'Literal `<!--` marker. <!-- Hidden. -->',
+    'Literal ``<!-- ` marker.`` <!-- Hidden. -->',
+    '~~~html\n<!--\n~~~',
+  ]) {
+    expect(bodyProblems(completeBody.replace('Fix close ordering.', text))).toEqual([]);
+  }
+});
+
 function targetProblems(version: string, nodeRange: unknown, target: unknown): string[] {
   return [
     ...(/^26\.\d+\.\d+$/u.test(version) && nodeRange === `^${version}` ? [] : ['Use one matching Node 26 pin and range.']),
