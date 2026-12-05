@@ -91,6 +91,13 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The application's handler receives `packet` as its own message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type in this declaration would be false.
   onQosOneMessage?: (packet: QosOneMessage<PublishMessage<Bytes>>) => void | Promise<void>;
   /**
+   * The CONNECT Receive Maximum for inbound QoS 1 publications, an integer from 1 to 65,535. The broker may send that many
+   * QoS 1 publications before the client submits their PUBACKs. The client still runs one `onQosOneMessage` call at a
+   * time and sends PUBACKs in arrival order. It needs `onQosOneMessage`, and a value above 1 does not combine with
+   * `onQosTwoMessage`. Without it a client with `onQosOneMessage` advertises 1.
+   */
+  receiveMaximum?: number;
+  /**
    * Receives each inbound QoS 2 publication once. The client sends PUBREC after the handler returns or its promise
    * fulfills. A handler that throws or rejects ends the session without PUBREC. It needs `onQosOneMessage` too, because a
    * QoS 2 subscription also delivers QoS 1 publications. Without it `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT`.
@@ -126,6 +133,24 @@ export function acknowledgedQos(handlers: Readonly<{ onQosOneMessage?: unknown; 
   if (two && !one) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT onQosTwoMessage needs onQosOneMessage');
   if (two) return 2;
   return one ? 1 : 0;
+}
+
+/**
+ * The inbound Receive Maximum that `options` asks for, or undefined when it asks for none. A window above 1 covers QoS 1
+ * only, because the QoS 2 exchange holds the one receive slot until PUBREL.
+ */
+export function inboundReceiveMaximum(
+  options: Readonly<{ receiveMaximum?: unknown; onQosOneMessage?: unknown; onQosTwoMessage?: unknown }>,
+): number | undefined {
+  const { receiveMaximum } = options;
+  if (receiveMaximum === undefined) return undefined;
+  if (typeof receiveMaximum !== 'number' || !Number.isInteger(receiveMaximum) || receiveMaximum < 1 || receiveMaximum > 65_535)
+    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT receiveMaximum must be an integer from 1 to 65535');
+  const acknowledged = acknowledgedQos(options);
+  if (acknowledged === 0) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT receiveMaximum needs onQosOneMessage');
+  if (acknowledged === 2 && receiveMaximum > 1)
+    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT receiveMaximum above 1 does not support onQosTwoMessage');
+  return receiveMaximum;
 }
 
 function disconnectReason(value: unknown): DisconnectOptions['reasonCode'] {
@@ -199,6 +224,11 @@ class PortableClient<Bytes extends Uint8Array> {
   private inboundQos: 0 | 1 | 2 = 0;
   private inboundPhase?: InboundPhase;
   private nextInbound?: AcknowledgedMessage<Bytes>;
+  // The Receive Maximum that CONNECT advertises when the client acknowledges QoS 1 or QoS 2.
+  private readonly inboundWindow: number;
+  // Set when `inboundWindow` is above 1. It holds the QoS 1 publications whose PUBACK the client has not submitted and
+  // whose handler has not started, in arrival order. `nextInbound` is unused then.
+  private readonly inboundQueue: QosOneMessage<PublishMessage<Bytes>>[] | undefined;
   // The Packet Identifier of the inbound QoS 2 publication that holds the receive slot.
   private inboundExchange?: number;
   // The inbound QoS 2 publications whose exchange has not ended. A session state shares its own, so they outlive the
@@ -231,6 +261,8 @@ class PortableClient<Bytes extends Uint8Array> {
     this.onQosOneMessage = options.onQosOneMessage;
     this.onQosTwoMessage = options.onQosTwoMessage;
     this.acknowledgedQos = acknowledgedQos(options);
+    this.inboundWindow = inboundReceiveMaximum(options) ?? 1;
+    this.inboundQueue = this.inboundWindow > 1 ? [] : undefined;
     this.inbound = options.session?.inbound;
     this.unlisten = transport.listen(
       packetReceiver(
@@ -437,7 +469,7 @@ class PortableClient<Bytes extends Uint8Array> {
         username: this.options.username,
         password: this.options.password,
         ...(this.will === undefined ? {} : { will: this.will }),
-        ...(this.acknowledgedQos > 0 ? { receiveMaximum: 1 } : {}),
+        ...(this.acknowledgedQos > 0 ? { receiveMaximum: this.inboundWindow } : {}),
       },
       (ack) => ack.cmd === 'connack',
       {
@@ -534,6 +566,11 @@ class PortableClient<Bytes extends Uint8Array> {
   /** Take a QoS 1 or QoS 2 PUBLISH through the one receive slot. The name is from its first use. */
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This method hands `packet` to the application's handler, which owns the message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
   private receiveQosOne(packet: AcknowledgedMessage<Bytes>): void {
+    // A window above 1 needs no QoS 2 handler, so a QoS 2 PUBLISH never reaches this method then.
+    if (this.inboundQueue !== undefined && packet.qos === 1) {
+      this.receiveInWindow(this.inboundQueue, packet);
+      return;
+    }
     let started = false;
     // The session state says which Packet Identifiers name a publication only once the session is active.
     if (packet.qos === 2 && this.activation === 'active') {
@@ -570,6 +607,22 @@ class PortableClient<Bytes extends Uint8Array> {
     this.inboundPhase = 'handling';
     if (packet.qos === 1) void this.deliverQosOne(packet);
     else void this.deliverQosTwo(packet, started);
+  }
+
+  /**
+   * Queue a QoS 1 PUBLISH under a Receive Maximum above 1. The publication in the handler and the queued ones fill the
+   * window. A publication whose PUBACK was submitted has left it, because the broker may already have that PUBACK.
+   */
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This method stores `packet` in `queue`, which it writes, and the handler later receives `packet` as its own message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). Read-only parameter types would be false.
+  private receiveInWindow(queue: QosOneMessage<PublishMessage<Bytes>>[], packet: QosOneMessage<PublishMessage<Bytes>>): void {
+    if (queue.length + (this.inboundPhase === 'handling' ? 1 : 0) >= this.inboundWindow) {
+      void this.abort(new MqttError('ERR_MQTT_PROTOCOL', 'MQTT Receive Maximum exceeded', { reasonCode: 0x93 }), 0x93).catch(
+        () => {},
+      );
+      return;
+    }
+    queue.push(packet);
+    if (this.activation === 'active' && this.inboundPhase === undefined) this.advanceInbound();
   }
 
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This method hands `packet` to the application's handler, which owns the message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
@@ -650,6 +703,15 @@ class PortableClient<Bytes extends Uint8Array> {
   }
 
   private advanceInbound(): void {
+    const queue = this.inboundQueue;
+    if (queue !== undefined) {
+      if (this.failure || this.closing || this.inboundPhase !== undefined) return;
+      const next = queue.shift();
+      if (next === undefined) return;
+      this.inboundPhase = 'handling';
+      void this.deliverQosOne(next);
+      return;
+    }
     const next = this.nextInbound;
     this.nextInbound = undefined;
     if (next && !this.failure && !this.closing) this.receiveQosOne(next);
@@ -1022,6 +1084,7 @@ class PortableClient<Bytes extends Uint8Array> {
     if (!this.drainingPublications) this.stopKeepAlive();
     this.dropResends(this.outbound?.stop(closingError()) ?? 0);
     this.nextInbound = undefined;
+    this.inboundQueue?.splice(0);
     void Promise.resolve()
       .then(async () => this.end(timeout, reasonCode))
       .then(resolveClose, rejectClose);
@@ -1180,6 +1243,7 @@ class PortableClient<Bytes extends Uint8Array> {
     this.drainingPublications = false;
     this.stopKeepAlive();
     this.nextInbound = undefined;
+    this.inboundQueue?.splice(0);
     this.subscriptions.retire(error);
     const uncertain = this.outbound?.retire(error, uncertainPublication);
     this.qosZeroWrites.retire(error);
