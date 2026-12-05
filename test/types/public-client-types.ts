@@ -10,6 +10,7 @@ import type {
   SessionEnd,
   SessionState,
   TcpClientOptions,
+  TcpTlsOptions,
   UserProperty,
 } from '../../dist/index.js';
 
@@ -154,3 +155,13 @@ export type ConnectedEventReportsResumption = RequireTrue<
 export type PubackEventCarriesTheReasonCode = RequireTrue<
   Extract<ReconnectEvent, { kind: 'puback' }>['reasonCode'] extends number ? true : false
 >;
+
+export const tlsNegotiation: TcpTlsOptions = { ALPNProtocols: ['mqtt'], minVersion: 'TLSv1.2', maxVersion: 'TLSv1.3' };
+export const tlsWireFormatAlpn: TcpTlsOptions = { ALPNProtocols: Uint8Array.of(4, 0x6d, 0x71, 0x74, 0x74) };
+export const tlsNegotiationTcp = createTcpClient({ host: 'localhost', clientId: 'tls-negotiation', tls: tlsNegotiation });
+// @ts-expect-error The TCP TLS options name no way to turn off certificate verification.
+export const tlsRejectsUnverified: TcpTlsOptions = { rejectUnauthorized: false };
+// @ts-expect-error The TCP TLS options name no way to replace hostname verification.
+export const tlsRejectsIdentityOverride: TcpTlsOptions = { checkServerIdentity: () => undefined };
+// @ts-expect-error A protocol version outside Node's list is refused.
+export const tlsRejectsUnknownVersion: TcpTlsOptions = { minVersion: 'TLSv1.4' };
