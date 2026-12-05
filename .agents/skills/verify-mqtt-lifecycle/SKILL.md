@@ -5,14 +5,13 @@ description: Check a change against the TLA+ models in verification/. Use when a
 
 # Verify MQTT lifecycle changes
 
-The models in `verification/` check ownership and ordering rules of the session, the transports and the codec in small finite instances. The `models` job in CI runs every model. You decide what CI cannot: whether the diff changes a rule that a model describes, and whether the model still matches the source.
+Decide whether the diff changes a rule that a model describes and whether the model still matches the source.
 
 ## Steps
 
-1. Commit your changes, because the commands read commits. List the models that cover the changed source files, then the models that the diff itself changes.
+1. Commit your changes, then list candidate models and changed verification files.
 
-       git diff --name-only origin/main...HEAD -- src test/experiments | xargs -I{} grep -lF "Source: {} (" verification/*.tla | sort -u
-       git diff --name-only origin/main...HEAD -- verification
+       node lint/reviewScope.ts
 
    When both lists are empty, no model covers the diff. State that and stop.
 
