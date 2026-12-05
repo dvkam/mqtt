@@ -1,6 +1,6 @@
 # Design decisions
 
-This file records decisions about the public API and the package layout. The repository owner, dvkam, made each choice or accepted it by asking for the reviewed work to be merged, as the entry says. The questions were put to the owner in a working session outside GitHub, so this file is the first written record of the options and the trade-offs listed with them. In each table, "recommended" marks the option the question recommended. Nine of the ten choices with a recommendation followed it. The four entries for #147, #150, #161 and #152 were decided together. The three entries of 16 November were answered together, so their order among themselves means nothing.
+This file records decisions about the public API and the package layout. The repository owner, dvkam, made each choice or accepted it by asking for the reviewed work to be merged, as the entry says. Unless an entry says otherwise, the questions were put to the owner in a working session outside GitHub, so this file is the first written record of the options and the trade-offs listed with them. In each table, "recommended" marks the option the question recommended. Nine of the ten choices with a recommendation followed it. The four entries for #147, #150, #161 and #152 were decided together. The three entries of 16 November were answered together, so their order among themselves means nothing.
 
 Each entry gives the question, the options, the choice, the stated reason, any consequences the author of this file adds, and what follows. Several entries describe steps of the [#171 plan](https://github.com/dvkam/mqtt/issues/171#issuecomment-6912613511) that had not been merged when the entry was written. The status line says which.
 
@@ -10,6 +10,348 @@ Two terms used below:
 
 - The inbound rules are what the client does with each packet the broker sends: which packet types it accepts, how it shapes QoS 0 and QoS 1 messages, how it handles AUTH, and how it closes. At 351f172 the Node clients apply them in `src/nodePacketListener.ts` and `src/nodePacketInput.ts`, and the browser client has its own in `src/browserClient.ts` and `src/browserTransport.ts`.
 - A packet-level seam is a public hook for a custom transport that sends and receives decoded MQTT packets instead of bytes.
+
+## End the session on a PUBLISH the client cannot acknowledge, and hold the PUBREC of a duplicate
+
+Written on 28 November 2026 (UTC), for [#148](https://github.com/dvkam/mqtt/issues/148) and for the open case of the entry "QoS 2 in both directions". Two reviews of the QoS 2 pull request found that a client without the handler for a QoS dropped a PUBLISH of that QoS without an acknowledgment, and that a resumed session could lose a QoS 2 message. The owner asked in a working session for both to be fixed and named the target behavior: a protocol error with a DISCONNECT for a PUBLISH above the handlers, the same end for every packet before CONNACK, and a PUBREC that waits for a handler of an earlier connection. The request named reason code 0x82 for that DISCONNECT and asked for it to be checked against the specification. A review then found the sentence of section 3.3.4 that names 0x9B, and the owner has been told of the change to 0x9B and has not explicitly accepted it. The rule that `onQosTwoMessage` needs `onQosOneMessage` was proposed to the owner in that session, and the owner did not object. The owner has not explicitly accepted it. The other options below were not put to the owner as a question. The pull request author chose among them, and the owner has not accepted them yet. Two reviews of that pull request on 29 November 2026 changed the reason code, the treatment of a handler option that is no function and the statement about the DUP flag, and this entry has their result. Status: in the pull request for `fix/inbound-acknowledgements`, not merged when this entry was written.
+
+Question: what does a client do with a QoS 1 or QoS 2 PUBLISH that it has no handler for?
+
+| Option | Trade-off |
+| --- | --- |
+| End the session with `ERR_MQTT_PROTOCOL` and a DISCONNECT (chosen) | The application learns at once that messages arrive which it cannot take, and the broker is told why the connection ends. A session that used to stall without an error now ends. The PUBLISH gets no acknowledgment, so MQTT-4.5.0-2 is not met by its letter, and section 3.3.4 prescribes the DISCONNECT for this case. |
+| Acknowledge the PUBLISH and discard the message | MQTT-4.5.0-2 allows an acknowledgment "regardless of whether it elects to process the Application Message". The session would go on, and every such message would be lost without a trace, at a QoS that promises delivery. |
+| Drop the PUBLISH without an acknowledgment, as before | The broker's send quota fills, delivery of every QoS 1 and QoS 2 message stops, and nothing reports it. It breaks MQTT-4.5.0-2. |
+
+Reason given by the pull request author: a QoS 1 or QoS 2 message that no code receives must not look delivered, and a stalled session is worse than an ended one.
+
+Question: which reason code does that DISCONNECT carry?
+
+| Option | Trade-off |
+| --- | --- |
+| 0x9B, QoS not supported (chosen after a review, the owner has been told and has not explicitly accepted it) | MQTT 5 section 3.3.4 addresses this case: "If a Client receives an unsolicited Application Message (not resulting from a subscription) which has a QoS greater than Maximum QoS, it uses a DISCONNECT packet with Reason Code 0x9B (QoS not supported) as described in section 4.13 Handling errors." A conforming broker reaches this code through a subscription that it assigned or that another program left in the session, which is no protocol error of the broker. The reason code table of section 3.14.2.1 lists 0x9B with the sender "Server" and the description "The Client specified a QoS greater than the QoS specified in a Maximum QoS in the CONNACK", so the specification disagrees with itself, and a broker that follows the table may log an unexpected code. |
+| 0x82, Protocol Error (the code the request named, and the first version of this change) | The table lets a client send it. It blames the broker for a PUBLISH that a conforming broker can send. |
+| 0x83, Implementation specific error | The table lets a client send it, and it says the packet is valid. No sentence of the specification names it for this case. |
+
+Reason given by the pull request author: the sentence of section 3.3.4 is the only one that addresses a client that gets a QoS it does not support, and the table row describes the other direction. The error keeps the code `ERR_MQTT_PROTOCOL` and the class `ProtocolInputError`, and its `reasonCode` is 0x9B. 0x82 stays for the packets that a conforming broker cannot send, such as a PUBREL before the client's PUBREC.
+
+Question: may a client set `onQosTwoMessage` without `onQosOneMessage`?
+
+| Option | Trade-off |
+| --- | --- |
+| No. `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens (chosen, proposed to the owner and not objected to) | The handlers then give one number, the highest QoS the client acknowledges, and `subscribe` already required both handlers for `qos: 2`. A caller that set only `onQosTwoMessage` must add a handler. |
+| Yes, and a QoS 1 PUBLISH ends the session | It keeps existing callers working until a publisher uses QoS 1 on a topic they subscribed to at QoS 2. That is a failure in production that the options could have shown at start. |
+
+Question: how does a resumed session learn that its subscriptions need a handler the new client lacks?
+
+| Option | Trade-off |
+| --- | --- |
+| The session state records the highest QoS that a SUBACK granted, and `connect()` with Clean Start false rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens (chosen) | One number in the state and one comparison per connection. The mistake shows before any packet, as the other session options do. The record does not fall when a subscription ends, so a client that unsubscribed from its only QoS 2 filter still needs both handlers to resume. |
+| Reject after CONNACK with `ERR_MQTT_SESSION_CONFLICT` | It rejects only when the broker really resumed the session. That code tells a reconnecting client to retry, and a retry cannot add a handler, so the client would retry until its attempts run out. |
+| Record each filter with its granted QoS | Exact for the subscriptions the state has seen, and it falls after an unsubscribe. It costs memory per subscription and still misses the subscriptions below. |
+| Also record the requested QoS before the SUBSCRIBE is written (not implemented) | It closes the case of a SUBACK that never arrived, because the broker may hold a subscription that the state has not seen granted. It rejects a later connection also when the broker granted less than the request, and the record cannot fall once the SUBACK is lost. |
+| No record. The first PUBLISH above the handlers ends the session | Nothing to store. The mistake in the client's options then shows only when a message arrives. |
+
+Reason given by the pull request author: the chosen record is the smallest one that turns the common mistake into an argument error. No record in the client is complete. The state does not know a subscription of another process under the same Client Identifier, of an earlier process whose state is gone, one whose SUBACK never arrived, or one the broker assigned. For those the first PUBLISH above the handlers still ends the session with DISCONNECT 0x9B, and [Error codes](errors.md#gaps) lists the case. `drop()` of the session state resets the record, as the start of a new session does.
+
+Question: what does a resumed session do with the duplicate of a QoS 2 PUBLISH whose handler an earlier connection started and that still runs?
+
+| Option | Trade-off |
+| --- | --- |
+| Hold the PUBREC until that handler settles, in the one receive slot (chosen, as the owner asked) | The broker cannot finish the exchange before the handler fulfilled, so a handler that fails gets the message again, and no second message arrives beside a running handler. A handler that never settles ends each connection that waits for it at the operation deadline. |
+| Send PUBREC at once, as before | The session moves on while the old handler runs. A handler that fails afterwards loses the message, and nothing reports it. In a fuzz run of the review, every lost message came through this path. |
+| Call the handler again at once | No wait, and two calls for one delivery run at the same time. |
+
+Question: is a QoS 2 PUBLISH without DUP a duplicate when an earlier connection stored its Packet Identifier?
+
+This question came from a reproduction on `main`. A broker loses its session, the CONNACK with Session Present false is lost with its connection, and the next CONNACK says Session Present true for the broker's new session. A new message under a stored identifier then got PUBREC and never reached the handler.
+
+| Option | Trade-off |
+| --- | --- |
+| No. It is a new message, and its delivery replaces the record (chosen) | A new message of the replaced session reaches the handler when its first copy arrives. When that first copy is lost with its connection, the broker sends the message again with DUP, as MQTT-3.3.1-1 requires, and the client still takes it for the stored one. That part of the loss stays, as a known limit. A broker that breaks MQTT-3.3.1-1 and sends a PUBLISH again without DUP on a resumed session gets its message delivered twice. MQTT-4.3.3-10 does not name the DUP flag, so the client relies on the sender's clause where the receiver's clause is silent. |
+| Yes, as before | The client never delivers twice, whatever the broker does. With a conforming broker it loses a message without an error in the case above. |
+| Drop the stored identifiers after a connection attempt that wrote CONNECT and read no CONNACK | It needs no DUP flag. Most such attempts fail for a network reason while the broker keeps its session. The broker then sends its PUBLISH again with DUP, and the client, which dropped the identifier, delivers the message a second time with a conforming broker. Another branch uses this rule for subscriptions, where making a subscription again does no harm. A second delivery does. |
+| End the session with a protocol error | It reports the mismatch. The broker did nothing wrong in the case above, and after the reconnect it sends the message again with DUP under the stored identifier, which loses it as before. |
+
+Reason given by the pull request author: section 3.3.1.1 defines DUP 0 as the first attempt to send the packet, and MQTT-2.2.1-4 and MQTT-4.4.0-1 leave a conforming sender no way to send DUP 0 under an identifier that the receiver recorded on an earlier connection of the same session. The rule applies only to identifiers of earlier connections, because a session cannot change within a connection. The rule closes the loss for a first copy that arrives and not for one that is lost, because the specification gives a receiver nothing to tell a new message with DUP from the stored one: "The receiver of an MQTT Control Packet that contains the DUP flag set to 1 cannot assume that it has seen an earlier copy of this packet." [QoS 2](qos2.md#a-publish-without-dup-for-a-stored-identifier) quotes the clauses and states the known limit with its three conditions.
+
+Consequences, added by the pull request author:
+
+- A handler option that is neither undefined nor a function, such as `null`, rejects at `connect()` with `ERR_MQTT_INVALID_ARGUMENT`. Before, the client took `null` for a handler and acknowledged a PUBLISH that no code received. The declared types already refused such a value.
+- A session that stalled now ends. A client without `onQosOneMessage` that received a QoS 1 PUBLISH kept running and got no further QoS 1 or QoS 2 message. It now ends with `ERR_MQTT_PROTOCOL`, and a reconnecting client stops with the reason `fatal`.
+- A packet other than CONNACK before CONNACK ends the attempt for every QoS and handler set. Before, a QoS 0 PUBLISH, an acknowledgment or a PINGRESP before CONNACK was ignored and `connect()` succeeded. The error of a QoS 1 or QoS 2 PUBLISH before CONNACK is now a `ProtocolInputError` with reason 0x82. Its message changed to `MQTT PUBLISH arrived before CONNACK`.
+- The client still sends no DISCONNECT before CONNACK. MQTT 5 section 4.13.1 says a client SHOULD send one with the reason code and section 3.1.4 lets a client send packets before CONNACK, so the text allows the DISCONNECT and does not require it. The documented behavior stays, as for every other protocol error in that phase.
+- A DISCONNECT before CONNACK keeps its own outcome, `ERR_MQTT_BROKER_DISCONNECT` with the broker's reason code, although MQTT-3.2.0-1 forbids the packet. The reason code tells a reconnecting client whether to retry.
+- A PUBREL for a publication whose handler still runs is a protocol error with reason 0x82 on every connection of the session. Before, that held only for a handler of the current connection, and the PUBREL for a handler of an earlier connection got PUBCOMP.
+- The duplicate that waits takes the receive slot of its connection. A broker that sends a second QoS 1 or QoS 2 PUBLISH beside it gets DISCONNECT 0x93. Before, identifiers of earlier connections never held the slot.
+- The packet listener of a transport no longer filters by handler. It forwards a PUBLISH of every QoS, and the session decides.
+- The QoS 2 guide said that a duplicate is recognized "with or without the DUP flag". That now holds only on the connection that received the first PUBLISH.
+
+What follows: [Inbound QoS 1](qos1-receive.md#a-publish-the-client-cannot-acknowledge) states the rule for a PUBLISH above the handlers, and [QoS 2](qos2.md#handler-failures) the held PUBREC. A journal for #14 has to store the granted QoS with the session.
+
+## The session journal is a segment of checksummed commit frames
+
+Written on 28 November 2026 (UTC), for [#14](https://github.com/dvkam/mqtt/issues/14). A design for the session journal was written in a working session, with options and a recommendation for each choice, and the pull requests for #14 follow it. The options below were not put to the owner as a question. The pull request author chose among them, and the owner has not accepted them yet. Status: in the pull request for `feat/journal-format`, not merged when this entry was written. That pull request adds the format and its recovery rules as functions over bytes. Nothing reads or writes a file yet, and no entry point exports the module.
+
+Question: what does the journal keep on disk, and how does it change with each publish?
+
+| Option | Trade-off |
+| --- | --- |
+| One file per session, rewritten atomically: write a temporary file, sync, rename, sync the directory | The whole state and two syncs for each change, which is too slow for a publish. |
+| A snapshot file and a separate log file | One sync per batch, and two files that must agree. |
+| An append-only segment whose first frame is a snapshot (chosen, recommended by the design) | One write and one sync per batch, and one file is the truth at any time. Compaction writes the next segment. The format and its recovery are code this repository owns and tests. |
+| A database file through `node:sqlite` | Atomic commits and kernel locks without new code. The module is at stability 1.2, release candidate, in the Node 26 documentation, it has only a synchronous API, so each commit stops the event loop, and a test cannot stop it between a write and a sync. |
+
+Reason given by the pull request author: a publish must cost one sync that it can share with other publishes, and the kill-point tests of #14 need a storage they can stop at every step.
+
+Question: how is a publication stored?
+
+| Option | Trade-off |
+| --- | --- |
+| As the MQTT 5 PUBLISH packet the client's encoder writes (chosen, recommended by the design) | No second encoding of topic, payload and properties. Recovery uses the client's decoder and returns the publication value that the in-memory state holds, so the session resume code applies one rule for a smaller Maximum Packet Size to both. |
+| In a layout of its own | Independent of the wire codec. A second encoder and decoder for every PUBLISH property, with their own tests. |
+
+Reason given by the pull request author: the codec already encodes every property the client accepts, and its tests already pin those bytes.
+
+Question: how does recovery check a stored PUBLISH?
+
+| Option | Trade-off |
+| --- | --- |
+| The stored bytes must equal the bytes the encoder writes for the decoded publication | The strictest check, and the first version of the pull request had it. It ties format version 1 to the byte output of today's encoder. A later encoder that writes the properties in another order would make every older journal unreadable, with nothing in the journal tests to say so. |
+| Decode, then check the fields and the frame of the packet (chosen) | The packet must decode, have QoS 1 or 2, no DUP, no Topic Alias and no Subscription Identifier, and the encoder must accept the decoded publication and give it the same first byte, Remaining Length and length. The order of the properties is free, so the format version does not move with the encoder. A segment in hex with every property is in the tests, and a change that stops reading it fails there. |
+
+Reason given by the pull request author: a review of the pull request named the coupling, and a journal must stay readable across a release that only reorders bytes the decoder already accepts in any order.
+
+Question: how does a reader tell the frames of a segment from other bytes that look like frames?
+
+| Option | Trade-off |
+| --- | --- |
+| By the checks of the frame alone | A publication payload is stored inside a frame, and whoever supplies payloads can write a valid frame into one. A torn tail with such a payload then reads as damage, and a healthy journal cannot be opened. |
+| By the generation of the segment in every frame | The first version of the pull request had it, against blocks of a deleted segment in a torn tail. The generation is a small counter from the file name, so a payload can carry frames for a range of generations, and two journals on one file system both have a generation 1. |
+| By eight random bytes for each segment, in the prefix and in every frame (chosen, recommended by the review) | A payload author cannot know them, and no two segments share them. A reader compares them before it computes a CRC-32, so frame-shaped bytes cost one comparison where they cost a pass over the rest of the file before. A damaged prefix leaves them unknown. Only the first frame, where a writer puts no payload, then vouches for itself. |
+| The random bytes also in the file name | Catches a whole deleted segment that a file system leaves at the start of a new file. The writer lock of the design creates the file of the next generation by a name every opener can compute, which a random part in the name breaks. Not needed, because [the storage rules](journal.md#what-a-storage-layer-must-do) never use a generation number twice, so such a segment names another generation and reads as incomplete. |
+
+Reason given by the pull request author: the review reproduced the denial with a planted frame in 5,072 of 5,256 cuts, and one mechanism answers it, the stale blocks of a same-numbered segment and the quadratic search.
+
+Consequences, added by the pull request author:
+
+- A frame is one commit batch and has one CRC-32, from `crc32` of `node:zlib`. A frame that fails its checks at the end of a segment is a torn tail, which recovery drops. A frame that fails them before a valid frame makes the segment unreadable, because a writer writes a frame only after it synced the one before.
+- The generation is in the `segment` record of the snapshot. A segment that names another generation than its file name is incomplete, as a segment without a snapshot is.
+- Recovery is strict. An unknown format version, an unknown record type, a record that does not apply to the state before it, and a frame of the wrong epoch each make the segment unreadable with a reason. No rule skips what it does not understand. The module exports the code that applies records as a mirror, which also runs the value checks of the frame encoder, so a writer refuses a record before it writes it whenever the encoder or recovery would refuse it. The mirror keeps its own copy of a publication's payload and Correlation Data, as the in-memory session state does.
+- `encodeFrame` throws a RangeError and no other error for a value the format cannot hold. The error of the PUBLISH encoder is its cause.
+- A recovered publication holds copies of its payload and Correlation Data. A view would keep the whole segment in memory for as long as one small publication is stored.
+- A stored PUBLISH that is marked as text must hold UTF-8, on the way in and at recovery, as `capturePublication` requires. The check is `isUtf8` of `node:buffer`, which builds no string.
+- Damage inside the last frame of a segment looks like a torn tail, and recovery drops that frame. A second sync for every commit would tell the two apart.
+- The module imports `node:zlib`, so it is for Node. `mqtt`, `mqtt/browser` and `mqtt/portable` do not import it, and the browser bundles do not change.
+
+What follows: [Session journal](journal.md) describes the format. The storage that reads and writes the segments, the lock, the entry point and the client changes are later pull requests for #14. The durability level, the session expiry rule, the error codes, the entry point name, the fields of a recovered publication, the inbound Receive Maximum and the takeover option are choices of those pull requests, and each records its own entry.
+
+## Subscribe on a resumed session unless the client knows that the session holds the subscriptions
+
+Written on 28 November 2026 (UTC), for the reconnect work of [#12](https://github.com/dvkam/mqtt/issues/12). The defect has no issue of its own. A probe over a scripted transport showed that a reconnecting client with `resume` and `subscriptions` could be connected without its subscriptions. When a connection ended before its SUBACK arrived and the broker then answered Session Present true, the client sent no SUBSCRIBE and no event reported it. The options below were not put to the owner as a question. The pull request author chose among them, and a review changed two of the choices, as the entry says. The owner has not accepted them yet. Status: in [#207](https://github.com/dvkam/mqtt/pull/207), not merged when this entry was written.
+
+Question: where does the client keep what it knows about the subscriptions of the session?
+
+| Option | Trade-off |
+| --- | --- |
+| One boolean in `createReconnectingClient` (chosen) | The value describes the `subscriptions` of one reconnecting client, and that client reads every CONNACK of its own attempts. With `resume` the client builds the session state itself, so both live equally long. `src/sessionState.ts` does not change. A CONNACK that another factory receives with the same `sessionState` stays unseen, so the guide says that such a state must serve no other factory while the reconnecting client runs. |
+| A value in the session state of `src/sessionState.ts` | It would be cleared with the stored publications when any connection of the state reads Session Present false. Two reconnecting clients with different `subscriptions` can use one state in turn, so the value would have to name the filters, and every factory would carry code that only the reconnecting client reads. |
+| Derive it from the earlier `connected` events | No new state, but a journal for #14 would have to replay events to restore it, and an attempt that failed between two events leaves no event to derive from. |
+
+Reason given by the pull request author: the supervisor is the only reader and the only writer, and one explicit value is what a journal can store with the session.
+
+Question: which failures end that knowledge?
+
+| Option | Trade-off |
+| --- | --- |
+| Every attempt starts without the knowledge and gets it back from a CONNACK with Session Present true or from a refused CONNACK (chosen) | A CONNECT that reaches a broker which lost the session starts a new, empty session. When the client never reads that CONNACK, the next attempt reads Session Present true for the empty session, so the client must not trust it. A refused CONNACK is different. Section 3.1.4 of MQTT 5 has the broker process Clean Start only for a CONNECT that it accepted, and MQTT-3.2.2-6 sets Session Present to 0 in a CONNACK with a reason code other than 0, so the session is as it was. The client cannot tell a lost CONNACK from a connection that never opened, so it subscribes again after both. The cost is one SUBSCRIBE for each subscription, and the matching retained messages again, on the resume after such an attempt. |
+| Only a CONNACK with Session Present false that the client read ends it | No repeated SUBSCRIBE after an outage. The lost CONNACK above then leaves the client connected without subscriptions, which is the defect again. A model broker that drives the client finds the sequence within three connections. |
+| Also keep the knowledge when the transport reports that it never opened | It would spare the repeated SUBSCRIBE after a refused TCP connection. `connect()` rejects with the transport's own error, and the supervisor has no field that says whether CONNECT was written. It would need a new signal from the core. |
+
+Reason given by the pull request author: a repeated SUBSCRIBE is legal and replaces the subscription (MQTT-3.8.4-3), while a missing one loses messages without an error. The first version of the pull request also ended the knowledge after a refused CONNACK. The review showed from section 3.1.4 that this was not needed.
+
+Question: which outcomes of a subscription let the client stop repeating it on a resume?
+
+| Option | Trade-off |
+| --- | --- |
+| A SUBACK, a refused SUBACK and `ERR_MQTT_INVALID_ARGUMENT` (chosen) | The broker has answered, or the client rejects the subscription from its own options and would do so on every connection. A subscription that can never succeed then does not make every resume repeat the others. `ERR_MQTT_CAPACITY` does not count, because the Maximum Packet Size of the next connection can let the SUBSCRIBE through. |
+| Only a SUBACK, granted or refused | The rule is one sentence. A QoS 1 subscription without `onQosOneMessage` then keeps the client from ever knowing, so every resume makes all the other subscriptions again and their retained messages arrive again. The first version of the pull request did this, and the review found it. |
+| Track each subscription on its own | Only the missing subscriptions would be repeated. The event's `subscriptions` would then list some entries and not others, which breaks its documented shape of one outcome for each entry. |
+
+Reason given by the pull request author: all or nothing keeps the event's shape, and the two settled errors are the ones no later connection changes.
+
+Consequences, added by the pull request author:
+
+- `resumed: true` no longer means that the `connected` event has no subscription outcome to check. The event lists outcomes, and among them a refused SUBACK, whenever the client subscribed. Code that read an empty `subscriptions` as another word for `resumed` is wrong now.
+- The client records the knowledge with the `connected` event and not with the last SUBACK. A session that ends between the two reported no outcome, so the next attempt subscribes again.
+- The client does not follow `unsubscribe()` calls. A filter that the application removed comes back on every connection on which the client makes its subscriptions. Before, that was only a CONNACK with Session Present false. Now it is also a resume after a failed attempt.
+- The client sends every SUBSCRIBE with Retain Handling 0, and `SubscribeOptions` has no field for another value. A repeated SUBSCRIBE therefore makes the broker send the matching retained messages again (MQTT-3.8.4-4).
+- No field of the error names a refused CONNACK, and this pull request adds none. The client takes an attempt for refused when it ends before `connect()` resolves with a fatal `ERR_MQTT_REFUSED` error that has no `cause`. A refused SUBACK, PUBACK or PUBREC is not fatal, and the fatal copy that ends a session after a handler rethrew one has the original as its `cause`. A review found both cases as holes of a check on the code alone. An error with those three properties that the application throws before `connect()` resolves still counts as a refused CONNACK.
+- `resetSession()` needs no rule of its own. It makes the next CONNECT send Clean Start true, and the CONNACK then carries Session Present false.
+
+What follows: a journal for #14 has to store the value with the session, and it has to treat a process that stops during an attempt as an attempt that failed. A Retain Handling option for subscriptions would let a caller avoid the repeated retained messages. [Reconnecting](reconnect.md#sessions) is the guide.
+
+## QoS 2 in both directions
+
+Written on 28 November 2026 (UTC), for [#13](https://github.com/dvkam/mqtt/issues/13). The owner asked in a working session for QoS 2 on an active process. The request named both exchange directions, duplicate PUBLISH and PUBREL, a failed PUBREC that frees its quota slot, replay by phase after a resume and no second local delivery. The request left the handler shape, the delivery point, the meaning of PUBCOMP reason 0x92 and the content of the public codec to the pull request. The options below were not put to the owner as a question. The pull request author chose among them, and the owner has not accepted them yet. Status: in the pull request for `feat/qos2`, not merged when this entry was written.
+
+Question: how does an application receive QoS 2 messages?
+
+| Option | Trade-off |
+| --- | --- |
+| A new `onQosTwoMessage` handler with a `QosTwoMessage` type (chosen) | It mirrors `onQosOneMessage`, so each handler has one literal `qos` and existing callers change nothing. A QoS 2 subscription also delivers QoS 1 publications at QoS 1, so `subscribe(topic, { qos: 2 })` requires both handlers and rejects otherwise. |
+| One handler for QoS 1 and QoS 2 | One option to set, but `onQosOneMessage` promises `qos: 1` in its type, so widening it breaks callers, and a second combined handler would give QoS 1 two ways in. |
+| Require only `onQosTwoMessage` for a QoS 2 subscription | Fewer options for a caller whose publishers all use QoS 2. A QoS 1 publication on that subscription would then get no PUBACK, and with Receive Maximum 1 it would block every later QoS 1 and QoS 2 delivery. |
+
+Reason given by the pull request author: the separate handler keeps the public types exact and adds no break, and the two-handler rule fails at `subscribe` instead of stalling the broker later.
+
+Question: what does a session end report for a QoS 2 publication in flight?
+
+| Option | Trade-off |
+| --- | --- |
+| `UncertainPublication` gains `qos`, and `acknowledged` is true once a PUBREC below 0x80 arrived (chosen) | One flag keeps one meaning at both QoS levels, which is that the broker accepted the publication. With `qos: 2` it also tells the phase, because an accepted QoS 2 publication continues with PUBREL and any other with PUBLISH. Existing readers of `acknowledged` keep working. |
+| A separate `phase` field | It names the phase directly, but it repeats what `qos` and `acknowledged` say, and QoS 1 entries would need a value that means nothing for them. |
+
+Reason given by the pull request author: the existing flag already answered whether the broker has the message.
+
+Consequences, added by the pull request author:
+
+- The client records the Packet Identifier of an inbound QoS 2 PUBLISH before the handler runs and sends PUBREC after the handler fulfills. MQTT 5 section 4.3.3 also allows storing the message and delivering it at PUBREL. That costs memory per message and delays delivery until the second round trip. Recording after the handler would let a duplicate PUBLISH on a later connection start a second handler call while the first still runs. A handler that fails removes its own delivery, so a resumed session delivers the message again with `dup: true`. Each delivery has a token, so a handler that settles after its connection ended cannot change a later message that got the same Packet Identifier. One case stays open. A handler that fails after a later connection already answered the duplicate does not get the message again.
+- The publish promise resolves on PUBCOMP with reason 0 or 0x92. Reason 0x92 says the broker no longer knows the identifier, which happens when it released the message and its first PUBCOMP was lost. The PUBREC had accepted the message by then, so the client does not report a failure.
+- A PUBREC with a reason of 0x80 or above rejects the publish with `ERR_MQTT_REFUSED` and `fatal: false`, as a refused PUBACK does. No new error code was added.
+- A second PUBREC for an exchange and a PUBCOMP without an exchange are ignored, as an unmatched PUBACK is. A PUBREC below 0x80 for an identifier without an exchange gets PUBREL with reason 0x92, and a PUBREL for an unknown identifier gets PUBCOMP with reason 0x92, because MQTT 5 defines that reason for both packets. A PUBREL that arrives while the handler still runs is a protocol error with reason 0x82.
+- The reconnecting client reports a continued QoS 2 exchange through two new event kinds, `pubrec` and `pubcomp`, with the fields of the `puback` event. A `switch` over `event.kind` without a `default` branch no longer compiles as exhaustive.
+- `SubscribeOptions.qos`, `SubscribeResult.grantedQos` and `SubscriptionIntent.qos` widen to `0 | 1 | 2`. A SUBACK that grants less than the request resolves with the granted QoS. Before, a QoS 1 request resolved only with a grant of 0 or 1, which is the same rule.
+- The public `mqtt/codec` entry now encodes and decodes QoS 2 PUBLISH, PUBREC, PUBREL and PUBCOMP, so `ClientPacket` and `BrokerPacket` gain three commands. The session needs the encoder, and a codec that decodes four packets it cannot encode would give a custom broker test double no way to answer. The codec still tracks no exchange.
+- QoS 2 is not an opt-in import. `publish(topic, payload, { qos: 2 })` is a runtime option, so a bundler cannot drop the exchange code, and every client carries it. [QoS 2](qos2.md#cost) has the measured size.
+- The drain deadline message changed from `MQTT QoS 1 drain expired. Delivery outcome is unknown` to `MQTT publish drain expired. Delivery outcome is unknown`, because one error now rejects QoS 1 and QoS 2 publications. The code stays `ERR_MQTT_TIMEOUT`.
+- The session state keeps the phase of each outbound QoS 2 exchange and the inbound identifiers that wait for PUBREL. It drops the payload of a publication when its PUBREC arrives.
+- A resumed session sends every stored PUBREL whatever the broker's Receive Maximum is, because MQTT 5 section 4.9 lets the quota hold back only PUBLISH packets. The exchanges still fill quota slots, so a PUBLISH waits for their PUBCOMPs.
+- A PUBCOMP ends an exchange only once the client handed its PUBREL to the transport. An earlier one is ignored, so the exchange stays stored and a later connection finishes it.
+- The client answers no PUBREC and no PUBREL once `disconnect()` was called, also during the drain. MQTT-4.3.3-4 and MQTT-4.3.3-11 ask for those answers, so [QoS 2](qos2.md#known-limit) lists this as a known limit.
+
+What follows: [QoS 2](qos2.md) is the guide. The journal that survives a process restart is #14, and it has to store the same phases and inbound identifiers. The session binding reports each step of an inbound delivery, so a journal can store a Packet Identifier when the handler fulfilled and not before.
+
+Update, 28 November 2026: [#204](https://github.com/dvkam/mqtt/pull/204) merged this work on 28 November 2026.
+
+Update, 28 November 2026: the entry "End the session on a PUBLISH the client cannot acknowledge, and hold the PUBREC of a duplicate" closes the open case of the first consequence. A resumed session now holds the PUBREC of the duplicate until the handler of the earlier connection settles. It also makes `onQosTwoMessage` without `onQosOneMessage` an argument error, where this entry required both handlers only at `subscribe`.
+
+## Target ES2025 and support Node 26 only
+
+Decided on 26 November 2026 (UTC), for [#55](https://github.com/dvkam/mqtt/issues/55) and the compile target item of [#159](https://github.com/dvkam/mqtt/issues/159). The owner gave this instruction in a working session, and no question with options preceded it, so the table marks no recommended option. Earlier that day the owner had asked for a newer ECMAScript version so that library code can call `findLast`, and [#189](https://github.com/dvkam/mqtt/pull/189) raised the target from ES2020 to ES2023. The owner then wrote: "why not use es2025? ... set to supported node version only stable lts v26 and consumer checks ... move to es2025". [#192](https://github.com/dvkam/mqtt/pull/192) made that change. Status: #189 and #192 merged on 26 November 2026.
+
+Question: which ECMAScript version does the build target, and which Node versions does the package support?
+
+| Option | Trade-off |
+| --- | --- |
+| ES2020 output and Node 22.12, 24 and 26, as before | The widest reach. Library code cannot call a method newer than ES2020, and CI keeps a consumer job for Node 22 and 24. |
+| ES2023 output and the same Node range, as #189 left it | Node 22.12 runs all of ES2023, so `findLast` is usable. ES2024 and ES2025 methods are not. |
+| ES2025 output and Node 26 only (chosen) | Library code may call Set methods, iterator helpers and `Promise.try`. An install on Node 22 or 24 fails under `engine-strict` and warns without it. A browser needs Chrome 136, Firefox 138 or Safari 26 for every ES2025 feature. |
+
+Reason given by the owner: the library should be modern and fast, and it has no consumers yet, so the baseline can still change.
+
+Consequences, added by the pull request authors:
+
+- `tsconfig.json`, the consumer type fixtures and the packed consumer use ES2025. The browser fixtures use ES2025 with DOM. [Toolchain verification](toolchain-baseline.md#toolchain-verification) records the browser versions.
+- The `lts-consumers` CI job for Node 22 and 24 is gone, and the packed-consumer job installs the tarball with `--engine-strict`.
+- At 8398718 the 52 emitted JavaScript files are byte for byte the same with `target` ES2023 and with ES2025, so the higher target adds no syntax to the output yet.
+- ES2022 and later output keeps class fields as native fields. The optional `MqttError` fields use `declare`, so an error without a reason code has no `reasonCode` key.
+- #192 set `engines.node` to `^26.0.0`. Every CI job runs the Node version in `.node-version`, 26.13.0, and #55 asks that the declared minimum minor is a tested one. [#198](https://github.com/dvkam/mqtt/pull/198) therefore narrows `engines.node` to `^26.13.0`. The pull request author recommended the narrowing. On 28 November 2026 the owner answered "go with all your recommendations" to a question that named the `^26.13.0` range. A CI job on an earlier Node 26 minor would let the range widen again.
+
+What follows: the scheduled browser job has not run since the target left ES2020, so CI has not yet loaded this output in Chromium, Firefox and WebKit, which #159 asks for.
+
+## Resume a session with an in-memory session state
+
+Decided on 26 November 2026 (UTC), for [#12](https://github.com/dvkam/mqtt/issues/12) and the first part of [#14](https://github.com/dvkam/mqtt/issues/14). The owner asked in a working session for in-process session resumption to be built: the Clean Start and Session Expiry options, a session state with a small interface, both Session Present mismatches, the smaller packet limit on resume and an explicit session reset. The request proposed that a resent publication does not settle its original publish promise and that the reconnect events report its outcome. The options below were not put to the owner as a question. The pull request author chose among them, and the owner has not accepted them yet. Status: in the pull request for `feat/session-resume`, not merged when this entry was written.
+
+Question: where does the client keep the QoS 1 publications that a resumed session must send again, and who can reach them?
+
+| Option | Trade-off |
+| --- | --- |
+| A public opaque `SessionState` from `createSessionState()`, passed as the `sessionState` factory option, with an internal store interface behind it (chosen) | Each factory reaches the state through a typed option, so a one-shot factory can resume too, and a caller's `create` function passes it on as it passes `onSessionEnd`. Callers can read `inFlight`. The type carries a brand under a unique symbol that the package does not export, so callers cannot build one, and the client also checks at runtime that `createSessionState()` made it. #14 can change the internal store without a break. |
+| Keep the state inside `createReconnectingClient` and pass it to the factory through a hidden channel, such as a symbol key or a map keyed by the attempt's `onSessionEnd` | No new public type, but the channel breaks without notice when a caller's `create` function copies the options field by field, and one-shot factories cannot resume. |
+| A public store interface that callers implement | A caller could persist the state now, but the synchronous interface would not fit the fenced, asynchronous journal that #14 needs, so #14 would break it. |
+
+Reason given by the pull request author: the explicit option keeps the factories self-contained and leaves the store interface free for #14.
+
+Consequences, added by the pull request author:
+
+- The internal `SessionBinding` in `src/sessionState.ts` holds the in-memory `Map` from Packet Identifier to the publication and the steps that use it: claim, resume, record, settle, forget and drop. Only `bindSessionState` builds one, so a bundle that never imports `createSessionState` or `createReconnectingClient` leaves those steps out. A connection records a copy of each QoS 1 publication before its first write and deletes it when its PUBACK arrives. Copying keeps the payload safe after the publish promise settles, and costs 380 to 470 sampled heap bytes per QoS 1 publish in an in-memory benchmark with a 16-byte payload, only when `sessionState` is set.
+- The state is claimed before the transport opens and released when the open fails, so a state that another connection holds rejects without opening a transport. `cleanStart: false` needs a `sessionState`, because MQTT-3.2.2-4 makes a client without session state close on Session Present true.
+- Resends go out one at a time, each after the write of the one before it settled. New QoS 1 publications stay queued, unstored and cancelable, and new QoS 0 publications wait before their write deadline starts, until every resend was written. Then the QoS 0 publications go out, followed by the QoS 1 publications in call order. MQTT orders publications only within one QoS level. The default publication write budget, 1 MiB minus the 128 KiB control reserve, is smaller than the default admission limit of 1 MiB, so stored publications written back to back could exceed it. On TCP and `ws`, where a write settles once the socket took the bytes, the wait keeps one resend at a time in the native buffer, so memory stays bounded by one stored publication and nothing is written twice on one connection. The pull request author chose this over exempting resends from the budget, which could fill the native buffer past the control reserve and then end the session on its next PUBACK. A resend the budget still refuses, such as one larger than the budget or one behind a browser `bufferedAmount` that has not drained, ends the connection with `ERR_MQTT_SESSION_CONFLICT`. The publication keeps its Packet Identifier in the state, and `resetSession()` is the remedy when the refusal repeats.
+- `createReconnectingClient` gains `resume`, which reads `sessionExpiryInterval` from the factory options and replaces `cleanStart` and `sessionState` on each attempt. The `connected` event gains `resumed`, `resent` and `dropped`, and a new `puback` event reports the broker's answer to each resent publication. `client.resetSession()` makes the next attempt start a new session.
+- A resent publication does not settle its original publish promise, which rejected when its session ended. Its outcome arrives in the `puback` event.
+- A stored publication larger than the new Maximum Packet Size, a retained stored publication when CONNACK sets Retain Available 0, or a broker whose Maximum QoS is now 0 ends the connection with the new code `ERR_MQTT_SESSION_CONFLICT` before any PUBLISH. The client writes DISCONNECT with reason 0, which the error carries as `reasonCode`, so the broker keeps the session and does not publish the Will. The reconnecting client retries this code within `maxAttempts`, and the stored publications stay for a later resume or a reset.
+- `cleanStart`, `sessionExpiryInterval` and `sessionState` reject with `ERR_MQTT_INVALID_ARGUMENT`, as the Will and the password do, and not with the `RangeError` of the numeric options.
+- The client still sends no Topic Alias and advertises a Topic Alias Maximum of 0, so no alias map exists to carry over.
+
+What follows: the fenced journal that survives a process restart is #14, which waits for QoS 2 in #13. The finite models in `verification/` still assume Clean Start true.
+
+Update, 28 November 2026: [#196](https://github.com/dvkam/mqtt/pull/196) merged this work on 27 November 2026. In the working session of 26 November the owner had asked for it to follow the same flow as the reconnect work, which merges once review and CI pass. The options above were still not put to the owner as a question.
+
+Update, 28 November 2026: [#207](https://github.com/dvkam/mqtt/pull/207) changes when a resumed session gets its subscriptions, and the `connected` event can list outcomes in `subscriptions` while `resumed` is true. [Subscribe on a resumed session unless the client knows that the session holds the subscriptions](#subscribe-on-a-resumed-session-unless-the-client-knows-that-the-session-holds-the-subscriptions)
+
+## Check a reconnecting client from an optional page lifecycle adapter
+
+Decided on 26 November 2026 (UTC), for [#32](https://github.com/dvkam/mqtt/issues/32). The options below were not put to the owner as a question, and the owner did not choose among them. The pull request author chose the API. The owner accepted the choice by asking for the reviewed work to be merged. This entry and the next were decided together. Status: in the pull request for `feat/page-lifecycle`, not merged when this entry was written.
+
+Question: how does a reconnecting client in a browser notice a stale connection, and skip its backoff, when the page comes back?
+
+| Option | Trade-off |
+| --- | --- |
+| `watchPageLifecycle(client, options)` in `mqtt/browser`, which pings on return and calls a new `retryNow()` (chosen) | The clients listen for no page event, and a bundle without the import does not grow. `ReconnectingClient` gains one method. A stale session ends only at its ping deadline, and a session that answers slower than `timeoutMs` ends too. |
+| The reconnecting client listens for page events itself | No extra import, but every browser bundle and every Node process carries browser event code. |
+| The application aborts the client's `signal` on hide and builds a new client on return | No API change, but each return builds a new client, so the old client's uncertain publications never reach a connected event. |
+
+Reason given by the pull request author: #32 asks to keep page and navigation events in the playground or an optional browser adapter. A ping is the only check that works without knowing how long the device slept, because `performance.now()` can leave sleep out.
+
+Consequences: `retryNow()` counts its attempt toward `maxAttempts` and does nothing unless the client waits for its timer. The adapter reports each return to `onReturn` with the elapsed monotonic time. `checkAfterMs`, 0 by default, lets an application skip the check after a short absence. The ping cannot have its own deadline, because only the session can end itself and its deadline is `timeoutMs`. [Page lifecycle](page-lifecycle.md) lists what was checked in Chromium and the gaps.
+
+What follows: Firefox and WebKit lifecycle tests, and the playground panel in #191.
+
+Update, 28 November 2026: [#195](https://github.com/dvkam/mqtt/pull/195) merged this work on 26 November 2026.
+
+Update, 28 November 2026: the `browsers` CI job runs the lifecycle check in Chromium, Firefox and WebKit, and the hidden tab check hides, throttles, freezes and discards a Chromium tab. No check failed in the adapter, so the adapter did not change. Playwright's Firefox and WebKit builds do not use the back-forward cache, so their cache stays a manual check. One measured limit follows from this decision. When a return finds an attempt open, the adapter does nothing, and after the overdue deadline ended that attempt the client waits its backoff delay. Whether the next attempt should start at once in that case is an open question for the owner, and this pull request does not answer it. The reviewer sketched a one-shot flag in the reconnecting client, which `retryNow()` sets when it is called while an attempt opens and which the client uses once to skip the delay after that attempt fails. It would change the documented contract of `retryNow()`, and a tab that flaps while the broker is down would use up `maxAttempts` faster. [Page lifecycle](page-lifecycle.md) has the measurements and the manual checks.
+
+## Leave the connection open when the page enters the back-forward cache
+
+Decided on 26 November 2026 (UTC), for [#32](https://github.com/dvkam/mqtt/issues/32), together with the previous entry and accepted the same way. Status: in the pull request for `feat/page-lifecycle`, not merged when this entry was written.
+
+Question: what does the adapter do on a `pagehide` whose `persisted` is true?
+
+| Option | Trade-off |
+| --- | --- |
+| Leave the connection, and check it on `pageshow` (chosen) | The adapter keeps the reconnecting client. Chromium 158 keeps the page in the cache with its WebSocket and fails the socket on restore. The broker counts the client as connected until then, and publishes the Will when the connection ends. |
+| Disconnect on `pagehide` | The broker receives DISCONNECT. A reconnecting client cannot connect again after a disconnect, so the adapter would have to build a new client on `pageshow`. |
+| Abort the connection on `pagehide` and resume on `pageshow` | Needs a pause state in the reconnecting client, which has none. |
+
+Reason given by the pull request author: in Chromium, the only engine the author could run, an open WebSocket did not keep the page out of the cache, so a disconnect would gain no cache eligibility there. An application that needs DISCONNECT can disconnect in its own `pagehide` handler.
+
+What follows: the same check in Firefox and WebKit, where an open WebSocket may block the cache or close at another time.
+
+Update, 28 November 2026: [#195](https://github.com/dvkam/mqtt/pull/195) merged this work on 26 November 2026.
+
+## Reconnect with a supervisor that builds a factory per attempt
+
+Decided on 26 November 2026 (UTC), for [#12](https://github.com/dvkam/mqtt/issues/12). The owner asked in a working session for reconnect to be built and merged once review and CI passed. The options below were not put to the owner as a question, and the owner did not choose among them. The pull request author chose the API. The owner accepted the choice by asking for the reviewed work to be merged. Status: in the pull request for `feat/reconnect`, not merged when this entry was written.
+
+Question: how does a caller keep a connection when each factory opens one session?
+
+| Option | Trade-off |
+| --- | --- |
+| `createReconnectingClient(create, options, reconnect)`, which calls a factory function for each attempt and hands out each session (chosen) | The factories and their promise identity stay unchanged, and a connected session adds no work per publish. A caller must call `session()` again after an end. |
+| A stable facade that forwards `publish` and the other calls to the current session | One object to hold, but every call goes through a wrapper, session boundaries are hidden, and calls made while disconnected need a new error code. |
+| Let a factory's `connect()` open again after its session ends | Breaks the documented rule that repeated `connect()` calls return the same promise. |
+
+Reason given by the pull request author: #12 asks for explicit session outcomes and no replacement publish, which a facade would hide.
+
+Consequences: `SessionEnd` gains an optional `uncertain` list of QoS 1 publications that were in flight, without their payloads, so the event stays readonly. The retry and stop lists in [reconnecting](reconnect.md) are the pull request author's choice too, and the owner accepted them the same way. Every attempt opens a clean session.
+
+What follows: resuming a session with Clean Start false is #14. Page lifecycle events in the browser are #32.
+
+Update, 26 November 2026: the pull request for `feat/session-resume` adds the `resume` option, so later attempts can send Clean Start false and share one session state. [Resume a session with an in-memory session state](#resume-a-session-with-an-in-memory-session-state)
+
+Update, 28 November 2026: [#190](https://github.com/dvkam/mqtt/pull/190) merged this work on 26 November 2026, and [#196](https://github.com/dvkam/mqtt/pull/196) merged the `resume` option on 27 November 2026.
 
 ## Publish takes bytes, retain and the MQTT 5 PUBLISH properties
 
@@ -28,6 +370,10 @@ Consequences: a string with an unpaired surrogate, an invalid property and `reta
 
 What follows: the client does not yet check a PUBLISH against the broker's Maximum Packet Size from CONNACK.
 
+Update, 26 November 2026: the pull request for `fix/maximum-packet-size` checks each PUBLISH, SUBSCRIBE and UNSUBSCRIBE against the broker's Maximum Packet Size. A larger packet rejects with `ERR_MQTT_CAPACITY` and `fatal: false` before the publication or subscription takes a slot, and before anything is written. [Outgoing admission](outgoing-admission.md#maximum-packet-size)
+
+Update, 28 November 2026: [#188](https://github.com/dvkam/mqtt/pull/188) merged this work on 26 November 2026, and [#194](https://github.com/dvkam/mqtt/pull/194) merged the Maximum Packet Size check on 27 November 2026.
+
 ## Every client accepts a text or byte password
 
 Decided on 26 November 2026 (UTC), for [#146](https://github.com/dvkam/mqtt/issues/146). The owner's comment on #146 described the browser change only. Widening the Node and custom transport types goes further than that comment and was not put to the owner as a separate question. On 26 November, in a working session, the owner asked for the work to be merged once review and CI passed. Status: in the pull request for `feat/browser-password`, not merged when this entry was written.
@@ -44,6 +390,8 @@ Reason given by the pull request author: the core already owns the other option 
 Consequences: a password over 65,535 bytes or of another type rejects `connect()` with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. The core copies the bytes, so a later change to the caller's array does not reach the wire. MQTT 5 allows a password without a username, and the client sends it that way.
 
 What follows: nothing for this decision.
+
+Update, 28 November 2026: [#187](https://github.com/dvkam/mqtt/pull/187) merged this work on 26 November 2026.
 
 ## Drain active QoS 1 exchanges before disconnect
 
@@ -63,6 +411,8 @@ Consequences: `disconnect()` takes `drain`, `drainTimeoutMs` and `reasonCode`. A
 
 What follows: inbound PUBLISH packets that arrive during the drain are dropped without a diagnostic, which #149 asks for.
 
+Update, 28 November 2026: [#185](https://github.com/dvkam/mqtt/pull/185) merged this work on 26 November 2026.
+
 ## Derive the default WebSocket message limit from the packet limit
 
 Decided on 26 November 2026 (UTC), for [#150](https://github.com/dvkam/mqtt/issues/150). The proposal was written on 25 November. On 26 November, in a working session, the owner asked for the reviewed work to be merged once review and CI passed. Status: in the pull request for `feat/verified-mqtt-session-updates`, not merged when this entry was written.
@@ -79,6 +429,8 @@ Reason given: a broker can split one MQTT packet across several WebSocket messag
 Consequences: this departs from the #150 acceptance item that asks to reject a message limit below the packet limit.
 
 What follows: nothing for this decision.
+
+Update, 28 November 2026: [#185](https://github.com/dvkam/mqtt/pull/185) merged this work on 26 November 2026.
 
 ## Register a Will in CONNECT
 
@@ -97,6 +449,8 @@ Consequences: the broker owns delivery of the Will, including Will QoS 2, while 
 
 What follows: nothing for this decision.
 
+Update, 28 November 2026: [#185](https://github.com/dvkam/mqtt/pull/185) merged this work on 26 November 2026.
+
 ## Return the connection and subscription acknowledgment results
 
 Decided on 26 November 2026 (UTC), for [#152](https://github.com/dvkam/mqtt/issues/152). The proposal was written on 25 November. On 26 November, in a working session, the owner asked for the reviewed work to be merged once review and CI passed. Status: in the pull request for `feat/verified-mqtt-session-updates`, not merged when this entry was written.
@@ -113,6 +467,8 @@ Reason given: #152 asks `subscribe()` to return the SUBACK result and the sessio
 Consequences: the snapshot fills in MQTT defaults for properties the broker left out. The subscription registry keeps ownership of each acknowledgment, and the result resolves only after the write settles. [Public types](public-types.md#broker-acknowledgment-results)
 
 What follows: refused SUBACK, UNSUBACK and PUBACK errors still carry no Reason String or User Properties, as docs/errors.md lists.
+
+Update, 28 November 2026: [#185](https://github.com/dvkam/mqtt/pull/185) merged this work on 26 November 2026.
 
 ## Errors carry stable codes
 
@@ -139,6 +495,8 @@ The implementation departs from the #155 proposal in the places below. They were
 - `ProtocolInputError` stays a subclass of `MqttError`, exported from `mqtt/portable`, instead of becoming an alias. A caller's `instanceof ProtocolInputError` check keeps working.
 
 What follows: the errors listed in [docs/errors.md](errors.md#gaps). One #155 acceptance item is also open. Some tests still assert only the message of a rejection that now has a code, and no check fails when `src/` adds an uncoded error.
+
+Update, 28 November 2026: [#183](https://github.com/dvkam/mqtt/pull/183) merged the first part on 26 November 2026. The gaps and the open #155 acceptance item listed above remain.
 
 ## Browser client takes on the Node inbound rules
 

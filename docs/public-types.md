@@ -6,48 +6,53 @@ Use `import type` for the named contracts. TypeScript 7.0.2 is the supported com
 | --------------------------------------------------------------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `TcpClientOptions`                                                                | `mqtt`                                  | Host, optional port, session options and cancellation signal                                                                                 |
 | `WebSocketClientOptions`                                                          | `mqtt/ws`                               | URL, TLS and agent options, session options and local write budget                                                                           |
-| `NodeMessage`, `NodeQosOneMessage`                                                | `mqtt`                                  | Received QoS 0 and 1 PUBLISH as a flat object with a mutable Buffer payload                                                                  |
+| `NodeMessage`, `NodeQosOneMessage`, `NodeQosTwoMessage` | `mqtt` | Received QoS 0, 1 and 2 PUBLISH as a flat object with a mutable Buffer payload |
 | `BrowserClientOptions`                                                            | `mqtt/browser`                          | URL, session options, cancellation and independent byte and packet budgets                                                                   |
-| `BrowserMessage`, `BrowserQosOneMessage`                                          | `mqtt/browser`                          | Received QoS 0 and 1 PUBLISH as a flat object with a mutable Uint8Array payload                                                              |
+| `BrowserMessage`, `BrowserQosOneMessage`, `BrowserQosTwoMessage` | `mqtt/browser` | Received QoS 0, 1 and 2 PUBLISH as a flat object with a mutable Uint8Array payload |
+| `QosOneMessage`, `QosTwoMessage` | Both client entries and `mqtt/portable` | A received message type with `qos` 1 or 2, a `messageId` and a `dup` flag |
 | `ClientDiagnostic`, `DiagnosticObserver`                                          | Both client entries and `mqtt/portable` | Optional packet command and connection state metadata                                                                                        |
-| `SessionEnd`, `SessionEndObserver`                                                | Both client entries and `mqtt/portable` | First logical retirement and its optional observer                                                                                           |
+| `SessionEnd`, `SessionEndObserver`, `UncertainPublication` | Both client entries and `mqtt/portable` | First logical retirement, the QoS 1 and QoS 2 publications in flight at that point with their `qos` and `acknowledged` flag, and its optional observer |
+| `createReconnectingClient`, `ReconnectOptions`, `ReconnectEvent`, `ReconnectingClient`, `Reconnectable`, `SubscriptionIntent`, `SubscriptionRestore` | Both client entries and `mqtt/portable` | A client that opens a new session after each failure. See [reconnecting](reconnect.md). |
+| `watchPageLifecycle`, `PageLifecycleOptions`, `PageReturn` | `mqtt/browser` | Checks a reconnecting client each time the page comes back. See [page lifecycle](page-lifecycle.md). |
 | `ClientFactory`                                                                   | Both client entries                     | One cached connection attempt through `connect()`                                                                                            |
 | `ClientSession`                                                                   | Both client entries                     | Subscribe, unsubscribe, text and byte publish, ping and disconnect promises |
 | `BrowserSession`                                                                  | `mqtt/browser`                          | Alias for `ClientSession`                                                                                                                    |
 | `PublishOptions`, `PublishProperties`, `SubscribeOptions` | Both client entries and `mqtt/portable` | QoS, cancellation, retain and the MQTT 5 PUBLISH properties. See [publishing](publishing.md). |
-| `DisconnectOptions` | `mqtt`, `mqtt/browser`, `mqtt/portable` | QoS 1 drain, drain timeout, and normal or Will disconnection reason |
+| `DisconnectOptions` | `mqtt`, `mqtt/browser`, `mqtt/portable` | QoS 1 and QoS 2 drain, drain timeout, and normal or Will disconnection reason |
 | `WillOptions` | `mqtt`, `mqtt/ws`, `mqtt/browser`, `mqtt/portable` | Will topic, string or byte payload, QoS 0, 1, or 2, retain, and Will properties |
 | `ConnectionInfo`, `SubscribeResult`, `UnsubscribeResult` | `mqtt`, `mqtt/ws`, `mqtt/browser`, `mqtt/portable` | Negotiated connection snapshot and successful subscription outcomes |
+| `SessionOptions`, `SessionState`, `createSessionState` | Both client entries and `mqtt/portable` | Clean Start, Session Expiry Interval and the state, held in memory, that keeps unfinished QoS 1 and QoS 2 exchanges for the next connection. Only `createSessionState` makes a `SessionState`. See [resuming the session](reconnect.md#resuming-the-session). |
 | `WebSocketOptions`                                                                | `mqtt/websocket`                        | Type for native WebSocket timeout and cancellation options                                                                                 |
 | `ByteClientOptions`, `ByteTransport`, `ByteInbound`, `ByteWriter`, `OpenContext` | `mqtt`, `mqtt/portable` | Session options and the [custom transport contract](#custom-transport-contract) |
+| `ReadonlyBytes` | `mqtt`, `mqtt/portable`, `mqtt/codec` | The parameter of `ByteInbound.bytes` and of `PacketDecoder.push`: a `Uint8Array` that the receiver only reads. Every `Uint8Array` is assignable to it. |
 | `MqttError`, `isMqttError`, `MqttErrorCode`, `MqttErrorDetails` | `mqtt`, `mqtt/browser`, `mqtt/portable` | Session rejection with a stable `code`, a `fatal` flag and the MQTT `reasonCode`. See [error codes](errors.md). |
-| `ProtocolInputError`, `ProtocolInputCode`                                         | `mqtt/portable`                         | Decoder rejection. An `MqttError` with code `ERR_MQTT_PROTOCOL` and `reasonCode` 0x81, 0x82 or 0x94 |
+| `ProtocolInputError`, `ProtocolInputCode`                                         | `mqtt/portable`                         | Decoder rejection. An `MqttError` with code `ERR_MQTT_PROTOCOL` and `reasonCode` 0x81, 0x82, 0x94 or 0x9B |
 
-`onMessage` handles QoS 0. Register `onQosOneMessage` before requesting a QoS 1 subscription. Its message adds a packet identifier and a DUP flag, with the same platform-specific payload type. The client acknowledges the delivery after that handler succeeds. See [inbound QoS 1 delivery](qos1-receive.md).
+`onMessage` handles QoS 0. Register `onQosOneMessage` before requesting a QoS 1 subscription. Its message adds a packet identifier and a DUP flag, with the same platform-specific payload type. The client acknowledges the delivery after that handler succeeds. See [inbound QoS 1 delivery](qos1-receive.md). A QoS 2 subscription needs `onQosTwoMessage` and `onQosOneMessage`, and `connect()` rejects a client that has `onQosTwoMessage` alone. The client calls `onQosTwoMessage` for each QoS 2 publication and sends PUBREC after the handler succeeds. A duplicate PUBLISH of the same exchange calls it again only when the earlier call failed. See [QoS 2](qos2.md#receive-at-qos-2).
 
-Node and browser factories share a session interface. Repeated `connect()` calls return the same promise. Browser declarations compile using DOM libraries with no Node ambient types. Factory options hold the requested client identifier. `session.connection.clientId` exposes the identifier accepted for that connection. Reconnect and identity continuity remain under #12 and #19.
+Node and browser factories share a session interface. Repeated `connect()` calls return the same promise. Browser declarations compile using DOM libraries with no Node ambient types. Factory options hold the requested client identifier. `session.connection.clientId` exposes the identifier accepted for that connection. `createReconnectingClient` builds a new factory for each attempt, so this promise identity holds for each factory. A one-shot factory resumes a session when it gets `cleanStart: false` and the `SessionState` an earlier factory used. A session state that survives a process restart remains under #14, and identity continuity under #19.
 
 ## Broker acknowledgment results
 
-`session.connection` is the frozen snapshot of the successful CONNACK. It contains the assigned client identifier when CONNECT requested an empty one. A missing Receive Maximum defaults to 65,535, Maximum QoS defaults to 2, and Topic Alias Maximum and Server Keep Alive default to 0. The broker capability flags default to true when absent. Maximum Packet Size, Response Information, Server Reference, and User Properties remain optional. The object's User Property tuples and array are also frozen. These are broker capabilities. The preview still has its own supported operations. [Codec profile](codec.md#supported-profile)
+`session.connection` is the frozen snapshot of the successful CONNACK. It contains the assigned client identifier when CONNECT requested an empty one. A missing Receive Maximum defaults to 65,535, Maximum QoS defaults to 2, and Topic Alias Maximum and Server Keep Alive default to 0. The broker capability flags default to true when absent. `sessionPresent` is the CONNACK flag, true only after `cleanStart: false`. `sessionExpiryInterval` is the broker's CONNACK value, or else the value CONNECT sent, or else 0. Maximum Packet Size, Response Information, Server Reference, and User Properties remain optional. The client rejects a PUBLISH, SUBSCRIBE or UNSUBSCRIBE larger than Maximum Packet Size with `ERR_MQTT_CAPACITY` before it writes the packet. [Outgoing admission](outgoing-admission.md#maximum-packet-size) The object's User Property tuples and array are also frozen. These are broker capabilities. The preview still has its own supported operations. [Codec profile](codec.md#supported-profile)
 
-`subscribe()` returns the granted QoS and reason code, with Reason String and ordered User Properties when supplied. A QoS 1 request can succeed with `grantedQos: 0`. `unsubscribe()` returns reason `0` for success or `17` for no subscription, with an optional Reason String. Both results wait for the matching broker acknowledgment and native write settlement. A refusal rejects with `ERR_MQTT_REFUSED` and carries the broker's numeric `reasonCode`. [Error codes](errors.md)
+`subscribe()` returns the granted QoS and reason code, with Reason String and ordered User Properties when supplied. The broker can grant less than the request, so a QoS 2 request can succeed with `grantedQos` 0, 1 or 2. `unsubscribe()` returns reason `0` for success or `17` for no subscription, with an optional Reason String. Both results wait for the matching broker acknowledgment and native write settlement. A refusal rejects with `ERR_MQTT_REFUSED` and carries the broker's numeric `reasonCode`. [Error codes](errors.md)
 
 The Promise types change from `Promise<void>` to `Promise<SubscribeResult>` and `Promise<UnsubscribeResult>`. Calls that await and ignore the result keep working. A callback that requires `Promise<void>` can await the operation without returning its value. Code that constructs a `ClientSession` test double supplies `connection` and the result objects.
 
 ## Received message fields
 
-`onMessage` and `onQosOneMessage` receive one flat object on every platform. The Node and browser messages differ only in their byte types.
+`onMessage`, `onQosOneMessage` and `onQosTwoMessage` receive one flat object on every platform. The Node and browser messages differ only in their byte types.
 
 | Field                     | Type                                          | Notes                                                 |
 | ------------------------- | --------------------------------------------- | ----------------------------------------------------- |
 | `cmd`                     | `'publish'`                                   |                                                       |
 | `topic`                   | `string`                                      |                                                       |
 | `payload`                 | `Buffer` on Node, `Uint8Array` in the browser |                                                       |
-| `qos`                     | `0`, or `1` in `onQosOneMessage`              |                                                       |
-| `dup`                     | `false`, or `boolean` in `onQosOneMessage`    |                                                       |
+| `qos` | `0`, `1` in `onQosOneMessage`, or `2` in `onQosTwoMessage` | |
+| `dup` | `false`, or `boolean` in `onQosOneMessage` and `onQosTwoMessage` | |
 | `retain`                  | `boolean`                                     |                                                       |
-| `messageId`               | `number`                                      | Only in `onQosOneMessage`                             |
+| `messageId` | `number` | Only in `onQosOneMessage` and `onQosTwoMessage` |
 | `payloadFormatIndicator`  | `0` or `1`                                    |                                                       |
 | `messageExpiryInterval`   | `number`                                      | Seconds                                               |
 | `contentType`             | `string`                                      |                                                       |
@@ -59,6 +64,8 @@ The Promise types change from `Promise<void>` to `Promise<SubscribeResult>` and 
 The last seven fields are the PUBLISH properties, and `MessageProperties` names them. Its type parameter is the byte type. `NodeMessage` and `BrowserMessage` are the same received-message type with `Buffer` and `Uint8Array` bytes, so the two platforms cannot drift apart. A property the broker left out is an absent key. Both client entries export `MessageProperties` and `UserProperty`.
 
 On Node, `payload` and `correlationData` are views of the one allocation the decoder made for the packet. Keeping either one keeps the whole packet in memory. Copy the bytes with `Buffer.from(message.payload)` to keep a payload for a long time.
+
+The client does not check a received payload as UTF-8 when `payloadFormatIndicator` is 1. MQTT 5 section 3.3.2.3.2 makes that check optional for a receiver.
 
 ### Change from the mqtt-packet shape
 
@@ -75,7 +82,7 @@ On Node, `payload` and `correlationData` are views of the one allocation the dec
 | `message.properties?.userProperties`, a map of `string` or `string[]` values | `message.userProperties`, ordered `[key, value]` pairs |
 | `message.length`                                                             | Removed                                                |
 | `message.messageId` and `message.properties?.topicAlias` on a QoS 0 message | Removed. Neither was ever set |
-| `message.dup`, a `boolean` | `false` on a QoS 0 message, `boolean` on a QoS 1 message |
+| `message.dup`, a `boolean` | `false` on a QoS 0 message, `boolean` on a QoS 1 or QoS 2 message |
 
 The old map kept the order of values under one key but lost the order between keys. The pairs keep the order the broker sent, which MQTT 5 requires a forwarder to keep (MQTT-3.3.2-18).
 
@@ -115,7 +122,7 @@ Refs #50.
 Set `onSessionEnd` on a TCP, Node WebSocket, browser or custom transport client to observe its first MQTT retirement. The observer runs after pending protocol work has been retired. It can run during MQTT connection setup if the transport has already reached the portable session. Use the `connect()` rejection for failures before that point.
 
 - `{ kind: 'disconnect' }` means the local MQTT DISCONNECT write completed and won the retirement race. An application queue can drain its admitted messages. The native socket may still be closing, so await `disconnect()` for that result.
-- `{ kind: 'error', error }` carries the original Error used to retire protocol work. A broker DISCONNECT, transport close, cancellation and protocol failure can all produce this outcome. Treat the error as application data. Use `onDiagnostic` for redacted command and state metadata.
+- `{ kind: 'error', error }` carries the original Error used to retire protocol work. A broker DISCONNECT, transport close, cancellation and protocol failure can all produce this outcome. Treat the error as application data. Use `onDiagnostic` for redacted command and state metadata. After a broker DISCONNECT the client sends no DISCONNECT in reply and force-closes the transport.
 
 The callback is queued once. Its return value never delays socket closure or protocol settlement, and thrown or rejected callbacks leave the first outcome intact. Application cancellation of a message consumer is separate from cancellation of its session.
 

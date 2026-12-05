@@ -1,4 +1,4 @@
-import { createBrowserClient } from 'mqtt/browser';
+import { createBrowserClient, createReconnectingClient, watchPageLifecycle } from 'mqtt/browser';
 import { PacketDecoder, type WirePacket } from 'mqtt/codec';
 import { createTransportClient, type ByteTransport } from 'mqtt/portable';
 import type { WebSocketOptions } from 'mqtt/websocket';
@@ -11,6 +11,8 @@ import type {
   DiagnosticObserver,
   DisconnectOptions,
   ClientSession,
+  PageLifecycleOptions,
+  PageReturn,
   ConnectionInfo,
   PublishOptions,
   QosOneMessage,
@@ -62,12 +64,12 @@ const options: BrowserClientOptions = {
   url: 'wss://localhost/mqtt',
   clientId: 'packed-browser-types',
   maxWebSocketMessageBytes: 4096,
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The consumer verifies the original mutable Uint8Array callback contract.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `message` is typed `BrowserMessage`, and `Readonly<BrowserMessage>` still fails the rule, so the accepted type would be a hand-written list of the members used here, which has to change with every new use of `message`. The deep read-only type in `src/util/bytes.ts` is not part of the published package, which is all this file imports. `BrowserMessage` is declared in `src/browserClient.ts`.
   onMessage(message) {
     const bytes: Uint8Array = message.payload;
     bytes[0] = message.qos;
   },
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Check the mutable callback bytes without Node types.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `message` is typed `BrowserQosOneMessage`, and `Readonly<BrowserQosOneMessage>` still fails the rule, so the accepted type would be a hand-written list of the members used here, which has to change with every new use of `message`. The deep read-only type in `src/util/bytes.ts` is not part of the published package, which is all this file imports. `BrowserQosOneMessage` is declared in `src/browserClient.ts`.
   async onQosOneMessage(message) {
     const bytes: Uint8Array = message.payload;
     bytes[0] = message.qos;
@@ -128,4 +130,18 @@ export function checkDecoderBatch() {
   const batch = decoder.pushBatch(Uint8Array.of(0xd0, 0, 0x90, 3, 0, 1, 0));
   const packets: WirePacket[] = Array.isArray(batch) ? batch : batch.packets;
   return { packets, error: Array.isArray(batch) ? undefined : batch.error };
+}
+
+export function checkPageLifecycle(): () => void {
+  const client = createReconnectingClient(createBrowserClient, { url: 'wss://localhost/mqtt', clientId: 'packed-lifecycle' });
+  const retried: boolean = client.retryNow();
+  const lifecycle: PageLifecycleOptions = {
+    checkAfterMs: 1000,
+    onReturn(event: PageReturn) {
+      const outcome: 'retried' | 'answered' | 'ended' | 'connecting' | 'stopped' | 'skipped' = event.outcome;
+      outcome.toUpperCase();
+      event.awayMs.toFixed(retried ? 1 : 0);
+    },
+  };
+  return watchPageLifecycle(client, lifecycle);
 }

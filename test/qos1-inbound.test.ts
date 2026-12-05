@@ -6,6 +6,7 @@ import type { PublishMessage } from '../src/messageProperties.js';
 import type { QosOneMessage } from '../src/session.js';
 import { connectPortable, type PacketTransport, type PortableOptions } from '../src/portable.js';
 import { MqttError } from '../src/mqttError.js';
+import type { ReadonlyDeep } from '../src/util/bytes.js';
 
 test('encodes and parses CONNECT Receive Maximum and QoS 1 SUBSCRIBE', () => {
   const connect = Uint8Array.of(0x10, 17, 0, 4, 77, 81, 84, 84, 5, 2, 0, 0, 3, 0x21, 0, 1, 0, 1, 97);
@@ -30,7 +31,7 @@ test.each([
     bytes: [0x10, 20, 0, 4, 77, 81, 84, 84, 5, 2, 0, 0, 6, 0x21, 0, 1, 0x21, 0, 1, 0, 1, 97],
     reason: 'Duplicate MQTT CONNECT property',
   },
-  { bytes: [0x82, 7, 0, 1, 0, 0, 1, 97, 2], reason: 'Unsupported subscription options' },
+  { bytes: [0x82, 7, 0, 1, 0, 0, 1, 97, 3], reason: 'Unsupported subscription options' },
   {
     bytes: [0x82, 11, 0, 1, 0, 0, 1, 97, 0, 0, 1, 98, 1],
     reason: 'Unsupported subscription options',
@@ -43,27 +44,27 @@ test.each([
 );
 
 function gate() {
-  let release!: () => void;
-  const promise = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise, resolve: release } = Promise.withResolvers<void>();
   return { release, promise };
 }
 
 async function peer(
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Options retain callbacks with mutable packet payloads.
-  options: Readonly<Partial<PortableOptions>>,
+  options: ReadonlyDeep<Partial<PortableOptions>>,
   acknowledgment?: Readonly<Promise<void>>,
   grant = 1,
   disconnectWrite?: Readonly<Promise<void>>,
 ) {
-  let receive!: Parameters<PacketTransport['listen']>[0];
-  let retire!: Parameters<PacketTransport['listen']>[1];
-  const sent: ClientPacket[] = [];
+  // The session replaces both when it listens. A fixture that used one earlier would fail here.
+  let receive: Parameters<PacketTransport['listen']>[0] = () => {
+    throw new Error('The session has not listened yet');
+  };
+  let retire: Parameters<PacketTransport['listen']>[1] = () => {
+    throw new Error('The session has not listened yet');
+  };
+  const sent: ReadonlyDeep<ClientPacket>[] = [];
   const closes: Array<boolean | undefined> = [];
   const transport: PacketTransport = {
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The scripted peer records the original packet and may reply during send.
-    async send(packet) {
+    async send(packet: ReadonlyDeep<ClientPacket>) {
       sent.push(packet);
       if (packet.cmd === 'connect') receive({ cmd: 'connack', reasonCode: 0, sessionPresent: false });
       if (packet.cmd === 'subscribe') receive({ cmd: 'suback', messageId: packet.messageId, granted: [grant] });
@@ -141,7 +142,7 @@ test('keeps inbound ownership separate and waits for application success before 
     onMessage(message: Readonly<{ topic: string }>) {
       qosZero.push(message.topic);
     },
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Mutate the delivered packet to test that the session keeps its own ACK identifier.
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This function writes to `message` (Cannot assign to 'messageId' because it is a read-only property), and the rule accepts no parameter that is written, so the code would have to copy the value first. `QosOneMessage` is declared in `src/session.ts`.
     async onQosOneMessage(message) {
       delivered.push(message.messageId);
       message.messageId = 99;
@@ -200,10 +201,9 @@ test.each(['handling', 'acknowledging'] as const)('bounds retained inbound messa
   const received: number[] = [];
   const broker = await peer(
     {
-      // oxlint-disable-next-line typescript/promise-function-async -- Reuse the gate so the fixture can hold exactly one phase.
-      onQosOneMessage(message: Readonly<{ messageId: number }>) {
+      async onQosOneMessage(message: Readonly<{ messageId: number }>) {
         received.push(message.messageId);
-        return phase === 'handling' ? held.promise : undefined;
+        if (phase === 'handling') await held.promise;
       },
     },
     phase === 'acknowledging' ? held.promise : undefined,
@@ -275,15 +275,16 @@ test('retains the first QoS 1 PUBLISH arriving with CONNACK while CONNECT send s
   const sent = gate();
   const acks: number[] = [];
   const delivered: number[] = [];
-  let receive!: Parameters<PacketTransport['listen']>[0];
+  let receive: Parameters<PacketTransport['listen']>[0] = () => {
+    throw new Error('The session has not listened yet');
+  };
   const opening = connectPortable(
     {
       listen(onPacket) {
         receive = onPacket;
         return () => {};
       },
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The fixture forwards mutable packets during the opening send.
-      async send(packet) {
+      async send(packet: ReadonlyDeep<ClientPacket>) {
         if (packet.cmd === 'connect') {
           receive({ cmd: 'connack', reasonCode: 0, sessionPresent: false });
           receive(publication(7));
@@ -375,10 +376,7 @@ test('the inbound deadline does not supersede an in-progress graceful disconnect
 
 test('the incoming ACK write failure owns retirement and discards its waiting follower', async () => {
   const failure = new Error('PUBACK send failed');
-  let rejectWrite!: (reason: Readonly<Error>) => void;
-  const write = new Promise<void>((_resolve, reject) => {
-    rejectWrite = reject;
-  });
+  const { promise: write, reject: rejectWrite } = Promise.withResolvers<void>();
   const delivered: number[] = [];
   const broker = await peer(
     {

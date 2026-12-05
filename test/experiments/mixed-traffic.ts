@@ -16,9 +16,14 @@ export interface MixedTrafficOptions {
   deadlineMs?: number;
   echoFault?: 'duplicate' | 'corrupt' | 'missing';
 }
+// The packed benchmark passes the factories of the installed package. Its SessionState brand is a different unique
+// symbol from the one in src/sessionState.ts, so the probe leaves that option out of the factory type.
+type WithoutSessionState<Factory> = Factory extends (options: infer Options) => infer Result
+  ? (options: Omit<Options, 'sessionState'>) => Result
+  : never;
 export interface MixedTrafficFactories {
-  readonly createTcpClient: typeof createTcpClient;
-  readonly createWebSocketClient: typeof createWebSocketClient;
+  readonly createTcpClient: WithoutSessionState<typeof createTcpClient>;
+  readonly createWebSocketClient: WithoutSessionState<typeof createWebSocketClient>;
 }
 type ProbeMetrics = Awaited<ReturnType<ReturnType<typeof observeProbe>['stop']>>;
 export interface MixedTrafficResult extends ProbeMetrics {
@@ -85,10 +90,7 @@ export async function runMixedTrafficProbe(
     throw new Error('Invalid probe configuration');
   const controller = new AbortController();
   let firstFailure: Error | undefined;
-  let rejectFailure!: (reason: Readonly<Error>) => void;
-  const failed = new Promise<never>((_, reject) => {
-    rejectFailure = reject;
-  });
+  const { promise: failed, reject: rejectFailure } = Promise.withResolvers<never>();
   void failed.catch(() => {});
   const fail = (reason: unknown) => {
     if (firstFailure) return;

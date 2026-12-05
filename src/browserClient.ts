@@ -2,23 +2,28 @@ import type { ByteInbound, ByteWriter, OpenContext } from './byteTransport.js';
 import type { DiagnosticObserver } from './diagnostics.js';
 import type { PublishMessage } from './messageProperties.js';
 import type { NativeWriteLimits } from './nativeWriteBudget.js';
+import type { PortableOptions } from './portable.js';
 import { portablePlatform } from './portablePlatform.js';
 import type { PublicationLimits } from './publicationAdmission.js';
-import type { ClientFactory, ClientSession, QosOneMessage, SessionEndObserver } from './session.js';
+import type { ClientFactory, ClientSession, QosOneMessage, QosTwoMessage, SessionEndObserver } from './session.js';
 import type { SubscriptionLimits } from './subscriptionExchanges.js';
-import { createByteClient } from './transportCore.js';
+import { createByteClient, type SessionOptions } from './transportCore.js';
 import { openMqttWebSocket } from './websocket.js';
 import { resolveWebSocketMessageLimit } from './websocketLimits.js';
-import { MqttError } from './mqttError.js';
+import { MqttError, ReceiveLimitError } from './mqttError.js';
 import type { WillOptions } from './will.js';
+import type { ReadonlyDeep } from './util/bytes.js';
 
 export type BrowserMessage = PublishMessage;
 
 export type BrowserQosOneMessage = QosOneMessage<BrowserMessage>;
 
+/** A received QoS 2 PUBLISH in the browser, with a Uint8Array payload. */
+export type BrowserQosTwoMessage = QosTwoMessage<BrowserMessage>;
+
 export type BrowserSession = ClientSession;
 
-export interface BrowserClientOptions extends PublicationLimits, SubscriptionLimits, NativeWriteLimits {
+export interface BrowserClientOptions extends PublicationLimits, SubscriptionLimits, NativeWriteLimits, SessionOptions {
   url: string | URL;
   clientId: string;
   username?: string;
@@ -31,20 +36,26 @@ export interface BrowserClientOptions extends PublicationLimits, SubscriptionLim
   will?: WillOptions;
   onDiagnostic?: DiagnosticObserver;
   onSessionEnd?: SessionEndObserver;
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The browser adapter preserves native signals and mutable packet payloads.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler receives `message` as its own, and the application owns the message and may write its fields and its payload, which `browserFactory` in test/types/mutable-contracts.ts checks. A read-only parameter type in this declaration would be false.
   onMessage?: (message: BrowserMessage) => void;
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The browser message retains its mutable Uint8Array payload.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler receives `message` as its own, and the application owns the message and may write its fields and its payload, which `browserFactory` in test/types/mutable-contracts.ts checks. A read-only parameter type in this declaration would be false.
   onQosOneMessage?: (message: BrowserQosOneMessage) => void | Promise<void>;
+  /**
+   * Receives each inbound QoS 2 publication once. The client sends PUBREC after the handler returns or its promise
+   * fulfills. A handler that throws or rejects ends the session without PUBREC. It needs `onQosOneMessage` too, because a
+   * QoS 2 subscription also delivers QoS 1 publications. Without it `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT`.
+   */
+  onQosTwoMessage?: NonNullable<PortableOptions['onQosTwoMessage']>;
 }
 
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The browser adapter preserves native signals and mutable packet payloads.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The only type the rule accepts here is `ReadonlyDeep<BrowserClientOptions>`, and `ReadonlyDeep` is not exported. A consumer who reads the declaration of `createBrowserClient`, or types a variable for its options, would meet a type they cannot import and would have to copy its definition.
 export function createBrowserClient(options: BrowserClientOptions): ClientFactory {
   return createByteClient(
     {
       name: 'WebSocket',
       supportsSharedSubscriptions: false,
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The opener keeps the inbound object and the native abort signal by identity.
-      async open(inbound, context) {
+      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The opener hands `inbound` to `openBrowserSocket`, which calls `end` and `fail` on it to end the session's input. The rule accepts only a read-only type, and that would be false for this parameter.
+      async open(inbound: ByteInbound, context: ReadonlyDeep<OpenContext>) {
         return openBrowserSocket(options, inbound, context);
       },
     },
@@ -54,8 +65,12 @@ export function createBrowserClient(options: BrowserClientOptions): ClientFactor
 }
 
 /** Open a native WebSocket with the `mqtt` subprotocol and adapt it to the byte transport contract. */
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The browser adapter preserves native signals and mutable packet payloads.
-async function openBrowserSocket(options: BrowserClientOptions, inbound: ByteInbound, context: OpenContext): Promise<ByteWriter> {
+async function openBrowserSocket(
+  options: ReadonlyDeep<BrowserClientOptions>,
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This function calls `end` and `fail` on `inbound`, which end the session's input. The rule accepts only a read-only type, and that would be false for this parameter.
+  inbound: ByteInbound,
+  context: ReadonlyDeep<OpenContext>,
+): Promise<ByteWriter> {
   const { timeoutMs } = context;
   const maxWebSocketMessageBytes = resolveWebSocketMessageLimit(context.maxPacketBytes, options.maxWebSocketMessageBytes);
   const socket = await openMqttWebSocket(options.url, { signal: context.signal, timeoutMs });
@@ -63,14 +78,13 @@ async function openBrowserSocket(options: BrowserClientOptions, inbound: ByteInb
   const closed = new Promise<void>((resolve) => {
     closeSeen = resolve;
   });
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The browser adapter preserves native signals and mutable packet payloads.
-  const message = (event: MessageEvent) => {
+  const message = (event: Readonly<{ data: unknown }>) => {
     if (!(event.data instanceof ArrayBuffer)) {
       inbound.fail(new MqttError('ERR_MQTT_TRANSPORT', 'MQTT WebSocket requires binary messages'));
       return;
     }
     if (event.data.byteLength > maxWebSocketMessageBytes) {
-      inbound.fail(new RangeError('WebSocket receive message limit exceeded'));
+      inbound.fail(new ReceiveLimitError('WebSocket receive message limit exceeded'));
       return;
     }
     inbound.bytes(new Uint8Array(event.data));
@@ -100,7 +114,7 @@ async function openBrowserSocket(options: BrowserClientOptions, inbound: ByteInb
     get bufferedBytes() {
       return socket.bufferedAmount;
     },
-    // oxlint-disable-next-line typescript/require-await, typescript/prefer-readonly-parameter-types -- A closed socket must reject through the writer's promise. The native socket keeps the encoded bytes.
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types, typescript/require-await -- Removing it would cost performance. `WebSocket.send` takes a writable view over an `ArrayBuffer` and rejects `ReadonlyBytes` (TS2345), so a read-only `bytes` would need a copy for every packet, and `WriterBytesAreWritable` in test/types/mutable-contracts.ts pins the writable type. The method is async without an await so that a closed socket rejects through the returned promise. Returning a promise from it costs about 49 bytes and 40 ns more for every packet (test/bench/promise-forwarding.ts, recorded in docs/measurements.md).
     async write(bytes) {
       // send() on a closing socket drops the data without an error.
       if (socket.readyState !== WebSocket.OPEN) throw new MqttError('ERR_MQTT_TRANSPORT', 'MQTT WebSocket closed');

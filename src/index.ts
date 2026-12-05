@@ -13,7 +13,10 @@ import { createByteClient, type ByteClientOptions } from './transportCore.js';
 export { createTcpClient } from './tcpClient.js';
 export type { TcpClientOptions, TcpTlsOptions } from './tcpClient.js';
 export type { ByteInbound, ByteTransport, ByteWriter, OpenContext } from './byteTransport.js';
-export type { ByteClientOptions } from './transportCore.js';
+export type { ReadonlyBytes } from './util/bytes.js';
+export type { ByteClientOptions, SessionOptions } from './transportCore.js';
+export { createSessionState } from './sessionState.js';
+export type { SessionState } from './sessionState.js';
 export type {
   ClientFactory,
   ClientSession,
@@ -21,13 +24,24 @@ export type {
   DisconnectOptions,
   PublishOptions,
   QosOneMessage,
+  QosTwoMessage,
   SessionEnd,
   SessionEndObserver,
   SubscribeOptions,
   SubscribeResult,
+  UncertainPublication,
   UnsubscribeResult,
 } from './session.js';
-export type { NodeMessage, NodeQosOneMessage } from './nodeMessage.js';
+export { createReconnectingClient } from './reconnect.js';
+export type {
+  Reconnectable,
+  ReconnectEvent,
+  ReconnectingClient,
+  ReconnectOptions,
+  SubscriptionIntent,
+  SubscriptionRestore,
+} from './reconnect.js';
+export type { NodeMessage, NodeQosOneMessage, NodeQosTwoMessage } from './nodeMessage.js';
 export type { MessageProperties } from './messageProperties.js';
 export type { UserProperty } from './codec.js';
 export type { WillOptions } from './will.js';
@@ -39,7 +53,7 @@ export type { MqttErrorCode, MqttErrorDetails } from './mqttError.js';
 /** Create a one-shot MQTT client with Buffer payloads over a custom transport. */
 export function createTransportClient(
   transport: Readonly<ByteTransport>,
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ByteClientOptions holds a native AbortSignal and Buffer callbacks, and Readonly<> cannot hide their mutable members. createByteClient in src/transportCore.ts takes the same type.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The only type the rule accepts here is `ReadonlyDeep<ByteClientOptions<Buffer>>`, and `ReadonlyDeep` is not exported. A consumer who reads the declaration of `createTransportClient`, or types a variable for its options, would meet a type they cannot import and would have to copy its definition.
   options: Readonly<ByteClientOptions<Buffer>>,
 ): ClientFactory {
   return createByteClient(transport, options, nodePlatform);

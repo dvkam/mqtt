@@ -4,6 +4,7 @@
 import { getEventListeners } from 'node:events';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { createBrowserClient } from '../src/browserClient.js';
+import type { ReadonlyBytes } from '../src/util/bytes.js';
 
 const connack = [0x20, 3, 0, 0, 0];
 
@@ -28,8 +29,7 @@ class ScriptedSocket extends EventTarget {
       this.dispatchEvent(new Event('open'));
     });
   }
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The stand-in receives the native send argument.
-  send(bytes: Readonly<Uint8Array>) {
+  send(bytes: ReadonlyBytes) {
     this.sent.push([...bytes]);
     if (bytes[0] === 0x10)
       queueMicrotask(() => {
@@ -86,30 +86,32 @@ test('a QoS 0 PUBLISH with DUP set is a protocol error answered with DISCONNECT 
   });
 });
 
-test('a QoS 2 PUBLISH without a QoS 1 handler is dropped and the session goes on', async () => {
-  // Main failed the session on the QoS 2 header.
+test('a QoS 2 PUBLISH without a QoS 1 or QoS 2 handler ends the session with DISCONNECT 0x9B', async () => {
   vi.stubGlobal('WebSocket', ScriptedSocket);
   const onMessage = vi.fn<(message: unknown) => void>();
   const client = await createBrowserClient({ ...options, onMessage }).connect();
   ScriptedSocket.instance.receive([0x34, 6, 0, 1, 97, 0, 1, 0, 0x30, 5, 0, 1, 97, 0, 98]);
   await vi.waitFor(() => {
-    expect(onMessage).toHaveBeenCalledTimes(1);
+    expect(ScriptedSocket.instance.sent[ScriptedSocket.instance.sent.length - 1]).toEqual([0xe0, 1, 0x9b]);
   });
-  await client.disconnect();
+  await expect(client.ping()).rejects.toMatchObject({ code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x9b });
+  expect(onMessage).not.toHaveBeenCalled();
 });
 
 test.each([
-  ['PUBREC', 0x50],
-  ['PUBREL', 0x62],
-  ['PUBCOMP', 0x70],
-])('a %s is ignored as on Node, while QoS 2 is not supported', async (_name, header) => {
-  // Main failed the session on these packets.
+  ['PUBREC', 0x50, [[0x62, 3, 0, 1, 0x92]]],
+  ['PUBREL', 0x62, [[0x70, 3, 0, 1, 0x92]]],
+  ['PUBCOMP', 0x70, []],
+] as const)('a %s without an exchange keeps the session, as on Node', async (_name, header, answers) => {
+  // Main failed the session on these packets. The session answers the first two with reason 0x92, one microtask after
+  // the packet arrived, so the PINGREQ written right after the packet precedes the answer.
   vi.stubGlobal('WebSocket', ScriptedSocket);
   const client = await createBrowserClient(options).connect();
   ScriptedSocket.instance.receive([header, 2, 0, 1]);
   const ping = client.ping();
   ScriptedSocket.instance.receive([0xd0, 0]);
   await expect(ping).resolves.toBeUndefined();
+  expect(ScriptedSocket.instance.sent.slice(1)).toEqual([[0xc0, 0], ...answers]);
   await client.disconnect();
 });
 

@@ -1,4 +1,4 @@
-import { createTcpClient } from '../../dist/index.js';
+import { createReconnectingClient, createSessionState, createTcpClient, type ReconnectEvent } from '../../dist/index.js';
 import { createWebSocketClient, type WebSocketClientOptions } from '../../dist/ws.js';
 import type {
   ClientFactory,
@@ -7,6 +7,8 @@ import type {
   PublishProperties,
   NodeMessage,
   NodeQosOneMessage,
+  SessionEnd,
+  SessionState,
   TcpClientOptions,
   UserProperty,
 } from '../../dist/index.js';
@@ -44,7 +46,7 @@ export type SessionIsNamed = RequireTrue<Awaited<ReturnType<ClientFactory['conne
 const tcpOptions: TcpClientOptions = {
   host: '127.0.0.1',
   clientId: 'named-tcp-types',
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The callback contract preserves the original mutable Node Buffer.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler assigns the payload to a `Buffer` constant and the QoS to `0` to pin the types the TCP client delivers. A parameter type written here would replace the delivered type, and the assignments would check nothing.
   onMessage(message) {
     const payload: Buffer = message.payload;
     const qualityOfService: 0 = message.qos;
@@ -54,7 +56,7 @@ const tcpOptions: TcpClientOptions = {
 const websocketOptions: WebSocketClientOptions = {
   url: 'wss://localhost/mqtt',
   clientId: 'named-ws-types',
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The callback contract preserves the original mutable Node Buffer.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler fills the delivered payload on purpose, to check that the published types keep the consumer's bytes writable. A read-only parameter type would be false and would remove that check.
   onMessage(message) {
     message.payload.subarray(0, 1).fill(0);
   },
@@ -97,8 +99,7 @@ export type PublishOptionsCarryProperties = RequireTrue<
   NonNullable<Parameters<Publish>[2]> extends Readonly<PublishProperties> ? true : false
 >;
 
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- AbortSignal is a native mutable object, and ClientSession.publish takes it by identity.
-export async function publishWithProperties(session: Readonly<ClientSession>, signal: AbortSignal): Promise<void> {
+export async function publishWithProperties(session: Readonly<ClientSession>, signal: Readonly<AbortSignal>): Promise<void> {
   await session.publish('bytes', Buffer.from([1, 2]), { signal });
   await session.publish('reply', 'text', {
     qos: 1,
@@ -112,3 +113,44 @@ export async function publishWithProperties(session: Readonly<ClientSession>, si
     signal,
   });
 }
+
+export const reconnectingTcp = createReconnectingClient(
+  createTcpClient,
+  { host: 'localhost', clientId: 'reconnecting' },
+  { subscriptions: [{ topic: 'sensor/+', qos: 0 }], maxAttempts: 5 },
+);
+export const reconnectingWebSocket = createReconnectingClient(createWebSocketClient, {
+  url: 'ws://localhost:8080',
+  clientId: 'reconnecting',
+});
+export type ReconnectSessionIsClientSession = RequireTrue<
+  Awaited<ReturnType<typeof reconnectingTcp.session>> extends ClientSession ? true : false
+>;
+export type ConnectedEventNamesThePreviousEnd = RequireTrue<
+  Extract<ReconnectEvent, { kind: 'connected' }>['previous'] extends SessionEnd | undefined ? true : false
+>;
+
+export const resumingTcp = createReconnectingClient(
+  createTcpClient,
+  { host: 'localhost', clientId: 'resuming', sessionExpiryInterval: 3600 },
+  { subscriptions: [{ topic: 'sensor/+', qos: 0 }], resume: true },
+);
+export const resumedTcp = createTcpClient({
+  host: 'localhost',
+  clientId: 'resumed',
+  cleanStart: false,
+  sessionExpiryInterval: 3600,
+  sessionState: createSessionState(),
+});
+export type SessionStateIsBranded = RequireFalse<
+  { readonly inFlight: readonly { topic: string; messageId: number; acknowledged: boolean }[] } extends SessionState ? true : false
+>;
+export type SessionStateListsUncertainPublications = RequireTrue<
+  SessionState['inFlight'] extends readonly { readonly topic: string; readonly messageId: number }[] ? true : false
+>;
+export type ConnectedEventReportsResumption = RequireTrue<
+  Extract<ReconnectEvent, { kind: 'connected' }>['resumed'] extends boolean ? true : false
+>;
+export type PubackEventCarriesTheReasonCode = RequireTrue<
+  Extract<ReconnectEvent, { kind: 'puback' }>['reasonCode'] extends number ? true : false
+>;

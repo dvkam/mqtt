@@ -38,7 +38,7 @@ const client = await createBrowserClient({ url: 'wss://broker.example/mqtt', cli
 
 Browsers send these credentials inside the MQTT CONNECT packet over the WebSocket. Use `wss://` so they are encrypted in transit, and do not ship long-lived secrets in a public bundle. Diagnostics never include credentials.
 
-The preview opens an MQTT 5 clean session with Keep Alive `0` in CONNECT and honors a positive [Server Keep Alive](deadlines.md#server-keep-alive) override. It supports ordinary QoS 0 and 1 subscriptions, text and byte [publishing](publishing.md) with retain and the MQTT 5 PUBLISH properties, binary received payloads, ping and graceful disconnect. A received message carries every PUBLISH property the broker sent as a flat field. User Properties keep their order and duplicates. [Public client types](public-types.md#received-message-fields) lists the fields. The codec profile in docs/codec.md defines the accepted broker packets and properties.
+The preview opens an MQTT 5 session with Keep Alive `0` in CONNECT, a clean one unless `cleanStart` is false, and honors a positive [Server Keep Alive](deadlines.md#server-keep-alive) override. It supports ordinary QoS 0 and 1 subscriptions, text and byte [publishing](publishing.md) with retain and the MQTT 5 PUBLISH properties, binary received payloads, ping and graceful disconnect. A received message carries every PUBLISH property the broker sent as a flat field. User Properties keep their order and duplicates. [Public client types](public-types.md#received-message-fields) lists the fields. The codec profile in docs/codec.md defines the accepted broker packets and properties.
 
 The shared session rejects empty subscription filters, misplaced wildcards, NUL, lone UTF-16 surrogates and filters exceeding 65,535 UTF-8 bytes before reserving an identifier or sending. Invalid input leaves an active session usable. An existing terminal failure retains precedence. Valid Unicode pairs, byte-order marks and exact byte-limit filters preserve their original text. Publishing applies the same string limits and rejects both wildcard characters before sending. Invalid publication input leaves the session usable. Topic aliases and shared-subscription negotiation remain outside this API.
 
@@ -58,9 +58,8 @@ The browser client applies the same inbound rules as the Node clients. The owner
 
 - AUTH is a protocol error with reason code 0x82, and the client sends DISCONNECT.
 - A QoS 0 PUBLISH with DUP set is a protocol error with 0x81, also with DISCONNECT.
-- A QoS 1 PUBLISH without a QoS 1 handler is dropped, and no PUBACK is sent.
-- A QoS 2 PUBLISH is dropped without a QoS 1 handler. With a QoS 1 handler it ends the session with `Unsupported incoming MQTT PUBLISH`.
-- PUBREC, PUBREL and PUBCOMP are ignored.
+- A QoS 1 PUBLISH without `onQosOneMessage`, or a QoS 2 PUBLISH without `onQosTwoMessage`, ends the session with `ERR_MQTT_PROTOCOL` and DISCONNECT 0x9B. [Inbound QoS 1](qos1-receive.md#a-publish-the-client-cannot-acknowledge)
+- PUBREC, PUBREL and PUBCOMP reach the session, which uses them for [QoS 2](qos2.md) exchanges. Without an exchange, a PUBREC gets PUBREL and a PUBREL gets PUBCOMP, each with reason 0x92, and a PUBCOMP is ignored.
 - A fixed header with invalid flags fails on its first byte.
 
 `test/browser-core-changes.test.ts` pins each change from the earlier browser client.
@@ -75,4 +74,4 @@ Browser TLS trust, client certificates and proxy settings belong to the browser.
 
 The packed Vite SSR check covers import and factory construction with WebSocket, window, document and navigator absent. It exercises Vite's default externalized dependency and ssr.noExternal with mqtt bundled. Import and construction start no connection. Create a factory per application session and call connect from the application's client startup hook. Server rendering, hydration, framework lifecycle and server-side connection policy need their own application handling. This check does not claim those behaviors.
 
-QoS 2, reconnect, a public Web Streams facade and wider browser verification remain in #8 and #37. The bounded consumption experiment and its remaining lifecycle work are documented in docs/message-stream-comparison.md and #54.
+[Page lifecycle](page-lifecycle.md) describes `watchPageLifecycle`, which checks a [reconnecting client](reconnect.md) when the page comes back from hiding, a freeze or the back-forward cache, and lists the browsers it was not checked in. QoS 2 is tracked in #13. A public Web Streams facade and wider browser verification remain in #8. The bounded consumption experiment and its remaining lifecycle work are documented in docs/message-stream-comparison.md and #54.
