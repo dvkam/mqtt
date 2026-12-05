@@ -2,7 +2,11 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { API } from 'typescript/sync';
-import { SyntaxKind, type Node } from 'typescript/ast';
+import { getLeadingCommentRanges, getTrailingCommentRanges, SyntaxKind, type Node } from 'typescript/ast';
+
+const disable = /^\s*oxlint-disable(?=[\s-]|$)/u;
+const scopedReason =
+  /^\s*oxlint-disable-next-line\s+[\w/-]+(?:\s*,\s*[\w/-]+)*\s+--\s+(?:(?:Performance|Developer experience):|Removing (?:it|this suppression) would cost (?:performance|developer experience)[.,])\s+\S/u;
 
 // The beta's enum export is untyped. Validate its values before using them.
 const kinds: unknown = SyntaxKind;
@@ -40,9 +44,23 @@ const diagnostics: { filename: string; line: number; column: number; code: strin
 const api = new API({ runExternalCode: false });
 try {
   for (const filename of filenames) {
-    const lease = api.createSourceFile(resolve(filename), readFileSync(filename, 'utf8'));
+    const contents = readFileSync(filename, 'utf8');
+    const lease = api.createSourceFile(resolve(filename), contents);
     try {
       const source = lease.sourceFile;
+      function report(offset: number, code: string, message: string): void {
+        const position = source.getLineAndCharacterOfPosition(offset);
+        diagnostics.push({
+          filename,
+          line: position.line + 1,
+          column: position.character + 1,
+          code: `type-policy(${code})`,
+          severity: 'error',
+          message,
+        });
+      }
+      const checkedOffsets = new Set<number>();
+      const checkedComments = new Set<number>();
       const seen = new Set<Node>();
       const pending: Node[] = [source];
       while (pending.length > 0) {
@@ -50,17 +68,25 @@ try {
         if (!node || seen.has(node)) continue;
         seen.add(node);
         const kind: unknown = node.kind;
+        const offset = node.getFullStart();
+        if (!checkedOffsets.has(offset)) {
+          checkedOffsets.add(offset);
+          const ranges = [
+            ...(getLeadingCommentRanges(contents, offset) ?? []),
+            ...(getTrailingCommentRanges(contents, offset) ?? []),
+          ];
+          for (const { pos, end } of ranges) {
+            if (checkedComments.has(pos)) continue;
+            checkedComments.add(pos);
+            const comment = contents.slice(pos + 2, contents.startsWith('/*', pos) ? end - 2 : end);
+            if (comment.includes('\u2014')) report(pos, 'no-em-dash', 'Use a period or a comma in comments.');
+            if (disable.test(comment) && !scopedReason.test(comment))
+              report(pos, 'suppression-reason', 'Scope the directive to named rules on the next line and explain its cost.');
+          }
+        }
         // Bare JSDoc ? means any; ?string is a specific nullable type.
         if (kind === anyKeyword || kind === wildcard || (kind === nullable && node.getText(source).trim() === '?')) {
-          const position = source.getLineAndCharacterOfPosition(node.getStart(source));
-          diagnostics.push({
-            filename,
-            line: position.line + 1,
-            column: position.character + 1,
-            code: 'type-policy(no-any)',
-            severity: 'error',
-            message: 'Use a specific type instead of any or a JSDoc wildcard.',
-          });
+          report(node.getStart(source), 'no-any', 'Use a specific type instead of any or a JSDoc wildcard.');
         }
         // Token-inclusive children retain JSDoc types omitted by childrenIter in the pinned beta.
         pending.push(...node.getChildren(source), ...(node.jsDoc ?? []));

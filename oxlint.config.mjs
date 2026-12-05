@@ -20,6 +20,7 @@ export default defineConfig({
     'no-unused-expressions': 'error',
     'typescript/await-thenable': 'error',
     'typescript/consistent-return': 'error',
+    'typescript/consistent-type-assertions': ['error', { assertionStyle: 'never' }],
     'typescript/consistent-type-exports': 'error',
     'typescript/dot-notation': 'error',
     'typescript/no-array-delete': 'error',

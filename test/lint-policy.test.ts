@@ -5,6 +5,28 @@ import { join, resolve } from 'node:path';
 import { expect, test } from 'vitest';
 import configuration from '../oxlint.config.mjs';
 
+test('reports prose punctuation and unscoped or unexplained lint disables in comments', () => {
+  const line = [
+    'const text = "\u2014";',
+    '// A comment\u2014not a string.',
+    '// oxlint-disable typescript/require-await',
+    '/* oxlint-disable-next-line typescript/require-await */',
+    '// oxlint-disable-next-line typescript/require-await -- Performance: avoids an allocation.',
+    'export { text }; // A trailing\u2014comment.',
+  ].join('\n');
+  const result = lintFixture(line, 'ts');
+  expect(result.status).toBe(1);
+  expect(result.diagnostics).toHaveLength(4);
+  expect(result.diagnostics).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ code: 'type-policy(no-em-dash)', line: 2 }),
+      expect.objectContaining({ code: 'type-policy(suppression-reason)', line: 3 }),
+      expect.objectContaining({ code: 'type-policy(suppression-reason)', line: 4 }),
+      expect.objectContaining({ code: 'type-policy(no-em-dash)', line: 6 }),
+    ]),
+  );
+});
+
 test('enables every type-aware rule supplied by the pinned linter', () => {
   const registry: unknown = JSON.parse(
     execFileSync(process.execPath, ['node_modules/oxlint/bin/oxlint', '--rules', '-f', 'json'], { encoding: 'utf8' }),
@@ -89,6 +111,28 @@ function errorsFor(diagnostics: readonly unknown[], code: string) {
       diagnostic.severity === 'error',
   );
 }
+
+test('rejects type assertions even when widening to a safe type', () => {
+  const result = lintFixture('export const widened = 1 as number;\nexport const legacy = <number>1;\n', 'ts', 'oxlint.config.mjs');
+  expect(result.status).toBe(1);
+  expect(errorsFor(result.diagnostics, 'typescript(consistent-type-assertions)')).toHaveLength(2);
+});
+
+test('accepts const assertions, negative type tests and scoped assertion suppressions', () => {
+  const result = lintFixture(
+    [
+      'export const literal = "mqtt" as const;',
+      '// @ts-expect-error A negative type test checks an invalid assignment.',
+      'export const invalid: number = "mqtt";',
+      '// oxlint-disable-next-line typescript/consistent-type-assertions -- Developer experience: Scoped fixture.',
+      'export const widened = 1 as number;',
+    ].join('\n'),
+    'ts',
+    'oxlint.config.mjs',
+  );
+  expect(result.status).toBe(0);
+  expect(result.diagnostics).toEqual([]);
+});
 
 test.each(['oxlint.config.mjs', 'compiler'])('rejects explicit any through %s', (configuration) => {
   const result = lintFixture(

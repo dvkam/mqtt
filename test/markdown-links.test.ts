@@ -26,6 +26,17 @@ function* proseLines(text: string): Generator<readonly [number, string]> {
   }
 }
 
+function emDashLines(text: string): number[] {
+  return [...proseLines(text)]
+    .filter(([, line]) => !/^(?: {4}|\t)/u.test(line) && line.replaceAll(/`[^`]*`/gu, '').includes('\u2014'))
+    .map(([number]) => number);
+}
+
+test('reports em dashes in prose but not in code examples', () => {
+  const markdown = ['A heading\u2014with punctuation.', '```text', 'Inside\u2014code.', '```', '`a\u2014b`', '    a\u2014b'];
+  expect(emDashLines(markdown.join('\n'))).toEqual([1]);
+});
+
 // GitHub's anchor for a heading: lower case, without punctuation, with a hyphen for each space. A repeated heading
 // gets a numeric suffix.
 function anchors(text: string): ReadonlySet<string> {
@@ -169,4 +180,9 @@ test('every Markdown link into the repository resolves', () => {
   );
   expect(documents.has('README.md')).toBe(true);
   expect(brokenLinks(documents, (path) => paths.has(path))).toEqual([]);
+  const punctuation: string[] = [];
+  for (const [path, contents] of documents) {
+    for (const line of emDashLines(contents)) punctuation.push(`${path}:${line} Use a period or a comma.`);
+  }
+  expect(punctuation).toEqual([]);
 });
