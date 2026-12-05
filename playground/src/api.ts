@@ -1,0 +1,737 @@
+import {
+  createBrowserClient,
+  createReconnectingClient,
+  isMqttError,
+  watchPageLifecycle,
+  type BrowserMessage,
+  type BrowserQosOneMessage,
+  type ClientDiagnostic,
+  type ClientSession,
+  type PageReturn,
+  type ReconnectEvent,
+  type ReconnectOptions,
+  type ReconnectingClient,
+  type SessionEnd,
+} from 'mqtt/browser';
+import { createTransportClient } from 'mqtt/portable';
+import { recovery, urlProblem } from './recovery.ts';
+import { scriptedBroker } from './scripted.ts';
+
+/** The connection target mode of the playground. */
+export type PlaygroundMode = 'scripted' | 'broker';
+
+/** Quality of Service levels supported by the playground. */
+export type PlaygroundQos = 0 | 1;
+
+/** Visual and semantic severity of a status or log entry. */
+export type PlaygroundLogKind = 'info' | 'ok' | 'error';
+
+/** High-level connection lifecycle state of the playground. */
+export type PlaygroundConnectionState = 'idle' | 'waiting' | 'connected';
+
+/** The four observable log streams in the playground. */
+export type PlaygroundLogName = 'reconnects' | 'results' | 'messages' | 'diagnostics';
+
+/** One entry recorded in a playground log stream. */
+export interface PlaygroundLogEntry {
+  readonly text: string;
+  readonly kind: PlaygroundLogKind;
+}
+
+/** Current values of all form controls in the playground. */
+export interface PlaygroundFields {
+  readonly mode: PlaygroundMode;
+  readonly url: string;
+  readonly clientId: string;
+  readonly username: string;
+  readonly password: string;
+  readonly willTopic: string;
+  readonly filter: string;
+  readonly subscribeQos: PlaygroundQos;
+  readonly topic: string;
+  readonly payload: string;
+  readonly publishQos: PlaygroundQos;
+  readonly retain: boolean;
+  readonly drain: boolean;
+  readonly sendWill: boolean;
+}
+
+/** Partial update applied to playground form fields. */
+export type PlaygroundFieldPatch = Partial<PlaygroundFields>;
+
+/** Availability state of interactive controls derived from the current connection state and mode. */
+export interface PlaygroundControls {
+  readonly urlDisabled: boolean;
+  readonly connectDisabled: boolean;
+  readonly subscribeDisabled: boolean;
+  readonly publishDisabled: boolean;
+  readonly disconnectDisabled: boolean;
+  readonly dropDisabled: boolean;
+  readonly retryNowDisabled: boolean;
+  readonly recoverHidden: boolean;
+}
+
+/** Active recovery offer presented after a validation or connection failure. */
+export interface PlaygroundRecoveryOffer {
+  readonly label: string;
+}
+
+/** Current status banner text and severity. */
+export interface PlaygroundStatus {
+  readonly text: string;
+  readonly kind: PlaygroundLogKind;
+}
+
+/** All log streams, each ordered newest-first. */
+export interface PlaygroundLogs {
+  readonly reconnects: readonly PlaygroundLogEntry[];
+  readonly results: readonly PlaygroundLogEntry[];
+  readonly messages: readonly PlaygroundLogEntry[];
+  readonly diagnostics: readonly PlaygroundLogEntry[];
+}
+
+/** Complete observable snapshot of the playground state. */
+export interface PlaygroundState {
+  readonly fields: PlaygroundFields;
+  readonly connectionState: PlaygroundConnectionState;
+  readonly status: PlaygroundStatus;
+  readonly recovery: PlaygroundRecoveryOffer | undefined;
+  readonly snapshot: ClientSession['connection'] | undefined;
+  readonly urlInvalid: boolean;
+  readonly controls: PlaygroundControls;
+  readonly logs: PlaygroundLogs;
+}
+
+/** Optional overrides passed to `subscribe()`. */
+export interface SubscribeInput {
+  readonly filter?: string;
+  readonly qos?: PlaygroundQos;
+}
+
+/** Result returned by `subscribe()`. */
+export type SubscribeOutcome =
+  | { readonly ok: true; readonly filter: string; readonly grantedQos: 0 | 1 | 2 }
+  | { readonly ok: false; readonly filter: string; readonly error: string };
+
+/** Optional overrides passed to `publish()`. */
+export interface PublishInput {
+  readonly topic?: string;
+  readonly payload?: string;
+  readonly qos?: PlaygroundQos;
+  readonly retain?: boolean;
+}
+
+/** Result returned by `publish()`. */
+export type PublishOutcome =
+  | { readonly ok: true; readonly topic: string; readonly qos: PlaygroundQos }
+  | { readonly ok: false; readonly topic: string; readonly error: string };
+
+/** Optional overrides passed to `disconnect()`. */
+export interface DisconnectInput {
+  readonly drain?: boolean;
+  readonly sendWill?: boolean;
+}
+
+/** Result returned by `disconnect()`. */
+export type DisconnectOutcome = { readonly ok: true } | { readonly ok: false; readonly error: string };
+
+/** Configuration for `createPlayground()`. */
+export interface PlaygroundOptions {
+  /** Reads a persisted field value by key, or returns null when absent. */
+  readonly readStored?: (key: string) => string | null;
+  /** Persists a field value by key, or removes it when `value` is null. */
+  readonly writeStored?: (key: string, value: string | null) => void;
+  readonly securePage?: boolean;
+  readonly initialDelayMs?: number;
+  /** Called when URL validation fails with no automatic suggestion and the URL input should take focus. */
+  readonly onFocusUrl?: () => void;
+}
+
+/**
+ * Programmatic API exposing every human interaction in the MQTT playground. Both the DOM view and automated callers
+ * drive the playground exclusively through this interface.
+ */
+export interface PlaygroundApi {
+  getState(): PlaygroundState;
+  onStateChange(listener: (state: PlaygroundState) => void): () => void;
+  setFields(patch: Readonly<PlaygroundFieldPatch>): PlaygroundFields;
+  setMode(mode: PlaygroundMode): void;
+  setUrl(url: string): void;
+  setClientId(clientId: string): void;
+  setUsername(username: string): void;
+  setPassword(password: string): void;
+  setWillTopic(willTopic: string): void;
+  setFilter(filter: string): void;
+  setSubscribeQos(qos: PlaygroundQos): void;
+  setTopic(topic: string): void;
+  setPayload(payload: string): void;
+  setPublishQos(qos: PlaygroundQos): void;
+  setRetain(retain: boolean): void;
+  setDrain(drain: boolean): void;
+  setSendWill(sendWill: boolean): void;
+  connect(): boolean;
+  recover(): boolean;
+  subscribe(options?: Readonly<SubscribeInput>): Promise<SubscribeOutcome>;
+  publish(options?: Readonly<PublishInput>): Promise<PublishOutcome>;
+  disconnect(options?: Readonly<DisconnectInput>): Promise<DisconnectOutcome>;
+  drop(): boolean;
+  retryNow(): boolean;
+}
+
+const DEFAULT_FIELDS: PlaygroundFields = {
+  mode: 'scripted',
+  url: 'ws://127.0.0.1:18900',
+  clientId: 'playground',
+  username: '',
+  password: '',
+  willTopic: '',
+  filter: 'playground/#',
+  subscribeQos: 0,
+  topic: 'playground/hello',
+  payload: 'Hello',
+  publishQos: 0,
+  retain: false,
+  drain: true,
+  sendWill: false,
+};
+
+type StoredFieldKey = 'mode' | 'url' | 'clientId' | 'willTopic' | 'filter' | 'subscribeQos' | 'topic' | 'publishQos';
+
+const STORAGE_KEYS: Readonly<Record<StoredFieldKey, string>> = {
+  mode: 'playground.mode',
+  url: 'playground.url',
+  clientId: 'playground.client-id',
+  willTopic: 'playground.will-topic',
+  filter: 'playground.filter',
+  subscribeQos: 'playground.subscribe-qos',
+  topic: 'playground.topic',
+  publishQos: 'playground.publish-qos',
+};
+
+function parseMode(value: string): PlaygroundMode {
+  return value === 'broker' ? 'broker' : 'scripted';
+}
+
+function parseQos(value: string): PlaygroundQos {
+  return value === '1' ? 1 : 0;
+}
+
+function storableUrl(value: string): boolean {
+  if (!URL.canParse(value)) return false;
+  const parsed = new URL(value);
+  return parsed.username === '' && parsed.password === '' && parsed.search === '';
+}
+
+/** A rejection as the playground shows it: the stable code and whether the session ended, or the message for other errors. */
+export function describeError(error: unknown): string {
+  if (isMqttError(error)) {
+    const reason = error.reasonCode === undefined ? '' : ` reason 0x${error.reasonCode.toString(16)}`;
+    return `${error.code}${reason} fatal=${String(error.fatal)}: ${error.message}`;
+  }
+  return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+}
+
+/** Creates a headless, computer-driveable MQTT playground controller. */
+export function createPlayground(options: Readonly<PlaygroundOptions> = {}): PlaygroundApi {
+  const readFromStorage = options.readStored;
+  const writeToStorage = options.writeStored;
+  const securePage = options.securePage ?? false;
+  const initialDelayMs = options.initialDelayMs ?? 5000;
+  const onFocusUrl = options.onFocusUrl;
+
+  const scripted = scriptedBroker();
+  const decoder = new TextDecoder();
+  const subscribed = new Map<string, PlaygroundQos>();
+  const listeners = new Set<(state: PlaygroundState) => void>();
+
+  const fields: {
+    mode: PlaygroundMode;
+    url: string;
+    clientId: string;
+    username: string;
+    password: string;
+    willTopic: string;
+    filter: string;
+    subscribeQos: PlaygroundQos;
+    topic: string;
+    payload: string;
+    publishQos: PlaygroundQos;
+    retain: boolean;
+    drain: boolean;
+    sendWill: boolean;
+  } = { ...DEFAULT_FIELDS };
+
+  const readStored = (key: string): string | null => {
+    if (readFromStorage === undefined) return null;
+    try {
+      return readFromStorage(key);
+    } catch {
+      // A browser that blocks storage throws here, and the playground then starts with its default values.
+      return null;
+    }
+  };
+
+  const persistField = (field: StoredFieldKey, value: string): void => {
+    if (writeToStorage === undefined) return;
+    const key = STORAGE_KEYS[field];
+    try {
+      writeToStorage(key, field === 'url' && !storableUrl(value) ? null : value);
+    } catch {
+      // A browser that blocks storage throws here, and the playground then keeps the value until it closes.
+    }
+  };
+
+  const storedMode = readStored(STORAGE_KEYS.mode);
+  if (storedMode !== null) fields.mode = parseMode(storedMode);
+  const storedUrl = readStored(STORAGE_KEYS.url);
+  if (storedUrl !== null) fields.url = storedUrl;
+  const storedClientId = readStored(STORAGE_KEYS.clientId);
+  if (storedClientId !== null) fields.clientId = storedClientId;
+  const storedWillTopic = readStored(STORAGE_KEYS.willTopic);
+  if (storedWillTopic !== null) fields.willTopic = storedWillTopic;
+  const storedFilter = readStored(STORAGE_KEYS.filter);
+  if (storedFilter !== null) fields.filter = storedFilter;
+  const storedSubscribeQos = readStored(STORAGE_KEYS.subscribeQos);
+  if (storedSubscribeQos !== null) fields.subscribeQos = parseQos(storedSubscribeQos);
+  const storedTopic = readStored(STORAGE_KEYS.topic);
+  if (storedTopic !== null) fields.topic = storedTopic;
+  const storedPublishQos = readStored(STORAGE_KEYS.publishQos);
+  if (storedPublishQos !== null) fields.publishQos = parseQos(storedPublishQos);
+
+  let client: ReconnectingClient | undefined;
+  let session: ClientSession | undefined;
+  let scriptedSession = false;
+  let stopWatching: (() => void) | undefined;
+  let connectionState: PlaygroundConnectionState = 'idle';
+  let status: PlaygroundStatus = { text: 'Not connected.', kind: 'info' };
+  let recoveryOffer: PlaygroundRecoveryOffer | undefined;
+  let recoveryAction: (() => void) | undefined;
+  let snapshot: ClientSession['connection'] | undefined;
+  let urlInvalid = false;
+
+  const logs: Record<PlaygroundLogName, PlaygroundLogEntry[]> = {
+    reconnects: [],
+    results: [],
+    messages: [],
+    diagnostics: [],
+  };
+
+  const getState = (): PlaygroundState => ({
+    fields: { ...fields },
+    connectionState,
+    status: { ...status },
+    recovery: recoveryOffer === undefined ? undefined : { ...recoveryOffer },
+    snapshot,
+    urlInvalid,
+    controls: {
+      urlDisabled: fields.mode === 'scripted',
+      connectDisabled: connectionState !== 'idle',
+      subscribeDisabled: connectionState !== 'connected',
+      publishDisabled: connectionState !== 'connected',
+      disconnectDisabled: connectionState === 'idle',
+      dropDisabled: connectionState !== 'connected' || !scriptedSession,
+      retryNowDisabled: connectionState === 'idle',
+      recoverHidden: recoveryOffer === undefined,
+    },
+    logs: {
+      reconnects: [...logs.reconnects],
+      results: [...logs.results],
+      messages: [...logs.messages],
+      diagnostics: [...logs.diagnostics],
+    },
+  });
+
+  const emit = (): void => {
+    const current = getState();
+    for (const listener of listeners) listener(current);
+  };
+
+  const appendLog = (list: PlaygroundLogName, text: string, kind: PlaygroundLogKind = 'info'): void => {
+    logs[list].unshift({ text, kind });
+  };
+
+  const offerRecovery = (label: string, action: () => void): void => {
+    recoveryOffer = { label };
+    recoveryAction = action;
+  };
+
+  const withdrawRecovery = (): void => {
+    recoveryOffer = undefined;
+    recoveryAction = undefined;
+  };
+
+  const onDiagnostic = (event: ClientDiagnostic): void => {
+    appendLog('diagnostics', event.kind === 'packet' ? `${event.direction} ${event.command}` : `connection ${event.state}`);
+    emit();
+  };
+
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- onMessage and onQosOneMessage in browserClient.d.ts of the packed client deliver a PublishMessage, whose payload is a native Uint8Array.
+  const showMessage = (message: BrowserMessage | BrowserQosOneMessage): void => {
+    const flags = `QoS ${String(message.qos)}${message.retain ? ', retained' : ''}`;
+    appendLog('messages', `${message.topic} [${flags}] ${decoder.decode(message.payload)}`);
+    emit();
+  };
+
+  const previousEnd = (end: SessionEnd | undefined): string => {
+    if (end === undefined) return 'none';
+    if (end.kind === 'disconnect') return 'disconnect';
+    const uncertain = (end.uncertain ?? []).map(
+      (publication) => `${publication.topic} #${String(publication.messageId)}${publication.acknowledged ? ' acknowledged' : ''}`,
+    );
+    return `${describeError(end.error)}; uncertain publications: ${uncertain.length === 0 ? 'none' : uncertain.join(', ')}`;
+  };
+
+  const subscribeAgain = async (current: Readonly<ClientSession>): Promise<void> => {
+    for (const [again, level] of subscribed) {
+      try {
+        await current.subscribe(again, { qos: level });
+        appendLog('results', `subscribed ${again} again after the reconnect`, 'ok');
+      } catch (error) {
+        appendLog('results', `subscribe ${again} again failed: ${describeError(error)}`, 'error');
+      }
+      emit();
+    }
+  };
+
+  const onReturn = (event: PageReturn): void => {
+    appendLog('reconnects', `page returned on ${event.trigger} after ${String(Math.round(event.awayMs))} ms: ${event.outcome}`);
+    emit();
+  };
+
+  const retryNow = (): boolean => {
+    if (client === undefined) return false;
+    const retried = client.retryNow();
+    appendLog('reconnects', `retryNow() returned ${String(retried)}`);
+    emit();
+    return retried;
+  };
+
+  const setUrl = (next: string): void => {
+    fields.url = next;
+    persistField('url', next);
+    emit();
+  };
+
+  const onReconnect = (event: ReconnectEvent): void => {
+    switch (event.kind) {
+      case 'connected':
+        session = event.session;
+        snapshot = event.session.connection;
+        appendLog(
+          'reconnects',
+          `connected generation ${String(event.generation)} attempt ${String(event.attempt)}, previous end: ${previousEnd(event.previous)}`,
+          'ok',
+        );
+        if (event.generation === 1) appendLog('results', `connected as ${event.session.connection.clientId}`, 'ok');
+        status = { text: `Connected as ${event.session.connection.clientId}, session ${String(event.generation)}.`, kind: 'ok' };
+        connectionState = 'connected';
+        withdrawRecovery();
+        emit();
+        if (event.generation > 1) void subscribeAgain(event.session);
+        break;
+      case 'puback':
+      case 'pubrec':
+      case 'pubcomp':
+        appendLog(
+          'reconnects',
+          `${event.kind.toUpperCase()} reason 0x${event.reasonCode.toString(16)} for ${event.topic} #${String(event.messageId)}, sent again after the resume`,
+          event.reasonCode < 0x80 ? 'ok' : 'error',
+        );
+        emit();
+        break;
+      case 'retrying': {
+        session = undefined;
+        snapshot = undefined;
+        const hint = recovery(event.error, { scripted: scriptedSession, securePage, waiting: true });
+        const delay = `attempt ${String(event.attempt)} in ${String(Math.round(event.delayMs))} ms`;
+        appendLog('reconnects', `retrying ${delay} after ${describeError(event.error)}. ${hint}`, 'error');
+        status = { text: `Waiting to reconnect after "${event.error.message}", ${delay}. ${hint}`, kind: 'error' };
+        connectionState = 'waiting';
+        offerRecovery('Retry now', () => {
+          retryNow();
+        });
+        emit();
+        break;
+      }
+      case 'stopped': {
+        const hint =
+          event.error === undefined ? '' : recovery(event.error, { scripted: scriptedSession, securePage, waiting: false });
+        stopWatching?.();
+        stopWatching = undefined;
+        client = undefined;
+        session = undefined;
+        scriptedSession = false;
+        subscribed.clear();
+        snapshot = undefined;
+        if (event.error === undefined) {
+          appendLog('reconnects', `stopped: ${event.reason}`);
+          status = { text: 'Not connected.', kind: 'info' };
+        } else {
+          appendLog('reconnects', `stopped: ${event.reason} ${describeError(event.error)}. ${hint}`, 'error');
+          status = { text: `Stopped after "${event.error.message}". ${hint}`, kind: 'error' };
+        }
+        connectionState = 'idle';
+        if (event.error === undefined) withdrawRecovery();
+        else
+          offerRecovery('Connect again', () => {
+            connect();
+          });
+        emit();
+        break;
+      }
+      default: {
+        const unhandled: never = event;
+        appendLog('reconnects', `unhandled reconnect event ${JSON.stringify(unhandled)}`, 'error');
+        emit();
+      }
+    }
+  };
+
+  const connect = (): boolean => {
+    if (connectionState !== 'idle') return false;
+    scriptedSession = fields.mode === 'scripted';
+    const problem = scriptedSession ? undefined : urlProblem(fields.url);
+    if (problem !== undefined) {
+      const { message, suggestion } = problem;
+      urlInvalid = true;
+      appendLog('results', `connect failed: ${message}`, 'error');
+      status = { text: message, kind: 'error' };
+      if (suggestion === undefined) {
+        withdrawRecovery();
+        emit();
+        onFocusUrl?.();
+      } else {
+        offerRecovery(`Use ${suggestion}`, () => {
+          setUrl(suggestion);
+          connect();
+        });
+        emit();
+      }
+      return false;
+    }
+    urlInvalid = false;
+    status = { text: 'Connecting.', kind: 'info' };
+    connectionState = 'waiting';
+    withdrawRecovery();
+    const shared = {
+      clientId: fields.clientId,
+      onDiagnostic,
+      onMessage: showMessage,
+      onQosOneMessage: showMessage,
+      onSessionEnd(event: SessionEnd) {
+        if (event.kind === 'error') appendLog('results', `session ended: ${describeError(event.error)}`, 'error');
+        else appendLog('results', 'session ended: disconnect');
+        emit();
+      },
+      ...(fields.username === '' ? {} : { username: fields.username }),
+      ...(fields.password === '' ? {} : { password: fields.password }),
+      ...(fields.willTopic === '' ? {} : { will: { topic: fields.willTopic, payload: 'offline', retain: true } }),
+    };
+    const reconnect: ReconnectOptions = { initialDelayMs, onReconnect };
+    const created = scriptedSession
+      ? createReconnectingClient(
+          // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- createReconnectingClient in reconnect.d.ts of the packed client passes the factory options, which hold a native AbortSignal and the Uint8Array message callbacks. createTransportClient takes the same type.
+          (transportOptions) => createTransportClient(scripted.transport, transportOptions),
+          shared,
+          reconnect,
+        )
+      : createReconnectingClient(createBrowserClient, { ...shared, url: fields.url }, reconnect);
+    client = created;
+    stopWatching = watchPageLifecycle(created, { onReturn });
+    emit();
+    return true;
+  };
+
+  const recover = (): boolean => {
+    const action = recoveryAction;
+    if (action === undefined) return false;
+    action();
+    return true;
+  };
+
+  const setFields = (patch: Readonly<PlaygroundFieldPatch>): PlaygroundFields => {
+    if (patch.mode !== undefined) {
+      fields.mode = patch.mode;
+      persistField('mode', patch.mode);
+    }
+    if (patch.url !== undefined) {
+      fields.url = patch.url;
+      persistField('url', patch.url);
+    }
+    if (patch.clientId !== undefined) {
+      fields.clientId = patch.clientId;
+      persistField('clientId', patch.clientId);
+    }
+    if (patch.username !== undefined) fields.username = patch.username;
+    if (patch.password !== undefined) fields.password = patch.password;
+    if (patch.willTopic !== undefined) {
+      fields.willTopic = patch.willTopic;
+      persistField('willTopic', patch.willTopic);
+    }
+    if (patch.filter !== undefined) {
+      fields.filter = patch.filter;
+      persistField('filter', patch.filter);
+    }
+    if (patch.subscribeQos !== undefined) {
+      fields.subscribeQos = patch.subscribeQos;
+      persistField('subscribeQos', String(patch.subscribeQos));
+    }
+    if (patch.topic !== undefined) {
+      fields.topic = patch.topic;
+      persistField('topic', patch.topic);
+    }
+    if (patch.payload !== undefined) fields.payload = patch.payload;
+    if (patch.publishQos !== undefined) {
+      fields.publishQos = patch.publishQos;
+      persistField('publishQos', String(patch.publishQos));
+    }
+    if (patch.retain !== undefined) fields.retain = patch.retain;
+    if (patch.drain !== undefined) fields.drain = patch.drain;
+    if (patch.sendWill !== undefined) fields.sendWill = patch.sendWill;
+    emit();
+    return { ...fields };
+  };
+
+  return {
+    getState,
+    onStateChange(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    setFields,
+    setMode(mode) {
+      setFields({ mode });
+    },
+    setUrl,
+    setClientId(clientId) {
+      setFields({ clientId });
+    },
+    setUsername(username) {
+      setFields({ username });
+    },
+    setPassword(password) {
+      setFields({ password });
+    },
+    setWillTopic(willTopic) {
+      setFields({ willTopic });
+    },
+    setFilter(filter) {
+      setFields({ filter });
+    },
+    setSubscribeQos(subscribeQos) {
+      setFields({ subscribeQos });
+    },
+    setTopic(topic) {
+      setFields({ topic });
+    },
+    setPayload(payload) {
+      setFields({ payload });
+    },
+    setPublishQos(publishQos) {
+      setFields({ publishQos });
+    },
+    setRetain(retain) {
+      setFields({ retain });
+    },
+    setDrain(drain) {
+      setFields({ drain });
+    },
+    setSendWill(sendWill) {
+      setFields({ sendWill });
+    },
+    connect,
+    recover,
+    async subscribe(subscribeOptions) {
+      if (subscribeOptions !== undefined)
+        setFields({
+          ...(subscribeOptions.filter === undefined ? {} : { filter: subscribeOptions.filter }),
+          ...(subscribeOptions.qos === undefined ? {} : { subscribeQos: subscribeOptions.qos }),
+        });
+      const currentFilter = fields.filter;
+      const level = fields.subscribeQos;
+      const active = session;
+      if (active === undefined) {
+        appendLog('results', `subscribe ${currentFilter} failed: Not connected.`, 'error');
+        emit();
+        return { ok: false, filter: currentFilter, error: 'Not connected.' };
+      }
+      try {
+        const result = await active.subscribe(currentFilter, { qos: level });
+        subscribed.set(currentFilter, level);
+        appendLog('results', `subscribed ${currentFilter}: granted QoS ${String(result.grantedQos)}`, 'ok');
+        emit();
+        return { ok: true, filter: currentFilter, grantedQos: result.grantedQos };
+      } catch (error) {
+        const described = describeError(error);
+        appendLog('results', `subscribe ${currentFilter} failed: ${described}`, 'error');
+        emit();
+        return { ok: false, filter: currentFilter, error: described };
+      }
+    },
+    async publish(publishOptions) {
+      if (publishOptions !== undefined)
+        setFields({
+          ...(publishOptions.topic === undefined ? {} : { topic: publishOptions.topic }),
+          ...(publishOptions.payload === undefined ? {} : { payload: publishOptions.payload }),
+          ...(publishOptions.qos === undefined ? {} : { publishQos: publishOptions.qos }),
+          ...(publishOptions.retain === undefined ? {} : { retain: publishOptions.retain }),
+        });
+      const currentTopic = fields.topic;
+      const currentPayload = fields.payload;
+      const level = fields.publishQos;
+      const currentRetain = fields.retain;
+      const active = session;
+      if (active === undefined) {
+        appendLog('results', `publish ${currentTopic} failed: Not connected.`, 'error');
+        emit();
+        return { ok: false, topic: currentTopic, error: 'Not connected.' };
+      }
+      try {
+        await active.publish(currentTopic, currentPayload, { qos: level, retain: currentRetain });
+        appendLog('results', `published ${currentTopic} at QoS ${String(level)}${level === 1 ? ': PUBACK' : ''}`, 'ok');
+        emit();
+        return { ok: true, topic: currentTopic, qos: level };
+      } catch (error) {
+        const described = describeError(error);
+        appendLog('results', `publish ${currentTopic} failed: ${described}`, 'error');
+        emit();
+        return { ok: false, topic: currentTopic, error: described };
+      }
+    },
+    async disconnect(disconnectOptions) {
+      if (disconnectOptions !== undefined)
+        setFields({
+          ...(disconnectOptions.drain === undefined ? {} : { drain: disconnectOptions.drain }),
+          ...(disconnectOptions.sendWill === undefined ? {} : { sendWill: disconnectOptions.sendWill }),
+        });
+      const currentDrain = fields.drain;
+      const currentSendWill = fields.sendWill;
+      const active = client;
+      if (active === undefined) {
+        appendLog('results', 'disconnect failed: Not connected.', 'error');
+        emit();
+        return { ok: false, error: 'Not connected.' };
+      }
+      try {
+        await active.disconnect({ drain: currentDrain, reasonCode: currentSendWill ? 4 : 0 });
+        appendLog('results', `disconnected${currentSendWill ? ' with the Will' : ''}`, 'ok');
+        emit();
+        return { ok: true };
+      } catch (error) {
+        const described = describeError(error);
+        appendLog('results', `disconnect failed: ${described}`, 'error');
+        emit();
+        return { ok: false, error: described };
+      }
+    },
+    drop() {
+      const dropped = scripted.drop();
+      appendLog('results', dropped ? 'dropped the scripted connection' : 'no scripted connection to drop');
+      emit();
+      return dropped;
+    },
+    retryNow,
+  };
+}
