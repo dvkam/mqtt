@@ -6,6 +6,8 @@ The clients omit Topic Alias Maximum from CONNECT by default. Set `inboundTopicA
 
 A zero, unbound or above-maximum Topic Alias causes protocol error 0x94. A value advertised by the broker in CONNACK applies to publications [sent to that broker](outbound-topic-aliases.md). It does not increase the client's inbound limit. The public codec still rejects aliased PUBLISH packets. Duplicate or truncated properties can take another rejection path. [MQTT 5 sections 3.1.2.11.5 and 3.3.2.3.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)
 
+Each connection can retain one topic string per advertised alias. Each name is limited to 65,535 UTF-8 bytes and must fit inside `maxPacketBytes` along with the rest of its PUBLISH. These limits bound the encoded names, not exact JavaScript heap use. Set the advertised maximum to the number of aliases you are willing to retain from the broker.
+
 The Node framer still checks the raw Topic Name bytes for malformed UTF-8 and NUL before the retained parser can replace invalid bytes. The portable codec uses a fatal UTF-8 decoder. Valid Unicode and binary payloads preserve their existing representation.
 
 ## Verification
