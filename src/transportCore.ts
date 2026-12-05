@@ -1,0 +1,318 @@
+import { encodePacket } from './codec.js';
+import type { ByteInbound, ByteTransport, ByteWriter } from './byteTransport.js';
+import type { BytePlatform } from './bytePlatform.js';
+import { PacketInput } from './packetInput.js';
+import {
+  allowsNativeWrite,
+  recordNativeBudgetFailure,
+  resolveNativeWriteLimits,
+  type NativeWriteLimits,
+} from './nativeWriteBudget.js';
+import { acknowledgedQos, connectPortable, type PacketTransport, type PortableOptions } from './portable.js';
+import { resolvePublicationLimits } from './publicationAdmission.js';
+import type { ClientFactory, ClientSession } from './session.js';
+import { resolveSubscriptionLimits } from './subscriptionExchanges.js';
+import { resolveTimeout } from './timeout.js';
+import { invalidOption, MqttError, transportFailure } from './mqttError.js';
+import { capturePassword } from './password.js';
+import { captureWill, type WillMessage, type WillOptions } from './will.js';
+import { isSessionExpiryInterval, sessionBinding, type SessionBinding, type SessionState } from './sessionState.js';
+import type { ClientPacket } from './wireCodec.js';
+import type { ReadonlyDeep } from './util/bytes.js';
+
+export const flushNativeWrites = Symbol('flushNativeWrites');
+export type ByteWriterWithFlush = ByteWriter & { [flushNativeWrites]?(): void };
+
+export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array>
+  extends
+    Omit<PortableOptions<Bytes>, 'will' | 'password' | 'cleanStart' | 'sessionExpiryInterval' | 'session'>,
+    SessionOptions,
+    NativeWriteLimits {
+  /** The CONNECT password, at most 65,535 bytes. A string is sent as its UTF-8 bytes. */
+  password?: string | Uint8Array;
+  signal?: AbortSignal;
+  maxPacketBytes?: number;
+  will?: WillOptions;
+}
+
+/** The CONNECT fields and the client state that decide which MQTT session a connection opens or resumes. */
+export interface SessionOptions {
+  /**
+   * The CONNECT Clean Start flag. True asks the broker to discard any session it keeps for the client identifier and start
+   * a new one. False asks it to resume that session, and the CONNACK Session Present flag in `connection.sessionPresent`
+   * says whether it did. Defaults to true. False needs a `sessionState`, and `connect()` rejects with
+   * `ERR_MQTT_INVALID_ARGUMENT` when a subscription of that state was granted a QoS that the client has no handler for.
+   */
+  cleanStart?: boolean;
+  /**
+   * The CONNECT Session Expiry Interval: how many seconds the broker keeps the session after the connection closes. An
+   * integer from 0 to 4,294,967,295, where 4,294,967,295 means the session does not expire. When it is absent the client
+   * sends none, and the broker ends the session with the connection. The broker can lower it in CONNACK, and
+   * `connection.sessionExpiryInterval` holds the value in effect.
+   */
+  sessionExpiryInterval?: number;
+  /**
+   * The QoS 1 and QoS 2 exchanges that a connection did not finish, kept for the next connection of the same session.
+   * Pass the object `createSessionState()` returns. A connection with Clean Start false that the broker answers with
+   * Session Present true continues them before any new publication. The state also records the highest QoS that a
+   * subscription of the session was granted. A connection with Clean Start false needs the handlers for that QoS, and
+   * `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens without them.
+   */
+  sessionState?: SessionState;
+}
+
+function captureSessionOptions(
+  options: Readonly<SessionOptions>,
+  acknowledged: 0 | 1 | 2,
+): Readonly<{
+  cleanStart: boolean;
+  sessionExpiryInterval: number | undefined;
+  session: SessionBinding | undefined;
+  releaseSession: (() => void) | undefined;
+}> {
+  const {
+    cleanStart = true,
+    sessionExpiryInterval,
+    sessionState,
+  }: Readonly<Partial<Record<keyof SessionOptions, unknown>>> = options;
+  if (typeof cleanStart !== 'boolean') throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT cleanStart must be a boolean');
+  if (sessionExpiryInterval !== undefined && !isSessionExpiryInterval(sessionExpiryInterval, 0))
+    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT sessionExpiryInterval must be an integer from 0 to 4294967295');
+  const session = sessionBinding(sessionState);
+  if (sessionState !== undefined && session === undefined)
+    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT sessionState must come from createSessionState()');
+  // MQTT-3.2.2-4: a client without session state must close on Session Present true, so Clean Start false needs one.
+  if (!cleanStart && session === undefined)
+    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT cleanStart false needs a sessionState');
+  // The broker delivers to the subscriptions of the resumed session at the QoS it granted them, so the handlers for that
+  // QoS have to exist before the first PUBLISH arrives. Clean Start true makes the broker discard those subscriptions.
+  const granted = cleanStart ? 0 : (session?.grantedQos() ?? 0);
+  if (granted > acknowledged)
+    throw new MqttError(
+      'ERR_MQTT_INVALID_ARGUMENT',
+      'MQTT session state was granted a QoS ' +
+        String(granted) +
+        ' subscription, which needs ' +
+        (granted === 2 ? 'onQosTwoMessage and onQosOneMessage' : 'onQosOneMessage'),
+    );
+  const releaseSession = session?.claim();
+  if (session !== undefined && releaseSession === undefined)
+    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT session state is in use by another connection');
+  return { cleanStart, sessionExpiryInterval, session, releaseSession };
+}
+
+/**
+ * A client factory over a byte transport. The first `connect()` opens the transport, and later calls return the same
+ * promise. `platform` supplies the framer and the payload type.
+ */
+export function createByteClient<Bytes extends Uint8Array>(
+  transport: Readonly<ByteTransport>,
+  options: ReadonlyDeep<ByteClientOptions<Bytes>>,
+  platform: Readonly<BytePlatform<Bytes>>,
+): ClientFactory {
+  let connection: Promise<ClientSession> | undefined;
+  return {
+    // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost developer experience. `connect` returns the one stored promise to every caller, which the comment of `createByteClient` documents and the test 'opens once however often the factory connects' in test/byte-transport-conformance.test.ts relies on. An async method would return a new promise on each call, so a caller could no longer compare the promises.
+    connect() {
+      if (connection) return connection;
+      let start = () => {};
+      connection = new Promise((resolve, reject) => {
+        start = () => {
+          void connectOverBytes(transport, options, platform).then(resolve, reject);
+        };
+      });
+      // The opener can call connect() before it returns its writer.
+      start();
+      return connection;
+    },
+  };
+}
+
+/**
+ * Own one connection attempt over `transport`: abort, framing and inbound rules, encoding, the write budget and teardown.
+ * The transport only opens its connection and adapts its calls.
+ */
+async function connectOverBytes<Bytes extends Uint8Array>(
+  transport: Readonly<ByteTransport>,
+  options: ReadonlyDeep<ByteClientOptions<Bytes>>,
+  platform: Readonly<BytePlatform<Bytes>>,
+): Promise<ClientSession> {
+  const { name, supportsSharedSubscriptions = true, supportsPassword = true } = transport;
+  const { onDiagnostic, onSessionEnd, onQosOneMessage, onQosTwoMessage, signal } = options;
+  const isAborted = (): boolean => signal?.aborted === true;
+  const abortReason = () => {
+    const reason: unknown = signal?.reason;
+    return reason instanceof Error
+      ? reason
+      : Object.assign(new MqttError('ERR_MQTT_ABORTED', name + ' connection aborted', { cause: reason }), { name: 'AbortError' });
+  };
+  if (isAborted()) throw abortReason();
+
+  const timeoutMs = resolveTimeout(options.timeoutMs);
+  const publicationLimits = resolvePublicationLimits(options);
+  const subscriptionLimits = resolveSubscriptionLimits(options);
+  const writeLimits = resolveNativeWriteLimits(options);
+  const input = new PacketInput(options.maxPacketBytes, platform);
+  let will: WillMessage | undefined;
+  let password: Uint8Array | undefined;
+  let session: ReturnType<typeof captureSessionOptions>;
+  try {
+    password = supportsPassword ? capturePassword(options.password) : undefined;
+    will = captureWill(options.will);
+    session = captureSessionOptions(options, acknowledgedQos(options));
+  } catch (error) {
+    if (isAborted()) throw abortReason();
+    throw invalidOption(error, 'Invalid MQTT connection option');
+  }
+
+  // Cancels the open while no writer exists.
+  const opening = new AbortController();
+  let writer: ByteWriterWithFlush | undefined;
+  let forcedClose: Promise<void> | undefined;
+  // Whether the transport reported its end, a failure or input the core rejected.
+  let inputEnded = false;
+  const release = () => {
+    signal?.removeEventListener('abort', abort);
+  };
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `forceClose` calls `close(true)` on `opened`, which releases the transport's connection. The rule accepts only a read-only type, and that would be false for this parameter.
+  const forceClose = async (opened: ByteWriter): Promise<void> => {
+    if (forcedClose) return forcedClose;
+    let start = () => {};
+    forcedClose = new Promise<void>((resolve) => {
+      start = () => {
+        // The async call turns a writer's synchronous throw into the same rejection as its rejected close promise.
+        resolve((async () => opened.close(true))());
+      };
+    });
+    // A writer can report end or failure synchronously while closing.
+    start();
+    await forcedClose;
+  };
+  // Between the open resolving and `writer` being set, neither branch reaches the transport. The session's `listen` then
+  // reports the recorded failure at once, and the core closes the writer when `connectPortable` rejects.
+  const teardown = (reason: Readonly<Error>) => {
+    if (!writer) {
+      opening.abort(reason);
+      return;
+    }
+    // The input already holds the outcome, so a failing close has nothing left to report.
+    void forceClose(writer).catch(() => {});
+  };
+  const finish = (reason: Readonly<Error> | undefined) => {
+    release();
+    if (inputEnded || reason === undefined) return;
+    inputEnded = true;
+    teardown(reason);
+  };
+  const abort = () => {
+    release();
+    const reason = input.retire('abort', abortReason()) ?? abortReason();
+    teardown(reason);
+  };
+  signal?.addEventListener('abort', abort, { once: true });
+
+  const inbound: ByteInbound = {
+    bytes(chunk) {
+      const reason = input.push(chunk);
+      if (reason) finish(reason);
+    },
+    end(reason) {
+      let selected: Readonly<Error> | undefined;
+      try {
+        selected = input.remoteEnd(reason ?? new MqttError('ERR_MQTT_TRANSPORT', name + ' connection closed'));
+      } finally {
+        finish(selected ?? input.reason);
+      }
+    },
+    fail(error) {
+      try {
+        input.retire('error', error);
+      } finally {
+        // A broken transport is closed even when a graceful close already owns the input.
+        finish(input.reason ?? error);
+      }
+    },
+  };
+
+  try {
+    if (isAborted()) throw abortReason();
+    try {
+      writer = await transport.open(inbound, { signal: opening.signal, timeoutMs, maxPacketBytes: input.maxPacketBytes });
+    } catch (error) {
+      throw input.reason ?? transportFailure(error, name + ' open failed');
+    }
+    const opened = writer;
+    const packets: PacketTransport<Bytes> = {
+      supportsSharedSubscriptions,
+      async send(packet: ReadonlyDeep<ClientPacket>) {
+        const bytes = encodePacket(packet, { sharedSubscriptions: supportsSharedSubscriptions });
+        const wireBytes = bytes.length + (opened.frameOverhead?.(bytes.length) ?? 0);
+        const traffic = packet.cmd === 'publish' ? 'publication' : 'control';
+        let allowed = allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, traffic);
+        if (!allowed && opened[flushNativeWrites] !== undefined) {
+          opened[flushNativeWrites]();
+          allowed = allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, traffic);
+        }
+        if (!allowed) {
+          throw recordNativeBudgetFailure(packet, new Error(name + ' write budget exceeded'));
+        }
+        try {
+          await opened.write(bytes);
+        } catch (cause) {
+          if (packet.cmd === 'connect') {
+            // A failed CONNECT write must stop accepted input before the exchange unwinds.
+            if (cause instanceof Error) input.retire('error', cause);
+            else input.detachCore();
+          }
+          throw cause;
+        }
+      },
+      listen(onPacket, onClose, onProtocolError) {
+        return input.listen(onPacket, onClose, onProtocolError);
+      },
+      async close(force) {
+        input.detachCore();
+        try {
+          if (force === true) {
+            release();
+            await forceClose(opened);
+          } else {
+            if (forcedClose === undefined) await opened.close(false);
+            if (forcedClose !== undefined) await forcedClose;
+          }
+        } finally {
+          release();
+        }
+      },
+    };
+    // If the transport ended or failed while it opened, `listen` reports that at once and the session fails before it writes.
+    try {
+      const client = await connectPortable(packets, {
+        clientId: options.clientId,
+        username: options.username,
+        password,
+        will,
+        ...session,
+        onMessage: options.onMessage,
+        onDiagnostic,
+        onSessionEnd,
+        ...publicationLimits,
+        ...subscriptionLimits,
+        timeoutMs,
+        onQosOneMessage,
+        onQosTwoMessage,
+      });
+      if (isAborted()) throw abortReason();
+      return client;
+    } catch (error) {
+      // The session's error is the outcome; a failing close must not replace it.
+      await packets.close(true).catch(() => {});
+      throw error;
+    }
+  } catch (error) {
+    input.detachCore();
+    release();
+    session.releaseSession?.();
+    throw error;
+  }
+}
