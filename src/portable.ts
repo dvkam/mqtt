@@ -166,6 +166,7 @@ interface WaitingWrite {
 class PortableClient<Bytes extends Uint8Array> {
   private readonly transport: PacketTransport<Bytes>;
   private sendPacket: PacketTransport<Bytes>['send'];
+  private releaseTurn?: Promise<void>;
   private readonly onDiagnostic: DiagnosticObserver | undefined;
   private readonly onSessionEnd: SessionEndObserver | undefined;
   private readonly options: PortableOptions<Bytes>;
@@ -688,7 +689,7 @@ class PortableClient<Bytes extends Uint8Array> {
       // carries Packet Identifier not found, so the broker can drop what it holds. A graceful close answers nothing,
       // because the drain deadline may just have dropped an exchange that the session state keeps for a resume.
       if (code < 128 && this.activation === 'active' && !this.closing)
-        this.answer({ cmd: 'pubrel', messageId, reasonCode: this.unknownIdentifierReason() });
+        this.answerUnknown({ cmd: 'pubrel', messageId, reasonCode: this.unknownIdentifierReason() });
       else if (this.activation === 'opening') this.rejectBeforeConnack(cmd);
     } else if (matched !== 'ignored') this.session?.received(messageId, code, matched === 'resent');
   }
@@ -703,7 +704,7 @@ class PortableClient<Bytes extends Uint8Array> {
     }
     const released = this.inbound?.release(messageId);
     if (released === undefined) {
-      this.answer({ cmd: 'pubcomp', messageId, reasonCode: this.unknownIdentifierReason() });
+      this.answerUnknown({ cmd: 'pubcomp', messageId, reasonCode: this.unknownIdentifierReason() });
       return;
     }
     // The handler still runs, on this connection or since an earlier one, so the client has sent no PUBREC. A PUBCOMP
@@ -727,6 +728,16 @@ class PortableClient<Bytes extends Uint8Array> {
    */
   private unknownIdentifierReason(): 0 | 0x92 {
     return this.publications.packetLimit < 5 ? 0 : 0x92;
+  }
+
+  private answerUnknown(packet: Readonly<Extract<ClientPacket, { cmd: 'pubrel' | 'pubcomp' }>>): void {
+    if (this.session?.commit === undefined) {
+      this.answer(packet);
+      return;
+    }
+    void this.afterReleaseCommit(false, () => {
+      if (!this.writesEnded && !this.closing) this.answer(packet);
+    }).catch(this.failInbound.bind(this));
   }
 
   /**
@@ -863,28 +874,27 @@ class PortableClient<Bytes extends Uint8Array> {
    * continues an exchange whose PUBREC `open` made durable.
    */
   private releaseDurable(release: Release): Release {
-    // The last wait that has not ended. A store may fulfill one wait and make the next PUBREC durable in the same turn,
-    // and its commit then returns undefined. Each wait therefore follows the one before, so the PUBRELs keep the order of
-    // their PUBRECs (MQTT-4.6.0-4).
-    let turn: Promise<void> | undefined;
     return async (messageId, completion, resent) => {
       if (resent) return release(messageId, completion, resent);
       // The session can end during the wait. The queue then rejects this promise, and `release` never observes it.
       completion.catch(ignore);
-      await Promise.resolve();
-      const wait = this.commitAfter(turn, 'outbound-publish');
-      if (wait !== undefined) {
-        const ended = wait.catch(ignore);
-        turn = ended;
-        try {
-          await wait;
-        } finally {
-          if (turn === ended) turn = undefined;
-        }
-      }
-      // `answerPubrec` writes no PUBREL once a DISCONNECT is due (MQTT-3.14.4-1), also after this wait.
-      return release(messageId, completion, resent);
+      return this.afterReleaseCommit(true, async () => release(messageId, completion, resent));
     };
+  }
+
+  /** Launch replies in arrival order, without waiting for their writes or exchanges to settle. */
+  private async afterReleaseCommit<Result>(commit: boolean, write: () => Result): Promise<Awaited<Result>> {
+    const earlier = this.releaseTurn;
+    const ready = Promise.resolve().then(async () => {
+      await (commit ? this.commitAfter(earlier, 'outbound-publish') : earlier);
+      return { result: write() };
+    });
+    const turn = ready.then(ignore, ignore);
+    this.releaseTurn = turn;
+    const { result } = await ready.finally(() => {
+      if (this.releaseTurn === turn) this.releaseTurn = undefined;
+    });
+    return await result;
   }
 
   /**
@@ -1266,7 +1276,8 @@ class PortableClient<Bytes extends Uint8Array> {
   private async end(drainTimeoutMs: number | undefined, reasonCode: DisconnectOptions['reasonCode']): Promise<void> {
     try {
       const outbound = this.outbound;
-      if (drainTimeoutMs !== undefined && outbound?.hasActive === true) await outbound.waitForActive(drainTimeoutMs);
+      if (drainTimeoutMs !== undefined && outbound?.hasActive === true)
+        await outbound.waitForActive(drainTimeoutMs, this.session?.commit !== undefined);
       this.drainingPublications = false;
       this.stopKeepAlive();
       // MQTT-3.14.4-1: no packet may follow DISCONNECT.

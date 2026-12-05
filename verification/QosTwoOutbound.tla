@@ -6,7 +6,7 @@
 \* Source: src/outboundQosOne.ts (startTwoPhase, received, completed, stop, waitForActive, finishActive, resume, drain)
 \* Source: src/sessionState.ts (record, received, completed, resume)
 \* Source: src/portable.ts (releasePublication, answerPubrec, receiveQosTwoControl, endWrites, transmitDurable)
-\* Source: src/portable.ts (releaseDurable)
+\* Source: src/portable.ts (releaseDurable, afterReleaseCommit, answerUnknown)
 \* Tests: test/qos2-publish.test.ts, test/qos2-resume.test.ts, test/session-durable-order.test.ts
 \* Mapping: Dispatch is the identifier lease, record and the PUBLISH write in startTwoPhase, behind the quota test in
 \* drain. With a session state that makes its changes durable, Dispatch also takes the wait in transmitDurable for the
@@ -24,7 +24,8 @@
 \* the same queue. Resume assumes a state that holds the session. For a state that holds none, resume in the session
 \* state returns an error or adopts the broker's session, which SessionHeld covers. The waits in transmitDurable and
 \* releaseDurable are no steps of their own, so the model leaves out a DISCONNECT that becomes due during a wait, the
-\* operation deadline of a wait, a store that fails, and the order that each chain of waits keeps.
+\* operation deadline of a wait, a store that fails, and the order that each chain of waits keeps, including unknown
+\* identifier replies behind the pending PUBREL.
 EXTENDS Naturals, FiniteSets
 CONSTANT Fault
 VARIABLES connection, quota, phase, stored, outcome, accepted, completed, released, sealed, live, carried, drops

@@ -262,13 +262,14 @@ export class OutboundQosOne<Item> {
     return inFlight ?? noneInFlight;
   }
 
-  private finishActive(reason: Readonly<Error>, preserveAcknowledgments: boolean): void {
+  private finishActive(reason: Readonly<Error>, preserveAcknowledgments: boolean, durableRefusals = false): void {
     for (const { publication, identifier, rejectAck, acknowledgmentCode, phase } of this.active.values()) {
       publication.detach();
       // An accepting PUBREC does not settle a QoS 2 publication. Its PUBCOMP does.
       const settled =
         acknowledgmentCode !== undefined && (phase === undefined || phase === 'complete' || acknowledgmentCode >= 128);
-      if (preserveAcknowledgments && settled) reportAcknowledgment(publication, acknowledgmentCode);
+      if (preserveAcknowledgments && settled && !(durableRefusals && acknowledgmentCode >= 128))
+        reportAcknowledgment(publication, acknowledgmentCode);
       else publication.reject(reason);
       rejectAck(reason);
       identifier.release();
@@ -278,7 +279,7 @@ export class OutboundQosOne<Item> {
   }
 
   /** Call after stop(), so no new exchanges can join the set being drained. */
-  async waitForActive(timeoutMs: number): Promise<void> {
+  async waitForActive(timeoutMs: number, durableRefusals: boolean): Promise<void> {
     if (!this.hasActive) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -287,7 +288,7 @@ export class OutboundQosOne<Item> {
         timer = setTimeout(() => {
           // disconnect() started the drain, so the session no longer accepts work.
           const expired = new MqttError('ERR_MQTT_TIMEOUT', 'MQTT publish drain expired. Delivery outcome is unknown');
-          this.finishActive(expired, true);
+          this.finishActive(expired, true, durableRefusals);
         }, timeoutMs);
       });
     } finally {

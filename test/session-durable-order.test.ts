@@ -281,6 +281,28 @@ test('MQTT-4.6.0-4: a PUBREL waits for an earlier wait that is still open when t
   expect(sent().slice(3)).toEqual(['pubrel 1', 'pubrel 2', 'pubrel 3']);
 });
 
+test.each(['pubrec', 'pubrel'] as const)('an unknown-ID %s reply waits for an earlier PUBREL waiting on a commit', async (cmd) => {
+  const { store, peer, session, sent } = await open({
+    answer: (packet) => (packet.cmd === 'pubrel' && packet.messageId === 1 ? acknowledge(packet) : undefined),
+  });
+  const published = session.publish('a', 'x', { qos: 2 });
+  await settle();
+  store.flush();
+  await settle();
+  const before = store.commits();
+  peer.connection(0).deliver({ cmd: 'pubrec', messageId: 1, reasonCode: 0 });
+  await untilCommits(store, before + 1);
+  peer.connection(0).deliver({ cmd, messageId: 9, reasonCode: 0 });
+  await settle();
+  expect(sent()).toEqual(['publish a qos 2 id 1']);
+  store.flush();
+  await published;
+  await settle();
+  store.flush();
+  await settle();
+  expect(sent().slice(1)).toEqual(['pubrel 1', cmd === 'pubrec' ? 'pubrel 9' : 'pubcomp 9']);
+});
+
 test('MQTT-4.3.3-6: the PUBREC of a publication is durable before its PUBREL', async () => {
   const { store, peer, session, sent } = await open({
     answer: (packet) => (packet.cmd === 'pubrel' ? acknowledge(packet) : undefined),
@@ -553,6 +575,23 @@ test.each([
   expect(restarted(store).inFlight).toEqual([stored('refused', 1, qos)]);
   store.flush();
   await expect(refused.promise).rejects.toMatchObject({ code: 'ERR_MQTT_REFUSED', reasonCode: 0x87, fatal: false });
+  expect(restarted(store).inFlight).toEqual([]);
+});
+
+test.each([1, 2] as const)('drain expiry does not report an undurable QoS %i refusal', async (qos) => {
+  const { store, session, sent } = await open({ answer: refusing });
+  const refused = track(session.publish('refused', 'x', { qos }));
+  await settle();
+  store.flush();
+  await settle();
+  expect(refused.settled).toBe(false);
+  const closing = session.disconnect({ drainTimeoutMs: 10 });
+  await vi.advanceTimersByTimeAsync(10);
+  expect(sent()).toEqual([`publish refused qos ${String(qos)} id 1`, 'disconnect']);
+  expect(restarted(store).inFlight).toEqual([stored('refused', 1, qos)]);
+  await expect(refused.promise).rejects.toMatchObject({ code: 'ERR_MQTT_TIMEOUT' });
+  store.flush();
+  await closing;
   expect(restarted(store).inFlight).toEqual([]);
 });
 
