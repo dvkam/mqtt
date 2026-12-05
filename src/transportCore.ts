@@ -8,7 +8,7 @@ import {
   resolveNativeWriteLimits,
   type NativeWriteLimits,
 } from './nativeWriteBudget.js';
-import { acknowledgedQos, connectPortable, type PacketTransport, type PortableOptions } from './portable.js';
+import { acknowledgedQos, connectPortable, inboundReceiveMaximum, type PacketTransport, type PortableOptions } from './portable.js';
 import { resolvePublicationLimits } from './publicationAdmission.js';
 import type { ClientFactory, ClientSession } from './session.js';
 import { resolveSubscriptionLimits } from './subscriptionExchanges.js';
@@ -156,10 +156,14 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   let will: WillMessage | undefined;
   let password: Uint8Array | undefined;
   let session: ReturnType<typeof captureSessionOptions>;
+  let receiveMaximum: number | undefined;
   try {
     password = supportsPassword ? capturePassword(options.password) : undefined;
     will = captureWill(options.will);
-    session = captureSessionOptions(options, acknowledgedQos(options));
+    const acknowledged = acknowledgedQos(options);
+    // Before the session state is claimed, so a rejected option leaves it free.
+    receiveMaximum = inboundReceiveMaximum(options.receiveMaximum, acknowledged);
+    session = captureSessionOptions(options, acknowledged);
   } catch (error) {
     if (isAborted()) throw abortReason();
     throw invalidOption(error, 'Invalid MQTT connection option');
@@ -237,7 +241,11 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   try {
     if (isAborted()) throw abortReason();
     try {
-      writer = await transport.open(inbound, { signal: opening.signal, timeoutMs, maxPacketBytes: input.maxPacketBytes });
+      writer = await transport.open(inbound, {
+        signal: opening.signal,
+        timeoutMs,
+        maxPacketBytes: input.maxPacketBytes,
+      });
     } catch (error) {
       throw input.reason ?? transportFailure(error, name + ' open failed');
     }
@@ -301,6 +309,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
         timeoutMs,
         onQosOneMessage,
         onQosTwoMessage,
+        receiveMaximum,
       });
       if (isAborted()) throw abortReason();
       return client;
