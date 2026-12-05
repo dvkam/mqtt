@@ -8,7 +8,8 @@
 \* calling advanceInbound. Receive is receiveQosOne. HandlerSuccess is onQosOneMessage settling. AckStart is
 \* deliverQosOne entering the acknowledging phase and writing PUBACK. AckSettled is its finally block. Stop is
 \* disconnect. Fail is fail. HandlerFailure is the catch in deliverQosOne.
-\* Not modeled: Packet Identifier and DUP validation, redelivery after a reconnect, and the handler deadline.
+\* Not modeled: Packet Identifier and DUP validation, redelivery after a reconnect, the handler deadline, and the
+\* window above 1 that the receiveMaximum option gives queueQosOne.
 EXTENDS Naturals
 CONSTANT Fault
 VARIABLE state
