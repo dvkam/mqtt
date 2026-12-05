@@ -7,7 +7,10 @@ import { createByteClient, flushNativeWrites, type ByteClientOptions, type ByteW
 import { MqttError } from './mqttError.js';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 
-export type TcpTlsOptions = Pick<ConnectionOptions, 'ca' | 'cert' | 'key' | 'servername'>;
+export type TcpTlsOptions = Pick<
+  ConnectionOptions,
+  'ca' | 'cert' | 'key' | 'servername' | 'ALPNProtocols' | 'minVersion' | 'maxVersion'
+>;
 
 export interface TcpClientOptions extends ByteClientOptions<Buffer> {
   host: string;
@@ -41,18 +44,24 @@ async function openTcpSocket(
   const tlsOptions = options.tls;
   const connectionLabel = tlsOptions === undefined ? 'TCP' : 'TLS';
   const connectionEvent = tlsOptions === undefined ? 'connect' : 'secureConnect';
-  const socket =
+  // The offered list is read once, so the handshake offers exactly the protocols that the negotiation check accepts.
+  const offeredProtocols = tlsOptions === undefined ? [] : alpnProtocolList(tlsOptions.ALPNProtocols);
+  const tlsSocket =
     tlsOptions === undefined
-      ? createConnection({ host: options.host, port: options.port ?? 1883 })
+      ? undefined
       : tls.connect({
           ca: tlsOptions.ca,
           cert: tlsOptions.cert,
           key: tlsOptions.key,
+          ALPNProtocols: offeredProtocols.length === 0 ? undefined : alpnWireFormat(offeredProtocols),
+          minVersion: tlsOptions.minVersion,
+          maxVersion: tlsOptions.maxVersion,
           rejectUnauthorized: true,
           host: options.host,
           port: options.port ?? 8883,
           servername: tlsOptions.servername ?? (isIP(options.host) === 0 ? options.host : undefined),
         });
+  const socket = tlsSocket ?? createConnection({ host: options.host, port: options.port ?? 1883 });
   socket.setNoDelay(true);
   socket.on('error', (error: Readonly<Error>) => {
     inbound.fail(error);
@@ -127,6 +136,12 @@ async function openTcpSocket(
       context.signal.removeEventListener('abort', cancel);
     };
     const connected = () => {
+      const negotiated = tlsSocket?.alpnProtocol;
+      if (offeredProtocols.length > 0 && (typeof negotiated !== 'string' || !offeredProtocols.includes(negotiated))) {
+        // The close listener rejects the opening with this cause before any MQTT bytes are written.
+        socket.destroy(new MqttError('ERR_MQTT_TRANSPORT', 'TLS server did not negotiate an offered ALPN protocol'));
+        return;
+      }
       socket.off('close', failed);
       settle();
       resolve(writer);
@@ -139,4 +154,43 @@ async function openTcpSocket(
     socket.once(connectionEvent, connected);
     socket.once('close', failed);
   });
+}
+
+const maxAlpnProtocolBytes = 255;
+
+/**
+ * Narrow the caller's `ALPNProtocols` to separate protocol names. Each name is a latin1 string of its wire bytes, the
+ * form in which Node reports the negotiated protocol, and copying them keeps later caller writes from changing the offer.
+ */
+function alpnProtocolList(protocols: unknown): readonly string[] {
+  if (protocols === undefined) return [];
+  const invalid = () =>
+    new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'TLS ALPNProtocols must name protocols of 1 to 255 bytes each', { fatal: true });
+  const names: string[] = [];
+  if (Array.isArray(protocols)) {
+    const entries: readonly unknown[] = protocols;
+    for (const entry of entries) {
+      if (typeof entry !== 'string') throw invalid();
+      const name = Buffer.from(entry);
+      if (name.length === 0 || name.length > maxAlpnProtocolBytes) throw invalid();
+      names.push(name.toString('latin1'));
+    }
+    return names;
+  }
+  if (!ArrayBuffer.isView(protocols)) throw invalid();
+  // A byte view already holds the wire format, a length byte before each name.
+  const wire = Buffer.from(protocols.buffer, protocols.byteOffset, protocols.byteLength);
+  let offset = 0;
+  while (offset < wire.length) {
+    const length = wire[offset] ?? 0;
+    const end = offset + 1 + length;
+    if (length === 0 || end > wire.length) throw invalid();
+    names.push(wire.toString('latin1', offset + 1, end));
+    offset = end;
+  }
+  return names;
+}
+
+function alpnWireFormat(names: readonly string[]): Buffer {
+  return Buffer.from(names.map((name) => String.fromCharCode(name.length) + name).join(''), 'latin1');
 }

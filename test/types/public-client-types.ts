@@ -10,6 +10,7 @@ import type {
   SessionEnd,
   SessionState,
   TcpClientOptions,
+  TcpTlsOptions,
   UserProperty,
 } from '../../dist/index.js';
 
@@ -154,3 +155,14 @@ export type ConnectedEventReportsResumption = RequireTrue<
 export type PubackEventCarriesTheReasonCode = RequireTrue<
   Extract<ReconnectEvent, { kind: 'puback' }>['reasonCode'] extends number ? true : false
 >;
+
+export const tlsHandshakeSettings = {
+  ALPNProtocols: ['mqtt'],
+  minVersion: 'TLSv1.2',
+  maxVersion: 'TLSv1.3',
+} satisfies TcpTlsOptions;
+export const tlsWireAlpn = { ALPNProtocols: Buffer.from('\x04mqtt', 'latin1') } satisfies TcpTlsOptions;
+// @ts-expect-error The minimum version is a TLS protocol name.
+export const tlsUnknownVersion: TcpTlsOptions = { minVersion: 'TLSv2' };
+// @ts-expect-error Certificate verification cannot be disabled.
+export const tlsUnverified: TcpTlsOptions = { rejectUnauthorized: false };
