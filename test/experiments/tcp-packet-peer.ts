@@ -1,6 +1,6 @@
 import { createServer, type Socket } from 'node:net';
 import { once } from 'node:events';
-import { generate, parser, type IPublishPacket, type Packet } from 'mqtt-packet';
+import { generate, parser, type IConnectPacket, type IPublishPacket, type Packet } from 'mqtt-packet';
 import type { ReadonlyDeep } from '../../src/util/bytes.js';
 
 const publication = Uint8Array.of(0x30, 6, 0, 1, 97, 0, 104, 105);
@@ -11,6 +11,7 @@ export async function startTcpPacketPeer(mode: string, pingReply?: readonly numb
   const sockets = new Set<Socket>();
   const commands: string[] = [];
   const publications: ReadonlyDeep<IPublishPacket>[] = [];
+  const connects: ReadonlyDeep<IConnectPacket>[] = [];
   const disconnectReasons: number[] = [];
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler writes its replies to `socket` and adds it to `sockets`, whose sockets the peer destroys when it closes. The rule accepts only a read-only type, and that would be false for this parameter.
   const server = createServer((socket) => {
@@ -31,6 +32,7 @@ export async function startTcpPacketPeer(mode: string, pingReply?: readonly numb
     decoder.on('packet', (packet: ReadonlyDeep<Packet>) => {
       commands.push(packet.cmd);
       if (packet.cmd === 'connect') {
+        connects.push(packet);
         if (mode === 'fixed-connect' && pingReply) socket.write(Uint8Array.from(pingReply));
         else if (mode === 'limit-connect') socket.write(Uint8Array.of(0x20, 7));
         else if (mode === 'prefix-connect') socket.write(Uint8Array.from([...connack, ...excess]));
@@ -93,6 +95,7 @@ export async function startTcpPacketPeer(mode: string, pingReply?: readonly numb
     port: address.port,
     commands,
     publications,
+    connects,
     connections: () => sockets.size,
     disconnectReasons,
     endPartial() {
