@@ -42,6 +42,8 @@ export interface SessionState {
 
 /** What a connection reports to a reconnecting client about the stored publications of their shared session. */
 export interface SessionEvents {
+  /** The broker replaced the session and the connection discarded its publications. */
+  readonly dropped: (publications: readonly UncertainPublication[]) => void;
   /** The broker answered a publication that the connection continued after it resumed the session. */
   readonly resent: (kind: 'puback' | 'pubrec' | 'pubcomp', topic: string, messageId: number, reasonCode: number) => void;
 }
@@ -166,6 +168,7 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
     resume(connection, adopt) {
       const stored: StoredExchange[] = [];
       if (!connection.sessionPresent) {
+        events?.dropped(inFlight());
         publications.clear();
         releases.clear();
         inbound.clear();

@@ -366,6 +366,9 @@ export function createReconnectingClient<Options extends Reconnectable>(
 
   const shared = resume
     ? bindSessionState({
+        dropped(publications) {
+          for (const publication of publications) dropped.push(publication);
+        },
         resent(kind, topic, messageId, reasonCode) {
           const event: ReconnectEvent = { kind, topic, messageId, reasonCode };
           if (held === undefined) report(event);
@@ -506,10 +509,7 @@ export function createReconnectingClient<Options extends Reconnectable>(
       current = session;
       connectedAt = performance.now();
       const resumed = session.connection.sessionPresent;
-      if (shared !== undefined) {
-        cleanStart = false;
-        if (!resumed) dropped.push(...stored);
-      }
+      if (shared !== undefined) cleanStart = false;
       let holds = resumed && known;
       let subscriptions: SubscriptionRestore[] = [];
       if (!holds) {

@@ -63,7 +63,7 @@ const client = createReconnectingClient(
     resume: true,
     subscriptions: [{ topic: 'commands/sensor-7/#', qos: 1 }],
     onReconnect(event) {
-      if (event.kind === 'connected' && !event.resumed) for (const lost of event.dropped ?? []) console.warn('Dropped', lost.topic);
+      if (event.kind === 'connected') for (const lost of event.dropped ?? []) console.warn('Dropped', lost.topic);
       if ((event.kind === 'puback' || event.kind === 'pubrec') && event.reasonCode >= 0x80)
         console.warn('Refused', event.topic, event.reasonCode);
     },
@@ -82,6 +82,8 @@ Until a session has connected, each attempt sends the factory's `cleanStart` fla
 | Session Present true, a stored publication is retained, and CONNACK sets Retain Available 0 | The same conflict, because the broker no longer accepts the retained publication. |
 | Session Present true, and the session state holds no session | The client writes DISCONNECT with reason 0, the attempt fails with `ERR_MQTT_SESSION_MISSING`, and the client stops with reason `fatal`. Only a client whose factory options set `cleanStart: false` can get this answer. [A session that the state does not hold](#a-session-that-the-state-does-not-hold) |
 | Session Present true after Clean Start true | `ERR_MQTT_PROTOCOL` with reason 0x82, as before. A refused CONNACK with Session Present true still fails decoding with `Invalid CONNACK`. |
+
+If an attempt reads Session Present false and ends before reporting `connected`, the next `connected` event still lists the discarded publications in `dropped`, even if that connection resumes a session.
 
 The original publish promise rejected when its session ended, and the client does not settle it again. A caller reads the outcome of a continued publication from its events. A `puback` event ends a QoS 1 publication. A `pubrec` event with a reason of 0x80 or above ends a QoS 2 publication that the broker refused, and a `pubcomp` event ends one that the broker released. If the resumed session ends first, the publication is in `previous.uncertain` of the next `connected` event and stays stored.
 

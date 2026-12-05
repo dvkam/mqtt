@@ -977,6 +977,37 @@ test('the reconnecting client makes the subscriptions again and reports dropped 
   await reconnecting.disconnect();
 });
 
+test('a reconnect reports publications dropped by a CONNACK coalesced with Server Shutting Down', async () => {
+  const peer = exchangeBroker({
+    connack: (connection) => ({ sessionPresent: connection === 3 }),
+    answer: ({ cmd }, connection) =>
+      cmd === 'connect' && connection === 2 ? [{ cmd: 'disconnect', reasonCode: 0x8b }] : undefined,
+  });
+  const { client: reconnecting, events } = supervise(peer.transport);
+  const first = await reconnecting.session();
+  const lost = first.publish('sensor/1', 'reading', { qos: 1 });
+  await settle();
+  expect(peer.sent(0)).toContain('publish sensor/1 qos 1 id 2');
+  peer.connection(0).end();
+  await expect(lost).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+
+  await vi.advanceTimersByTimeAsync(5000);
+  await reconnecting.session();
+  expect(events.slice(1)).toMatchObject([
+    { kind: 'retrying', attempt: 2 },
+    { kind: 'retrying', attempt: 3, error: { code: 'ERR_MQTT_BROKER_DISCONNECT', reasonCode: 0x8b } },
+    {
+      kind: 'connected',
+      generation: 2,
+      resumed: true,
+      dropped: [{ topic: 'sensor/1', messageId: 2, qos: 1, acknowledged: false }],
+    },
+  ]);
+  expect(peer.sent(1)).toEqual([]);
+  expect(peer.sent(2)).toEqual(['subscribe']);
+  await reconnecting.disconnect();
+});
+
 test('a packet limit conflict retries within maxAttempts, keeps the publication and never sends it oversized or renumbered', async () => {
   const peer = broker({
     puback: (index) => index !== 1,

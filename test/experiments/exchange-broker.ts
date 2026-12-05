@@ -18,6 +18,7 @@ export interface ReadPacket {
 
 /** A packet the broker sends: an acknowledgment, or a PUBLISH whose payload is the UTF-8 bytes of `payload`. */
 export type Delivery =
+  | Readonly<{ cmd: 'disconnect'; reasonCode: number }>
   | Readonly<{ cmd: 'puback' | 'pubrec' | 'pubrel' | 'pubcomp'; messageId: number; reasonCode: number }>
   | Readonly<{ cmd: 'publish'; topic: string; payload: string; qos?: 0 }>
   | Readonly<{ cmd: 'publish'; topic: string; payload: string; qos: 1 | 2; messageId: number; dup?: boolean }>;
