@@ -20,7 +20,6 @@ function harness() {
     const received = [];
     const writer = await broker.transport.open(
       {
-        // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- ByteInbound.bytes in byteTransport.d.ts of the packed client takes the broker's bytes as a native Uint8Array.
         bytes(chunk) {
           received.push(...decoder.push(chunk));
         },

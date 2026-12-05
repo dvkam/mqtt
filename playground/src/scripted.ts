@@ -106,7 +106,7 @@ export function scriptedBroker(): ScriptedBroker {
                 send(encodePacket({ cmd: 'connack', sessionPresent: false, reasonCode: 0, receiveMaximum: 16, maximumQoS: 1 }));
                 break;
               case 'subscribe': {
-                const granted = packet.qos ?? 0;
+                const granted: 0 | 1 = packet.qos === 0 || packet.qos === undefined ? 0 : 1;
                 for (const filter of packet.topics) subscriptions.set(filter, granted);
                 send(encodePacket({ cmd: 'suback', messageId: packet.messageId, granted: packet.topics.map(() => granted) }));
                 for (const filter of packet.topics)
@@ -122,6 +122,11 @@ export function scriptedBroker(): ScriptedBroker {
                 break;
               case 'publish': {
                 const { topic, payload, qos = 0, retain = false } = packet;
+                if (qos === 2) {
+                  send(encodePacket({ cmd: 'disconnect', reasonCode: 0x9b }));
+                  current();
+                  return;
+                }
                 const refused = topic === 'playground/refused';
                 if (packet.qos === 1 && topic === 'playground/unacknowledged') break;
                 if (packet.qos === 1)
@@ -134,6 +139,9 @@ export function scriptedBroker(): ScriptedBroker {
                 break;
               case 'connack':
               case 'puback':
+              case 'pubrec':
+              case 'pubrel':
+              case 'pubcomp':
               case 'suback':
               case 'unsuback':
               case 'pingresp':

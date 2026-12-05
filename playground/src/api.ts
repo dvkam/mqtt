@@ -430,9 +430,11 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
         if (event.generation > 1) void subscribeAgain(event.session);
         break;
       case 'puback':
+      case 'pubrec':
+      case 'pubcomp':
         appendLog(
           'reconnects',
-          `PUBACK reason 0x${event.reasonCode.toString(16)} for ${event.topic} #${String(event.messageId)}, sent again after the resume`,
+          `${event.kind.toUpperCase()} reason 0x${event.reasonCode.toString(16)} for ${event.topic} #${String(event.messageId)}, sent again after the resume`,
           event.reasonCode < 0x80 ? 'ok' : 'error',
         );
         emit();
