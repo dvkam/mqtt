@@ -7,7 +7,10 @@ import { createByteClient, flushNativeWrites, type ByteClientOptions, type ByteW
 import { MqttError } from './mqttError.js';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 
-export type TcpTlsOptions = Pick<ConnectionOptions, 'ca' | 'cert' | 'key' | 'servername'>;
+export type TcpTlsOptions = Pick<
+  ConnectionOptions,
+  'ca' | 'cert' | 'key' | 'servername' | 'ALPNProtocols' | 'minVersion' | 'maxVersion'
+>;
 
 export interface TcpClientOptions extends ByteClientOptions<Buffer> {
   host: string;
@@ -48,6 +51,9 @@ async function openTcpSocket(
           ca: tlsOptions.ca,
           cert: tlsOptions.cert,
           key: tlsOptions.key,
+          ALPNProtocols: tlsOptions.ALPNProtocols,
+          minVersion: tlsOptions.minVersion,
+          maxVersion: tlsOptions.maxVersion,
           rejectUnauthorized: true,
           host: options.host,
           port: options.port ?? 8883,
@@ -127,6 +133,15 @@ async function openTcpSocket(
       context.signal.removeEventListener('abort', cancel);
     };
     const connected = () => {
+      if (
+        tlsOptions !== undefined &&
+        socket instanceof tls.TLSSocket &&
+        !negotiatedOfferedAlpn(tlsOptions.ALPNProtocols, socket.alpnProtocol)
+      ) {
+        // The close listener rejects the opening with the input failure recorded by the error listener.
+        socket.destroy(new MqttError('ERR_MQTT_TRANSPORT', 'TLS server did not negotiate an offered ALPN protocol'));
+        return;
+      }
       socket.off('close', failed);
       settle();
       resolve(writer);
@@ -139,4 +154,32 @@ async function openTcpSocket(
     socket.once(connectionEvent, connected);
     socket.once('close', failed);
   });
+}
+
+/** Report whether the handshake satisfies the caller's ALPN offer. A caller that offered no protocol accepts any outcome. */
+function negotiatedOfferedAlpn(offered: ReadonlyDeep<TcpTlsOptions['ALPNProtocols']>, negotiated: string | false | null): boolean {
+  if (offered === undefined) return true;
+  // Node decodes the negotiated protocol one byte per character, so compare it with the offered bytes.
+  const selected = typeof negotiated === 'string' ? Buffer.from(negotiated, 'latin1') : undefined;
+  let offeredAny = false;
+  if (ArrayBuffer.isView(offered)) {
+    // A single view holds the wire format, a sequence of length-prefixed protocol names.
+    const wire = new Uint8Array(offered.buffer, offered.byteOffset, offered.byteLength);
+    let offset = 0;
+    while (offset < wire.length) {
+      const length = wire[offset] ?? 0;
+      const start = offset + 1;
+      offset = start + length;
+      if (length === 0 || offset > wire.length) continue;
+      offeredAny = true;
+      if (selected?.equals(wire.subarray(start, offset)) === true) return true;
+    }
+    return !offeredAny;
+  }
+  for (const protocol of offered) {
+    if (protocol.length === 0) continue;
+    offeredAny = true;
+    if (selected?.equals(Buffer.from(protocol)) === true) return true;
+  }
+  return !offeredAny;
 }

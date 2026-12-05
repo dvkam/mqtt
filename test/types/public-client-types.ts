@@ -10,6 +10,7 @@ import type {
   SessionEnd,
   SessionState,
   TcpClientOptions,
+  TcpTlsOptions,
   UserProperty,
 } from '../../dist/index.js';
 
@@ -63,6 +64,17 @@ const websocketOptions: WebSocketClientOptions = {
 };
 
 export const tcpFactory: ClientFactory = createTcpClient(tcpOptions);
+
+export const tlsHandshakeOptions: TcpTlsOptions = {
+  ALPNProtocols: ['mqtt'],
+  minVersion: 'TLSv1.2',
+  maxVersion: 'TLSv1.3',
+};
+export const tlsWireAlpnOptions: TcpTlsOptions = { ALPNProtocols: Uint8Array.of(4, 0x6d, 0x71, 0x74, 0x74) };
+// @ts-expect-error The TCP client always verifies the broker certificate.
+export const unverifiedTlsOptions: TcpTlsOptions = { rejectUnauthorized: false };
+// @ts-expect-error A protocol version is one of the names Node accepts.
+export const unknownTlsVersion: TcpTlsOptions = { minVersion: 'TLSv2' };
 export const websocketFactory: ClientFactory = createWebSocketClient(websocketOptions);
 
 type NodePassword = NonNullable<TcpClientOptions['password']>;
