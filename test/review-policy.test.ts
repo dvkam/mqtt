@@ -130,7 +130,7 @@ test('model candidates use exact paths in the model header, not later comments',
 });
 
 test('pull request review reports model candidates using the base and head revisions', () => {
-  const workflow = readFileSync('.github/workflows/review-policy.yml', 'utf8');
+  const workflow = readFileSync('.github/workflows/review-policy.yml', 'utf8').replaceAll('\r\n', '\n');
   expect(workflow).toContain('\n  pull_request:\n');
   expect(workflow).toContain('fetch-depth: 0');
   expect(workflow).toContain('BASE_SHA: ${{ github.event.pull_request.base.sha }}');
