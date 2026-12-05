@@ -8,7 +8,7 @@ import {
   resolveNativeWriteLimits,
   type NativeWriteLimits,
 } from './nativeWriteBudget.js';
-import { acknowledgedQos, connectPortable, type PacketTransport, type PortableOptions } from './portable.js';
+import { acknowledgedQos, connectPortable, inboundReceiveMaximum, type PacketTransport, type PortableOptions } from './portable.js';
 import { resolvePublicationLimits } from './publicationAdmission.js';
 import type { ClientFactory, ClientSession } from './session.js';
 import { resolveSubscriptionLimits } from './subscriptionExchanges.js';
@@ -160,6 +160,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
     password = supportsPassword ? capturePassword(options.password) : undefined;
     will = captureWill(options.will);
     session = captureSessionOptions(options, acknowledgedQos(options));
+    inboundReceiveMaximum(options);
   } catch (error) {
     if (isAborted()) throw abortReason();
     throw invalidOption(error, 'Invalid MQTT connection option');
@@ -301,6 +302,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
         timeoutMs,
         onQosOneMessage,
         onQosTwoMessage,
+        receiveMaximum: options.receiveMaximum,
       });
       if (isAborted()) throw abortReason();
       return client;
