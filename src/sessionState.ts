@@ -55,23 +55,29 @@ export interface SessionEvents {
 export type StoredExchange = readonly [messageId: number, publication: OutgoingPublication, released: boolean];
 
 /**
- * The session state as the core uses it. Only `bindSessionState` builds one, so a bundle that never imports
- * `createSessionState` or `createReconnectingClient` leaves this code out. A durable journal for #14 can provide the same
- * members.
+ * What a connection holds while it uses a session state. A state has one lease at a time. Every member that changes the
+ * state is synchronous. A store that keeps its changes on a disk applies them to a copy in memory first and writes them
+ * later, and `commit` says when they are durable.
+ *
+ * A lease ends with `release`, and also when `drop` of its binding runs. After that `record`, `settle`, `received`,
+ * `completed` and `forget` change nothing. `granted` still counts after `release` until the session epoch changes,
+ * because a SUBACK can settle its `subscribe()` after the connection ended.
  */
-export interface SessionBinding {
-  readonly state: SessionState;
+export interface SessionLease {
   /**
-   * Reserve the state for the connection that will send `clientId`. Returns the release function. Returns the error that
-   * `connect()` rejects with when another connection holds the state, when `clientId` is empty, or when the state holds
-   * the session of another Client Identifier.
+   * Returns the session epoch that the lease writes to. The epoch counts the broker sessions that the state has held. It
+   * goes up when a CONNACK with Session Present false replaces a session that the state held, and when `drop` runs.
+   * `resume` with Session Present false moves the lease to the next epoch with the state when the state held a session.
+   * When it held none, the lease keeps its epoch for the first session. After `drop` the lease keeps the epoch it had. A
+   * call through a lease of an earlier epoch changes nothing.
    */
-  readonly claim: (clientId: string) => (() => void) | MqttError;
+  readonly epoch: () => number;
   /**
    * Continue the stored session after CONNACK. Session Present false drops everything stored, and the state then holds
    * the new session of the connection's Client Identifier. With Session Present true, returns the stored exchanges in the
-   * order to continue them. It returns the error that ends the connection when a publication no longer fits it, or when
-   * the state holds no session. With `adopt`, a state without a session takes the broker's session as its own instead.
+   * order to continue them. It returns the error that ends the connection when a publication no longer fits it, when
+   * the state holds no session, or when the lease has ended. With `adopt`, a state without a session takes the broker's
+   * session as its own instead.
    */
   readonly resume: (connection: Readonly<ConnectionInfo>, adopt: boolean) => MqttError | readonly StoredExchange[];
   /**
@@ -88,22 +94,59 @@ export interface SessionBinding {
   readonly received: (messageId: number, reasonCode: number, resent: boolean) => void;
   /** A PUBCOMP arrived, which ends the exchange of a QoS 2 publication. */
   readonly completed: (messageId: number, reasonCode: number, resent: boolean) => void;
-  /** The inbound QoS 2 publications whose exchange has not ended. The connection reports each step of a delivery. */
+  /** The write budget refused a new publication before writing it, so the broker never saw it. */
+  readonly forget: (messageId: number) => void;
+  /**
+   * The inbound QoS 2 publications whose exchange has not ended. The connection reports each step of a delivery. The
+   * leases of a state share one record, because a handler can settle after its connection ended. The token of a delivery
+   * keeps an outcome of an earlier epoch from changing anything.
+   */
   readonly inbound: InboundQosTwo;
   /** A SUBACK of this session granted `qos`. */
   readonly granted: (qos: 0 | 1 | 2) => void;
+  /**
+   * Absent on a store that keeps nothing durable, such as the state in memory. Returns undefined when every change made
+   * so far is durable. Otherwise it returns a promise that fulfills once every change made before the call is durable.
+   * The promise rejects when the store failed or another writer took it, and every later call then rejects the same
+   * way. The promises fulfill in the order of the calls.
+   *
+   * The client waits for it before it writes a packet that depends on a change: the first PUBLISH of a publication after
+   * `record`, PUBREL after `received`, PUBREC after `inbound.delivered`, PUBCOMP after `inbound.release`, and any packet
+   * after a `resume` that started or adopted a session. It also waits before it rejects a `publish()` whose publication
+   * the broker refused or the write budget turned away. A rejected promise ends the session with its error.
+   */
+  readonly commit?: () => Promise<void> | undefined;
+  /**
+   * The connection ended. The state can be claimed again at once. Returns the promise of the last commit, or undefined
+   * when every change is durable. `disconnect()` waits for that promise.
+   */
+  readonly release: () => Promise<void> | undefined;
+}
+
+/**
+ * The session state as the core uses it. `bindSessionState` builds the one in memory, so a bundle that never imports
+ * `createSessionState` or `createReconnectingClient` leaves that code out. A store that survives a process restart
+ * provides the same members and registers them with `registerSessionBinding`.
+ */
+export interface SessionBinding {
+  readonly state: SessionState;
+  /**
+   * Reserve the state for the connection that will send `clientId`. Returns the lease. Returns the error that
+   * `connect()` rejects with when another connection holds the state, when `clientId` is empty, or when the state holds
+   * the session of another Client Identifier.
+   */
+  readonly claim: (clientId: string) => SessionLease | MqttError;
   /**
    * The highest QoS that a SUBACK of this session granted, so the highest QoS at which the broker delivers to the
    * subscriptions the state knows. An unsubscribe does not lower it. Session Present false and `drop` reset it to 0.
    */
   readonly grantedQos: () => 0 | 1 | 2;
-  /** The write budget refused a new publication before writing it, so the broker never saw it. */
-  readonly forget: (messageId: number) => void;
   /** Whether the state holds a session: a connection with it accepted a CONNACK, and no `drop` followed. */
   readonly holdsSession: () => boolean;
   /**
-   * Delete every stored publication and inbound Packet Identifier, reset the granted QoS, and return the publications.
-   * The state then holds no session until a connection with it accepts a CONNACK.
+   * Delete every stored publication and inbound Packet Identifier, reset the granted QoS, start the next session epoch
+   * and return the publications. The state then holds no session until a connection with it accepts a CONNACK. A lease
+   * that is held ends.
    */
   readonly drop: () => readonly UncertainPublication[];
 }
@@ -125,13 +168,117 @@ function conflict(message: string): MqttError {
   return new MqttError('ERR_MQTT_SESSION_CONFLICT', message, { reasonCode: 0 });
 }
 
+/**
+ * The public state of a store. `inFlight` reads the stored publications in the order a resumed session continues them.
+ * Internal: a store calls it once and passes the state in the binding it gives to `registerSessionBinding`.
+ */
+export function sessionStateOf(inFlight: () => readonly UncertainPublication[]): SessionState {
+  const state: SessionState = {
+    [sessionStateBrand]: true,
+    get inFlight() {
+      return inFlight();
+    },
+  };
+  return Object.freeze(state);
+}
+
+/**
+ * Internal. Let a factory find `binding` when a caller passes `binding.state` as `sessionState`. No entry point exports
+ * it. A store in another module of this package uses it, and so does the test binding of the conformance suite.
+ */
+export function registerSessionBinding(binding: Readonly<SessionBinding>): void {
+  bindings.set(binding.state, binding);
+}
+
+type Stored = ReadonlyMap<number, OutgoingPublication>;
+
+interface Exchanges {
+  readonly publications: Stored;
+  /** The QoS 2 publications that have their PUBREC, in the order the PUBRECs arrived (MQTT-4.6.0-4). */
+  readonly releases: Stored;
+  /** Forget every stored publication. */
+  readonly clear: () => void;
+  readonly steps: Pick<SessionLease, 'record' | 'settle' | 'received' | 'completed' | 'forget'>;
+}
+
+/**
+ * The stored publications of one lease and the steps that change them. Each lease gets its own maps, which start as
+ * copies of what the state stores. The steps therefore need no check of their own to keep a lease that ended away from
+ * the state, and a session state costs a publish what it cost before it had leases.
+ */
+function exchanges(
+  stored: ReadonlyDeep<Stored>,
+  storedReleases: ReadonlyDeep<Stored>,
+  events: Readonly<SessionEvents> | undefined,
+): Exchanges {
+  const publications = new Map(stored);
+  const releases = new Map(storedReleases);
+  return {
+    publications,
+    releases,
+    clear() {
+      publications.clear();
+      releases.clear();
+    },
+    steps: {
+      record(publication: ReadonlyDeep<OutgoingPublication>, messageId) {
+        // The client claims every stored identifier when it resumes, so no new publication can get one.
+        if (publications.has(messageId) || releases.has(messageId))
+          throw new Error('MQTT session state already stores Packet Identifier ' + String(messageId));
+        const { payload, properties } = publication;
+        const correlationData = properties?.correlationData;
+        publications.set(messageId, {
+          ...publication,
+          payload: new Uint8Array(payload),
+          properties:
+            properties === undefined || correlationData === undefined
+              ? properties
+              : { ...properties, correlationData: new Uint8Array(correlationData) },
+        });
+      },
+      settle(messageId, reasonCode, resent) {
+        const topic = resent ? publications.get(messageId)?.topic : undefined;
+        publications.delete(messageId);
+        if (topic !== undefined) events?.resent('puback', topic, messageId, reasonCode);
+      },
+      received(messageId, reasonCode, resent) {
+        const publication = publications.get(messageId);
+        if (publication === undefined) return;
+        const { topic } = publication;
+        publications.delete(messageId);
+        if (reasonCode < 128)
+          releases.set(messageId, {
+            topic,
+            payload: noPayload,
+            payloadBytes: 0,
+            retain: false,
+            properties: undefined,
+            propertyBytes: 1,
+            qos: 2,
+          });
+        if (resent) events?.resent('pubrec', topic, messageId, reasonCode);
+      },
+      completed(messageId, reasonCode, resent) {
+        const topic = resent ? releases.get(messageId)?.topic : undefined;
+        releases.delete(messageId);
+        if (topic !== undefined) events?.resent('pubcomp', topic, messageId, reasonCode);
+      },
+      forget(messageId) {
+        publications.delete(messageId);
+      },
+    },
+  };
+}
+
 /** Bind a new in-memory store, with `events` for a reconnecting client. */
 export function bindSessionState(events?: Readonly<SessionEvents>): SessionBinding {
-  const publications = new Map<number, OutgoingPublication>();
-  // The QoS 2 publications that have their PUBREC, in the order the PUBRECs arrived (MQTT-4.6.0-4).
-  const releases = new Map<number, OutgoingPublication>();
+  // What the state stores: the maps of the lease that is held, and copies of them once it was released. `drop` puts new
+  // maps here. A call through a lease that ended therefore reaches maps that nothing reads.
+  let publications: Stored = new Map();
+  let releases: Stored = new Map();
   const inbound = inboundQosTwo();
   let grantedQos: 0 | 1 | 2 = 0;
+  let epoch = 0;
   const inFlight = (): UncertainPublication[] => {
     const list: UncertainPublication[] = [];
     for (const [messageId, { topic }] of releases) list.push({ topic, messageId, qos: 2, acknowledged: true });
@@ -142,14 +289,8 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
   // The Client Identifier whose session the state holds. A CONNACK that the connection accepts sets it, and `drop`
   // clears it.
   let owner: string | undefined;
-  const state: SessionState = {
-    [sessionStateBrand]: true,
-    get inFlight() {
-      return inFlight();
-    },
-  };
   const binding: SessionBinding = {
-    state: Object.freeze(state),
+    state: sessionStateOf(inFlight),
     claim(clientId) {
       if (claimed) return invalid('MQTT session state is in use by another connection');
       // A broker gives a connection without a Client Identifier a new one each time, so a later connection with the same
@@ -159,110 +300,92 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
         return invalid('MQTT session state holds the session of another Client Identifier');
       claimed = true;
       let released = false;
-      return () => {
-        if (released) return;
-        released = true;
-        claimed = false;
+      let leaseEpoch = epoch;
+      const { publications: own, releases: ownReleases, clear, steps } = exchanges(publications, releases, events);
+      publications = own;
+      releases = ownReleases;
+      // A plain object with each member written out. V8 keeps the properties of an object literal with an accessor or a
+      // spread in a hash table, and every call of a step would look its function up there.
+      return {
+        epoch: () => leaseEpoch,
+        resume(connection, adopt) {
+          if (released || leaseEpoch !== epoch) return conflict('MQTT session state no longer serves this connection');
+          const stored: StoredExchange[] = [];
+          if (!connection.sessionPresent) {
+            events?.dropped(inFlight());
+            clear();
+            inbound.clear();
+            grantedQos = 0;
+            // MQTT-3.2.2-5: the broker replaced the session that the state held, so the next epoch starts. A state that
+            // held none gets its first session in the epoch it has.
+            if (owner !== undefined) leaseEpoch = epoch += 1;
+            owner = connection.clientId;
+            return stored;
+          }
+          // MQTT-3.2.2-4: a client without session state must close the connection. After a DISCONNECT with reason 0 the
+          // broker keeps its session for the Session Expiry Interval in effect, so the caller can still adopt it or
+          // replace it with Clean Start true. The message names both, because a reconnecting client stops with this
+          // error.
+          if (owner === undefined && !adopt)
+            return new MqttError(
+              'ERR_MQTT_SESSION_MISSING',
+              'MQTT broker resumed a session that the session state does not hold. Set adoptBrokerSession to continue it, or cleanStart: true to replace it',
+              { reasonCode: 0 },
+            );
+          owner = connection.clientId;
+          // A PUBREL fits every Maximum Packet Size the client accepts, and no CONNACK capability applies to it.
+          for (const [messageId, publication] of ownReleases) stored.push([messageId, publication, true]);
+          const limit = connection.maximumPacketSize ?? Number.POSITIVE_INFINITY;
+          for (const [messageId, publication] of own) {
+            const { topic, payloadBytes, propertyBytes, retain, qos = 1 } = publication;
+            if (qos > connection.maximumQos)
+              return conflict('MQTT broker no longer accepts the stored QoS ' + String(qos) + ' publications');
+            if (publishSize(utf8Length(topic), payloadBytes, propertyBytes, qos) > limit)
+              return conflict('Stored MQTT publication exceeds the Maximum Packet Size');
+            if (retain && !connection.retainAvailable)
+              return conflict('Stored MQTT publication is retained, and the broker no longer allows retained messages');
+            stored.push([messageId, publication, false]);
+          }
+          return stored;
+        },
+        record: steps.record,
+        settle: steps.settle,
+        received: steps.received,
+        completed: steps.completed,
+        forget: steps.forget,
+        inbound,
+        granted(qos) {
+          if (leaseEpoch === epoch && qos > grantedQos) grantedQos = qos;
+        },
+        release() {
+          if (released) return undefined;
+          released = true;
+          claimed = false;
+          // A lease that `drop` ended has nothing to leave. Any other leaves copies, so its own maps are no longer the
+          // state.
+          if (leaseEpoch === epoch) {
+            publications = new Map(own);
+            releases = new Map(ownReleases);
+          }
+          clear();
+          return undefined;
+        },
       };
-    },
-    resume(connection, adopt) {
-      const stored: StoredExchange[] = [];
-      if (!connection.sessionPresent) {
-        events?.dropped(inFlight());
-        publications.clear();
-        releases.clear();
-        inbound.clear();
-        grantedQos = 0;
-        owner = connection.clientId;
-        return stored;
-      }
-      // MQTT-3.2.2-4: a client without session state must close the connection. After a DISCONNECT with reason 0 the
-      // broker keeps its session for the Session Expiry Interval in effect, so the caller can still adopt it or
-      // replace it with Clean Start true. The message names both, because a reconnecting client stops with this error.
-      if (owner === undefined && !adopt)
-        return new MqttError(
-          'ERR_MQTT_SESSION_MISSING',
-          'MQTT broker resumed a session that the session state does not hold. Set adoptBrokerSession to continue it, or cleanStart: true to replace it',
-          { reasonCode: 0 },
-        );
-      owner = connection.clientId;
-      // A PUBREL fits every Maximum Packet Size the client accepts, and no CONNACK capability applies to it.
-      for (const [messageId, publication] of releases) stored.push([messageId, publication, true]);
-      const limit = connection.maximumPacketSize ?? Number.POSITIVE_INFINITY;
-      for (const [messageId, publication] of publications) {
-        const { topic, payloadBytes, propertyBytes, retain, qos = 1 } = publication;
-        if (qos > connection.maximumQos)
-          return conflict('MQTT broker no longer accepts the stored QoS ' + String(qos) + ' publications');
-        if (publishSize(utf8Length(topic), payloadBytes, propertyBytes, qos) > limit)
-          return conflict('Stored MQTT publication exceeds the Maximum Packet Size');
-        if (retain && !connection.retainAvailable)
-          return conflict('Stored MQTT publication is retained, and the broker no longer allows retained messages');
-        stored.push([messageId, publication, false]);
-      }
-      return stored;
-    },
-    record(publication: ReadonlyDeep<OutgoingPublication>, messageId) {
-      // The client claims every stored identifier when it resumes, so no new publication can get one.
-      if (publications.has(messageId) || releases.has(messageId))
-        throw new Error('MQTT session state already stores Packet Identifier ' + String(messageId));
-      const { payload, properties } = publication;
-      const correlationData = properties?.correlationData;
-      publications.set(messageId, {
-        ...publication,
-        payload: new Uint8Array(payload),
-        properties:
-          properties === undefined || correlationData === undefined
-            ? properties
-            : { ...properties, correlationData: new Uint8Array(correlationData) },
-      });
-    },
-    settle(messageId, reasonCode, resent) {
-      const topic = resent ? publications.get(messageId)?.topic : undefined;
-      publications.delete(messageId);
-      if (topic !== undefined) events?.resent('puback', topic, messageId, reasonCode);
-    },
-    received(messageId, reasonCode, resent) {
-      const publication = publications.get(messageId);
-      if (publication === undefined) return;
-      const { topic } = publication;
-      publications.delete(messageId);
-      if (reasonCode < 128)
-        releases.set(messageId, {
-          topic,
-          payload: noPayload,
-          payloadBytes: 0,
-          retain: false,
-          properties: undefined,
-          propertyBytes: 1,
-          qos: 2,
-        });
-      if (resent) events?.resent('pubrec', topic, messageId, reasonCode);
-    },
-    completed(messageId, reasonCode, resent) {
-      const topic = resent ? releases.get(messageId)?.topic : undefined;
-      releases.delete(messageId);
-      if (topic !== undefined) events?.resent('pubcomp', topic, messageId, reasonCode);
-    },
-    inbound,
-    granted(qos) {
-      if (qos > grantedQos) grantedQos = qos;
     },
     grantedQos: () => grantedQos,
     holdsSession: () => owner !== undefined,
-    forget(messageId) {
-      publications.delete(messageId);
-    },
     drop() {
       const dropped = inFlight();
-      publications.clear();
-      releases.clear();
+      publications = new Map();
+      releases = new Map();
       inbound.clear();
       grantedQos = 0;
       owner = undefined;
+      epoch += 1;
       return dropped;
     },
   };
-  bindings.set(binding.state, binding);
+  registerSessionBinding(binding);
   return binding;
 }
 

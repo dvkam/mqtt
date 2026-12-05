@@ -5,7 +5,7 @@
 \* Source: src/sessionState.ts (bindSessionState, claim, resume, drop, owner)
 \* Source: src/transportCore.ts (captureSessionOptions, adoptBrokerSession)
 \* Source: src/portable.ts (receiveConnack)
-\* Tests: test/session-resume.test.ts
+\* Tests: test/session-resume.test.ts, test/session-store.test.ts
 \* Mapping: Connect is one connection, from captureSessionOptions to its end. Its first conjunct is the owner check in
 \* claim, which runs before the transport opens. The broker answers Session Present true when Clean Start is false and
 \* it keeps a session of the Client Identifier. resume sets owner on Session Present false. On Session Present true it
@@ -14,12 +14,13 @@
 \* session. The source has no variable for held. It names the Client Identifier whose broker session the stored
 \* exchanges belong to. receiveConnack checks the result before acceptance, which ConnackAgreement covers.
 \* Not modeled: A second program that connects under the same Client Identifier while the state holds the session,
-\* which the client cannot see. The claim of one connection at a time, the stored exchanges themselves, and the empty
-\* Client Identifier, which claim refuses. Session Present true after Clean Start true, which
-\* SessionPresentAgreement covers. The reconnecting client, which stops on ERR_MQTT_SESSION_MISSING and sends Clean
-\* Start true after a reset. The Session Expiry Interval is left out too. captureSessionOptions refuses Clean Start
-\* false without an interval for a state that holds no session, and the client does not notice a session that another
-\* program opens after its own expired at the broker.
+\* which the client cannot see. The lease that claim returns, with one connection at a time, the session epoch, and
+\* the rule that a lease which was released or dropped changes nothing. test/session-store-conformance.ts states
+\* those. The stored exchanges themselves, and the empty Client Identifier, which claim refuses. Session Present true
+\* after Clean Start true, which SessionPresentAgreement covers. The reconnecting client, which stops on
+\* ERR_MQTT_SESSION_MISSING and sends Clean Start true after a reset. The Session Expiry Interval is left out too.
+\* captureSessionOptions refuses Clean Start false without an interval for a state that holds no session, and the
+\* client does not notice a session that another program opens after its own expired at the broker.
 CONSTANT Fault
 Clients == {"a", "b"}
 VARIABLES owner, held, broker, unheld, refusedHeld, lost

@@ -31,7 +31,7 @@ import { isPubackReason } from './pubackReason.js';
 import { takeNativeBudgetFailure } from './nativeWriteBudget.js';
 import type { WillMessage } from './will.js';
 import { copyUserProperties } from './userProperties.js';
-import type { SessionBinding, StoredExchange } from './sessionState.js';
+import type { SessionLease, StoredExchange } from './sessionState.js';
 import type { ReadonlyDeep } from './util/bytes.js';
 
 export type { ClientDiagnostic, DiagnosticObserver } from './diagnostics.js';
@@ -79,10 +79,11 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
   cleanStart?: boolean;
   /** Seconds, sent as the CONNECT Session Expiry Interval when set. */
   sessionExpiryInterval?: number;
-  /** The state that keeps unfinished QoS 1 and QoS 2 exchanges across connections, claimed for this connection. */
-  session?: SessionBinding;
-  /** Releases the claim on `session`. The client calls it when the connection ends. */
-  releaseSession?: () => void;
+  /**
+   * The lease on the state that keeps unfinished QoS 1 and QoS 2 exchanges across connections. The client releases it
+   * when the connection ends.
+   */
+  session?: SessionLease;
   /** Whether `session` takes a session that the broker kept and it does not hold. Defaults to false. */
   adoptBrokerSession?: boolean;
   timeoutMs?: number;
@@ -165,14 +166,16 @@ interface WaitingWrite {
 class PortableClient<Bytes extends Uint8Array> {
   private readonly transport: PacketTransport<Bytes>;
   private sendPacket: PacketTransport<Bytes>['send'];
+  private releaseTurn?: Promise<void>;
   private readonly onDiagnostic: DiagnosticObserver | undefined;
   private readonly onSessionEnd: SessionEndObserver | undefined;
   private readonly options: PortableOptions<Bytes>;
   private readonly clientId: string;
   private readonly will: WillMessage | undefined;
   private readonly cleanStart: boolean;
-  private readonly session: SessionBinding | undefined;
-  private readonly releaseSession: (() => void) | undefined;
+  private readonly session: SessionLease | undefined;
+  // The last commit of a session state that makes its changes durable, from the release of the lease.
+  private released?: Promise<void>;
   private resending?: Promise<unknown>;
   // Set while resends are unwritten: `unwritten` counts them, and `waiting` holds the QoS 0 publications that wait for
   // them. New QoS 1 and QoS 2 publications wait in the OutboundQosOne queue instead.
@@ -229,7 +232,9 @@ class PortableClient<Bytes extends Uint8Array> {
     this.will = options.will;
     this.cleanStart = options.cleanStart ?? true;
     this.session = options.session;
-    this.releaseSession = options.releaseSession;
+    // Only a session state that makes its changes durable has `commit`. Every other session keeps the packet writer as it
+    // is. A PUBCOMP can follow a CONNACK before open() continues, so the wrapper is in place before the CONNECT.
+    if (this.session?.commit !== undefined) this.sendPacket = this.sendDurably(this.sendPacket);
     this.onQosOneMessage = options.onQosOneMessage;
     this.onQosTwoMessage = options.onQosTwoMessage;
     this.acknowledgedQos = acknowledgedQos(options);
@@ -465,16 +470,23 @@ class PortableClient<Bytes extends Uint8Array> {
       this.subscriptions.limitPacketSize(connection.maximumPacketSize);
     }
     acceptConnection?.(connection);
+    const transmit = this.transmitter(false);
+    const release = this.releasePublication.bind(this);
     // A broker with Maximum QoS 0 still gets the PUBREL of a stored QoS 2 exchange that has its PUBREC.
     const outbound = new OutboundQosOne<OutgoingPublication>(
       receiveMaximum,
       this.identifiers,
-      this.transmitter(false),
-      this.releasePublication.bind(this),
+      // Only a session state that makes its changes durable has `commit`. Every other session keeps the transmit and
+      // release functions as they are, so its message path does not change.
+      this.session?.commit === undefined ? transmit : this.transmitDurable(transmit),
+      this.session?.commit === undefined ? release : this.releaseDurable(release),
       isQosTwo,
       this.session?.record,
     );
     this.outbound = outbound;
+    // A session that this CONNACK started or that the state adopted is a change of the state. It is durable before any
+    // packet follows the CONNACK, so a restarted process does not continue the session that the broker replaced.
+    if (this.session?.commit !== undefined) await this.commitStep('operation');
     const resumed = reply.resends?.();
     if (resumed !== undefined && resumed.length > 0) {
       const resends: Resumed<OutgoingPublication>[] = [];
@@ -678,7 +690,7 @@ class PortableClient<Bytes extends Uint8Array> {
       // carries Packet Identifier not found, so the broker can drop what it holds. A graceful close answers nothing,
       // because the drain deadline may just have dropped an exchange that the session state keeps for a resume.
       if (code < 128 && this.activation === 'active' && !this.closing)
-        this.answer({ cmd: 'pubrel', messageId, reasonCode: this.unknownIdentifierReason() });
+        this.answerUnknown({ cmd: 'pubrel', messageId, reasonCode: this.unknownIdentifierReason() });
       else if (this.activation === 'opening') this.rejectBeforeConnack(cmd);
     } else if (matched !== 'ignored') this.session?.received(messageId, code, matched === 'resent');
   }
@@ -693,7 +705,7 @@ class PortableClient<Bytes extends Uint8Array> {
     }
     const released = this.inbound?.release(messageId);
     if (released === undefined) {
-      this.answer({ cmd: 'pubcomp', messageId, reasonCode: this.unknownIdentifierReason() });
+      this.answerUnknown({ cmd: 'pubcomp', messageId, reasonCode: this.unknownIdentifierReason() });
       return;
     }
     // The handler still runs, on this connection or since an earlier one, so the client has sent no PUBREC. A PUBCOMP
@@ -717,6 +729,16 @@ class PortableClient<Bytes extends Uint8Array> {
    */
   private unknownIdentifierReason(): 0 | 0x92 {
     return this.publications.packetLimit < 5 ? 0 : 0x92;
+  }
+
+  private answerUnknown(packet: Readonly<Extract<ClientPacket, { cmd: 'pubrel' | 'pubcomp' }>>): void {
+    if (this.session?.commit === undefined) {
+      this.answer(packet);
+      return;
+    }
+    void this.afterReleaseCommit(false, () => {
+      if (!this.writesEnded && !this.closing) this.answer(packet);
+    }).catch(this.failInbound.bind(this));
   }
 
   /**
@@ -800,6 +822,168 @@ class PortableClient<Bytes extends Uint8Array> {
         await sent?.catch(() => {});
       }
     };
+  }
+
+  /**
+   * The transmit function for a session state that makes its changes durable. The record of a publication is durable
+   * before its first PUBLISH leaves, so a restarted process knows every Packet Identifier that the broker may hold. A
+   * refusal by the broker and a withdrawal by the write budget are durable before the caller learns of them. The caller
+   * may then publish the message again, and a restarted process must not send the stored copy as well (MQTT-4.4.0-2).
+   */
+  private transmitDurable(transmit: Transmit): Transmit {
+    // The last wait that has not ended. A store may fulfill one wait and make the next record durable in the same turn,
+    // and its commit then returns undefined. Each wait therefore follows the one before, so the PUBLISH packets keep the
+    // order of their records, which is the order a resumed session sends them again in (MQTT-4.6.0-1).
+    let turn: Promise<void> | undefined;
+    return async (
+      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `publication` carries the caller's payload, which `transmit` puts into the PUBLISH packet without a copy and hands to `PacketTransport.send` as writable (`packetTransport` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
+      publication,
+      messageId,
+      acknowledgment,
+    ) => {
+      // The session can end during the first wait. The queue then rejects this promise, and `transmit` never observes it.
+      acknowledgment.catch(ignore);
+      const wait = this.commitAfter(turn, 'outbound-publish');
+      if (wait !== undefined) {
+        const ended = wait.catch(ignore);
+        turn = ended;
+        try {
+          await wait;
+        } finally {
+          if (turn === ended) turn = undefined;
+        }
+      }
+      // MQTT-3.14.4-1: nothing follows a DISCONNECT that became due during the wait. The record stays for a resume.
+      if (this.writesEnded) throw this.writesEnded;
+      let code: number | undefined;
+      try {
+        code = await transmit(publication, messageId, acknowledgment);
+        return code;
+      } finally {
+        // A refusal by the broker removed the publication from the session state. So did a write budget error, which
+        // rejects `transmit` and leaves the session open. A session that ended commits nothing more.
+        if ((code === undefined || code >= 128) && this.failure === undefined) await this.commitStep('outbound-publish');
+      }
+    };
+  }
+
+  /**
+   * The release function for a session state that makes its changes durable. The record that the PUBREC arrived is
+   * durable before the PUBREL leaves. Otherwise a restarted process would send the PUBLISH again after the broker
+   * released the message, which delivers it twice. The queue calls this function while the PUBREC is handled, and the
+   * packet listener stores the PUBREC after that call, so the commit starts one microtask later. A resent PUBREL
+   * continues an exchange whose PUBREC `open` made durable.
+   */
+  private releaseDurable(release: Release): Release {
+    return async (messageId, completion, resent) => {
+      if (resent) return release(messageId, completion, resent);
+      // The session can end during the wait. The queue then rejects this promise, and `release` never observes it.
+      completion.catch(ignore);
+      return this.afterReleaseCommit(true, async () => release(messageId, completion, resent));
+    };
+  }
+
+  /** Launch replies in arrival order, without waiting for their writes or exchanges to settle. */
+  private async afterReleaseCommit<Result>(commit: boolean, write: () => Result): Promise<Awaited<Result>> {
+    const earlier = this.releaseTurn;
+    const ready = Promise.resolve().then(async () => {
+      await (commit ? this.commitAfter(earlier, 'outbound-publish') : earlier);
+      return { result: write() };
+    });
+    const turn = ready.then(ignore, ignore);
+    this.releaseTurn = turn;
+    const { result } = await ready.finally(() => {
+      if (this.releaseTurn === turn) this.releaseTurn = undefined;
+    });
+    return await result;
+  }
+
+  /**
+   * The packet writer for a session state that makes its changes durable. A PUBREC leaves once the delivery it confirms
+   * is durable, also when a handler of an earlier connection made it. Otherwise a restarted process has no record of the
+   * delivery, and the window in which the handler runs twice lasts until the PUBREC reaches the broker. A PUBCOMP leaves
+   * once the end of its exchange is durable. Otherwise a restarted process keeps a Packet Identifier that the broker has
+   * freed, and a new message that reuses it gets PUBREC without a delivery. Both callers change the session state before
+   * they write, in the same turn. PUBREC and PUBCOMP share one chain, so each wait follows the wait of the PUBREC or
+   * PUBCOMP before it, as the waits before PUBLISH and PUBREL each follow the one before. The receive slot holds a new
+   * message until the PUBCOMP before it is written, but a PUBLISH that the broker sends again for a delivery of an
+   * earlier connection gets its PUBREC without the slot. A store may fulfill the wait of that PUBREC inside the commit
+   * of the next delivery and return undefined, and the PUBRECs would then leave out of order (MQTT-4.6.0-3).
+   */
+  private sendDurably(send: PacketTransport<Bytes>['send']): PacketTransport<Bytes>['send'] {
+    // The last wait that has not ended.
+    let turn: Promise<void> | undefined;
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` goes to `PacketTransport.send`, and the transport receives it as its own with writable fields and a writable payload (`packetTransport` in test/types/mutable-contracts.ts replaces the payload). A read-only parameter type would be false.
+    return async (packet) => {
+      if (packet.cmd === 'pubrec' || packet.cmd === 'pubcomp') {
+        // The callers have deadlines of their own.
+        const wait = this.commitAfter(turn, undefined);
+        if (wait !== undefined) {
+          const ended = wait.catch(ignore);
+          turn = ended;
+          try {
+            await wait;
+          } finally {
+            if (turn === ended) turn = undefined;
+          }
+        }
+        // MQTT-3.14.4-1: nothing follows a DISCONNECT that became due during the wait. A session that ended before the
+        // call has no wait, and its change may not be durable either.
+        if (this.writesEnded) throw this.writesEnded;
+      }
+      await send(packet);
+    };
+  }
+
+  /**
+   * Commit the changes made so far and return the wait for that commit, which also waits for `earlier`, the wait of the
+   * packet before. The commit starts in the caller's turn, so a change of that turn joins the batch that waits. Returns
+   * undefined when nothing waits, and when the session ended, because a session that ended commits nothing more. With
+   * `deadlineOwner` the wait runs under the operation deadline.
+   */
+  private commitAfter(
+    earlier: Readonly<Promise<void>> | undefined,
+    deadlineOwner: DeadlineOwner | undefined,
+  ): Promise<void> | undefined {
+    if (this.failure !== undefined) return undefined;
+    const committed = this.session?.commit?.();
+    if (committed === undefined && earlier === undefined) return undefined;
+    const durable = committed === undefined ? undefined : this.durable(committed);
+    // The wait can end first, at its deadline or with the session, and nothing else observes this promise then.
+    durable?.catch(ignore);
+    const wait = async (): Promise<void> => {
+      if (earlier !== undefined) await earlier;
+      if (durable !== undefined) await durable;
+    };
+    return deadlineOwner === undefined ? wait() : this.run(wait, deadlineOwner);
+  }
+
+  /** Wait under the operation deadline until the session state has made its changes durable. */
+  private async commitStep(deadlineOwner: DeadlineOwner): Promise<void> {
+    const committed = this.session?.commit?.();
+    if (committed === undefined) return;
+    const durable = this.durable(committed);
+    // The operation below can end first, at its deadline or with the session, and nothing else observes this promise then.
+    durable.catch(ignore);
+    await this.run(async () => durable, deadlineOwner);
+  }
+
+  /**
+   * Wait for a commit of the session state. A store that fails can no longer keep what the session promised, so the
+   * session ends with the error of the store. The DISCONNECT with reason 0 leaves the broker's session to the connection
+   * that follows. A session that already ended has written its last packet and closed its transport, so a later failure
+   * changes nothing. Once a DISCONNECT is due, the session closes the transport without a second DISCONNECT
+   * (MQTT-3.14.4-1).
+   */
+  private async durable(committed: Readonly<Promise<void>>): Promise<void> {
+    try {
+      await committed;
+    } catch (reason) {
+      const failure = storeFailure(reason);
+      if (this.failure === undefined) void this.abort(failure, this.writesEnded === undefined ? 0 : undefined).catch(ignore);
+      // The session failed in the call above, unless it had failed before.
+      throw this.failure ?? failure;
+    }
   }
 
   /**
@@ -1093,7 +1277,8 @@ class PortableClient<Bytes extends Uint8Array> {
   private async end(drainTimeoutMs: number | undefined, reasonCode: DisconnectOptions['reasonCode']): Promise<void> {
     try {
       const outbound = this.outbound;
-      if (drainTimeoutMs !== undefined && outbound?.hasActive === true) await outbound.waitForActive(drainTimeoutMs);
+      if (drainTimeoutMs !== undefined && outbound?.hasActive === true)
+        await outbound.waitForActive(drainTimeoutMs, this.session?.commit !== undefined);
       this.drainingPublications = false;
       this.stopKeepAlive();
       // MQTT-3.14.4-1: no packet may follow DISCONNECT.
@@ -1109,6 +1294,23 @@ class PortableClient<Bytes extends Uint8Array> {
     }
     this.fail(new MqttError('ERR_MQTT_CLOSING', 'Client disconnected'), 'disconnect');
     await this.transport.close();
+    // `disconnect()` resolves once the session state has made the last changes durable. The session has ended, so the
+    // operation deadline rejects only this call.
+    const released = this.released;
+    if (released === undefined) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        reject(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT operation timed out'));
+      }, this.timeoutMs);
+    });
+    try {
+      await Promise.race([released, deadline]);
+    } catch (reason) {
+      throw storeFailure(reason);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private async exchange(
@@ -1178,7 +1380,10 @@ class PortableClient<Bytes extends Uint8Array> {
   private fail(error: Readonly<Error>, kind: 'error' | 'disconnect' = 'error'): void {
     if (this.failure) return;
     this.failure = error;
-    this.releaseSession?.();
+    const released = this.session?.release();
+    // `end` waits for the last commit. After an error nothing waits for it, and that error stays the outcome.
+    released?.catch(ignore);
+    this.released = released;
     // Held QoS 1 and QoS 2 publications stay queued until retire rejects them.
     this.endWrites(error);
     this.drainingPublications = false;
@@ -1246,6 +1451,11 @@ function publishPacket(publication: OutgoingPublication, messageId?: number, dup
   };
 }
 
+type Transmit = ConstructorParameters<typeof OutboundQosOne<OutgoingPublication>>[2];
+type Release = ConstructorParameters<typeof OutboundQosOne<OutgoingPublication>>[3];
+
+function ignore(): void {}
+
 function isQosTwo({ qos }: Readonly<Pick<OutgoingPublication, 'qos'>>): boolean {
   return qos === 2;
 }
@@ -1260,6 +1470,14 @@ function uncertainPublication(
 
 function sessionError(error: Readonly<Error>, uncertain: readonly UncertainPublication[] | undefined): SessionEnd {
   return uncertain === undefined || uncertain.length === 0 ? { kind: 'error', error } : { kind: 'error', error, uncertain };
+}
+
+/**
+ * The error that a failed store ends the session with: its own Error, a plain Error with a value that is not one as the
+ * cause, and a fatal copy of a non-fatal `MqttError`.
+ */
+function storeFailure(reason: unknown): Error {
+  return endingFailure(reason instanceof Error ? reason : new Error('MQTT session state failed', { cause: reason }));
 }
 
 function closingError(): MqttError {

@@ -1,6 +1,64 @@
 # Session journal
 
-Status: not available yet. A session state that survives a process restart is [#14](https://github.com/dvkam/mqtt/issues/14). So far the repository holds the byte format of the journal and its recovery rules, in `src/journalFormat.ts`. No entry point exports that module, nothing reads or writes a file yet, and no client option refers to it. Until the rest lands, the session state lives in memory. [Resuming the session](reconnect.md#resuming-the-session)
+Status: not available yet. A session state that survives a process restart is [#14](https://github.com/dvkam/mqtt/issues/14). So far the repository holds two parts of it. The byte format of the journal and its recovery rules are in `src/journalFormat.ts`. The interface between the client and a store that makes its changes durable is in `src/sessionState.ts`, and the client waits for such a store where the section below says. No entry point exports either, nothing reads or writes a file yet, and no client option refers to a journal. Until the rest lands, the session state lives in memory. [Resuming the session](reconnect.md#resuming-the-session)
+
+## The client and its store
+
+The client keeps the session state behind an internal interface, `SessionBinding` in `src/sessionState.ts`. `createSessionState()` returns the state in memory. A store that survives a restart provides the same members and registers them with `registerSessionBinding`. The same rules hold for both, and `test/session-store-conformance.ts` states them as tests that any store has to pass.
+
+### The lease
+
+A connection claims the state before its transport opens and gets a lease. One lease exists at a time. The lease carries every step that changes the state, and each step is synchronous. A store that writes to a disk applies a step to a copy in memory and writes it later.
+
+| Member | When the client calls it |
+| --- | --- |
+| `resume` | After CONNACK, with the Session Present flag. It returns the stored exchanges or the error that ends the connection. |
+| `record` | When a new QoS 1 or QoS 2 publication gets its Packet Identifier, before its first PUBLISH. |
+| `settle` | When a PUBACK arrives. |
+| `received` | When a PUBREC arrives. |
+| `completed` | When a PUBCOMP arrives. |
+| `forget` | When the write budget turned a new publication away before any byte of it left. |
+| `inbound.begin`, `inbound.failed` | When the handler of an inbound QoS 2 message starts, and when it fails. A store writes nothing for them. |
+| `inbound.delivered` | When that handler fulfilled. |
+| `inbound.release` | When the PUBREL arrives. |
+| `granted` | When a SUBACK grants a QoS. |
+| `commit` | Before each packet of the next table. A store that keeps nothing durable has no `commit`. |
+| `release` | When the connection ended. |
+
+The lease has a session epoch. The epoch counts the broker sessions that the state has held. It goes up when a CONNACK with Session Present false replaces a session that the state held, and when a reconnecting client resets the state. A step through a lease of an earlier epoch changes nothing, and neither does a step through a lease that was released. Two exceptions follow from the client. A handler of an inbound QoS 2 message can settle after its connection ended, so `inbound.delivered` and `inbound.failed` still count, and the token of the delivery keeps them away from a later session. A `subscribe()` can settle just after its connection ended, so `granted` counts until the epoch changes.
+
+### What waits for a commit
+
+`commit()` returns undefined when every change is durable. Otherwise it returns a promise that fulfills once every change made before the call is durable. The client waits for it before it writes a packet that tells the broker something the state must not forget.
+
+| Before the client writes | This is durable | Without the wait, a process that stops in between |
+| --- | --- | --- |
+| The first PUBLISH of a QoS 1 or QoS 2 publication | The publication with its Packet Identifier | Forgets a Packet Identifier that the broker holds. A new QoS 2 publication with that identifier gets PUBREC and is never delivered (MQTT-4.3.3-10). |
+| PUBREL | That the PUBREC arrived | Sends the PUBLISH again after the broker released the message, which delivers it twice (MQTT-4.3.3-6). |
+| PUBREC | That the handler fulfilled | Has no record of the delivery. When the PUBREC did not reach the broker, the broker sends the PUBLISH again and the handler runs a second time, so the window depends on the network. With the wait, only a stop between the handler's return and the commit runs the handler twice. |
+| PUBCOMP | That the PUBREL arrived | Keeps a Packet Identifier that the broker has freed. The broker may give it to a new message (MQTT-4.3.3-12), which then gets PUBREC without a delivery. |
+| Any packet after a CONNACK that started or adopted a session | The new session | Continues, after a restart, the session that the broker replaced. |
+| SUBSCRIBE | Nothing yet. The design records the requested QoS before the SUBSCRIBE when it raises the stored bound, and that step, `requested`, comes with a later pull request. | Keeps only the granted QoS, from the SUBACK on and once a later commit made it durable. After a restart that lost a SUBACK or its record, `connect()` with `cleanStart: false` checks the handlers against a QoS that is too low. A delivery at a QoS that the client has no handler for then ends the session with `ERR_MQTT_PROTOCOL` and reason 0x9B, as [Error codes](errors.md#gaps) describes. |
+
+The client also waits before `publish()` rejects for a refusal by the broker or for a write budget error. The caller may publish the message again once it knows, and a restarted process must not send the stored copy as well (MQTT-4.4.0-2). `disconnect()` resolves once the last changes are durable. It waits for them after the DISCONNECT went out and the transport closed, and `onSessionEnd` has reported `disconnect` by then. When the store fails in that wait, `disconnect()` rejects with the error of the store, because the last changes are not durable and no other channel reports an error after the session ended. When the wait outlasts `timeoutMs`, `disconnect()` rejects with `ERR_MQTT_TIMEOUT`. In both cases the client writes nothing more and closes nothing again.
+
+Nothing waits for the record of a PUBACK or a PUBCOMP. A process that stops before it is durable sends the PUBLISH again with DUP, which QoS 1 allows, or a PUBREL that the broker answers with PUBCOMP.
+
+Four more rules for the wait:
+
+- The PUBLISH packets of new publications leave in the order of their records, which is the order a resumed session sends them again in (MQTT-4.6.0-1). The PUBRELs leave in the order the PUBRECs arrived (MQTT-4.6.0-4), and the PUBRECs in the order of their PUBLISH packets (MQTT-4.6.0-3). A store may fulfill one wait and make the next change durable in the same turn, and `commit()` then returns undefined for the next one. So each wait before a first PUBLISH also waits for the wait of the PUBLISH before it, and each wait before a PUBREL for that of the PUBREL before it. PUBREC and PUBCOMP share one chain, so each wait before either also waits for the wait of the PUBREC or PUBCOMP before it. The receive slot alone does not order the PUBRECs, because a PUBLISH that the broker sends again for a delivery of an earlier connection gets its PUBREC without the slot. The client calls `commit()` in the turn of the change, so a change joins the batch that waits, and it calls `commit()` no more once the session ended.
+- The operation timeout covers it. A commit that outlasts `timeoutMs` ends the session with `ERR_MQTT_TIMEOUT`, and the packet is not written. The record can still reach the disk, and the next connection then sends the publication.
+- A commit that rejects ends the session with the error of the store. The client writes DISCONNECT with reason 0, so the broker keeps its session. When `disconnect()` already made its DISCONNECT due, the client writes no second one and closes the transport. A commit that rejects after the session ended changes nothing on the wire.
+- A DISCONNECT that became due during the wait is the last packet (MQTT-3.14.4-1). The change stays stored for the next connection.
+
+The state in memory has no `commit`. The waits sit in wrappers that the client installs only for a store with `commit`, so the message path of every other session is the code it was before the lease.
+
+### What a store must get right
+
+`test/session-store.test.ts` runs the suite against the state in memory and against a test store, `test/experiments/durable-session.ts`, which logs each change and makes it durable when the test says so or one loop turn later. `test/session-durable-order.test.ts` drives the public client with that store and checks each row of the table on the wire. Two mistakes of a store with a group commit are in the suite, each with a store that makes it:
+
+- A batch that starts inside the first `commit()` of a loop turn holds one change, and every other change of that turn waits for a second write. The batch has to start one turn later.
+- A `commit()` that starts the batch has to return the promise it took before the start. A store that returns what its variable holds afterwards returns undefined, the client takes that for "everything is durable", and the packet leaves before its record is on the disk.
 
 ## Segment format, version 1
 

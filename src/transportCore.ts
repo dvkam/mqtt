@@ -17,7 +17,7 @@ import { resolveTimeout } from './timeout.js';
 import { invalidOption, MqttError, transportFailure } from './mqttError.js';
 import { capturePassword } from './password.js';
 import { captureWill, type WillMessage, type WillOptions } from './will.js';
-import { isSessionExpiryInterval, sessionBinding, type SessionBinding, type SessionState } from './sessionState.js';
+import { isSessionExpiryInterval, sessionBinding, type SessionLease, type SessionState } from './sessionState.js';
 import { encodeWithInboundTopicAliasMaximum, type ClientPacket } from './wireCodec.js';
 import type { ReadonlyDeep } from './util/bytes.js';
 import { OutboundTopicAliases, resolveOutboundTopicAliasMaximum } from './outboundTopicAliases.js';
@@ -87,8 +87,7 @@ function captureSessionOptions(
 ): Readonly<{
   cleanStart: boolean;
   sessionExpiryInterval: number | undefined;
-  session: SessionBinding | undefined;
-  releaseSession: (() => void) | undefined;
+  session: SessionLease | undefined;
   adoptBrokerSession: boolean;
 }> {
   const {
@@ -102,11 +101,11 @@ function captureSessionOptions(
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT adoptBrokerSession must be a boolean');
   if (sessionExpiryInterval !== undefined && !isSessionExpiryInterval(sessionExpiryInterval, 0))
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT sessionExpiryInterval must be an integer from 0 to 4294967295');
-  const session = sessionBinding(sessionState);
-  if (sessionState !== undefined && session === undefined)
+  const binding = sessionBinding(sessionState);
+  if (sessionState !== undefined && binding === undefined)
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT sessionState must come from createSessionState()');
   // MQTT-3.2.2-4: a client without session state must close on Session Present true, so Clean Start false needs one.
-  if (!cleanStart && session === undefined)
+  if (!cleanStart && binding === undefined)
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT cleanStart false needs a sessionState');
   // A CONNECT without a Session Expiry Interval, or with 0, makes the broker end the session when this connection
   // closes (MQTT 5 section 3.1.2.11.2). The client would refuse to continue a session that the state does not hold, and
@@ -116,7 +115,7 @@ function captureSessionOptions(
     !cleanStart &&
     !adoptBrokerSession &&
     clientId !== '' &&
-    session?.holdsSession() === false &&
+    binding?.holdsSession() === false &&
     (sessionExpiryInterval ?? 0) === 0
   )
     throw new MqttError(
@@ -125,7 +124,7 @@ function captureSessionOptions(
     );
   // The broker delivers to the subscriptions of the resumed session at the QoS it granted them, so the handlers for that
   // QoS have to exist before the first PUBLISH arrives. Clean Start true makes the broker discard those subscriptions.
-  const granted = cleanStart ? 0 : (session?.grantedQos() ?? 0);
+  const granted = cleanStart ? 0 : (binding?.grantedQos() ?? 0);
   if (granted > acknowledged)
     throw new MqttError(
       'ERR_MQTT_INVALID_ARGUMENT',
@@ -134,9 +133,9 @@ function captureSessionOptions(
         ' subscription, which needs ' +
         (granted === 2 ? 'onQosTwoMessage and onQosOneMessage' : 'onQosOneMessage'),
     );
-  const releaseSession = session?.claim(clientId);
-  if (releaseSession instanceof MqttError) throw releaseSession;
-  return { cleanStart, sessionExpiryInterval, session, releaseSession, adoptBrokerSession };
+  const session = binding?.claim(clientId);
+  if (session instanceof MqttError) throw session;
+  return { cleanStart, sessionExpiryInterval, session, adoptBrokerSession };
 }
 
 /**
@@ -194,13 +193,13 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   const input = new PacketInput(options.maxPacketBytes, platform, inboundAliasMaximum);
   let will: WillMessage | undefined;
   let password: Uint8Array | undefined;
-  let session: ReturnType<typeof captureSessionOptions>;
+  let sessionOptions: ReturnType<typeof captureSessionOptions>;
   let aliasMaximum: number;
   try {
     password = supportsPassword ? capturePassword(options.password) : undefined;
     will = captureWill(options.will);
     aliasMaximum = resolveOutboundTopicAliasMaximum(options.outboundTopicAliasMaximum);
-    session = captureSessionOptions(options, clientId, acknowledgedQos(options));
+    sessionOptions = captureSessionOptions(options, clientId, acknowledgedQos(options));
   } catch (error) {
     if (isAborted()) throw abortReason();
     throw invalidOption(error, 'Invalid MQTT connection option');
@@ -373,7 +372,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
           username: options.username,
           password,
           will,
-          ...session,
+          ...sessionOptions,
           onMessage: options.onMessage,
           onDiagnostic,
           onSessionEnd,
@@ -395,7 +394,8 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   } catch (error) {
     input.detachCore();
     release();
-    session.releaseSession?.();
+    // The open failed before a client held the lease, or the client released it already.
+    sessionOptions.session?.release()?.catch(() => {});
     throw error;
   }
 }

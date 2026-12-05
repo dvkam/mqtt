@@ -11,6 +11,70 @@ Two terms used below:
 - The inbound rules are what the client does with each packet the broker sends: which packet types it accepts, how it shapes QoS 0 and QoS 1 messages, how it handles AUTH, and how it closes. At 351f172 the Node clients apply them in `src/nodePacketListener.ts` and `src/nodePacketInput.ts`, and the browser client has its own in `src/browserClient.ts` and `src/browserTransport.ts`.
 - A packet-level seam is a public hook for a custom transport that sends and receives decoded MQTT packets instead of bytes.
 
+## A lease on the session state, and a commit that the client waits for
+
+Written on 29 November 2026 (UTC), for [#14](https://github.com/dvkam/mqtt/issues/14). This is the second step of the journal design that the entry "The session journal is a segment of checksummed commit frames" describes. The options below were not put to the owner as a question. The first question was part of the design, whose recommendation the working session took as the plan. The pull request author chose among the others, and the owner has not accepted any of them yet. Status: in the pull request for `feat/session-lease`, not merged when this entry was written. No store that writes to a disk exists yet, and no public option changes.
+
+Question: how does a store that writes to a disk fit a client whose session state steps are synchronous?
+
+| Option | Trade-off |
+| --- | --- |
+| Synchronous steps that write and sync before they return | No client code changes its order. The event loop of the application stops for every sync, which the design measured at about 5,100 QoS 1 publishes per second on its disk, at any number of publishes in flight. |
+| Asynchronous steps that the client awaits | One code path for every store. The state in memory pays a promise and a microtask turn for each publish, which the design measured as 32 percent fewer QoS 1 publishes per second. |
+| Synchronous steps on a copy in memory, and one `commit()` that the client waits for where a packet depends on a change (chosen, recommended by the design) | A store writes the changes of one loop turn as one batch. The design measured 2,100 to 2,800 publishes per second with one publish in flight and 28,000 with 32. The state in memory has no `commit` and pays nothing. The client has to wait at each place, and a place that is forgotten breaks the promise of the store without an error. The tests of this pull request fail for each missing wait. |
+
+Reason given by the pull request author: a library must not stop the event loop of its host for a device flush, and this is the only option whose cost for the state in memory is zero.
+
+Question: where do the waits sit?
+
+| Option | Trade-off |
+| --- | --- |
+| In the functions that write each packet, behind a test for `commit` | One place for each packet. Every publish of every client runs the test, and the functions are on the message path, so the change needs a measurement to show that it costs nothing. An earlier commit of this branch did this for PUBREL, PUBREC and PUBCOMP. |
+| In wrappers that only a lease with `commit` gets (chosen) | `open` wraps the transmit function before the first PUBLISH and the release function before PUBREL, and the constructor wraps the packet writer before PUBREC and PUBCOMP. The message path functions in `src/portable.ts`, `src/transportCore.ts` and the other files that `AGENTS.md` lists stay byte identical in the build. The steps `record`, `settle`, `received`, `completed` and `forget` moved into `exchanges()` in `src/sessionState.ts`, and their built code has the same tokens with a deeper indentation. A session with a durable store calls one or two more functions for each packet. |
+| In one wrapper around the packet writer, for every packet type | Every message path function stays identical. The client marks a PUBREL as handed over before it calls the writer, so a PUBCOMP that arrived during the wait would end an exchange whose PUBREL had not left. |
+
+Reason given by the pull request author: the proof by identity is stronger than a measurement. The wrapper of the release function waits before `answerPubrec` runs, so it waits before the PUBREL is marked as handed over. It also waits for the wait of the PUBREC before, so the PUBRELs keep the order of their PUBRECs when a store fulfills one wait and returns undefined for a later one. A review found that the wrapper of the transmit function lacked that chain, so the PUBLISH packets could leave out of record order (MQTT-4.6.0-1). It now has the same chain. A second review found the same gap for PUBREC: a PUBLISH that the broker sends again for a delivery of an earlier connection gets its PUBREC without the receive slot, so a later delivery could overtake it (MQTT-4.6.0-3). The packet writer now chains its PUBREC and PUBCOMP waits too, in one chain, so a PUBCOMP also waits for a PUBREC before it. Each wait calls `commit()` in the turn of its change and only then waits for the wait before it, so a change joins the batch that waits, and no commit starts after the session ended.
+
+Question: how does the state keep a connection that ended from changing it?
+
+| Option | Trade-off |
+| --- | --- |
+| One comparison in each step | Simple to read. Each QoS 1 publish with a session state runs two more comparisons, in `record` and `settle`. |
+| Maps of its own for each lease (chosen) | A step through a lease that ended changes maps that nothing reads, so the steps are the code they were. The state copies its maps when a lease is claimed and when it is released, which is work in proportion to the stored publications, twice for each connection. A client object that the application keeps after its connection ended keeps one such copy alive. |
+
+Reason given by the pull request author: the steps run for each message and a claim runs for each connection.
+
+Question: when does a lease stop changing the state?
+
+| Option | Trade-off |
+| --- | --- |
+| When the session epoch changes, as the design said | A connection that ended could still remove a stored publication of its session, through a late write budget error, while a later connection sends it again. |
+| When it is released, and when the state is reset (chosen) | One rule that a journal can also follow: after the release nothing is appended. The epoch stays in the lease for the journal, which writes it into each frame. Two steps are exempt. A handler of an inbound QoS 2 message can settle after its connection ended, so its outcome still counts, guarded by the token of its delivery as before. A SUBACK can settle its `subscribe()` just after the connection ended, so `granted` counts until the epoch changes. |
+
+Reason given by the pull request author: nothing in the client needs the weaker rule, and the stronger one is easier to test.
+
+Question: what happens when a commit rejects?
+
+| Option | Trade-off |
+| --- | --- |
+| The session ends with the error of the store, and the client writes DISCONNECT with reason 0 (chosen, as the design said) | Nothing the client promised after that point would hold, so it stops. Reason 0 leaves the broker's session to the next connection and discards the Will. |
+| The session ends without DISCONNECT | The broker publishes the Will of a client whose connection was healthy. |
+| The call that waited rejects and the session goes on | Later packets would leave without their records. |
+
+Reason given by the pull request author: `ERR_MQTT_SESSION_CONFLICT` and `ERR_MQTT_SESSION_MISSING` already end a connection this way when the fault is on the client's side of the session.
+
+Consequences, added by the pull request author:
+
+- `SessionBinding.claim` returns a `SessionLease` or the error. The steps moved from the binding to the lease. `grantedQos`, `drop` and `state` stay on the binding. All of it is internal, as before.
+- `registerSessionBinding` and `sessionStateOf` are exported from `src/sessionState.ts` and from no entry point, so that a store in another module can provide a state.
+- The public type `ByteClientOptions` loses the member `releaseSession`. It came from an internal options type by accident. No factory read a value that a caller set.
+- A publication that waits for its record has its Packet Identifier. When the session ends in that wait, `uncertain` lists it although no byte of it left, because the next connection of the session sends it.
+- The stub publication that the state in memory keeps for a QoS 2 publication with its PUBREC stays. The design wanted a record with only the topic. The queue reports each exchange through its publication, so the client would have to build the same stub, and the step that makes it is on the QoS 2 path.
+- The design also named `requested`, `subscribed`, `hasSubscriptions` and `observe`. They come with the pull requests that need them.
+- After `disconnect()` wrote its DISCONNECT, a commit that rejects writes nothing and closes nothing again, and `disconnect()` rejects with the error of the store. The last changes are not durable, and the session has no other channel for an error after it ended. Resolving would hide a store that lost them. The wait of `disconnect()` for the last commit ends at `timeoutMs` with `ERR_MQTT_TIMEOUT`, as every other wait for a commit does. A review of the pull request led to both, the pull request author chose them, and neither was put to the owner as a question.
+
+What follows: [Session journal](journal.md#the-client-and-its-store) describes the lease and the waits. The file journal implements the lease and has to pass `test/session-store-conformance.ts`.
+
 ## Close on a broker session that the session state does not hold, and bind the state to a Client Identifier
 
 Written on 29 November 2026 (UTC), for [#14](https://github.com/dvkam/mqtt/issues/14). This is the first step of the journal design that the entry "The session journal is a segment of checksummed commit frames" describes. The first question below is with the owner and is not decided. The pull request builds its third option, so that the owner can keep the option `adoptBrokerSession` or delete it. The other questions were not put to the owner. The pull request author chose among them, a review of the pull request changed two of the choices, and the owner has not accepted them yet. Status: in the pull request for `feat/session-identity`, not merged when this entry was written.
