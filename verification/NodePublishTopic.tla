@@ -4,8 +4,8 @@
 \* Source: src/wireProperties.ts (decodeUtf8)
 \* Tests: test/inbound-publish-topic.test.ts
 \* Mapping: Complete is publishTopic. Dispatch is the decoded packet leaving the decoder.
-\* Not modeled: An empty topic, wildcard characters and Topic Alias, which validateInboundTopic in
-\* src/inboundTopic.ts checks.
+\* Not modeled: Wildcard characters and an empty topic without a Topic Alias, which validateInboundTopic checks.
+\* The InboundTopicAliases model covers alias resolution after the byte-level checks.
 CONSTANT Fault
 VARIABLES phase, shape, delivered
 vars == <<phase, shape, delivered>>

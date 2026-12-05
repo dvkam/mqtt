@@ -1,6 +1,7 @@
-import type { BytePlatform } from './bytePlatform.js';
+import type { BytePlatform, FramerFactoryOptions } from './bytePlatform.js';
 import { inboundPacketListener } from './inboundPackets.js';
 import { validateInboundTopic } from './inboundTopic.js';
+import { createInboundTopicResolver } from './inboundTopicAliases.js';
 import type { PacketFramer } from './packetFramer.js';
 import type { PacketTransport } from './portable.js';
 import { endingFailure } from './mqttError.js';
@@ -29,16 +30,30 @@ export class PacketInput<Bytes extends Uint8Array> {
   private registered = false;
   private terminal: Termination | undefined;
 
-  constructor(maxPacketBytes: number | undefined, platform: BytePlatform<Bytes>) {
+  constructor(maxPacketBytes: number | undefined, platform: BytePlatform<Bytes>, topicAliasMaximum = 0) {
     this.toBytes = platform.bytes;
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The receiver of `packet` becomes its owner and delivers it to the application, which may write its fields (`PacketTopicIsWritable` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
+    const receive: FramerFactoryOptions['onPacket'] = (packet) => {
+      if (packet.cmd === 'publish') validateInboundTopic(packet.topic, packet.topicAlias !== undefined);
+      this.registration?.received(packet);
+    };
     this.decoder = platform.framer({
       maxPacketBytes,
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The receiver of `packet` becomes its owner and delivers it to the application, which may write its fields (`PacketTopicIsWritable` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
-      onPacket: (packet) => {
-        if (packet.cmd === 'publish') validateInboundTopic(packet.topic, packet.topicAlias !== undefined);
-        this.registration?.received(packet);
-      },
+      onPacket: topicAliasMaximum === 0 ? receive : this.receiveWithTopicAliases(topicAliasMaximum),
     });
+  }
+
+  private receiveWithTopicAliases(maximum: number): FramerFactoryOptions['onPacket'] {
+    const resolveTopic = createInboundTopicResolver(maximum);
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The decoded packet needs a writable topic for alias resolution and the receiver owns its bytes. A read-only parameter would require copying the bytes before delivery.
+    return (packet) => {
+      const registration = this.registration;
+      if (packet.cmd === 'publish') {
+        if (registration === undefined) validateInboundTopic(packet.topic, packet.topicAlias !== undefined);
+        else packet.topic = resolveTopic(packet.topic, packet.topicAlias);
+      }
+      registration?.received(packet);
+    };
   }
 
   get reason(): Error | undefined {

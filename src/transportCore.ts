@@ -1,6 +1,7 @@
-import { encodePacket } from './codec.js';
+import { encodePacket as encodeWirePacket } from './codec.js';
 import type { ByteInbound, ByteTransport, ByteWriter } from './byteTransport.js';
 import type { BytePlatform } from './bytePlatform.js';
+import { resolveInboundTopicAliasMaximum } from './inboundTopicAliases.js';
 import { PacketInput } from './packetInput.js';
 import {
   allowsNativeWrite,
@@ -17,7 +18,7 @@ import { invalidOption, MqttError, transportFailure } from './mqttError.js';
 import { capturePassword } from './password.js';
 import { captureWill, type WillMessage, type WillOptions } from './will.js';
 import { isSessionExpiryInterval, sessionBinding, type SessionBinding, type SessionState } from './sessionState.js';
-import type { ClientPacket } from './wireCodec.js';
+import { encodeWithInboundTopicAliasMaximum, type ClientPacket } from './wireCodec.js';
 import type { ReadonlyDeep } from './util/bytes.js';
 import { OutboundTopicAliases, resolveOutboundTopicAliasMaximum } from './outboundTopicAliases.js';
 
@@ -36,6 +37,8 @@ export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array>
   will?: WillOptions;
   /** Maximum automatic outbound Topic Aliases per connection, from 0 to 65,535. Defaults to 0 (disabled). */
   outboundTopicAliasMaximum?: number;
+  /** Maximum inbound Topic Alias per connection, from 0 to 65,535. Defaults to 0 (disabled). */
+  inboundTopicAliasMaximum?: number;
 }
 
 /** The CONNECT fields and the client state that decide which MQTT session a connection opens or resumes. */
@@ -155,7 +158,8 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   const publicationLimits = resolvePublicationLimits(options);
   const subscriptionLimits = resolveSubscriptionLimits(options);
   const writeLimits = resolveNativeWriteLimits(options);
-  const input = new PacketInput(options.maxPacketBytes, platform);
+  const inboundAliasMaximum = resolveInboundTopicAliasMaximum(options.inboundTopicAliasMaximum);
+  const input = new PacketInput(options.maxPacketBytes, platform, inboundAliasMaximum);
   let will: WillMessage | undefined;
   let password: Uint8Array | undefined;
   let session: ReturnType<typeof captureSessionOptions>;
@@ -247,6 +251,8 @@ async function connectOverBytes<Bytes extends Uint8Array>(
       throw input.reason ?? transportFailure(error, name + ' open failed');
     }
     const opened = writer;
+    let encodePacket =
+      inboundAliasMaximum === 0 ? encodeWirePacket : encodeWithInboundTopicAliasMaximum.bind(undefined, inboundAliasMaximum);
     const packets = {
       supportsSharedSubscriptions,
       async send(this: void, packet: ReadonlyDeep<ClientPacket>) {
@@ -291,10 +297,11 @@ async function connectOverBytes<Bytes extends Uint8Array>(
       },
     } satisfies PacketTransport<Bytes>;
     const acceptConnection =
-      aliasMaximum === 0
+      aliasMaximum === 0 && inboundAliasMaximum === 0
         ? undefined
         : (connection: ReadonlyDeep<ConnectionInfo>) => {
             const maximum = Math.min(connection.topicAliasMaximum, aliasMaximum);
+            encodePacket = encodeWirePacket;
             if (maximum === 0) return;
             const aliases = new OutboundTopicAliases(maximum, connection.maximumPacketSize);
             const send = packets.send;

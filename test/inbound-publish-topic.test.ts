@@ -1,7 +1,8 @@
 import { expect, test, vi } from 'vitest';
 import { createBrowserClient } from '../src/browser.js';
-import { createTcpClient } from '../src/index.js';
+import { createTcpClient, type TcpClientOptions } from '../src/index.js';
 import { createWebSocketClient } from '../src/ws.js';
+import type { ClientDiagnostic } from '../src/diagnostics.js';
 import { ProtocolInputError } from '../src/protocolInputError.js';
 import { startTcpPacketPeer } from './experiments/tcp-packet-peer.js';
 import { startWebSocketPacketPeer } from './experiments/websocket-packet-peer.js';
@@ -9,14 +10,20 @@ import { startWebSocketPacketPeer } from './experiments/websocket-packet-peer.js
 const adapters = ['tcp', 'node-websocket', 'browser'] as const;
 type Adapter = (typeof adapters)[number];
 
-async function openPeer(adapter: Adapter, reply: readonly number[], onMessage: (packet: unknown) => void) {
+async function openPeer(
+  adapter: Adapter,
+  reply: readonly number[],
+  onMessage: (packet: unknown) => void,
+  extra: Readonly<Pick<TcpClientOptions, 'inboundTopicAliasMaximum' | 'onDiagnostic'>> = {},
+) {
   const peer = await (adapter === 'tcp'
     ? startTcpPacketPeer('fixed-reply', reply)
     : startWebSocketPacketPeer('fixed-reply', reply));
-  const options = { clientId: 'topic-test', onMessage, timeoutMs: 1000 };
+  const options = { clientId: 'topic-test', onMessage, timeoutMs: 1000, ...extra };
   return {
     close: peer.close,
     disconnectReasons: peer.disconnectReasons,
+    connects: peer.connects,
     open: async () => {
       if ('host' in peer) return createTcpClient({ ...peer, ...options }).connect();
       if (adapter === 'browser') return createBrowserClient({ ...peer, ...options }).connect();
@@ -24,6 +31,118 @@ async function openPeer(adapter: Adapter, reply: readonly number[], onMessage: (
     },
   };
 }
+
+function aliased(topic: string, alias: number, payload = 0x61): number[] {
+  const bytes = Buffer.from(topic);
+  return [0x30, 7 + bytes.length, bytes.length >> 8, bytes.length & 255, ...bytes, 3, 0x23, alias >> 8, alias & 255, payload];
+}
+
+test.each(adapters)('%s advertises its cap and resolves new and replaced bindings in wire order', async (adapter) => {
+  const onMessage = vi.fn<(packet: unknown) => void>();
+  const onDiagnostic = vi.fn<(event: ClientDiagnostic) => void>();
+  const peer = await openPeer(
+    adapter,
+    [...aliased('温度', 65_535), ...aliased('', 65_535, 0x62), ...aliased('new', 65_535), ...aliased('', 65_535, 0x63), 0xd0, 0],
+    onMessage,
+    { inboundTopicAliasMaximum: 65_535, onDiagnostic },
+  );
+  try {
+    const client = await peer.open();
+    await client.ping();
+    expect(peer.connects[0]?.properties?.topicAliasMaximum).toBe(65_535);
+    expect(onMessage.mock.calls.map(([packet]: readonly [unknown]) => packet)).toMatchObject([
+      { topic: '温度' },
+      { topic: '温度' },
+      { topic: 'new' },
+      { topic: 'new' },
+    ]);
+    for (const [packet] of onMessage.mock.calls) expect(packet).not.toHaveProperty('topicAlias');
+    expect(
+      onDiagnostic.mock.calls.filter(
+        ([event]: readonly [ClientDiagnostic]) => event.kind === 'packet' && event.command === 'publish',
+      ),
+    ).toHaveLength(4);
+    await client.disconnect();
+  } finally {
+    await peer.close();
+  }
+});
+
+test.each([
+  { label: 'zero', topic: 'valid', alias: 0, reasonCode: 0x94 },
+  { label: 'above cap', topic: 'valid', alias: 3, reasonCode: 0x94 },
+  { label: 'unbound', topic: '', alias: 2, reasonCode: 0x94 },
+  { label: 'wildcard binding', topic: 'bad/#', alias: 2, reasonCode: 0x82 },
+] as const)('rejects $label before diagnostics or delivery and fences the suffix', async ({ topic, alias, reasonCode }) => {
+  const onMessage = vi.fn<(packet: unknown) => void>();
+  const onDiagnostic = vi.fn<(event: ClientDiagnostic) => void>();
+  const peer = await openPeer('tcp', [...aliased('prefix', 1), ...aliased(topic, alias), ...aliased('', 1), 0xd0, 0], onMessage, {
+    inboundTopicAliasMaximum: 2,
+    onDiagnostic,
+  });
+  try {
+    const client = await peer.open();
+    const failure = await client.ping().catch((reason: unknown) => reason);
+    expect(failure).toMatchObject({ reasonCode });
+    await expect(client.ping()).rejects.toBe(failure);
+    await expect.poll(() => peer.disconnectReasons).toEqual([reasonCode]);
+    expect(onMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ topic: 'prefix' }));
+    expect(
+      onDiagnostic.mock.calls.filter(
+        ([event]: readonly [ClientDiagnostic]) => event.kind === 'packet' && event.command === 'publish',
+      ),
+    ).toHaveLength(1);
+  } finally {
+    await peer.close();
+  }
+});
+
+test.each([undefined, 0])('omits Topic Alias Maximum when the client cap is %s', async (inboundTopicAliasMaximum) => {
+  const peer = await openPeer('tcp', [0xd0, 0], vi.fn<(packet: unknown) => void>(), { inboundTopicAliasMaximum });
+  try {
+    const client = await peer.open();
+    expect(peer.connects[0]?.properties?.topicAliasMaximum).toBeUndefined();
+    await client.disconnect();
+  } finally {
+    await peer.close();
+  }
+});
+
+test.each([-1, 65_536, 1.5, Number.NaN])(
+  'rejects invalid inbound cap %s before opening a socket',
+  async (inboundTopicAliasMaximum) => {
+    const peer = await openPeer('tcp', [], vi.fn<(packet: unknown) => void>(), { inboundTopicAliasMaximum });
+    try {
+      await expect(peer.open()).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+      expect(peer.connects).toHaveLength(0);
+    } finally {
+      await peer.close();
+    }
+  },
+);
+
+test('does not carry bindings to a replacement network connection', async () => {
+  const onMessage = vi.fn<(packet: unknown) => void>();
+  const options = { inboundTopicAliasMaximum: 1 };
+  const first = await openPeer('tcp', [...aliased('bound', 1), ...aliased('', 1), 0xd0, 0], onMessage, options);
+  try {
+    const client = await first.open();
+    await client.ping();
+    expect(onMessage).toHaveBeenCalledTimes(2);
+    await client.disconnect();
+  } finally {
+    await first.close();
+  }
+  const next = await openPeer('tcp', [...aliased('', 1), 0xd0, 0], onMessage, options);
+  try {
+    const client = await next.open();
+    await expect(client.ping()).rejects.toMatchObject({ reasonCode: 0x94 });
+    await expect.poll(() => next.disconnectReasons).toEqual([0x94]);
+    expect(onMessage).toHaveBeenCalledTimes(2);
+  } finally {
+    await next.close();
+  }
+});
 
 test.each(
   adapters.flatMap((adapter) =>

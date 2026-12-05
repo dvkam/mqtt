@@ -1,0 +1,29 @@
+import { validateInboundTopic } from './inboundTopic.js';
+import { MqttError } from './mqttError.js';
+import { ProtocolInputError } from './protocolInputError.js';
+
+export function resolveInboundTopicAliasMaximum(value: unknown): number {
+  if (value === undefined) return 0;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 65_535)
+    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT inboundTopicAliasMaximum must be an integer from 0 to 65535');
+  return value;
+}
+
+export function createInboundTopicResolver(maximum: number): (topic: string, alias: number | undefined) => string {
+  const topics = new Map<number, string>();
+  return (topic, alias) => {
+    if (alias === undefined) {
+      validateInboundTopic(topic, false);
+      return topic;
+    }
+    if (alias > maximum) throw new ProtocolInputError('MQTT Topic Alias exceeds the advertised maximum', 0x94);
+    if (topic.length !== 0) {
+      validateInboundTopic(topic, false);
+      topics.set(alias, topic);
+      return topic;
+    }
+    const bound = topics.get(alias);
+    if (bound === undefined) throw new ProtocolInputError('Unbound MQTT Topic Alias', 0x94);
+    return bound;
+  };
+}

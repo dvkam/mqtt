@@ -8,6 +8,7 @@ const host = '127.0.0.1';
 const port = Number(process.env['MQTT_TEST_PORT'] ?? 18882);
 const messages = Number(process.env['MQTT_TEST_ITERATIONS'] ?? 1000);
 const cap = Number(process.env['MQTT_OUTBOUND_TOPIC_ALIAS_MAXIMUM'] ?? 0);
+const inboundCap = Number(process.env['MQTT_INBOUND_TOPIC_ALIAS_MAXIMUM'] ?? 0);
 assert.ok(Number.isSafeInteger(messages) && messages >= 3);
 const names = [
   '',
@@ -221,6 +222,7 @@ async function run(label: string, shape: readonly Shape[]) {
     port: address.port,
     clientId: 'wire-example-01',
     outboundTopicAliasMaximum: cap,
+    inboundTopicAliasMaximum: inboundCap,
     onMessage,
     ...(maxQos > 0 ? { onQosOneMessage: onMessage } : {}),
     ...(maxQos > 1 ? { onQosTwoMessage: onMessage } : {}),
@@ -274,9 +276,15 @@ async function run(label: string, shape: readonly Shape[]) {
   const expectedBindings = Math.min(cap, brokerAliasMaximum, shape.length);
   assert.equal(sent.aliases.bindings, expectedBindings);
   if (expectedBindings > 0 && messages > shape.length) assert.ok(sent.aliases.compact > 0);
+  if (inboundCap === 0) {
+    assert.equal(received.aliases.bindings, 0);
+    assert.equal(received.aliases.compact, 0);
+  } else if (messages > shape.length) {
+    assert.ok(received.aliases.bindings > 0 && received.aliases.compact > 0, 'broker did not produce inbound aliases');
+  }
   assert.equal(sent.packets.PINGREQ?.count, 2);
   assert.equal(received.packets.PINGRESP?.count, 2);
-  return { label, shape, messages, cap, brokerAliasMaximum, sent, received, total: sent.bytes + received.bytes };
+  return { label, shape, messages, cap, inboundCap, brokerAliasMaximum, sent, received, total: sent.bytes + received.bytes };
 }
 
 const watchdog = setTimeout(() => {
