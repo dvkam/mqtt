@@ -46,6 +46,13 @@ export interface BrowserClientOptions extends PublicationLimits, SubscriptionLim
    * QoS 2 subscription also delivers QoS 1 publications. Without it `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT`.
    */
   onQosTwoMessage?: NonNullable<PortableOptions['onQosTwoMessage']>;
+  /**
+   * The CONNECT Receive Maximum for inbound QoS 1 publications: how many the broker may send before the client submits
+   * their PUBACKs. An integer from 1 to 65,535, and it needs `onQosOneMessage`. The handler still receives one publication
+   * at a time, and the PUBACKs leave in arrival order. A value above 1 rejects with `ERR_MQTT_INVALID_ARGUMENT` when
+   * `onQosTwoMessage` is set. A client with `onQosOneMessage` advertises 1 without it.
+   */
+  receiveMaximum?: number;
 }
 
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The only type the rule accepts here is `ReadonlyDeep<BrowserClientOptions>`, and `ReadonlyDeep` is not exported. A consumer who reads the declaration of `createBrowserClient`, or types a variable for its options, would meet a type they cannot import and would have to copy its definition.
