@@ -22,49 +22,54 @@ export function commitProblem(message: string): string | undefined {
   return undefined;
 }
 
-function bodyLines(body: string): string[] {
+function* bodyLines(body: string): Generator<{ text: string; fenced: boolean }> {
   let fence = '';
-  const lines: string[] = [];
   for (const line of body.split(/\r?\n/u)) {
     const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
     const run = marker?.[1];
     if (fence !== '') {
       if (run?.startsWith(fence) === true && marker?.[2]?.trim() === '') fence = '';
+      else yield { text: line, fenced: true };
     } else if (run !== undefined) {
       fence = run;
     } else {
-      lines.push(line);
+      yield { text: line, fenced: false };
     }
   }
-  return lines;
 }
 
 export function bodyProblems(body: string): string[] {
-  const sections = new Map<string, string[]>();
+  const sections = new Map<string, { content: boolean; prose: string[] }>();
   const problems: string[] = [];
   const authorBody = body.replace(devinFooter, '').replace(claudeFooter, '');
-  const lines = bodyLines(authorBody);
-  const prose = lines.map((line) => line.replaceAll(/`[^`]*`/gu, '')).join('\n');
-  if (attribution.test(prose)) problems.push('Describe the change without an attribution line.');
-  if (sessionLink.test(prose)) problems.push('Do not link an agent session in pull request prose.');
-  let section: string[] | undefined;
-  for (const line of lines) {
+  let section: { content: boolean; prose: string[] } | undefined;
+  const prose: string[] = [];
+  for (const { text: line, fenced } of bodyLines(authorBody)) {
+    if (fenced) {
+      if (section !== undefined && line.trim() !== '') section.content = true;
+      continue;
+    }
+    prose.push(line.replaceAll(/`[^`]*`/gu, ''));
     if (!/^(?: {4}|\t)/u.test(line) && line.replaceAll(/`[^`]*`/gu, '').includes('\u2014')) {
       if (!problems.includes('Use a period or a comma in pull request prose.'))
         problems.push('Use a period or a comma in pull request prose.');
     }
     const heading = /^ {0,3}#{1,2}\s+(.+?)\s*#*\s*$/u.exec(line)?.[1];
     if (heading !== undefined) {
-      section = [];
+      section = { content: false, prose: [] };
       sections.set(heading, section);
-    } else {
-      section?.push(line);
+    } else if (section !== undefined) {
+      section.prose.push(line);
+      if (line.trim() !== '') section.content = true;
     }
   }
+  const authorProse = prose.join('\n');
+  if (attribution.test(authorProse)) problems.push('Describe the change without an attribution line.');
+  if (sessionLink.test(authorProse)) problems.push('Do not link an agent session in pull request prose.');
   for (const name of ['Summary', 'Evidence', 'Merge danger']) {
-    if (sections.get(name)?.some((line) => line.trim().length > 0) !== true) problems.push(`Add a nonempty "${name}" section.`);
+    if (sections.get(name)?.content !== true) problems.push(`Add a nonempty "${name}" section.`);
   }
-  const risk = sections.get('Merge danger')?.map((line) => line.replaceAll('**', '')) ?? [];
+  const risk = sections.get('Merge danger')?.prose.map((line) => line.replaceAll('**', '')) ?? [];
   if (!risk.some((line) => /^\s*(?:[-*]\s+)?Door:\s*(?:one-way|two-way)\b/iu.test(line)))
     problems.push('State whether the Door is one-way or two-way under Merge danger.');
   if (!risk.some((line) => /^\s*(?:[-*]\s+)?Blast radius:\s*\S/iu.test(line)))

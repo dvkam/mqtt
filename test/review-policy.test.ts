@@ -48,6 +48,19 @@ test('requires all sections and risk fields outside example fences', () => {
   ]);
 });
 
+test('counts fenced output as evidence without treating it as risk metadata', () => {
+  expect(bodyProblems(completeBody.replace('Tests pass.', '~~~text\n5 passed\n~~~'))).toEqual([]);
+  expect(bodyProblems(completeBody.replace('Tests pass.', '~~~text\n   \n~~~'))).toEqual(['Add a nonempty "Evidence" section.']);
+  expect(
+    bodyProblems(
+      completeBody.replace(
+        'Door: two-way.\nBlast radius: TCP clients.',
+        '~~~text\nDoor: two-way.\nBlast radius: TCP clients.\n~~~',
+      ),
+    ),
+  ).toEqual(['State whether the Door is one-way or two-way under Merge danger.', 'State the Blast radius under Merge danger.']);
+});
+
 function targetProblems(version: string, nodeRange: unknown, target: unknown): string[] {
   return [
     ...(/^26\.\d+\.\d+$/u.test(version) && nodeRange === `^${version}` ? [] : ['Use one matching Node 26 pin and range.']),
