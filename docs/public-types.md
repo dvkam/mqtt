@@ -126,4 +126,4 @@ Set `onSessionEnd` on a TCP, Node WebSocket, browser or custom transport client 
 
 The callback is queued once. Its return value never delays socket closure or protocol settlement, and thrown or rejected callbacks leave the first outcome intact. Application cancellation of a message consumer is separate from cancellation of its session.
 
-`TcpTlsOptions` names the native CA, client certificate, key and servername settings accepted by `TcpClientOptions.tls`. See the [TCP TLS guide](tcp-tls.md).
+`TcpTlsOptions` names the native CA, client certificate, key, servername, `ALPNProtocols`, `minVersion` and `maxVersion` settings accepted by `TcpClientOptions.tls`. See the [TCP TLS guide](tcp-tls.md).

@@ -15,7 +15,7 @@ await client.publish('sensors/temperature', '21.5', { qos: 1 });
 await client.disconnect();
 ```
 
-`TcpTlsOptions` exposes `ca`, `cert`, `key` and `servername` with their native Node types. The adapter forwards these fields explicitly and requires certificate verification. Supply `ca` for a private broker authority. Supply `cert` and `key` for mutual TLS. The default SNI value is the DNS host. IP addresses omit automatic SNI, and an explicit `servername` uses Node's certificate-name verification rules. [Node TLS options](https://nodejs.org/api/tls.html#tlsconnectoptions-callback)
+`TcpTlsOptions` exposes `ca`, `cert`, `key`, `servername`, `ALPNProtocols`, `minVersion` and `maxVersion` with their native Node types. The adapter forwards these fields explicitly and requires certificate verification. Supply `ca` for a private broker authority. Supply `cert` and `key` for mutual TLS. The default SNI value is the DNS host. IP addresses omit automatic SNI, and an explicit `servername` uses Node's certificate-name verification rules. When `ALPNProtocols` is supplied and the TLS handshake completes without negotiating an offered protocol, the client fails the connection before sending any MQTT CONNECT bytes. [Node TLS options](https://nodejs.org/api/tls.html#tlsconnectoptions-callback)
 
 The client waits for `secureConnect` before creating the MQTT CONNECT exchange. Its connection timeout covers the TLS handshake. Cancellation closes a pending attempt and preserves the caller's Error. A native failure selected before cancellation keeps its outcome through teardown. Factory calls still share one connection promise.
 

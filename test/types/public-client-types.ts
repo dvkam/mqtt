@@ -10,6 +10,7 @@ import type {
   SessionEnd,
   SessionState,
   TcpClientOptions,
+  TcpTlsOptions,
   UserProperty,
 } from '../../dist/index.js';
 
@@ -154,3 +155,23 @@ export type ConnectedEventReportsResumption = RequireTrue<
 export type PubackEventCarriesTheReasonCode = RequireTrue<
   Extract<ReconnectEvent, { kind: 'puback' }>['reasonCode'] extends number ? true : false
 >;
+
+export type TcpTlsAcceptsAlpnStrings = RequireTrue<
+  readonly string[] extends NonNullable<TcpTlsOptions['ALPNProtocols']> ? true : false
+>;
+export type TcpTlsAcceptsAlpnWireBytes = RequireTrue<Uint8Array extends NonNullable<TcpTlsOptions['ALPNProtocols']> ? true : false>;
+export type TcpTlsAcceptsMinVersion = RequireTrue<'TLSv1.2' extends NonNullable<TcpTlsOptions['minVersion']> ? true : false>;
+export type TcpTlsAcceptsMaxVersion = RequireTrue<'TLSv1.3' extends NonNullable<TcpTlsOptions['maxVersion']> ? true : false>;
+export type TcpTlsRejectsRejectUnauthorized = RequireFalse<'rejectUnauthorized' extends keyof TcpTlsOptions ? true : false>;
+export type TcpTlsRejectsCheckServerIdentity = RequireFalse<'checkServerIdentity' extends keyof TcpTlsOptions ? true : false>;
+
+export const configuredTlsTcp = createTcpClient({
+  host: 'broker.example',
+  clientId: 'configured-tls',
+  tls: {
+    servername: 'broker.example',
+    ALPNProtocols: ['mqtt'],
+    minVersion: 'TLSv1.2',
+    maxVersion: 'TLSv1.3',
+  },
+});
