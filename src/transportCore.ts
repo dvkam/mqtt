@@ -10,7 +10,7 @@ import {
 } from './nativeWriteBudget.js';
 import { acknowledgedQos, connectPortable, type PacketTransport, type PortableOptions } from './portable.js';
 import { resolvePublicationLimits } from './publicationAdmission.js';
-import type { ClientFactory, ClientSession } from './session.js';
+import type { ClientFactory, ClientSession, ConnectionInfo } from './session.js';
 import { resolveSubscriptionLimits } from './subscriptionExchanges.js';
 import { resolveTimeout } from './timeout.js';
 import { invalidOption, MqttError, transportFailure } from './mqttError.js';
@@ -19,6 +19,7 @@ import { captureWill, type WillMessage, type WillOptions } from './will.js';
 import { isSessionExpiryInterval, sessionBinding, type SessionBinding, type SessionState } from './sessionState.js';
 import type { ClientPacket } from './wireCodec.js';
 import type { ReadonlyDeep } from './util/bytes.js';
+import { OutboundTopicAliases, resolveOutboundTopicAliasMaximum } from './outboundTopicAliases.js';
 
 export const flushNativeWrites = Symbol('flushNativeWrites');
 export type ByteWriterWithFlush = ByteWriter & { [flushNativeWrites]?(): void };
@@ -33,6 +34,8 @@ export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array>
   signal?: AbortSignal;
   maxPacketBytes?: number;
   will?: WillOptions;
+  /** Maximum automatic outbound Topic Aliases per connection, from 0 to 65,535. Defaults to 0 (disabled). */
+  outboundTopicAliasMaximum?: number;
 }
 
 /** The CONNECT fields and the client state that decide which MQTT session a connection opens or resumes. */
@@ -188,9 +191,11 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   let will: WillMessage | undefined;
   let password: Uint8Array | undefined;
   let session: ReturnType<typeof captureSessionOptions>;
+  let aliasMaximum: number;
   try {
     password = supportsPassword ? capturePassword(options.password) : undefined;
     will = captureWill(options.will);
+    aliasMaximum = resolveOutboundTopicAliasMaximum(options.outboundTopicAliasMaximum);
     session = captureSessionOptions(options, clientId, acknowledgedQos(options));
   } catch (error) {
     if (isAborted()) throw abortReason();
@@ -274,9 +279,9 @@ async function connectOverBytes<Bytes extends Uint8Array>(
       throw input.reason ?? transportFailure(error, name + ' open failed');
     }
     const opened = writer;
-    const packets: PacketTransport<Bytes> = {
+    const packets = {
       supportsSharedSubscriptions,
-      async send(packet: ReadonlyDeep<ClientPacket>) {
+      async send(this: void, packet: ReadonlyDeep<ClientPacket>) {
         const bytes = encodePacket(packet, { sharedSubscriptions: supportsSharedSubscriptions });
         const wireBytes = bytes.length + (opened.frameOverhead?.(bytes.length) ?? 0);
         const traffic = packet.cmd === 'publish' ? 'publication' : 'control';
@@ -316,24 +321,63 @@ async function connectOverBytes<Bytes extends Uint8Array>(
           release();
         }
       },
-    };
+    } satisfies PacketTransport<Bytes>;
+    const acceptConnection =
+      aliasMaximum === 0
+        ? undefined
+        : (connection: ReadonlyDeep<ConnectionInfo>) => {
+            const maximum = Math.min(connection.topicAliasMaximum, aliasMaximum);
+            if (maximum === 0) return;
+            const aliases = new OutboundTopicAliases(maximum, connection.maximumPacketSize);
+            const send = packets.send;
+            const fits = (length: number): boolean => {
+              const wireBytes = length + (opened.frameOverhead?.(length) ?? 0);
+              let allowed = allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, 'publication');
+              if (!allowed && opened[flushNativeWrites] !== undefined) {
+                opened[flushNativeWrites]();
+                allowed = allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, 'publication');
+              }
+              return allowed;
+            };
+            packets.send = async (packet) => {
+              if (packet.cmd !== 'publish') return send(packet);
+              try {
+                let bytes = aliases.encode(packet);
+                if (!fits(bytes.length)) {
+                  const fallback = aliases.fallbackAfterRefusal(packet);
+                  if (fallback === undefined || !fits(fallback.length))
+                    throw recordNativeBudgetFailure(packet, new Error(name + ' write budget exceeded'));
+                  bytes = fallback;
+                }
+                await opened.write(bytes);
+              } catch (cause) {
+                aliases.settle(packet, false);
+                throw cause;
+              }
+              aliases.settle(packet, true);
+            };
+          };
     // If the transport ended or failed while it opened, `listen` reports that at once and the session fails before it writes.
     try {
-      const client = await connectPortable(packets, {
-        clientId,
-        username: options.username,
-        password,
-        will,
-        ...session,
-        onMessage: options.onMessage,
-        onDiagnostic,
-        onSessionEnd,
-        ...publicationLimits,
-        ...subscriptionLimits,
-        timeoutMs,
-        onQosOneMessage,
-        onQosTwoMessage,
-      });
+      const client = await connectPortable(
+        packets,
+        {
+          clientId,
+          username: options.username,
+          password,
+          will,
+          ...session,
+          onMessage: options.onMessage,
+          onDiagnostic,
+          onSessionEnd,
+          ...publicationLimits,
+          ...subscriptionLimits,
+          timeoutMs,
+          onQosOneMessage,
+          onQosTwoMessage,
+        },
+        acceptConnection,
+      );
       if (isAborted()) throw abortReason();
       return client;
     } catch (error) {

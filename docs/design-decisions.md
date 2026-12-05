@@ -374,7 +374,7 @@ Consequences, added by the pull request author:
 - A resent publication does not settle its original publish promise, which rejected when its session ended. Its outcome arrives in the `puback` event.
 - A stored publication larger than the new Maximum Packet Size, a retained stored publication when CONNACK sets Retain Available 0, or a broker whose Maximum QoS is now 0 ends the connection with the new code `ERR_MQTT_SESSION_CONFLICT` before any PUBLISH. The client writes DISCONNECT with reason 0, which the error carries as `reasonCode`, so the broker keeps the session and does not publish the Will. The reconnecting client retries this code within `maxAttempts`, and the stored publications stay for a later resume or a reset.
 - `cleanStart`, `sessionExpiryInterval` and `sessionState` reject with `ERR_MQTT_INVALID_ARGUMENT`, as the Will and the password do, and not with the `RangeError` of the numeric options.
-- The client still sends no Topic Alias and advertises a Topic Alias Maximum of 0, so no alias map exists to carry over.
+- At the time of this decision, the client sent no Topic Alias and advertised a Topic Alias Maximum of 0. [Outbound Topic Aliases](outbound-topic-aliases.md) now have their own connection-local map when enabled.
 
 What follows: the fenced journal that survives a process restart is #14, which waits for QoS 2 in #13. The finite models in `verification/` still assume Clean Start true.
 
