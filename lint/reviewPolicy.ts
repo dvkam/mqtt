@@ -24,14 +24,24 @@ export function commitProblem(message: string): string | undefined {
   return undefined;
 }
 
-function* bodyLines(body: string): Generator<{ text: string; fenced: boolean }> {
+function* bodyLines(body: string): Generator<{ text: string; code: boolean }> {
   let fence = '';
+  let indentedCode = false;
+  let afterBlank = true;
   let commentEnd = 0;
   let lineStart = 0;
   const markdown = body.replaceAll('\r\n', '\n');
   for (const raw of markdown.split('\n')) {
     const start = lineStart;
     lineStart += raw.length + 1;
+    if (fence === '' && commentEnd <= start) {
+      if ((indentedCode || afterBlank) && /^ {0,3}(?: {4}|\t)/u.test(raw)) {
+        indentedCode = true;
+        yield { text: raw, code: true };
+        continue;
+      }
+      if (raw.trim() !== '') indentedCode = false;
+    }
     let line = raw;
     if (fence === '' && (commentEnd > start || !/^ {0,3}(?:`{3,}|~{3,})/u.test(raw))) {
       line = '';
@@ -52,12 +62,15 @@ function* bodyLines(body: string): Generator<{ text: string; fenced: boolean }> 
     const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line);
     const run = marker?.[1];
     if (fence !== '') {
-      if (run?.startsWith(fence) === true && marker?.[2]?.trim() === '') fence = '';
-      else yield { text: line, fenced: true };
+      if (run?.startsWith(fence) === true && marker?.[2]?.trim() === '') {
+        fence = '';
+        afterBlank = true;
+      } else yield { text: line, code: true };
     } else if (run !== undefined) {
       fence = run;
     } else {
-      yield { text: line, fenced: false };
+      afterBlank = line.trim() === '';
+      yield { text: line, code: false };
     }
   }
 }
@@ -68,8 +81,8 @@ export function bodyProblems(body: string): string[] {
   const authorBody = body.replace(devinFooter, '').replace(claudeFooter, '');
   let section: { content: boolean; prose: string[] } | undefined;
   const prose: string[] = [];
-  for (const { text: line, fenced } of bodyLines(authorBody)) {
-    if (fenced) {
+  for (const { text: line, code } of bodyLines(authorBody)) {
+    if (code) {
       if (section !== undefined && line.trim() !== '') section.content = true;
       continue;
     }
