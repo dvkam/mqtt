@@ -1,4 +1,4 @@
-import { encodePacket as encodeWirePacket } from './codec.js';
+import { encodePacket } from './codec.js';
 import type { ByteInbound, ByteTransport, ByteWriter } from './byteTransport.js';
 import type { BytePlatform } from './bytePlatform.js';
 import { PacketInput } from './packetInput.js';
@@ -247,7 +247,6 @@ async function connectOverBytes<Bytes extends Uint8Array>(
       throw input.reason ?? transportFailure(error, name + ' open failed');
     }
     const opened = writer;
-    let encodePacket = encodeWirePacket;
     const packets = {
       supportsSharedSubscriptions,
       async send(this: void, packet: ReadonlyDeep<ClientPacket>) {
@@ -299,10 +298,26 @@ async function connectOverBytes<Bytes extends Uint8Array>(
             if (maximum === 0) return;
             const aliases = new OutboundTopicAliases(maximum, connection.maximumPacketSize);
             const send = packets.send;
-            encodePacket = aliases.encode.bind(aliases);
+            const fits = (length: number): boolean => {
+              const wireBytes = length + (opened.frameOverhead?.(length) ?? 0);
+              let allowed = allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, 'publication');
+              if (!allowed && opened[flushNativeWrites] !== undefined) {
+                opened[flushNativeWrites]();
+                allowed = allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, 'publication');
+              }
+              return allowed;
+            };
             packets.send = async (packet) => {
+              if (packet.cmd !== 'publish') return send(packet);
               try {
-                await send(packet);
+                let bytes = aliases.encode(packet);
+                if (!fits(bytes.length)) {
+                  const fallback = aliases.fallbackAfterRefusal(packet);
+                  if (fallback === undefined || !fits(fallback.length))
+                    throw recordNativeBudgetFailure(packet, new Error(name + ' write budget exceeded'));
+                  bytes = fallback;
+                }
+                await opened.write(bytes);
               } catch (cause) {
                 aliases.settle(packet, false);
                 throw cause;

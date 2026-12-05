@@ -256,6 +256,36 @@ test('falls back when adding a binding would exceed the broker Maximum Packet Si
   await client.disconnect();
 });
 
+test('replays a stored PUBLISH when only the alias binding exceeds the native write budget', async () => {
+  const peer = broker((index) => ({ topicAliasMaximum: 1, sessionPresent: index > 0 }));
+  const payload = Buffer.from('in flight');
+  const budget = encodePacket({ cmd: 'publish', topic, payload, qos: 1, messageId: 1, dup: true }).length;
+  const options = {
+    clientId: 'alias',
+    cleanStart: false,
+    sessionExpiryInterval: 60,
+    sessionState: createSessionState(),
+    outboundTopicAliasMaximum: 1,
+    reservedControlBytes: 0,
+  };
+  const first = await createTransportClient(peer.transport, options).connect();
+  const retired = first.publish(topic, payload, { qos: 1 }).catch((error: unknown) => error);
+  const old = peer.connection(0);
+  await vi.waitFor(() => {
+    expect(names(old.publish)).toEqual([[topic, 1]]);
+  });
+  old.end();
+  expect(await retired).toBeInstanceOf(Error);
+
+  const next = await createTransportClient(peer.transport, { ...options, maxBufferedBytes: budget }).connect();
+  const resumed = peer.connection(1);
+  await vi.waitFor(() => {
+    expect(names(resumed.publish)).toEqual([[topic, undefined]]);
+  });
+  expect(resumed.publish[0]).toMatchObject({ qos: 1, dup: true, messageId: old.publish[0]?.messageId, payload });
+  await next.disconnect();
+});
+
 test.each([
   { qos: 1, nextMaximum: 1, firstReceived: false },
   { qos: 2, nextMaximum: 1, firstReceived: false },

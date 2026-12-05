@@ -25,15 +25,14 @@ export class OutboundTopicAliases {
     this.maximumPacketSize = maximumPacketSize;
   }
 
-  encode(packet: ReadonlyDeep<WirePacket>, options?: Readonly<{ sharedSubscriptions?: boolean }>): Uint8Array<ArrayBuffer> {
-    if (packet.cmd !== 'publish') return encodePacket(packet, options);
+  encode(packet: Publish): Uint8Array<ArrayBuffer> {
     const binding = this.bindings.get(packet.topic);
     if (binding !== undefined) {
       if (binding.pending === undefined) return encodePublishWithBoundAlias(packet, binding.id);
-      return encodePacket(packet, options);
+      return encodePacket(packet);
     }
     const id = this.recycled.at(-1) ?? this.next;
-    const original = encodePacket(packet, options);
+    const original = encodePacket(packet);
     if (id > this.maximum || utf8Length(packet.topic, 8) < 8) return original;
     const frame = aliasPublishFrame(original, id, false, this.maximumPacketSize);
     if (frame === undefined) return original;
@@ -43,8 +42,14 @@ export class OutboundTopicAliases {
     return frame;
   }
 
-  settle(packet: ReadonlyDeep<WirePacket>, written: boolean): void {
-    if (packet.cmd !== 'publish') return;
+  fallbackAfterRefusal(packet: Publish): Uint8Array<ArrayBuffer> | undefined {
+    const binding = this.bindings.get(packet.topic);
+    if (binding === undefined || (binding.pending !== undefined && binding.pending !== packet)) return undefined;
+    if (binding.pending === packet) this.settle(packet, false);
+    return encodePacket(packet);
+  }
+
+  settle(packet: Publish, written: boolean): void {
     const binding = this.bindings.get(packet.topic);
     // A reentrant write can finish ahead of the write that owns the binding.
     if (binding === undefined || binding.pending !== packet) return;

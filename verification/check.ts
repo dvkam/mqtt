@@ -35,6 +35,7 @@ const models: readonly VerificationCase[] = [
   ['OutboundTopicAliases', 'OutboundTopicAliasesSize', 'BindingFits'],
   ['OutboundTopicAliases', 'OutboundTopicAliasesPending', 'BoundOnConnection'],
   ['OutboundTopicAliases', 'OutboundTopicAliasesCarry', 'BoundOnConnection'],
+  ['OutboundTopicAliases', 'OutboundTopicAliasesNative', 'NativeRefusalRetries'],
   ['PingFence', 'PingFence'],
   ['PingFence', 'PingFenceBroken', 'NoWrongReply'],
   ['PingFence', 'PingFenceRetry', 'NoSendAfterFailure'],
