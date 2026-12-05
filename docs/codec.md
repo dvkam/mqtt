@@ -47,6 +47,7 @@ The encoder uses the compact two-byte normal DISCONNECT. mqtt-packet 9.0.2 regen
 The Node TCP and WS/WSS adapters encode with this codec too. They pass `{ sharedSubscriptions: true }` to `encodePacket`, which then accepts a `$share/{name}/{filter}` filter with a nonempty share name that has no wildcard. The browser client does not set the flag.
 
 The [inbound publication checks](inbound-publication-validation.md) describe invalid Topic Names and the zero inbound Topic Alias profile.
+[Outbound Topic Aliases](outbound-topic-aliases.md) belong to a connection. They do not change the public codec's packet profile.
 
 ## Framing and memory
 
