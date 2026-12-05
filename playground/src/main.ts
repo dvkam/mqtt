@@ -1,21 +1,17 @@
 import {
-  createBrowserClient,
-  createReconnectingClient,
-  isMqttError,
-  watchPageLifecycle,
-  type BrowserMessage,
-  type BrowserQosOneMessage,
-  type ClientDiagnostic,
-  type ClientSession,
-  type PageReturn,
-  type ReconnectEvent,
-  type ReconnectOptions,
-  type ReconnectingClient,
-  type SessionEnd,
-} from 'mqtt/browser';
-import { createTransportClient } from 'mqtt/portable';
-import { recovery, urlProblem } from './recovery.js';
-import { scriptedBroker } from './scripted.js';
+  createPlayground,
+  type PlaygroundApi,
+  type PlaygroundLogName,
+  type PlaygroundMode,
+  type PlaygroundQos,
+  type PlaygroundState,
+} from './api.ts';
+
+declare global {
+  interface Window {
+    mqttPlayground?: PlaygroundApi;
+  }
+}
 
 function element<Type extends HTMLElement>(id: string, type: new () => Type): Type {
   const found = document.getElementById(id);
@@ -46,307 +42,184 @@ const sendWill = element('send-will', HTMLInputElement);
 const disconnectButton = element('disconnect', HTMLButtonElement);
 const dropButton = element('drop', HTMLButtonElement);
 const retryButton = element('retry-now', HTMLButtonElement);
-const lists = {
+const lists: Readonly<Record<PlaygroundLogName, HTMLOListElement>> = {
   reconnects: element('reconnects', HTMLOListElement),
   results: element('results', HTMLOListElement),
   messages: element('messages', HTMLOListElement),
   diagnostics: element('diagnostics', HTMLOListElement),
 };
 
-type Kind = 'info' | 'ok' | 'error';
-type State = 'idle' | 'waiting' | 'connected';
+const renderedLogs: Record<PlaygroundLogName, number> = {
+  reconnects: 0,
+  results: 0,
+  messages: 0,
+  diagnostics: 0,
+};
 
-const scripted = scriptedBroker();
-let client: ReconnectingClient | undefined;
-let session: ClientSession | undefined;
-let scriptedSession = false;
-let stopWatching: (() => void) | undefined;
-let recover: (() => void) | undefined;
-const subscribed = new Map<string, 0 | 1>();
-const decoder = new TextDecoder();
-
-function log(list: keyof typeof lists, text: string, kind: Kind = 'info'): void {
-  const item = document.createElement('li');
-  item.textContent = text;
-  item.dataset.kind = kind;
-  lists[list].prepend(item);
+function readSessionStorage(key: string): string | null {
+  return sessionStorage.getItem(key);
 }
 
-function show(text: string, kind: Kind = 'info'): void {
-  stateText.textContent = text;
-  stateText.dataset.kind = kind;
+function writeSessionStorage(key: string, value: string | null): void {
+  if (value === null) sessionStorage.removeItem(key);
+  else sessionStorage.setItem(key, value);
 }
 
-/** A rejection as the page shows it: the stable code and whether the session ended, or the message for other errors. */
-function describe(error: unknown): string {
-  if (isMqttError(error)) {
-    const reason = error.reasonCode === undefined ? '' : ` reason 0x${error.reasonCode.toString(16)}`;
-    return `${error.code}${reason} fatal=${String(error.fatal)}: ${error.message}`;
-  }
-  return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+function parseMode(value: string): PlaygroundMode {
+  return value === 'broker' ? 'broker' : 'scripted';
 }
 
-function setState(state: State): void {
-  const focused = document.activeElement;
-  connectButton.disabled = state !== 'idle';
-  subscribeButton.disabled = state !== 'connected';
-  publishButton.disabled = state !== 'connected';
-  disconnectButton.disabled = state === 'idle';
-  dropButton.disabled = state !== 'connected' || !scriptedSession;
-  retryButton.disabled = state === 'idle';
-  // A browser drops the focus of a control that becomes disabled, so the focus moves to the control that undoes the state.
-  if (focused instanceof HTMLButtonElement && focused.disabled) (state === 'idle' ? connectButton : disconnectButton).focus();
-}
-
-function offerRecovery(label: string, action: () => void): void {
-  recover = action;
-  recoverButton.textContent = label;
-  recoverButton.hidden = false;
-}
-
-function withdrawRecovery(): void {
-  const focused = document.activeElement === recoverButton;
-  recover = undefined;
-  recoverButton.hidden = true;
-  if (focused) (connectButton.disabled ? disconnectButton : connectButton).focus();
-}
-
-function qos(value: string): 0 | 1 {
+function parseQos(value: string): PlaygroundQos {
   return value === '1' ? 1 : 0;
 }
 
-function onDiagnostic(event: ClientDiagnostic): void {
-  log('diagnostics', event.kind === 'packet' ? `${event.direction} ${event.command}` : `connection ${event.state}`);
-}
+function render(state: Readonly<PlaygroundState>): void {
+  const focused = document.activeElement;
+  const { fields, controls, status, recovery } = state;
 
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- onMessage and onQosOneMessage in browserClient.d.ts of the packed client deliver a PublishMessage, whose payload is a native Uint8Array.
-function showMessage(message: BrowserMessage | BrowserQosOneMessage): void {
-  const flags = `QoS ${String(message.qos)}${message.retain ? ', retained' : ''}`;
-  log('messages', `${message.topic} [${flags}] ${decoder.decode(message.payload)}`);
-}
+  if (mode.value !== fields.mode) mode.value = fields.mode;
+  if (url.value !== fields.url) url.value = fields.url;
+  if (clientId.value !== fields.clientId) clientId.value = fields.clientId;
+  if (username.value !== fields.username) username.value = fields.username;
+  if (password.value !== fields.password) password.value = fields.password;
+  if (willTopic.value !== fields.willTopic) willTopic.value = fields.willTopic;
+  if (filter.value !== fields.filter) filter.value = fields.filter;
+  const nextSubQos = String(fields.subscribeQos);
+  if (subscribeQos.value !== nextSubQos) subscribeQos.value = nextSubQos;
+  if (topic.value !== fields.topic) topic.value = fields.topic;
+  if (payload.value !== fields.payload) payload.value = fields.payload;
+  const nextPubQos = String(fields.publishQos);
+  if (publishQos.value !== nextPubQos) publishQos.value = nextPubQos;
+  if (retain.checked !== fields.retain) retain.checked = fields.retain;
+  if (drain.checked !== fields.drain) drain.checked = fields.drain;
+  if (sendWill.checked !== fields.sendWill) sendWill.checked = fields.sendWill;
 
-function previousEnd(end: SessionEnd | undefined): string {
-  if (end === undefined) return 'none';
-  if (end.kind === 'disconnect') return 'disconnect';
-  const uncertain = (end.uncertain ?? []).map(
-    (publication) => `${publication.topic} #${String(publication.messageId)}${publication.acknowledged ? ' acknowledged' : ''}`,
-  );
-  return `${describe(end.error)}; uncertain publications: ${uncertain.length === 0 ? 'none' : uncertain.join(', ')}`;
-}
-
-async function subscribeAgain(current: Readonly<ClientSession>): Promise<void> {
-  for (const [again, level] of subscribed) {
-    try {
-      await current.subscribe(again, { qos: level });
-      log('results', `subscribed ${again} again after the reconnect`, 'ok');
-    } catch (error) {
-      log('results', `subscribe ${again} again failed: ${describe(error)}`, 'error');
-    }
-  }
-}
-
-function onReturn(event: PageReturn): void {
-  log('reconnects', `page returned on ${event.trigger} after ${String(Math.round(event.awayMs))} ms: ${event.outcome}`);
-}
-
-function retryNow(): void {
-  if (client !== undefined) log('reconnects', `retryNow() returned ${String(client.retryNow())}`);
-}
-
-function onReconnect(event: ReconnectEvent): void {
-  switch (event.kind) {
-    case 'connected':
-      session = event.session;
-      snapshot.textContent = JSON.stringify(event.session.connection, undefined, 2);
-      log(
-        'reconnects',
-        `connected generation ${String(event.generation)} attempt ${String(event.attempt)}, previous end: ${previousEnd(event.previous)}`,
-        'ok',
-      );
-      if (event.generation === 1) log('results', `connected as ${event.session.connection.clientId}`, 'ok');
-      show(`Connected as ${event.session.connection.clientId}, session ${String(event.generation)}.`, 'ok');
-      setState('connected');
-      withdrawRecovery();
-      if (event.generation > 1) void subscribeAgain(event.session);
-      break;
-    case 'puback':
-      log(
-        'reconnects',
-        `PUBACK reason 0x${event.reasonCode.toString(16)} for ${event.topic} #${String(event.messageId)}, sent again after the resume`,
-        event.reasonCode < 0x80 ? 'ok' : 'error',
-      );
-      break;
-    case 'retrying': {
-      session = undefined;
-      snapshot.textContent = 'No session';
-      const hint = recovery(event.error, { scripted: scriptedSession, securePage: location.protocol === 'https:', waiting: true });
-      const delay = `attempt ${String(event.attempt)} in ${String(Math.round(event.delayMs))} ms`;
-      log('reconnects', `retrying ${delay} after ${describe(event.error)}. ${hint}`, 'error');
-      show(`Waiting to reconnect after "${event.error.message}", ${delay}. ${hint}`, 'error');
-      setState('waiting');
-      offerRecovery('Retry now', retryNow);
-      break;
-    }
-    case 'stopped': {
-      const hint =
-        event.error === undefined
-          ? ''
-          : recovery(event.error, { scripted: scriptedSession, securePage: location.protocol === 'https:', waiting: false });
-      stopWatching?.();
-      stopWatching = undefined;
-      client = undefined;
-      session = undefined;
-      scriptedSession = false;
-      subscribed.clear();
-      snapshot.textContent = 'No session';
-      if (event.error === undefined) {
-        log('reconnects', `stopped: ${event.reason}`);
-        show('Not connected.');
-      } else {
-        log('reconnects', `stopped: ${event.reason} ${describe(event.error)}. ${hint}`, 'error');
-        show(`Stopped after "${event.error.message}". ${hint}`, 'error');
-      }
-      setState('idle');
-      if (event.error === undefined) withdrawRecovery();
-      else offerRecovery('Connect again', connect);
-      break;
-    }
-    default: {
-      const unhandled: never = event;
-      log('reconnects', `unhandled reconnect event ${JSON.stringify(unhandled)}`, 'error');
-    }
-  }
-}
-
-function connect(): void {
-  scriptedSession = mode.value === 'scripted';
-  const problem = scriptedSession ? undefined : urlProblem(url.value);
-  if (problem !== undefined) {
-    const { message, suggestion } = problem;
+  if (state.urlInvalid) {
     url.setAttribute('aria-invalid', 'true');
     url.setAttribute('aria-describedby', 'state');
-    log('results', `connect failed: ${message}`, 'error');
-    show(message, 'error');
-    if (suggestion === undefined) {
-      withdrawRecovery();
-      url.focus();
-    } else
-      offerRecovery(`Use ${suggestion}`, () => {
-        url.value = suggestion;
-        url.dispatchEvent(new Event('input'));
-        connect();
-      });
-    return;
+  } else {
+    url.removeAttribute('aria-invalid');
+    url.removeAttribute('aria-describedby');
   }
-  url.removeAttribute('aria-invalid');
-  url.removeAttribute('aria-describedby');
-  show('Connecting.');
-  setState('waiting');
-  withdrawRecovery();
-  const shared = {
-    clientId: clientId.value,
-    onDiagnostic,
-    onMessage: showMessage,
-    onQosOneMessage: showMessage,
-    onSessionEnd(event: SessionEnd) {
-      if (event.kind === 'error') log('results', `session ended: ${describe(event.error)}`, 'error');
-      else log('results', 'session ended: disconnect');
-    },
-    ...(username.value === '' ? {} : { username: username.value }),
-    ...(password.value === '' ? {} : { password: password.value }),
-    ...(willTopic.value === '' ? {} : { will: { topic: willTopic.value, payload: 'offline', retain: true } }),
-  };
-  const reconnect: ReconnectOptions = { initialDelayMs: 5000, onReconnect };
-  const created = scriptedSession
-    ? createReconnectingClient(
-        // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- createReconnectingClient in reconnect.d.ts of the packed client passes the factory options, which hold a native AbortSignal and the Uint8Array message callbacks. createTransportClient takes the same type.
-        (options) => createTransportClient(scripted.transport, options),
-        shared,
-        reconnect,
-      )
-    : createReconnectingClient(createBrowserClient, { ...shared, url: url.value }, reconnect);
-  client = created;
-  stopWatching = watchPageLifecycle(created, { onReturn });
-}
 
-const fieldsKeptAcrossReloads = [mode, url, clientId, willTopic, filter, subscribeQos, topic, publishQos];
+  stateText.textContent = status.text;
+  stateText.dataset.kind = status.kind;
+  snapshot.textContent = state.snapshot === undefined ? 'No session' : JSON.stringify(state.snapshot, undefined, 2);
 
-function storable(field: string, value: string): boolean {
-  if (field !== url.id) return true;
-  if (!URL.canParse(value)) return false;
-  const parsed = new URL(value);
-  return parsed.username === '' && parsed.password === '' && parsed.search === '';
-}
+  url.disabled = controls.urlDisabled;
+  connectButton.disabled = controls.connectDisabled;
+  subscribeButton.disabled = controls.subscribeDisabled;
+  publishButton.disabled = controls.publishDisabled;
+  disconnectButton.disabled = controls.disconnectDisabled;
+  dropButton.disabled = controls.dropDisabled;
+  retryButton.disabled = controls.retryNowDisabled;
 
-for (const field of fieldsKeptAcrossReloads) {
-  const key = `playground.${field.id}`;
-  try {
-    const stored = sessionStorage.getItem(key);
-    if (stored !== null) field.value = stored;
-    if (field instanceof HTMLSelectElement && field.selectedIndex < 0) field.selectedIndex = 0;
-  } catch {
-    // A browser that blocks storage throws here, and the page then starts with its default values.
+  const recoverWasFocused = focused === recoverButton;
+  if (recovery === undefined) {
+    recoverButton.hidden = true;
+  } else {
+    recoverButton.textContent = recovery.label;
+    recoverButton.hidden = false;
   }
-  field.addEventListener('input', () => {
-    try {
-      if (storable(field.id, field.value)) sessionStorage.setItem(key, field.value);
-      else sessionStorage.removeItem(key);
-    } catch {
-      // A browser that blocks storage throws here, and the page then keeps the value until it closes.
+
+  // A browser drops the focus of a control that becomes disabled or hidden, so move focus to the control that undoes the state.
+  if (focused instanceof HTMLButtonElement && focused.disabled)
+    (state.connectionState === 'idle' ? connectButton : disconnectButton).focus();
+  else if (recoverWasFocused && recoverButton.hidden) (connectButton.disabled ? disconnectButton : connectButton).focus();
+
+  const logNames: readonly PlaygroundLogName[] = ['reconnects', 'results', 'messages', 'diagnostics'];
+  for (const name of logNames) {
+    const entries = state.logs[name];
+    const added = entries.length - renderedLogs[name];
+    if (added > 0) {
+      // Entries are stored newest-first; prepend from oldest-new to newest-new so the DOM order matches.
+      for (let index = added - 1; index >= 0; index--) {
+        const entry = entries[index];
+        if (entry === undefined) continue;
+        const item = document.createElement('li');
+        item.textContent = entry.text;
+        item.dataset.kind = entry.kind;
+        lists[name].prepend(item);
+      }
+      renderedLogs[name] = entries.length;
     }
-  });
+  }
 }
+
+const playground = createPlayground({
+  readStored: readSessionStorage,
+  writeStored: writeSessionStorage,
+  securePage: location.protocol === 'https:',
+  onFocusUrl() {
+    url.focus();
+  },
+});
+
+window.mqttPlayground = playground;
+playground.onStateChange(render);
+render(playground.getState());
 
 mode.addEventListener('change', () => {
-  url.disabled = mode.value === 'scripted';
+  playground.setMode(parseMode(mode.value));
 });
-url.disabled = mode.value === 'scripted';
+url.addEventListener('input', () => {
+  playground.setUrl(url.value);
+});
+clientId.addEventListener('input', () => {
+  playground.setClientId(clientId.value);
+});
+username.addEventListener('input', () => {
+  playground.setUsername(username.value);
+});
+password.addEventListener('input', () => {
+  playground.setPassword(password.value);
+});
+willTopic.addEventListener('input', () => {
+  playground.setWillTopic(willTopic.value);
+});
+filter.addEventListener('input', () => {
+  playground.setFilter(filter.value);
+});
+subscribeQos.addEventListener('change', () => {
+  playground.setSubscribeQos(parseQos(subscribeQos.value));
+});
+topic.addEventListener('input', () => {
+  playground.setTopic(topic.value);
+});
+payload.addEventListener('input', () => {
+  playground.setPayload(payload.value);
+});
+publishQos.addEventListener('change', () => {
+  playground.setPublishQos(parseQos(publishQos.value));
+});
+retain.addEventListener('change', () => {
+  playground.setRetain(retain.checked);
+});
+drain.addEventListener('change', () => {
+  playground.setDrain(drain.checked);
+});
+sendWill.addEventListener('change', () => {
+  playground.setSendWill(sendWill.checked);
+});
 
-connectButton.addEventListener('click', connect);
+connectButton.addEventListener('click', () => {
+  playground.connect();
+});
 recoverButton.addEventListener('click', () => {
-  recover?.();
+  playground.recover();
 });
-
 subscribeButton.addEventListener('click', () => {
-  void (async () => {
-    try {
-      const level = qos(subscribeQos.value);
-      const result = await session?.subscribe(filter.value, { qos: level });
-      if (result !== undefined) subscribed.set(filter.value, level);
-      log('results', `subscribed ${filter.value}: granted QoS ${String(result?.grantedQos)}`, 'ok');
-    } catch (error) {
-      log('results', `subscribe ${filter.value} failed: ${describe(error)}`, 'error');
-    }
-  })();
+  void playground.subscribe();
 });
-
 publishButton.addEventListener('click', () => {
-  void (async () => {
-    const level = qos(publishQos.value);
-    try {
-      await session?.publish(topic.value, payload.value, { qos: level, retain: retain.checked });
-      log('results', `published ${topic.value} at QoS ${String(level)}${level === 1 ? ': PUBACK' : ''}`, 'ok');
-    } catch (error) {
-      log('results', `publish ${topic.value} failed: ${describe(error)}`, 'error');
-    }
-  })();
+  void playground.publish();
 });
-
 disconnectButton.addEventListener('click', () => {
-  void (async () => {
-    try {
-      await client?.disconnect({ drain: drain.checked, reasonCode: sendWill.checked ? 4 : 0 });
-      log('results', `disconnected${sendWill.checked ? ' with the Will' : ''}`, 'ok');
-    } catch (error) {
-      log('results', `disconnect failed: ${describe(error)}`, 'error');
-    }
-  })();
+  void playground.disconnect();
 });
-
-retryButton.addEventListener('click', retryNow);
-
+retryButton.addEventListener('click', () => {
+  playground.retryNow();
+});
 dropButton.addEventListener('click', () => {
-  log('results', scripted.drop() ? 'dropped the scripted connection' : 'no scripted connection to drop');
+  playground.drop();
 });
-
-setState('idle');
