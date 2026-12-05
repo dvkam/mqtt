@@ -8,7 +8,7 @@ Use the smallest suppression only when every way to remove it would cost perform
 
 Use the owner's configured Git identity. If none is configured or the checkout uses another identity, ask the owner before the first commit. Do not add attribution or session links to pull request prose. Report a service-appended footer separately.
 
-Apply the [lifecycle verification skill](.agents/skills/verify-mqtt-lifecycle/SKILL.md) when assessing a pull request.
+Use the pull request's [model-candidate check](.github/workflows/review-policy.yml) to assess whether a change affects a modeled rule.
 
 Write whole sentences and use one name for each thing. Use a colon only before a list or example. Comments explain reasons or constraints the code cannot show.
 

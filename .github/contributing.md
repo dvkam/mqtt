@@ -25,7 +25,7 @@ Use descriptive local, callback and type-parameter names. Preserve MQTT wire fie
 
 Use scripted peers for exact packet assertions and deliberate faults. Use the packed Mosquitto checks for an independent broker exchange. A source build alone does not prove the installed package works.
 
-Keep commits focused. Put tests and remaining limits under Evidence. Run separate standards and specification reviews, challenge the conclusions, address findings and rerun affected checks. Report unavailable checks and review limitations. Merge only after required CI checks pass.
+Keep commits focused. Put tests and remaining limits under Evidence. Run separate standards and specification reviews, challenge the conclusions, address findings and rerun affected checks. Report unavailable checks and review limitations.
 
 Changes to package exports or dependencies also need a packed consumer check. Browser changes need evidence that Node-only dependencies stay out of the browser graph. Record repeatable performance measurements before claiming an improvement.
 

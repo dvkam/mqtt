@@ -1,6 +1,6 @@
 # Verification models
 
-Each `.tla` file here is a TLA+ module for one ownership or ordering rule of the client, in a small finite instance. `check.ts` runs every module with the TLC model checker. The [verification skill](../.agents/skills/verify-mqtt-lifecycle/SKILL.md) says when a change needs a look at a model. To see what each model covers, run `grep -A2 'Rule:' verification/*.tla`.
+Each `.tla` file here is a TLA+ module for one ownership or ordering rule of the client, in a small finite instance. `check.ts` runs every module with the TLC model checker. The [pull request workflow](../.github/workflows/review-policy.yml) reports candidate models. To see what each model covers, run `grep -A2 'Rule:' verification/*.tla`.
 
 ## Run the models
 

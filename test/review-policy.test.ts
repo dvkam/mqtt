@@ -83,3 +83,12 @@ test('model candidates use exact paths in the model header, not later comments',
   expect(candidateModels(new Set(['src/a.ts']), modules)).toEqual(['Affected']);
   expect(candidateModels(new Set(['a.ts']), modules)).toEqual([]);
 });
+
+test('pull request review reports model candidates using the base and head revisions', () => {
+  const workflow = readFileSync('.github/workflows/review-policy.yml', 'utf8');
+  expect(workflow).toContain('\n  pull_request:\n');
+  expect(workflow).toContain('fetch-depth: 0');
+  expect(workflow).toContain('BASE_SHA: ${{ github.event.pull_request.base.sha }}');
+  expect(workflow).toContain('HEAD_SHA: ${{ github.event.pull_request.head.sha }}');
+  expect(workflow).toContain('node lint/reviewScope.ts "$BASE_SHA" "$HEAD_SHA" | tee -a "$GITHUB_STEP_SUMMARY"');
+});

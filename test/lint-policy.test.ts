@@ -112,6 +112,28 @@ function errorsFor(diagnostics: readonly unknown[], code: string) {
   );
 }
 
+test('rejects type assertions even when widening to a safe type', () => {
+  const result = lintFixture('export const widened = 1 as number;\nexport const legacy = <number>1;\n', 'ts', 'oxlint.config.mjs');
+  expect(result.status).toBe(1);
+  expect(errorsFor(result.diagnostics, 'typescript(consistent-type-assertions)')).toHaveLength(2);
+});
+
+test('accepts const assertions, negative type tests and scoped assertion suppressions', () => {
+  const result = lintFixture(
+    [
+      'export const literal = "mqtt" as const;',
+      '// @ts-expect-error A negative type test checks an invalid assignment.',
+      'export const invalid: number = "mqtt";',
+      '// oxlint-disable-next-line typescript/consistent-type-assertions -- Developer experience: Scoped fixture.',
+      'export const widened = 1 as number;',
+    ].join('\n'),
+    'ts',
+    'oxlint.config.mjs',
+  );
+  expect(result.status).toBe(0);
+  expect(result.diagnostics).toEqual([]);
+});
+
 test.each(['oxlint.config.mjs', 'compiler'])('rejects explicit any through %s', (configuration) => {
   const result = lintFixture(
     'export type Escape = any;\nexport type Items = any[];\nexport const cast = 1 as any;\nexport function result(): any { return 1; }\n',
