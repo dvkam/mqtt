@@ -35,6 +35,7 @@ let cut;
 // ` dup`, and an acknowledgment with a reason code other than 0 adds the code.
 /** @type {string[]} */
 const forwarded = [];
+let compactClientPublishes = 0;
 // Closes the connection that the proxy accepted last.
 let closeConnection = () => {};
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Developer experience: createServer in node:net hands its connection listener a native net.Socket, and the proxy calls its write and destroy methods. No readonly type of a socket satisfies the rule, so removing this would mean a wrapper object around each socket that hides what the proxy does.
@@ -72,8 +73,10 @@ const proxy = createServer((client) => {
         }
         const header = pending[0] ?? 0;
         const name = packetNames.get(header >> 4);
-        if (name === 'PUBLISH') forwarded.push(`${from} PUBLISH${(header & 8) === 0 ? '' : ' dup'}`);
-        else if (name !== undefined) forwarded.push(`${from} ${name}${length > 2 ? ` 0x${(pending[4] ?? 0).toString(16)}` : ''}`);
+        if (name === 'PUBLISH') {
+          forwarded.push(`${from} PUBLISH${(header & 8) === 0 ? '' : ' dup'}`);
+          if (from === 'client' && pending.readUInt16BE(index) === 0) compactClientPublishes++;
+        } else if (name !== undefined) forwarded.push(`${from} ${name}${length > 2 ? ` 0x${(pending[4] ?? 0).toString(16)}` : ''}`);
         to.write(pending.subarray(0, index + length));
         pending = pending.subarray(index + length);
       }
@@ -133,6 +136,7 @@ const client = createReconnectingClient(
     port: address.port,
     clientId: `packed-qos2-${process.pid}`,
     sessionExpiryInterval: 60,
+    outboundTopicAliasMaximum: 1,
     onQosOneMessage: unexpectedQosOne,
     onQosTwoMessage: onClientMessage,
   },
@@ -193,6 +197,7 @@ try {
   assert.deepEqual(await peer.subscribe(`${topic}/out/#`, { qos: 2 }), { grantedQos: 2, reasonCode: 2 });
   const first = await sessionOf(1);
   assert.equal(first.connection.maximumQos, 2);
+  assert.ok(first.connection.topicAliasMaximum > 0);
   const [connected] = events;
   assert.ok(connected?.kind === 'connected');
   assert.deepEqual(connected.subscriptions, [{ topic: `${topic}/in/#`, qos: 2, result: { grantedQos: 2, reasonCode: 2 } }]);
@@ -201,10 +206,15 @@ try {
   /** @type {string[]} */
   const batch = [];
   for (let index = 0; index < 10; index++) batch.push(`round trip ${index}`);
-  await Promise.all(batch.map(async (payload) => first.publish(`${topic}/out/batch`, payload, { qos: 2 })));
+  const [binding, ...rest] = batch;
+  assert.notEqual(binding, undefined);
+  if (binding === undefined) throw new Error('Expected a binding payload');
+  await first.publish(`${topic}/out/batch`, binding, { qos: 2 });
+  await Promise.all(rest.map(async (payload) => first.publish(`${topic}/out/batch`, payload, { qos: 2 })));
   await Promise.all(batch.map(async (payload) => peer.publish(`${topic}/in/batch`, payload, { qos: 2 })));
   await waitFor(() => peerReceived.length >= batch.length && clientReceived.length >= batch.length);
   assert.deepEqual(peerReceived, batch);
+  assert.ok(compactClientPublishes > 0, 'Mosquitto received alias-only QoS 2 PUBLISH packets');
   assert.deepEqual(
     clientReceived,
     batch.map((payload) => ({ payload, dup: false })),

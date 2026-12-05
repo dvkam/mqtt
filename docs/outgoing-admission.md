@@ -19,6 +19,8 @@ A broker can set Maximum Packet Size in CONNACK, and MQTT 5 section 3.2.2.3.6 fo
 
 The client sends CONNECT before CONNACK arrives, so the limit does not apply to CONNECT or its Will. PINGREQ, DISCONNECT and the client's PUBACK are at most four bytes. A CONNACK Maximum Packet Size from 1 to 3 leaves no room for the PUBACK, so the connection fails with `ERR_MQTT_PROTOCOL` and the message `Unsupported broker Maximum Packet Size`.
 
+[Outbound Topic Aliases](outbound-topic-aliases.md) do not change publication admission. The client still counts a PUBLISH with its full topic and no alias. The native write budget counts the actual encoded frame.
+
 A reservation starts synchronously before transport work, including reentrant callbacks. For QoS 0 it ends when that actual send promise settles or the send throws. QoS 1 retains its reservation through queueing, actual send and matching acknowledgment. The [QoS 1 guide](qos1-publish.md) covers cancellation and teardown. A timeout retires the session while a still-pending send keeps its reservation. A late completion releases only its original reservation. Applications can retry after capacity returns and create a new factory after terminal failure.
 
 Publication reservations do not consume the client's subscription registry, unnumbered ping slot or disconnect path. A full publication pool therefore permits core control work. Native TCP and WebSocket writes retain their existing ordering; this change adds no scheduler and lets no control packet overtake a partial native write.

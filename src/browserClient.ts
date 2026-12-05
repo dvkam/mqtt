@@ -33,6 +33,8 @@ export interface BrowserClientOptions extends PublicationLimits, SubscriptionLim
   timeoutMs?: number;
   maxPacketBytes?: number;
   maxWebSocketMessageBytes?: number;
+  /** Maximum automatic outbound Topic Aliases per connection, from 0 to 65,535. Defaults to 0 (disabled). */
+  outboundTopicAliasMaximum?: number;
   will?: WillOptions;
   onDiagnostic?: DiagnosticObserver;
   onSessionEnd?: SessionEndObserver;

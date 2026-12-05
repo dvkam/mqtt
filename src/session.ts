@@ -129,7 +129,7 @@ export interface ConnectionInfo {
    * write.
    */
   readonly serverKeepAlive: number;
-  /** The highest Topic Alias the broker accepts from the client, 0 when absent. The client sends no Topic Alias. */
+  /** The highest Topic Alias the broker accepts from the client, 0 when absent. */
   readonly topicAliasMaximum: number;
   /** Whether the broker accepts wildcard filters. True when absent. */
   readonly wildcardSubscriptionAvailable: boolean;

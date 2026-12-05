@@ -47,6 +47,7 @@ Subscriptions can run concurrently with independent identifiers. The [subscripti
 The optional signal applies while opening and during the active connection. Cancellation rejects pending operations and prevents later writes. Cancellation that wins before the final connection handoff rejects `connect`.
 
 The [inbound publication checks](inbound-publication-validation.md) cover empty names, wildcards and unnegotiated Topic Aliases.
+[Outbound Topic Aliases](outbound-topic-aliases.md) are a separate opt-in option.
 
 The supported TCP, Node WebSocket and browser clients reject CONNECT, SUBSCRIBE, UNSUBSCRIBE and PINGREQ packets from the broker on their first byte, with protocol error `0x82`. They stop processing at that packet and attempt to send DISCONNECT after a successful CONNACK, while the client is still open. The standalone codec can decode packets from both directions. [MQTT 5 sections 2.1.2 and 4.13](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)
 

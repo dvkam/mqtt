@@ -1,6 +1,6 @@
 import { createServer, type Socket } from 'node:net';
 import { once } from 'node:events';
-import { generate, parser, type Packet } from 'mqtt-packet';
+import { generate, parser, type IPublishPacket, type Packet } from 'mqtt-packet';
 import type { ReadonlyDeep } from '../../src/util/bytes.js';
 
 const publication = Uint8Array.of(0x30, 6, 0, 1, 97, 0, 104, 105);
@@ -10,6 +10,7 @@ const excess = Uint8Array.of(0x30, 7);
 export async function startTcpPacketPeer(mode: string, pingReply?: readonly number[], host = '127.0.0.1') {
   const sockets = new Set<Socket>();
   const commands: string[] = [];
+  const publications: ReadonlyDeep<IPublishPacket>[] = [];
   const disconnectReasons: number[] = [];
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler writes its replies to `socket` and adds it to `sockets`, whose sockets the peer destroys when it closes. The rule accepts only a read-only type, and that would be false for this parameter.
   const server = createServer((socket) => {
@@ -51,7 +52,10 @@ export async function startTcpPacketPeer(mode: string, pingReply?: readonly numb
         else if (mode === 'limit-subscribe') socket.write(Uint8Array.of(0x90, 7));
         else socket.write(mode === 'prefix-subscribe' ? Buffer.concat([reply, excess]) : reply);
       }
-      if (packet.cmd === 'publish') socket.write(mode === 'fixed-publish' && pingReply ? Uint8Array.from(pingReply) : publication);
+      if (packet.cmd === 'publish') {
+        publications.push(packet);
+        socket.write(mode === 'fixed-publish' && pingReply ? Uint8Array.from(pingReply) : publication);
+      }
       if (packet.cmd === 'unsubscribe' && mode === 'fixed-unsubscribe' && pingReply) socket.write(Uint8Array.from(pingReply));
       if (packet.cmd === 'pingreq') {
         if (pingReply && !['fixed-publish', 'fixed-subscribe', 'fixed-unsubscribe'].includes(mode))
@@ -88,6 +92,7 @@ export async function startTcpPacketPeer(mode: string, pingReply?: readonly numb
     host,
     port: address.port,
     commands,
+    publications,
     connections: () => sockets.size,
     disconnectReasons,
     endPartial() {
