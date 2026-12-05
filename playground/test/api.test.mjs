@@ -198,3 +198,17 @@ await test('every scripted broker interaction works end to end through Playgroun
   assert.equal(idle.controls.disconnectDisabled, true);
   assert.ok(idle.logs.diagnostics.some((entry) => entry.text === 'outbound connect'));
 });
+
+await test('subscribe, publish and disconnect report failure without an active session or client', async () => {
+  const playground = createPlayground();
+  const sub = await playground.subscribe({ filter: 'api/offline', qos: 1 });
+  assert.deepEqual(sub, { ok: false, filter: 'api/offline', error: 'Not connected.' });
+  const pub = await playground.publish({ topic: 'api/offline', payload: 'x', qos: 1, retain: false });
+  assert.deepEqual(pub, { ok: false, topic: 'api/offline', error: 'Not connected.' });
+  const disc = await playground.disconnect();
+  assert.deepEqual(disc, { ok: false, error: 'Not connected.' });
+  assert.equal(
+    playground.getState().logs.results.some((entry) => entry.text.includes('PUBACK')),
+    false,
+  );
+});

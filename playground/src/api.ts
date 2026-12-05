@@ -110,7 +110,7 @@ export interface SubscribeInput {
 
 /** Result returned by `subscribe()`. */
 export type SubscribeOutcome =
-  | { readonly ok: true; readonly filter: string; readonly grantedQos: 0 | 1 | 2 | undefined }
+  | { readonly ok: true; readonly filter: string; readonly grantedQos: 0 | 1 | 2 }
   | { readonly ok: false; readonly filter: string; readonly error: string };
 
 /** Optional overrides passed to `publish()`. */
@@ -649,12 +649,18 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
         });
       const currentFilter = fields.filter;
       const level = fields.subscribeQos;
-      try {
-        const result = await session?.subscribe(currentFilter, { qos: level });
-        if (result !== undefined) subscribed.set(currentFilter, level);
-        appendLog('results', `subscribed ${currentFilter}: granted QoS ${String(result?.grantedQos)}`, 'ok');
+      const active = session;
+      if (active === undefined) {
+        appendLog('results', `subscribe ${currentFilter} failed: Not connected.`, 'error');
         emit();
-        return { ok: true, filter: currentFilter, grantedQos: result?.grantedQos };
+        return { ok: false, filter: currentFilter, error: 'Not connected.' };
+      }
+      try {
+        const result = await active.subscribe(currentFilter, { qos: level });
+        subscribed.set(currentFilter, level);
+        appendLog('results', `subscribed ${currentFilter}: granted QoS ${String(result.grantedQos)}`, 'ok');
+        emit();
+        return { ok: true, filter: currentFilter, grantedQos: result.grantedQos };
       } catch (error) {
         const described = describeError(error);
         appendLog('results', `subscribe ${currentFilter} failed: ${described}`, 'error');
@@ -674,8 +680,14 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
       const currentPayload = fields.payload;
       const level = fields.publishQos;
       const currentRetain = fields.retain;
+      const active = session;
+      if (active === undefined) {
+        appendLog('results', `publish ${currentTopic} failed: Not connected.`, 'error');
+        emit();
+        return { ok: false, topic: currentTopic, error: 'Not connected.' };
+      }
       try {
-        await session?.publish(currentTopic, currentPayload, { qos: level, retain: currentRetain });
+        await active.publish(currentTopic, currentPayload, { qos: level, retain: currentRetain });
         appendLog('results', `published ${currentTopic} at QoS ${String(level)}${level === 1 ? ': PUBACK' : ''}`, 'ok');
         emit();
         return { ok: true, topic: currentTopic, qos: level };
@@ -694,8 +706,14 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
         });
       const currentDrain = fields.drain;
       const currentSendWill = fields.sendWill;
+      const active = client;
+      if (active === undefined) {
+        appendLog('results', 'disconnect failed: Not connected.', 'error');
+        emit();
+        return { ok: false, error: 'Not connected.' };
+      }
       try {
-        await client?.disconnect({ drain: currentDrain, reasonCode: currentSendWill ? 4 : 0 });
+        await active.disconnect({ drain: currentDrain, reasonCode: currentSendWill ? 4 : 0 });
         appendLog('results', `disconnected${currentSendWill ? ' with the Will' : ''}`, 'ok');
         emit();
         return { ok: true };
