@@ -72,7 +72,7 @@ if (mode === 'node') {
   const { code, imports } = chunk;
   assert.deepEqual(imports, []);
   assert.doesNotMatch(code, /__vite-browser-external|\bnode:|\bBuffer\b/);
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The HTTP fixture sends the generated browser module using the native response's write and end methods.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `request` is typed `IncomingMessage`, and `Readonly<IncomingMessage>` still fails the rule, so the accepted type would be a hand-written list of the members used here, which has to change with every new use of `request`. The deep read-only type in `src/util/bytes.ts` is not part of the published package, which is all this file imports. `IncomingMessage` is declared in `node:http`. Removing it would cost developer experience. `response` is typed `ServerResponse<IncomingMessage> & { req: IncomingMessage; }`, and `Readonly<ServerResponse<IncomingMessage> & { req: IncomingMessage; }>` still fails the rule, so the accepted type would be a hand-written list of the members used here, which has to change with every new use of `response`. The deep read-only type in `src/util/bytes.ts` is not part of the published package, which is all this file imports. `ServerResponse` is declared in `node:http`.
   const server = createServer((request, response) => {
     if (request.url === '/session.js') response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(code);
     else response.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html>');
@@ -125,7 +125,7 @@ if (mode === 'node') {
 assert.deepEqual(clientMessage, { topic: 'ci/browser-client', payload: [104, 101, 108, 108, 111] });
 const decoded: Packet[] = [];
 const decoder = parser(codec);
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Keep the parser's original packets so the wire assertions inspect their broker reason codes and Buffer payload.
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` is typed `Packet`, and `Readonly<Packet>` still fails the rule, so the accepted type would be a hand-written list of the members used here, which has to change with every new use of `packet`. The deep read-only type in `src/util/bytes.ts` is not part of the published package, which is all this file imports. `Packet` is declared in `mqtt-packet`.
 decoder.on('packet', (packet) => {
   decoded.push(packet);
 });

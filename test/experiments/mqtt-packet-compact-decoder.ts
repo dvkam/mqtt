@@ -1,6 +1,7 @@
 import { isUtf8 } from 'node:buffer';
 import { parser, type Packet } from 'mqtt-packet';
 import { ProtocolInputError } from '../../src/protocolInputError.ts';
+import type { ReadonlyBytes, ReadonlyDeep } from '../../src/util/bytes.js';
 
 type PropertyShape = 'byte' | 'two' | 'four' | 'variable' | 'string' | 'pair' | 'binary';
 const connackProperties: Readonly<Record<number, PropertyShape>> = {
@@ -77,10 +78,7 @@ export class MqttPacketCompactDecoder {
   private ended = false;
   private pushing = false;
 
-  constructor(
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The retained parser delivers mutable packets and Buffer payloads.
-    options: Readonly<{ maxPacketBytes?: number; onPacket: (packet: Packet) => void }>,
-  ) {
+  constructor(options: Readonly<{ maxPacketBytes?: number; onPacket: (packet: ReadonlyDeep<Packet>) => void }>) {
     const { maxPacketBytes: capacity = 1024 * 1024 } = options;
     if (!Number.isInteger(capacity) || capacity < 2 || capacity > 268_435_460) {
       throw new RangeError('MQTT packet capacity must be an integer from 2 to 268435460');
@@ -98,8 +96,7 @@ export class MqttPacketCompactDecoder {
     });
   }
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Native views keep mutable backing storage; admitted data is copied before decoding.
-  push(bytes: Readonly<Uint8Array>): void {
+  push(bytes: ReadonlyBytes): void {
     this.assertOpen();
     if (this.ended) throw new Error('MQTT decoder has ended');
     if (this.pushing) throw this.reject(new Error('MQTT decoder input is reentrant'));
@@ -115,7 +112,8 @@ export class MqttPacketCompactDecoder {
           this.flush();
           continue;
         }
-        const digit = bytes[index++]!;
+        // The loop condition proved that index is inside bytes, so the fallback never applies.
+        const digit = bytes[index++] ?? 0;
         if (this.header === undefined) {
           this.header = digit;
           this.parse(Buffer.of(digit));
@@ -191,7 +189,8 @@ export class MqttPacketCompactDecoder {
   }
 
   private validateProperties(kind: PropertyKind, offset: number): void {
-    const frame = this.remainder!;
+    const frame = this.remainder;
+    if (frame === undefined) throw new Error('Properties are validated only while a frame is held');
     let end = frame.length;
     const shapes = propertyShapes[kind];
     const hasPayload = kind === 'PUBLISH' || kind === 'SUBACK' || kind === 'UNSUBACK';
@@ -204,7 +203,8 @@ export class MqttPacketCompactDecoder {
     const variable = (): number => {
       let value = 0;
       for (let index = 0; index < 4; index++) {
-        const digit = frame[take(1)]!;
+        // take(1) proved that the offset is inside the frame, so the fallback never applies.
+        const digit = frame[take(1)] ?? 0;
         value += (digit & 127) * 128 ** index;
         if ((digit & 128) === 0) {
           if (index > 0 && value < 128 ** index) throw new Error('Non-canonical MQTT ' + kind + ' property integer');
@@ -260,7 +260,8 @@ export class MqttPacketCompactDecoder {
           this.validateScalar(identifier, frame.readUInt16BE(take(2)));
           break;
         case 'byte':
-          this.validateScalar(identifier, frame[take(1)]!);
+          // take(1) proved that the offset is inside the frame, so the fallback never applies.
+          this.validateScalar(identifier, frame[take(1)] ?? 0);
           break;
         case 'variable':
           this.validateScalar(identifier, variable());
@@ -290,8 +291,7 @@ export class MqttPacketCompactDecoder {
     }
   }
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The retained parser consumes native Buffer objects.
-  private parse(bytes: Buffer): void {
+  private parse(bytes: Readonly<Buffer<Readonly<ArrayBufferLike>>>): void {
     if (!this.decoder) throw this.failure ?? new Error('MQTT decoder has ended');
     this.decoder.parse(bytes);
     this.assertOpen();

@@ -6,30 +6,29 @@ import type { FramedPacket } from './wireCodec.js';
 
 /**
  * The inbound rules: narrow the framer's packets to what the session receives. The session gets the public codec's broker
- * packets and flat messages whose byte fields `toBytes` views as `Bytes`. Every packet outside that profile ends here.
+ * packets and flat messages whose byte fields `toBytes` views as `Bytes`. Every packet outside that profile ends here. A
+ * PUBLISH of every QoS goes on, because the session decides which QoS it acknowledges.
  */
 export function inboundPacketListener<Bytes extends Uint8Array>(
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The observer accepts mutable packets; deep readonly types would change the public payload contract.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The receiver of `packet` becomes its owner and delivers it to the application, which may write its fields (`PacketTopicIsWritable` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
   onPacket: (packet: ReceivedPacket<Bytes>) => void,
-  receiveQosOne: boolean,
   toBytes: BytePlatform<Bytes>['bytes'],
 ) {
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The listener forwards byte views of the framer's packet allocation.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The receiver of `packet` becomes its owner and delivers it to the application, which may write its fields (`PacketTopicIsWritable` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
   return (packet: FramedPacket): void => {
     switch (packet.cmd) {
       case 'publish':
-        if (packet.qos === undefined || packet.qos === 0) onPacket(publishMessage(packet, toBytes));
-        else if (!receiveQosOne) break;
-        else if (packet.qos !== 1) throw new Error('Unsupported incoming MQTT PUBLISH');
-        else onPacket({ ...publishMessage(packet, toBytes), qos: 1, messageId: packet.messageId, dup: packet.dup ?? false });
+        if (packet.qos === 1 || packet.qos === 2) {
+          const { messageId, dup = false } = packet;
+          onPacket(
+            packet.qos === 1
+              ? { ...publishMessage(packet, toBytes), qos: 1, messageId, dup }
+              : { ...publishMessage(packet, toBytes), qos: 2, messageId, dup },
+          );
+        } else onPacket(publishMessage(packet, toBytes));
         break;
       case 'auth':
         throw new ProtocolInputError('Unexpected MQTT AUTH', 0x82);
-      case 'pubrec':
-      case 'pubrel':
-      case 'pubcomp':
-        // QoS 2 is #13. The session ignored these packets before they stopped reaching it.
-        break;
       case 'connect':
       case 'subscribe':
       case 'unsubscribe':
@@ -38,6 +37,9 @@ export function inboundPacketListener<Bytes extends Uint8Array>(
         throw brokerPacketDirectionError(packet.cmd);
       case 'connack':
       case 'puback':
+      case 'pubrec':
+      case 'pubrel':
+      case 'pubcomp':
       case 'suback':
       case 'unsuback':
       case 'pingresp':

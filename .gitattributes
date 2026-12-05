@@ -7,3 +7,4 @@ verification/**/*.json text eol=lf
 test/**/*.mjs text eol=lf
 test/packed/*.sh text eol=lf
 playground/** text eol=lf
+verification/*.md text eol=lf

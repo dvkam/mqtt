@@ -4,10 +4,6 @@ Keep workload, environment, tool versions, individual observations, summary and 
 
 | Work                                   | Record                                                                                                    | Scope                                                                                                |
 | -------------------------------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Duplicate CONNACK receipt | [Packed observations](baseline/duplicate-connack-checks.md) | Installed TLS/WS single-CONNACK controls after receipt tracking; no performance comparison |
-| Session Present agreement | [Packed observations](baseline/session-present-checks.md) | Installed TLS/WS controls after the Clean Start guard; no performance comparison |
-| Connection agreement | [Packed observations](baseline/connack-agreement-checks.md) | Installed TLS/WS sessions after authentication and identity checks; no performance comparison |
-| Property cardinality and values | [Packed observations](baseline/property-value-checks.md) | Installed TLS/WS sessions after scalar checks; no controlled performance comparison |
 | Pinned upstream comparison             | [Baseline data](baseline/results.jsonl) and [runner](baseline/measure.mjs)                                | Initial Node and browser reference workloads                                                         |
 | Portable codec                         | [Codec measurements](codec.md#initial-measurements)                                                       | Encoding and decoding a 256-byte payload; three-run medians                                          |
 | Application consumption                | [Queue comparison](message-stream-comparison.md)                                                          | Callback, iterator and Web Streams delivery; queue accounting and ownership                          |
@@ -15,32 +11,17 @@ Keep workload, environment, tool versions, individual observations, summary and 
 | Ready message batches                  | [Batch comparison](ready-message-batches.md)                                                              | Iterator dispatch counts, allocation samples and oldest delivered age                                |
 | Packed ready batches                   | [Browser network probe](packed-batch-network.md)                                                          | Oldest live backlog, control latency, dispatch and cleanup across three engines                      |
 | Native TCP socket delay | [Six paired TLS observations](baseline/native-socket-delay.md) | Installed-artifact comparison of native buffering defaults; five echoes per session |
-| DISCONNECT property validation | [Packed observations](baseline/disconnect-property-checks.md) | Installed TLS/WS smoke exchanges; no measured performance change |
-| ACK property validation | [Packed observations](baseline/ack-property-checks.md) | Installed TLS/WS exchanges after the ACK guard; no performance comparison |
-| PUBLISH property validation | [Packed observations](baseline/publish-property-checks.md) | Installed TLS/WS sessions after the byte guard; no controlled performance comparison |
-| TCP TLS                                | [Packed fixture observations](baseline/tcp-tls-checks.md)                                                 | Authenticated MQTT exchanges and five-echo smoke timings                                             |
 | WebSocket transport                    | [WS/WSS comparison](websocket-comparison.md)                                                              | TLS, proxy, bufferedAmount admission and close observations                                          |
 | Receive-limit validation               | [8 November observations](baseline/receive-validation-measurements.md)                                    | Individual broker smoke timings, browser delivery and fixture bundle sizes                           |
 | Bounded Node framing                   | [Individual measurements](baseline/node-framing-measurements.md) and [design](node-framing-experiment.md) | Compact assembly, streaming gate and native reference                                                |
 | Node parser occupancy                  | [Individual observations](baseline/node-framing-occupancy.md)                                             | Native fragment bytes/items and compact assembly capacity; no allocation or timing claim             |
 | Mixed traffic preview                  | [Six observations](baseline/mixed-traffic-probe.md) and [method](mixed-traffic-probe.md)                  | QoS 0 bursts, capacity rejection, ping, subscriptions, delayed echoes and same-process metrics       |
-| Concurrent subscriptions               | [CI observations](baseline/concurrent-subscriptions-checks.md)                                            | Individual packed-broker echo timings and fixture bundle sizes; no controlled performance comparison |
-| QoS 1 wire profile                     | [CI observations](baseline/qos1-wire-checks.md)                                                           | Packed QoS 0 echo timings and bundle sizes after expanding the codec                                 |
-| Outbound QoS 1                         | [CI observations](baseline/qos1-outbound-checks.md)                                                       | Packed QoS 1 exchange validation, QoS 0 echo timings and fixture sizes                               |
 | Property decoding | [Three runs before and after](property-decoding.md#measurements) | Node decode throughput for packets with and without properties; no allocation or browser measurement |
 | Packet identifier allocator            | [Set and bitset observations](baseline/packet-id-allocator.md)                                            | Sparse and nearly full occupancy, five repetitions per variant                                       |
-| Shared unsubscribe                     | [CI observations](baseline/unsubscribe-checks.md)                                                         | Packed unsubscribe validation, QoS 0 echo timings and fixture sizes                                  |
-| Inbound QoS 1                          | [CI and local observations](baseline/qos1-inbound-checks.md)                                              | Packed delivery validation, QoS 0 echo timings and browser fixture measurements                      |
-| Subscription acknowledgment validation | [CI observations](baseline/subscription-protocol-checks.md)                                               | Valid broker echo timings and fixture bundle sizes                                                   |
-| Parser acknowledgment reporting        | [CI observations](baseline/parser-ack-checks.md)                                                          | Valid broker echo timings and fixture bundle sizes                                                   |
-| Legacy TLS and comment audit           | [CI observations](baseline/legacy-audit-checks.md)                                                        | Valid broker echo timings and fixture bundle sizes                                                   |
-| Session lint cleanup                   | [CI observations](baseline/lint-audit-checks.md)                                                          | Valid broker echo timings and fixture bundle sizes                                                   |
 
 The compact runner now uses the private production decoder described in [TCP packet input](tcp-packet-input.md) and [Node WebSocket packet input](websocket-packet-input.md). Historical prototype runs remain pinned in the measurement record. Decoder-only throughput excludes the input helper, session and native socket.
 
 Local timing observations do not become CI thresholds automatically. #18 owns repeatable bundle, throughput, latency and memory baselines. #56 owns portable encoder allocation profiling. #75 owns the Node framing comparison and adoption decision. A passing protocol exchange or a small bundle does not establish a general performance advantage.
-
-The [historical dependency removal observations](baseline/dependency-removal.md) preserve PR #59's installed-tree, bundle and broker checks, including the correction that the after tree came from an incremental update.
 
 The [PUBLISH encoding comparison](publish-encoding-measurements.md) records unprofiled Node and Chromium timings, V8 allocation samples, and the isolated codec bundle for the single-frame assembly.
 
@@ -135,7 +116,50 @@ MQTT_QOS0_HEAP_PROFILE=/path/to/qos0.heapprofile node bench/packed-qos0.ts
 
 Set `MQTT_QOS0_WORKLOAD` to `bytes` to publish the payload as a Uint8Array, or to `properties` to add a Content Type, Correlation Data and a User Property. The default is `text`. The [PUBLISH encoding comparison](publish-encoding-measurements.md) records these workloads for the single-allocation encoder.
 
+`test/bench/packed-qos1-qos2.ts` is the counterpart for QoS 1 and QoS 2. Its writer answers each PUBLISH with PUBACK or PUBREC and each PUBREL with PUBCOMP from inside the write call, so the numbers show the client's cost for a whole exchange without a broker. Copy it into the same `bench` subdirectory and run it from both consumers in alternating order.
+
+```sh
+MQTT_TEST_QOS=1 node bench/packed-qos1-qos2.ts
+MQTT_TEST_QOS=2 node bench/packed-qos1-qos2.ts
+MQTT_TEST_QOS=2 MQTT_TEST_SESSION_STATE=1 node bench/packed-qos1-qos2.ts
+MQTT_TEST_QOS=1 MQTT_QOS0_HEAP_PROFILE=/path/to/qos1.heapprofile node bench/packed-qos1-qos2.ts
+```
+
+`MQTT_TEST_QOS` selects the level and defaults to 1. `MQTT_TEST_SESSION_STATE=1` adds a session state, so the client also stores each publication and drops it when its exchange ends. `MQTT_TEST_ITERATIONS` defaults to 200,000 measured publishes after 10,000 warmup publishes. A run prints publications per second with the p50, p90, p95 and p99 latency. With `MQTT_QOS0_HEAP_PROFILE` it prints the sampled bytes per publish and no timings. A base without QoS 2 runs only `MQTT_TEST_QOS=1`.
+
 The full lifecycle replay passed 43 positive models and found all 152 expected faults. The packed Chromium retirement probe observed no remaining timers or listeners after close. [Operation tests](../test/operation-timeout.test.ts) · [Deadline model](../verification/QosZeroDeadline.tla) · [#156](https://github.com/dvkam/mqtt/issues/156)
+
+### Forwarded and async promises
+
+`promise-function-async` asks for an `async` function wherever a function returns a promise, and `require-await` asks an `async` function to wait for something or to return a promise. [The benchmark](../test/bench/promise-forwarding.ts) measures what each form costs for a call that returns a promise it was given, which is what the QoS 0 publish path and a transport writer do. It has no client and no I/O. Three runs under Node 26.13.0 on Linux x64, 4,000,000 calls per timing and 100,000 calls per allocation reading:
+
+| Form | Awaited call, ns | Call in a burst of 64, ns | Heap bytes per call |
+| --- | ---: | ---: | ---: |
+| Returns the given promise, no `async` | 31.1, 33.3, 37.7 | 1.9, 2.0, 3.0 | 0.2, 0.2, 0.2 |
+| `async`, returns the given promise | 81.3, 86.8, 87.8 | 39.7, 46.2, 55.4 | 96.9, 97.2, 97.5 |
+| `async`, nothing awaited | 42.7, 46.6, 54.2 | 8.6, 8.6, 8.9 | 48.0, 48.0, 48.1 |
+
+The `async` form of a forwarding call allocates about 97 bytes more and takes 44 to 57 ns longer per awaited call in these runs. A rerun by the reviewer of the pull request measured about 41 ns. An `async` function that returns a promise costs about 49 bytes and 40 ns more than one that awaits nothing. The numbers are for the call alone and say nothing about a whole publish.
+
+```sh
+node --expose-gc --max-semi-space-size=256 test/bench/promise-forwarding.ts
+```
+
+### Payload view and payload copy
+
+The decoder returns the payload and every binary property as a view of the packet's bytes. [The benchmark](../test/bench/payload-view.ts) measures what a copy would cost for one field. Two runs under Node 26.13.0 on Linux x64 at a load of 2, 5,000,000 calls for each timing:
+
+| Field bytes | View, ns | Copy, ns | View, heap bytes | Copy, heap bytes |
+| ---: | ---: | ---: | ---: | ---: |
+| 16 | 33.9, 35.2 | 51.0, 49.3 | 104 | 232 |
+| 256 | 36.3, 40.3 | 2,844.8, 2,306.3 | 104 | 200 and the 256 bytes outside the heap |
+| 1,024 | 40.8, 35.4 | 2,848.2, 1,268.8 | 104 | 200 and the 1,024 bytes outside the heap |
+
+A copy of a 16-byte field costs about 15 ns and 128 bytes more. From 256 bytes on the copy allocates its bytes outside the heap and costs more than a microsecond. The numbers are for the field alone.
+
+```sh
+node test/bench/payload-view.ts
+```
 
 ### Will codec comparison
 

@@ -6,31 +6,35 @@ import { connectPortable, type PacketTransport, type PortableOptions } from '../
 import { PublicationAdmission } from '../src/publicationAdmission.js';
 import { PacketIdentifiers } from '../src/packetIdentifiers.js';
 import { MqttError } from '../src/mqttError.js';
+import type { ReadonlyDeep } from '../src/util/bytes.js';
+import { entryAt } from './experiments/entry.js';
+
+/** The scripted transport. Its `send` only reads the packet, so an override may forward the read-only view to it. */
+type ReadingTransport = Omit<PacketTransport, 'send'> & { send: (packet: ReadonlyDeep<ClientPacket>) => Promise<void> };
 
 const qosOne = { qos: 1 } as const;
 
 function gate() {
-  let release!: () => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<void>((resolve, refuse) => {
-    release = resolve;
-    reject = refuse;
-  });
+  const { promise, resolve: release, reject } = Promise.withResolvers<void>();
   return { promise, release, reject };
 }
 
 async function peer(
   properties?: Readonly<{ receiveMaximum?: number; maximumQoS?: number }>,
   limits?: Readonly<Pick<PortableOptions, 'maxPendingPublishes' | 'maxPendingPublishBytes' | 'timeoutMs'>>,
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The callback mutates the delivered CONNACK to prove the session snapshots it.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This function writes to `reply` (Cannot assign to 'receiveMaximum' because it is a read-only property), and the rule accepts no parameter that is written, so the code would have to copy the value first.
   afterConnack?: (reply: { receiveMaximum?: number; maximumQoS?: number }) => void,
 ) {
-  let receive!: Parameters<PacketTransport['listen']>[0];
-  let retire!: Parameters<PacketTransport['listen']>[1];
-  const packets: ClientPacket[] = [];
-  const transport: PacketTransport = {
-    // oxlint-disable-next-line typescript/require-await, typescript/prefer-readonly-parameter-types -- The fixture records mutable transport packets and delivers replies synchronously.
-    async send(packet) {
+  // The session replaces both when it listens. A fixture that used one earlier would fail here.
+  let receive: Parameters<PacketTransport['listen']>[0] = () => {
+    throw new Error('The session has not listened yet');
+  };
+  let retire: Parameters<PacketTransport['listen']>[1] = () => {
+    throw new Error('The session has not listened yet');
+  };
+  const packets: ReadonlyDeep<ClientPacket>[] = [];
+  const transport: ReadingTransport = {
+    async send(packet: ReadonlyDeep<ClientPacket>) {
       packets.push(packet);
       if (packet.cmd === 'connect') {
         const reply = { cmd: 'connack' as const, sessionPresent: false, reasonCode: 0, ...properties };
@@ -38,6 +42,7 @@ async function peer(
         afterConnack?.(reply);
       }
       if (packet.cmd === 'pingreq') receive({ cmd: 'pingresp' });
+      return Promise.resolve();
     },
     listen(onPacket, onClose) {
       receive = onPacket;
@@ -56,8 +61,7 @@ test('holds quota one through send and matching PUBACK while subscription and pi
   const broker = await peer({ receiveMaximum: 1 });
   const write = gate();
   const original = broker.transport.send.bind(broker.transport);
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The held send forwards the fixture's mutable transport packet.
-  broker.transport.send = async (packet) => {
+  broker.transport.send = async (packet: ReadonlyDeep<ClientPacket>) => {
     await original(packet);
     if (packet.cmd === 'publish' && packet.topic === 'a') await write.promise;
   };
@@ -171,8 +175,7 @@ test('uncertain send failure retires active and queued publications even after a
   const broker = await peer({ receiveMaximum: 1 });
   const write = gate();
   const original = broker.transport.send.bind(broker.transport);
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The held send forwards the fixture's mutable transport packet.
-  broker.transport.send = async (packet) => {
+  broker.transport.send = async (packet: ReadonlyDeep<ClientPacket>) => {
     await original(packet);
     if (packet.cmd === 'publish') await write.promise;
   };
@@ -200,8 +203,7 @@ test('disconnect fences queued dispatch before sending DISCONNECT', async () => 
   const broker = await peer({ receiveMaximum: 1 });
   const closeWrite = gate();
   const original = broker.transport.send.bind(broker.transport);
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The fixture holds the actual DISCONNECT send.
-  broker.transport.send = async (packet) => {
+  broker.transport.send = async (packet: ReadonlyDeep<ClientPacket>) => {
     await original(packet);
     if (packet.cmd === 'disconnect') await closeWrite.promise;
   };
@@ -261,7 +263,7 @@ test('disconnect drain timeout reports an unknown delivery and still sends DISCO
     await expect(publication).resolves.toMatchObject({
       code: 'ERR_MQTT_TIMEOUT',
       fatal: true,
-      message: 'MQTT QoS 1 drain expired. Delivery outcome is unknown',
+      message: 'MQTT publish drain expired. Delivery outcome is unknown',
     });
     await closing;
     expect(broker.commands()).toEqual(['connect', 'publish', 'disconnect']);
@@ -293,8 +295,9 @@ test('a connection failure during the drain wins and prevents DISCONNECT', async
 
 test('an unsupported DISCONNECT reason code is an invalid argument and leaves the session usable', async () => {
   const broker = await peer();
-  // @ts-expect-error The test sends a reason code that the DisconnectOptions type does not allow.
-  await expect(broker.client.disconnect({ reasonCode: 1 })).rejects.toMatchObject({
+  // The test passes an untyped value, as a JavaScript caller could.
+  const options: Record<string, unknown> = { reasonCode: 1 };
+  await expect(broker.client.disconnect(options)).rejects.toMatchObject({
     code: 'ERR_MQTT_INVALID_ARGUMENT',
     fatal: false,
     message: 'Unsupported MQTT disconnect reason code',
@@ -320,8 +323,7 @@ test.each([0, 0x97])('drain expiry preserves PUBACK %i while the write callback 
   try {
     const broker = await peer(undefined, { timeoutMs: 100 });
     const original = broker.transport.send.bind(broker.transport);
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Hold the native writes for the original mutable packets.
-    broker.transport.send = async (packet) => {
+    broker.transport.send = async (packet: ReadonlyDeep<ClientPacket>) => {
       await original(packet);
       if (packet.cmd === 'publish') await publishWrite.promise;
       if (packet.cmd === 'disconnect') await disconnectWrite.promise;
@@ -458,10 +460,10 @@ test('holds actual-send bytes through terminal cleanup and removes the cancellat
   const removed = vi.spyOn(AbortSignal.prototype, 'removeEventListener');
   broker.transport.send = async () => write.promise;
   const released = vi.fn<() => void>();
-  // oxlint-disable-next-line typescript/unbound-method -- The spy forwards the original method with its original receiver.
+  // oxlint-disable-next-line typescript/unbound-method -- Removing it would cost developer experience. The spy forwards to the original `PublicationAdmission.reserve` with `reserve.call(this)`, which needs the method without a receiver. The form the rule accepts for that read is `Reflect.get`, which returns `any`, so the forwarded call would lose its receiver and result types.
   const reserve = PublicationAdmission.prototype.reserve;
   const admission = vi.spyOn(PublicationAdmission.prototype, 'reserve').mockImplementation(function (
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The original reservation updates the real budget.
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The spy calls the original `PublicationAdmission.reserve` on `this` with `reserve.call(this)`, and `reserve` changes the object it is called on, which is the state this test fills. The rule accepts only a read-only type, and that would be false for this parameter.
     this: PublicationAdmission,
     topic,
     payload,
@@ -497,8 +499,7 @@ test('allocates before synchronous acknowledgments and keeps reentrant dispatch 
   const broker = await peer({ receiveMaximum: 2 });
   const original = broker.transport.send.bind(broker.transport);
   let nested: Promise<void> | undefined;
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The reentrant fixture forwards the same mutable packet.
-  broker.transport.send = async (packet) => {
+  broker.transport.send = async (packet: ReadonlyDeep<ClientPacket>) => {
     if (packet.cmd === 'publish' && packet.topic === 'first') {
       nested = broker.client.publish('second', 'x', qosOne);
     }
@@ -520,11 +521,13 @@ test('allocates before synchronous acknowledgments and keeps reentrant dispatch 
 
 test('rejects a local publication when all shared IDs are held and can retry after release', async () => {
   const broker = await peer({ receiveMaximum: 1 });
-  // oxlint-disable-next-line typescript/unbound-method -- Forward the original allocator with its receiver to fill the actual shared namespace.
+  // oxlint-disable-next-line typescript/unbound-method -- Removing it would cost developer experience. The spy forwards to the original `PacketIdentifiers.reserve` with `reserve.call(this)`, which needs the method without a receiver. The form the rule accepts for that read is `Reflect.get`, which returns `any`, so the forwarded call would lose its receiver and result types.
   const reserve = PacketIdentifiers.prototype.reserve;
   const held: ReturnType<PacketIdentifiers['reserve']>[] = [];
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The fixture reserves IDs in the same mutable allocator as the session.
-  const allocator = vi.spyOn(PacketIdentifiers.prototype, 'reserve').mockImplementation(function (this: PacketIdentifiers) {
+  const allocator = vi.spyOn(PacketIdentifiers.prototype, 'reserve').mockImplementation(function (
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The spy calls the original `PacketIdentifiers.reserve` on `this` with `reserve.call(this)`, and `reserve` changes the object it is called on, which is the state this test fills. The rule accepts only a read-only type, and that would be false for this parameter.
+    this: PacketIdentifiers,
+  ) {
     for (let index = 0; index < 65_535; index++) held.push(reserve.call(this));
     return reserve.call(this);
   });
@@ -532,7 +535,7 @@ test('rejects a local publication when all shared IDs are held and can retry aft
     await expect(broker.client.publish('a', 'x', qosOne)).rejects.toThrow('MQTT packet identifiers exhausted');
     expect(broker.published()).toEqual([]);
     allocator.mockRestore();
-    held[1]!.release();
+    entryAt(held, 1).release();
     const retried = broker.client.publish('a', 'x', qosOne);
     const outcome = Promise.allSettled([retried]);
     try {
@@ -599,7 +602,7 @@ test.each([
 );
 
 test('snapshots broker limits before the transport can mutate the CONNACK object', async () => {
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The callback mutates the delivered CONNACK to prove the session snapshots it.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This function writes to `reply` (Cannot assign to 'receiveMaximum' because it is a read-only property), and the rule accepts no parameter that is written, so the code would have to copy the value first.
   const broker = await peer({ receiveMaximum: 1, maximumQoS: 1 }, undefined, (reply) => {
     reply.receiveMaximum = 2;
     reply.maximumQoS = 0;

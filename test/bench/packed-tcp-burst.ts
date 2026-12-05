@@ -31,7 +31,7 @@ const client = await createTcpClient({
   tls,
   clientId: 'packed-tcp-burst',
   maxPendingPublishes: count,
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The packet carries the original mutable Buffer.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` is typed `PublishMessage<Buffer>`, and the published package exports no name for that type, so the accepted type would be a hand-written copy of it. The deep read-only type in `src/util/bytes.ts` is not part of the published package, which is all this file imports. `PublishMessage` is declared in `src/messageProperties.ts`.
   onMessage(packet) {
     const burst = active;
     if (burst === undefined || packet.topic !== topic) throw new Error('Unexpected burst echo');

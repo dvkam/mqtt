@@ -1,9 +1,9 @@
 import { validateInboundTopic } from './inboundTopic.js';
 import { ProtocolInputError } from './protocolInputError.js';
 import { isSubscriptionReason } from './subscriptionReason.js';
-import { isPubackReason } from './pubackReason.js';
+import { isAcknowledgmentReason } from './pubackReason.js';
 import { captureWill, validateWillPayload, type WillMessage } from './will.js';
-import { isBytes, ownByteLength, variableByteIntegerSize } from './util/bytes.js';
+import { isBytes, ownByteLength, variableByteIntegerSize, type ReadonlyBytes, type ReadonlyDeep } from './util/bytes.js';
 import { loneSurrogate, utf8Length } from './util/utf8.js';
 import {
   decodeUtf8,
@@ -30,6 +30,14 @@ type PublishFields = Properties & {
   responseTopic?: string;
   correlationData?: Uint8Array;
   subscriptionIdentifiers?: readonly number[];
+};
+
+/** PUBACK, and the three packets that follow a QoS 2 PUBLISH. They share one layout. */
+type Acknowledgment<Command extends string> = Properties & {
+  cmd: Command;
+  messageId: number;
+  reasonCode: number;
+  reasonString?: string;
 };
 
 export type WirePacket =
@@ -65,9 +73,12 @@ export type WirePacket =
       subscriptionIdentifiersAvailable?: boolean;
       sharedSubscriptionAvailable?: boolean;
     })
-  | (PublishFields & ({ qos?: 0; messageId?: never; dup?: never } | { qos: 1; messageId: number; dup?: boolean }))
-  | (Properties & { cmd: 'puback'; messageId: number; reasonCode: number; reasonString?: string })
-  | (Properties & { cmd: 'subscribe'; messageId: number; topics: readonly string[]; qos?: 0 | 1 })
+  | (PublishFields & ({ qos?: 0; messageId?: never; dup?: never } | { qos: 1 | 2; messageId: number; dup?: boolean }))
+  | Acknowledgment<'puback'>
+  | Acknowledgment<'pubrec'>
+  | Acknowledgment<'pubrel'>
+  | Acknowledgment<'pubcomp'>
+  | (Properties & { cmd: 'subscribe'; messageId: number; topics: readonly string[]; qos?: 0 | 1 | 2 })
   | (Properties & {
       cmd: 'suback';
       messageId: number;
@@ -85,17 +96,13 @@ export type WirePacket =
   | { cmd: 'pingreq' }
   | { cmd: 'pingresp' };
 
-type QosZeroFields = { qos?: 0; messageId?: never; dup?: never };
-
 /**
- * A broker packet as `decodeFramedPacket` returns it for the Node adapters. It adds QoS 2 PUBLISH, PUBREC, PUBREL,
- * PUBCOMP, AUTH and the Topic Alias, which the session ignores or rejects. The public `mqtt/codec` entry does not export it.
+ * A broker packet as `decodeFramedPacket` returns it for the clients. It adds AUTH and the Topic Alias, which the session
+ * rejects. The public `mqtt/codec` entry does not export it.
  */
 export type FramedPacket =
   | Exclude<WirePacket, { cmd: 'publish' }>
-  | (PublishFields & { topicAlias?: number } & (QosZeroFields | { qos: 1; messageId: number; dup?: boolean }))
-  | (PublishFields & { topicAlias?: number; qos: 2; messageId: number; dup?: boolean })
-  | (Properties & { cmd: 'pubrec' | 'pubrel' | 'pubcomp'; messageId: number; reasonCode: number; reasonString?: string })
+  | (Extract<WirePacket, { cmd: 'publish' }> & { topicAlias?: number })
   | { cmd: 'auth'; reasonCode: number };
 
 /** The packets only a client sends. A broker that sends one breaks the direction rule in MQTT 5 section 2.1.2. */
@@ -135,6 +142,7 @@ const disconnectReasons = new Set([
   0x04, 0x80, 0x81, 0x82, 0x83, 0x87, 0x89, 0x8b, 0x8d, 0x8e, 0x8f, 0x90, 0x93, 0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0x9b,
   0x9c, 0x9d, 0x9e, 0x9f, 0xa0, 0xa1, 0xa2,
 ]);
+const acknowledgmentFields = ['cmd', 'messageId', 'reasonCode', 'reasonString', 'userProperties'];
 const packetFields: Partial<Record<string, readonly string[]>> = {
   connect: [
     'cmd',
@@ -186,7 +194,10 @@ const packetFields: Partial<Record<string, readonly string[]>> = {
     'correlationData',
     'subscriptionIdentifiers',
   ],
-  puback: ['cmd', 'messageId', 'reasonCode', 'reasonString', 'userProperties'],
+  puback: acknowledgmentFields,
+  pubrec: acknowledgmentFields,
+  pubrel: acknowledgmentFields,
+  pubcomp: acknowledgmentFields,
   subscribe: ['cmd', 'messageId', 'topics', 'qos', 'userProperties'],
   suback: ['cmd', 'messageId', 'granted', 'reasonString', 'userProperties'],
   unsubscribe: ['cmd', 'messageId', 'topics', 'userProperties'],
@@ -211,8 +222,7 @@ function uint32(value: number, minimum = 0): Uint8Array<ArrayBuffer> {
   return Uint8Array.of(value >>> 24, (value >>> 16) & 255, (value >>> 8) & 255, value & 255);
 }
 
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Native byte views retain mutable backing buffers; the codec preserves those input and output types.
-function binary(value: Readonly<Uint8Array>): Uint8Array<ArrayBuffer> {
+function binary(value: ReadonlyBytes): Uint8Array<ArrayBuffer> {
   return join([uint16(value.byteLength), value]);
 }
 
@@ -227,9 +237,7 @@ function variable(value: number): Uint8Array<ArrayBuffer> {
   return Uint8Array.from(bytes);
 }
 
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Native byte views retain mutable backing buffers; the codec preserves those input and output types.
-function join(parts: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Native byte views retain mutable backing buffers; the codec preserves those input and output types.
+function join(parts: readonly ReadonlyBytes[]): Uint8Array<ArrayBuffer> {
   const result = new Uint8Array(parts.reduce((size, part) => size + part.byteLength, 0));
   let offset = 0;
   for (const part of parts) {
@@ -340,42 +348,33 @@ function topic(value: string, filter: boolean, sharedSubscriptions = false): voi
     throw new Error('Invalid MQTT topic filter');
 }
 
-type PublicationProperties = Pick<
-  PublishFields,
-  'payloadFormatIndicator' | 'messageExpiryInterval' | 'contentType' | 'responseTopic' | 'correlationData'
->;
-
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Append encoded properties to the caller's list and preserve its byte views.
-function appendPublicationProperties(parts: Uint8Array[], packet: Readonly<PublicationProperties>): void {
-  if (packet.payloadFormatIndicator !== undefined) parts.push(Uint8Array.of(0x01, integer(packet.payloadFormatIndicator, 1)));
-  if (packet.messageExpiryInterval !== undefined) parts.push(Uint8Array.of(0x02), uint32(packet.messageExpiryInterval));
-  if (packet.contentType !== undefined) parts.push(Uint8Array.of(0x03), utf8(packet.contentType));
-  if (packet.responseTopic !== undefined) parts.push(Uint8Array.of(0x08), utf8(responseTopic(packet.responseTopic)));
-  if (packet.correlationData !== undefined) parts.push(Uint8Array.of(0x09), binary(packet.correlationData));
-}
-
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The parts carry mutable encoded byte views.
-function propertySection(parts: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
+function propertySection(parts: readonly ReadonlyBytes[]): Uint8Array<ArrayBuffer> {
   // MQTT encodes an empty property section as one byte with value zero.
   if (parts.length === 0) return new Uint8Array(1);
   const body = join(parts);
   return join([variable(body.length), body]);
 }
 
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Will payload and correlation data are byte views.
-function encodeWill(will: Readonly<WillMessage>): Uint8Array<ArrayBuffer> {
+/** The Will fields that `encodeWill` reads. `WillMessage` in src/will.ts declares the two byte fields as `Uint8Array`, which prefer-readonly-parameter-types rejects. */
+interface EncodableWill extends Readonly<Omit<WillMessage, 'payload' | 'correlationData'>> {
+  readonly payload: ReadonlyBytes;
+  readonly correlationData?: ReadonlyBytes;
+}
+
+function encodeWill(will: EncodableWill): Uint8Array<ArrayBuffer> {
   const payload = binary(will.payload);
   const parts: Uint8Array[] = [];
   for (const [key, value] of will.userProperties ?? []) parts.push(Uint8Array.of(0x26), utf8(key), utf8(value));
   if (will.delayInterval !== undefined) parts.push(Uint8Array.of(0x18), uint32(will.delayInterval));
-  appendPublicationProperties(parts, will);
+  if (will.payloadFormatIndicator !== undefined) parts.push(Uint8Array.of(0x01, integer(will.payloadFormatIndicator, 1)));
+  if (will.messageExpiryInterval !== undefined) parts.push(Uint8Array.of(0x02), uint32(will.messageExpiryInterval));
+  if (will.contentType !== undefined) parts.push(Uint8Array.of(0x03), utf8(will.contentType));
+  if (will.responseTopic !== undefined) parts.push(Uint8Array.of(0x08), utf8(responseTopic(will.responseTopic)));
+  if (will.correlationData !== undefined) parts.push(Uint8Array.of(0x09), binary(will.correlationData));
   return join([propertySection(parts), utf8(will.topic), payload]);
 }
 
-function properties(
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Native byte views retain mutable backing buffers; the codec preserves those input and output types.
-  packet: Readonly<Exclude<WirePacket, { cmd: 'pingreq' | 'pingresp' }>>,
-): Uint8Array<ArrayBuffer> {
+function properties(packet: ReadonlyDeep<Exclude<WirePacket, { cmd: 'pingreq' | 'pingresp' }>>): Uint8Array<ArrayBuffer> {
   const parts: Uint8Array[] = [];
   for (const [key, value] of packet.userProperties ?? []) parts.push(Uint8Array.of(0x26), utf8(key), utf8(value));
   if ((packet.cmd === 'connect' || packet.cmd === 'connack') && packet.receiveMaximum !== undefined)
@@ -406,6 +405,9 @@ function properties(
     (packet.cmd === 'suback' ||
       packet.cmd === 'unsuback' ||
       packet.cmd === 'puback' ||
+      packet.cmd === 'pubrec' ||
+      packet.cmd === 'pubrel' ||
+      packet.cmd === 'pubcomp' ||
       packet.cmd === 'connack' ||
       packet.cmd === 'disconnect') &&
     packet.reasonString !== undefined
@@ -416,7 +418,7 @@ function properties(
 
 /** MQTT 5 preview profile. Unsupported packet forms and properties are rejected. */
 export function encodePacket(
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Native byte views retain mutable backing buffers; the codec preserves those input and output types.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The only type the rule accepts here is `ReadonlyDeep<WirePacket>`, and `ReadonlyDeep` is not exported. A consumer who reads the declaration of `encodePacket`, or types a variable for its packet, would meet a type they cannot import and would have to copy its definition.
   packet: Readonly<WirePacket>,
   { sharedSubscriptions = false }: Readonly<{ sharedSubscriptions?: boolean }> = {},
 ): Uint8Array<ArrayBuffer> {
@@ -474,11 +476,11 @@ export function encodePacket(
       } = packet;
       topic(name, false);
       header = 0x30 | (retain === true ? 1 : 0);
-      integer(qos ?? 0, 1);
-      if (qos === 1) header |= 2 | (dup === true ? 8 : 0);
+      integer(qos ?? 0, 2);
+      if (qos === 1 || qos === 2) header |= (qos << 1) | (dup === true ? 8 : 0);
       else if ('messageId' in packet || 'dup' in packet) throw new Error('Unsupported QoS 0 PUBLISH field');
       const topicSize = stringSize(name);
-      const messageId = qos === 1 ? integer(packet.messageId, 65_535, 1) : undefined;
+      const messageId = qos === 1 || qos === 2 ? integer(packet.messageId, 65_535, 1) : undefined;
       let propertySize = 0;
       // Key, value, key, value. Allocated only when the packet has User Properties. `??` treats a null from a JavaScript
       // caller as empty, as the other packets do.
@@ -547,10 +549,14 @@ export function encodePacket(
       writer.bytes(payload, payloadSize);
       return writer.frame;
     }
-    case 'puback': {
+    case 'puback':
+    case 'pubrec':
+    case 'pubrel':
+    case 'pubcomp': {
+      const { cmd, reasonCode } = packet;
       const identifier = uint16(integer(packet.messageId, 65_535, 1));
-      if (!isPubackReason(packet.reasonCode)) throw new Error('Invalid PUBACK reason code');
-      header = 0x40;
+      if (!isAcknowledgmentReason(cmd, reasonCode)) throw new Error('Invalid ' + cmd.toUpperCase() + ' reason code');
+      header = cmd === 'puback' ? 0x40 : cmd === 'pubrec' ? 0x50 : cmd === 'pubrel' ? 0x62 : 0x70;
       const encodedProperties = properties(packet);
       if (encodedProperties.length > 1) body = join([identifier, Uint8Array.of(packet.reasonCode), encodedProperties]);
       else body = packet.reasonCode === 0 ? identifier : join([identifier, Uint8Array.of(packet.reasonCode)]);
@@ -561,7 +567,7 @@ export function encodePacket(
       integer(packet.messageId, 65_535, 1);
       if (packet.topics.length === 0) throw new Error('Empty ' + packet.cmd.toUpperCase());
       header = packet.cmd === 'subscribe' ? 0x82 : 0xa2;
-      const subscriptionQos = packet.cmd === 'subscribe' ? integer(packet.qos ?? 0, 1) : 0;
+      const subscriptionQos = packet.cmd === 'subscribe' ? integer(packet.qos ?? 0, 2) : 0;
       body = join([
         uint16(packet.messageId),
         properties(packet),
@@ -600,8 +606,8 @@ export function encodePacket(
 class Reader {
   private readonly bytes: Uint8Array;
   offset = 0;
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Native byte views retain mutable backing buffers; the codec preserves those input and output types.
-  constructor(bytes: Readonly<Uint8Array>) {
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The decoder returns views of these bytes as the payload, password, Will payload, Correlation Data and Authentication Data that the application owns and may write, so a read-only type would be false, and a true one needs a copy of every such field. test/bench/payload-view.ts measures about 15 ns and 128 bytes more for a 16-byte field and more than 1 microsecond for a 256-byte field (docs/measurements.md).
+  constructor(bytes: Uint8Array) {
     this.bytes = bytes;
   }
   get remaining(): number {
@@ -613,9 +619,18 @@ class Reader {
     this.offset += size;
     return value;
   }
+  /** Read a packet identifier. MQTT-2.2.1-3 forbids zero, which is a protocol error. */
+  packetIdentifier(): number {
+    const messageId = this.uint16();
+    if (messageId === 0) throw new ProtocolInputError('MQTT integer out of range', 0x82);
+    return messageId;
+  }
   byte(): number {
-    if (this.offset >= this.bytes.length) throw new Error('Truncated MQTT field');
-    return this.bytes[this.offset++]!;
+    const value = this.bytes[this.offset];
+    // A byte view yields undefined only past its end, so this is the bounds check.
+    if (value === undefined) throw new Error('Truncated MQTT field');
+    this.offset++;
+    return value;
   }
   uint16(): number {
     return this.byte() * 256 + this.byte();
@@ -664,49 +679,47 @@ class Reader {
   }
 }
 
+const publicHeaders: ReadonlySet<number> = new Set([
+  0x10, 0x20, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x3a, 0x3b, 0x3c, 0x3d, 0x40, 0x50, 0x62, 0x70, 0x82, 0x90, 0xa2, 0xb0, 0xc0,
+  0xd0, 0xe0,
+]);
+
 function validateHeader(header: number): void {
-  if (![0x10, 0x20, 0x30, 0x31, 0x32, 0x33, 0x3a, 0x3b, 0x40, 0x82, 0x90, 0xa2, 0xb0, 0xc0, 0xd0, 0xe0].includes(header)) {
+  if (!publicHeaders.has(header)) {
     throw new Error('Unsupported MQTT packet or invalid fixed-header flags');
   }
 }
 
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Native byte views retain mutable backing buffers; the codec preserves those input and output types.
-function decodeFrame(frame: Readonly<Uint8Array>): WirePacket {
-  const reader = new Reader(frame);
-  const header = reader.byte();
-  reader.variable();
-  const packet = decodeBody(header, reader, true);
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The decoder returns views of these bytes as the payload, password, Will payload, Correlation Data and Authentication Data that the application owns and may write, so a read-only type would be false, and a true one needs a copy of every such field. test/bench/payload-view.ts measures about 15 ns and 128 bytes more for a 16-byte field and more than 1 microsecond for a 256-byte field (docs/measurements.md).
+function decodeFrame(frame: Uint8Array): WirePacket {
+  const header = frame[0];
+  // A byte view yields undefined only past its end, so this is the bounds check.
+  if (header === undefined) throw new Error('Truncated MQTT field');
+  const packet = decodeBody(header, frame, 1, true);
   // validateHeader already rejects the fixed headers outside the public profile. The guard narrows the type.
   if (!inPublicProfile(packet)) throw new Error('Unsupported MQTT packet or invalid fixed-header flags');
   return packet;
 }
 
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Native byte views retain mutable backing buffers; the codec preserves those input and output types.
-function inPublicProfile(packet: FramedPacket): packet is WirePacket {
-  const { cmd } = packet;
-  if (cmd === 'pubrec' || cmd === 'pubrel' || cmd === 'pubcomp' || cmd === 'auth') return false;
-  return cmd !== 'publish' || packet.qos !== 2;
+function inPublicProfile(packet: ReadonlyDeep<FramedPacket>): packet is WirePacket {
+  return packet.cmd !== 'auth';
 }
 
 /**
  * Decode one packet from its fixed-header byte and the bytes that follow it, starting at the Remaining Length.
  * The caller owns the fixed-header checks, the direction check and the Topic Alias policy.
  */
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Native byte views retain mutable backing buffers; the codec preserves those input and output types.
-export function decodeFramedPacket(header: number, lengthAndBody: Readonly<Uint8Array>): FramedPacket {
-  const reader = new Reader(lengthAndBody);
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The decoder returns views of these bytes as the payload, password, Will payload, Correlation Data and Authentication Data that the application owns and may write, so a read-only type would be false, and a true one needs a copy of every such field. test/bench/payload-view.ts measures about 15 ns and 128 bytes more for a 16-byte field and more than 1 microsecond for a 256-byte field (docs/measurements.md).
+export function decodeFramedPacket(header: number, lengthAndBody: Uint8Array): FramedPacket {
+  return decodeBody(header, lengthAndBody, 0, false);
+}
+
+/** Decode the packet whose Remaining Length starts at `start`. */
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The decoder returns views of these bytes as the payload, password, Will payload, Correlation Data and Authentication Data that the application owns and may write, so a read-only type would be false, and a true one needs a copy of every such field. test/bench/payload-view.ts measures about 15 ns and 128 bytes more for a 16-byte field and more than 1 microsecond for a 256-byte field (docs/measurements.md).
+function decodeBody(header: number, bytes: Uint8Array, start: number, checkInboundTopic: boolean): FramedPacket {
+  const reader = new Reader(bytes);
+  reader.offset = start;
   reader.variable();
-  return decodeBody(header, reader, false);
-}
-
-/** Read a packet identifier. MQTT-2.2.1-3 forbids zero, which is a protocol error. */
-function packetIdentifier(reader: Readonly<Reader>): number {
-  const messageId = reader.uint16();
-  if (messageId === 0) throw new ProtocolInputError('MQTT integer out of range', 0x82);
-  return messageId;
-}
-
-function decodeBody(header: number, reader: Readonly<Reader>, checkInboundTopic: boolean): FramedPacket {
   let packet: FramedPacket;
   switch (header) {
     case 0x10: {
@@ -765,7 +778,7 @@ function decodeBody(header: number, reader: Readonly<Reader>, checkInboundTopic:
     case 0x3c:
     case 0x3d: {
       const name = reader.publishTopic();
-      const messageId = (header & 6) === 0 ? undefined : packetIdentifier(reader);
+      const messageId = (header & 6) === 0 ? undefined : reader.packetIdentifier();
       const props = reader.properties('publish');
       // The public decoder rejects any Topic Alias here. The framed decode leaves that policy to its caller.
       if (checkInboundTopic) validateInboundTopic(name, props.topicAlias !== undefined);
@@ -781,9 +794,9 @@ function decodeBody(header: number, reader: Readonly<Reader>, checkInboundTopic:
       break;
     }
     case 0x40: {
-      const messageId = packetIdentifier(reader);
+      const messageId = reader.packetIdentifier();
       const reasonCode = reader.remaining === 0 ? 0 : reader.byte();
-      if (!isPubackReason(reasonCode)) throw new Error('Invalid PUBACK reason code');
+      if (!isAcknowledgmentReason('puback', reasonCode)) throw new Error('Invalid PUBACK reason code');
       const props = reader.remaining === 0 ? {} : reader.properties('puback');
       packet = { cmd: 'puback', messageId, reasonCode, ...props };
       break;
@@ -791,29 +804,32 @@ function decodeBody(header: number, reader: Readonly<Reader>, checkInboundTopic:
     case 0x82:
     case 0xa2: {
       const cmd = header === 0x82 ? 'subscribe' : 'unsubscribe';
-      const messageId = packetIdentifier(reader);
+      const messageId = reader.packetIdentifier();
       const props = reader.properties(cmd);
       const topics = [];
-      let qos: 0 | 1 | undefined;
+      let qos: 0 | 1 | 2 | undefined;
       while (reader.remaining > 0) {
         const name = reader.string();
         topic(name, true);
         if (cmd === 'subscribe') {
           const options = reader.byte();
-          if ((options !== 0 && options !== 1) || (qos !== undefined && options !== qos))
+          if ((options !== 0 && options !== 1 && options !== 2) || (qos !== undefined && options !== qos))
             throw new Error('Unsupported subscription options');
           qos = options;
         }
         topics.push(name);
       }
       if (topics.length === 0) throw new Error('Empty ' + cmd.toUpperCase());
-      packet = cmd === 'subscribe' && qos === 1 ? { cmd, messageId, topics, qos, ...props } : { cmd, messageId, topics, ...props };
+      packet =
+        cmd === 'subscribe' && qos !== undefined && qos !== 0
+          ? { cmd, messageId, topics, qos, ...props }
+          : { cmd, messageId, topics, ...props };
       break;
     }
     case 0x90:
     case 0xb0: {
       const cmd = header === 0x90 ? 'suback' : 'unsuback';
-      const messageId = packetIdentifier(reader);
+      const messageId = reader.packetIdentifier();
       const props = reader.properties(cmd);
       const granted = Array.from(reader.take(reader.remaining));
       if (granted.length === 0) throw new ProtocolInputError('Invalid ' + cmd.toUpperCase(), 0x81);
@@ -832,10 +848,9 @@ function decodeBody(header: number, reader: Readonly<Reader>, checkInboundTopic:
     case 0x62:
     case 0x70: {
       const cmd = header === 0x50 ? 'pubrec' : header === 0x62 ? 'pubrel' : 'pubcomp';
-      const messageId = packetIdentifier(reader);
+      const messageId = reader.packetIdentifier();
       const reasonCode = reader.remaining === 0 ? 0 : reader.byte();
-      if (cmd === 'pubrec' ? !isPubackReason(reasonCode) : reasonCode !== 0 && reasonCode !== 0x92)
-        throw new Error('Invalid ' + cmd.toUpperCase() + ' reason code');
+      if (!isAcknowledgmentReason(cmd, reasonCode)) throw new Error('Invalid ' + cmd.toUpperCase() + ' reason code');
       const props = reader.remaining === 0 ? {} : reader.properties(cmd);
       packet = { cmd, messageId, reasonCode, ...props };
       break;
@@ -875,8 +890,7 @@ export class PacketDecoder {
   constructor({ maxPacketBytes = 1024 * 1024 }: Readonly<{ maxPacketBytes?: number }> = {}) {
     this.maxPacketBytes = integer(maxPacketBytes, 268_435_460, 2);
   }
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Native byte views retain mutable backing buffers; the codec preserves those input and output types.
-  push(bytes: Readonly<Uint8Array>): WirePacket[] {
+  push(bytes: ReadonlyBytes): WirePacket[] {
     const batch = this.pushBatch(bytes);
     if (!Array.isArray(batch)) throw batch.error;
     return batch;
@@ -891,7 +905,9 @@ export class PacketDecoder {
     try {
       while (index < bytes.length) {
         if (!this.frame) {
-          const digit = bytes[index++]!;
+          const digit = bytes[index++];
+          // The loop condition proved that index is inside bytes. A byte view yields undefined only past its end, where nothing is left to read.
+          if (digit === undefined) break;
           this.header.push(digit);
           if (this.header.length === 1) {
             validateHeader(digit);
@@ -909,9 +925,11 @@ export class PacketDecoder {
           this.header = [];
         }
         const size = Math.min(this.frame.length - this.offset, bytes.length - index);
-        this.frame.set(bytes.subarray(index, index + size), this.offset);
+        const part = bytes.subarray(index, index + size);
+        this.frame.set(part, this.offset);
         index += size;
-        this.offset += size;
+        // A view never yields more bytes than it holds, so only the bytes that arrived fill the frame.
+        this.offset += part.length;
         if (this.offset === this.frame.length) {
           const frame = this.frame;
           this.frame = undefined;

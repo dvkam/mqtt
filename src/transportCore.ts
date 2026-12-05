@@ -8,7 +8,7 @@ import {
   resolveNativeWriteLimits,
   type NativeWriteLimits,
 } from './nativeWriteBudget.js';
-import { connectPortable, type PacketTransport, type PortableOptions } from './portable.js';
+import { acknowledgedQos, connectPortable, type PacketTransport, type PortableOptions } from './portable.js';
 import { resolvePublicationLimits } from './publicationAdmission.js';
 import type { ClientFactory, ClientSession } from './session.js';
 import { resolveSubscriptionLimits } from './subscriptionExchanges.js';
@@ -17,6 +17,8 @@ import { invalidOption, MqttError, transportFailure } from './mqttError.js';
 import { capturePassword } from './password.js';
 import { captureWill, type WillMessage, type WillOptions } from './will.js';
 import { isSessionExpiryInterval, sessionBinding, type SessionBinding, type SessionState } from './sessionState.js';
+import type { ClientPacket } from './wireCodec.js';
+import type { ReadonlyDeep } from './util/bytes.js';
 
 export const flushNativeWrites = Symbol('flushNativeWrites');
 export type ByteWriterWithFlush = ByteWriter & { [flushNativeWrites]?(): void };
@@ -38,7 +40,8 @@ export interface SessionOptions {
   /**
    * The CONNECT Clean Start flag. True asks the broker to discard any session it keeps for the client identifier and start
    * a new one. False asks it to resume that session, and the CONNACK Session Present flag in `connection.sessionPresent`
-   * says whether it did. Defaults to true.
+   * says whether it did. Defaults to true. False needs a `sessionState`, and `connect()` rejects with
+   * `ERR_MQTT_INVALID_ARGUMENT` when a subscription of that state was granted a QoS that the client has no handler for.
    */
   cleanStart?: boolean;
   /**
@@ -49,14 +52,19 @@ export interface SessionOptions {
    */
   sessionExpiryInterval?: number;
   /**
-   * The QoS 1 publications that a connection wrote and the broker did not acknowledge, kept for the next connection of
-   * the same session. Pass the object `createSessionState()` returns. A connection with Clean Start false that the broker
-   * answers with Session Present true sends them again before any new publication.
+   * The QoS 1 and QoS 2 exchanges that a connection did not finish, kept for the next connection of the same session.
+   * Pass the object `createSessionState()` returns. A connection with Clean Start false that the broker answers with
+   * Session Present true continues them before any new publication. The state also records the highest QoS that a
+   * subscription of the session was granted. A connection with Clean Start false needs the handlers for that QoS, and
+   * `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens without them.
    */
   sessionState?: SessionState;
 }
 
-function captureSessionOptions(options: Readonly<SessionOptions>): Readonly<{
+function captureSessionOptions(
+  options: Readonly<SessionOptions>,
+  acknowledged: 0 | 1 | 2,
+): Readonly<{
   cleanStart: boolean;
   sessionExpiryInterval: number | undefined;
   session: SessionBinding | undefined;
@@ -76,6 +84,17 @@ function captureSessionOptions(options: Readonly<SessionOptions>): Readonly<{
   // MQTT-3.2.2-4: a client without session state must close on Session Present true, so Clean Start false needs one.
   if (!cleanStart && session === undefined)
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT cleanStart false needs a sessionState');
+  // The broker delivers to the subscriptions of the resumed session at the QoS it granted them, so the handlers for that
+  // QoS have to exist before the first PUBLISH arrives. Clean Start true makes the broker discard those subscriptions.
+  const granted = cleanStart ? 0 : (session?.grantedQos() ?? 0);
+  if (granted > acknowledged)
+    throw new MqttError(
+      'ERR_MQTT_INVALID_ARGUMENT',
+      'MQTT session state was granted a QoS ' +
+        String(granted) +
+        ' subscription, which needs ' +
+        (granted === 2 ? 'onQosTwoMessage and onQosOneMessage' : 'onQosOneMessage'),
+    );
   const releaseSession = session?.claim();
   if (session !== undefined && releaseSession === undefined)
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT session state is in use by another connection');
@@ -88,13 +107,12 @@ function captureSessionOptions(options: Readonly<SessionOptions>): Readonly<{
  */
 export function createByteClient<Bytes extends Uint8Array>(
   transport: Readonly<ByteTransport>,
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The core keeps native signals and payload views by identity.
-  options: Readonly<ByteClientOptions<Bytes>>,
+  options: ReadonlyDeep<ByteClientOptions<Bytes>>,
   platform: Readonly<BytePlatform<Bytes>>,
 ): ClientFactory {
   let connection: Promise<ClientSession> | undefined;
   return {
-    // oxlint-disable-next-line typescript/promise-function-async -- Forward the existing promise without adding an async wrapper.
+    // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost developer experience. `connect` returns the one stored promise to every caller, which the comment of `createByteClient` documents and the test 'opens once however often the factory connects' in test/byte-transport-conformance.test.ts relies on. An async method would return a new promise on each call, so a caller could no longer compare the promises.
     connect() {
       if (connection) return connection;
       let start = () => {};
@@ -116,12 +134,11 @@ export function createByteClient<Bytes extends Uint8Array>(
  */
 async function connectOverBytes<Bytes extends Uint8Array>(
   transport: Readonly<ByteTransport>,
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The core keeps native signals and payload views by identity.
-  options: Readonly<ByteClientOptions<Bytes>>,
+  options: ReadonlyDeep<ByteClientOptions<Bytes>>,
   platform: Readonly<BytePlatform<Bytes>>,
 ): Promise<ClientSession> {
   const { name, supportsSharedSubscriptions = true, supportsPassword = true } = transport;
-  const { onDiagnostic, onSessionEnd, onQosOneMessage, signal } = options;
+  const { onDiagnostic, onSessionEnd, onQosOneMessage, onQosTwoMessage, signal } = options;
   const isAborted = (): boolean => signal?.aborted === true;
   const abortReason = () => {
     const reason: unknown = signal?.reason;
@@ -142,7 +159,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   try {
     password = supportsPassword ? capturePassword(options.password) : undefined;
     will = captureWill(options.will);
-    session = captureSessionOptions(options);
+    session = captureSessionOptions(options, acknowledgedQos(options));
   } catch (error) {
     if (isAborted()) throw abortReason();
     throw invalidOption(error, 'Invalid MQTT connection option');
@@ -157,17 +174,14 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   const release = () => {
     signal?.removeEventListener('abort', abort);
   };
-  const forceClose = async (opened: Readonly<ByteWriter>): Promise<void> => {
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `forceClose` calls `close(true)` on `opened`, which releases the transport's connection. The rule accepts only a read-only type, and that would be false for this parameter.
+  const forceClose = async (opened: ByteWriter): Promise<void> => {
     if (forcedClose) return forcedClose;
     let start = () => {};
-    forcedClose = new Promise<void>((resolve, reject) => {
+    forcedClose = new Promise<void>((resolve) => {
       start = () => {
-        try {
-          resolve(opened.close(true));
-        } catch (error) {
-          // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- A custom writer's synchronous throw has the same outcome as its rejected close promise.
-          reject(error);
-        }
+        // The async call turns a writer's synchronous throw into the same rejection as its rejected close promise.
+        resolve((async () => opened.close(true))());
       };
     });
     // A writer can report end or failure synchronously while closing.
@@ -198,7 +212,6 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   signal?.addEventListener('abort', abort, { once: true });
 
   const inbound: ByteInbound = {
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Native byte views are mutable; the framer copies admitted input.
     bytes(chunk) {
       const reason = input.push(chunk);
       if (reason) finish(reason);
@@ -231,8 +244,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
     const opened = writer;
     const packets: PacketTransport<Bytes> = {
       supportsSharedSubscriptions,
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- The session hands over mutable packets.
-      async send(packet) {
+      async send(packet: ReadonlyDeep<ClientPacket>) {
         const bytes = encodePacket(packet, { sharedSubscriptions: supportsSharedSubscriptions });
         const wireBytes = bytes.length + (opened.frameOverhead?.(bytes.length) ?? 0);
         const traffic = packet.cmd === 'publish' ? 'publication' : 'control';
@@ -256,7 +268,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
         }
       },
       listen(onPacket, onClose, onProtocolError) {
-        return input.listen(onPacket, onClose, onQosOneMessage !== undefined, onProtocolError);
+        return input.listen(onPacket, onClose, onProtocolError);
       },
       async close(force) {
         input.detachCore();
@@ -288,6 +300,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
         ...subscriptionLimits,
         timeoutMs,
         onQosOneMessage,
+        onQosTwoMessage,
       });
       if (isAborted()) throw abortReason();
       return client;
