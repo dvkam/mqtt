@@ -1,0 +1,104 @@
+{
+  "name": "mqtt",
+  "version": "0.1.0",
+  "description": "MQTT client preview for Node and browsers",
+  "keywords": [
+    "mqtt",
+    "publish",
+    "subscribe",
+    "publish-subscribe",
+    "publish/subscribe",
+    "client",
+    "broker",
+    "server"
+  ],
+  "homepage": "https://github.com/dvkam/mqtt#readme",
+  "bugs": "https://github.com/dvkam/mqtt/issues",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dvkam/mqtt.git"
+  },
+  "author": {
+    "name": "David Kaminski",
+    "url": "https://github.com/dvkam"
+  },
+  "contributors": [
+    {
+      "name": "mqttjs-v5 contributors",
+      "url": "https://github.com/mqttjs/mqttjs-v5/graphs/contributors"
+    },
+    {
+      "name": "MQTT.js contributors",
+      "url": "https://github.com/mqttjs/MQTT.js/graphs/contributors"
+    }
+  ],
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": "^26.13.0"
+  },
+  "files": [
+    "dist"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./portable": {
+      "types": "./dist/portableClient.d.ts",
+      "import": "./dist/portableClient.js"
+    },
+    "./codec": {
+      "types": "./dist/codec.d.ts",
+      "import": "./dist/codec.js"
+    },
+    "./browser": {
+      "types": "./dist/browser.d.ts",
+      "import": "./dist/browser.js"
+    },
+    "./websocket": {
+      "types": "./dist/websocketOptions.d.ts",
+      "import": "./dist/websocketOptions.js"
+    },
+    "./ws": {
+      "types": "./dist/ws.d.ts",
+      "import": "./dist/ws.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run",
+    "test:types": "tsc --emitDeclarationOnly && tsc -p test/types/tsconfig.json && tsc -p test/types/consumer/tsconfig.json && tsc --emitDeclarationOnly --outDir .type-fixtures/browser-api && tsc -p test/types/browser/tsconfig.json && tsc -p test/tsconfig.json",
+    "lint": "oxlint -c oxlint.config.mjs --deny-warnings --report-unused-disable-directives src test sample lint verification vitest.config.ts oxlint.config.mjs oxfmt.config.mjs && node lint/typePolicy.ts",
+    "lint:policy": "node lint/typePolicy.ts",
+    "lint:declarations": "tsc --emitDeclarationOnly --noCheck && tsc -p test/types/tsconfig.json --noCheck && tsc --emitDeclarationOnly --noCheck --outDir .type-fixtures/browser-api",
+    "format": "oxfmt -c oxfmt.config.mjs src test sample lint verification vitest.config.ts oxlint.config.mjs oxfmt.config.mjs",
+    "format:check": "oxfmt -c oxfmt.config.mjs --check src test sample lint verification vitest.config.ts oxlint.config.mjs oxfmt.config.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.10",
+    "@types/ws": "8.18.2",
+    "mqtt-packet": "9.0.2",
+    "oxfmt": "0.80.0",
+    "oxlint": "1.95.0",
+    "playwright": "1.65.1",
+    "tsrs": "7.1.0-beta.tsrs5",
+    "typescript": "7.1.0-beta",
+    "typescript-stable": "npm:typescript@7.0.2",
+    "vite": "8.3.8",
+    "vitest": "5.1.2",
+    "ws": "8.23.0"
+  },
+  "packageManager": "pnpm@12.23.0",
+  "peerDependencies": {
+    "ws": "^8.23.0"
+  },
+  "peerDependenciesMeta": {
+    "ws": {
+      "optional": true
+    }
+  }
+}
