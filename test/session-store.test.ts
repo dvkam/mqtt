@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
+import { MqttError } from '../src/mqttError.js';
 import { bindSessionState } from '../src/sessionState.js';
-import { durableSession, type DurableSession, type DurableSessionOptions } from './experiments/durable-session.js';
+import { connectionInfo, durableSession, type DurableSession, type DurableSessionOptions } from './experiments/durable-session.js';
 import { failedCases, testSessionStore, type SessionStore } from './session-store-conformance.js';
 
 function durable(store: DurableSession, settle: () => Promise<void>): SessionStore {
@@ -41,6 +42,34 @@ function grouped(fault?: DurableSessionOptions['fault']): SessionStore {
 testSessionStore('the session state in memory', false, () => ({ binding: bindSessionState() }));
 testSessionStore('a store whose commits the test resolves', true, byHand);
 testSessionStore('a store with a group commit', true, () => grouped());
+
+test.each([false, true])('the in-memory lease releases its outgoing records after reset is %s', (reset) => {
+  const binding = bindSessionState();
+  const lease = binding.claim('client');
+  if (lease instanceof MqttError) throw lease;
+  const publication = {
+    topic: 'stored',
+    payload: Uint8Array.of(1, 2),
+    payloadBytes: 2,
+    retain: false,
+    properties: undefined,
+    propertyBytes: 1,
+    qos: 2 as const,
+  };
+  lease.resume(connectionInfo(), false);
+  lease.record(publication, 1);
+  lease.record(publication, 2);
+  lease.received(2, 0, false);
+  if (reset) binding.drop();
+  const stored = binding.state.inFlight;
+  void lease.release();
+
+  expect(() => {
+    lease.record(publication, 1);
+    lease.record(publication, 2);
+  }).not.toThrow();
+  expect(binding.state.inFlight).toEqual(stored);
+});
 
 test('the suite finds a store that starts its batch inside the first commit of a turn', async () => {
   // The batch then holds one change, and every other change of the turn waits for a second write.

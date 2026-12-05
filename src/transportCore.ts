@@ -169,7 +169,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   platform: Readonly<BytePlatform<Bytes>>,
 ): Promise<ClientSession> {
   const { name, supportsSharedSubscriptions = true, supportsPassword = true } = transport;
-  const { onDiagnostic, onSessionEnd, onQosOneMessage, onQosTwoMessage, signal } = options;
+  const { clientId, onDiagnostic, onSessionEnd, onQosOneMessage, onQosTwoMessage, signal } = options;
   const isAborted = (): boolean => signal?.aborted === true;
   const abortReason = () => {
     const reason: unknown = signal?.reason;
@@ -190,7 +190,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   try {
     password = supportsPassword ? capturePassword(options.password) : undefined;
     will = captureWill(options.will);
-    sessionOptions = captureSessionOptions(options, options.clientId, acknowledgedQos(options));
+    sessionOptions = captureSessionOptions(options, clientId, acknowledgedQos(options));
   } catch (error) {
     if (isAborted()) throw abortReason();
     throw invalidOption(error, 'Invalid MQTT connection option');
@@ -319,7 +319,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
     // If the transport ended or failed while it opened, `listen` reports that at once and the session fails before it writes.
     try {
       const client = await connectPortable(packets, {
-        clientId: options.clientId,
+        clientId,
         username: options.username,
         password,
         will,

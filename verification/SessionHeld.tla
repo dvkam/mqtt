@@ -4,6 +4,7 @@
 \* answers Session Present false for the Client Identifier or a reconnecting client resets the state.
 \* Source: src/sessionState.ts (bindSessionState, claim, resume, drop, owner)
 \* Source: src/transportCore.ts (captureSessionOptions, adoptBrokerSession)
+\* Source: src/portable.ts (receiveConnack)
 \* Tests: test/session-resume.test.ts, test/session-store.test.ts
 \* Mapping: Connect is one connection, from captureSessionOptions to its end. Its first conjunct is the owner check in
 \* claim, which runs before the transport opens. The broker answers Session Present true when Clean Start is false and
@@ -11,7 +12,7 @@
 \* returns the ERR_MQTT_SESSION_MISSING error for a state without owner unless adopt is set, and it continues
 \* otherwise. Reset is drop, which resetSession of a reconnecting client calls. Expire is the broker discarding a
 \* session. The source has no variable for held. It names the Client Identifier whose broker session the stored
-\* exchanges belong to.
+\* exchanges belong to. receiveConnack checks the result before acceptance, which ConnackAgreement covers.
 \* Not modeled: A second program that connects under the same Client Identifier while the state holds the session,
 \* which the client cannot see. The lease that claim returns, with one connection at a time, the session epoch, and
 \* the rule that a lease which was released or dropped changes nothing. test/session-store-conformance.ts states

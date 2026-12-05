@@ -364,6 +364,7 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
             publications = new Map(own);
             releases = new Map(ownReleases);
           }
+          clear();
           return undefined;
         },
       };

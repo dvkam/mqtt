@@ -31,7 +31,7 @@ import { isPubackReason } from './pubackReason.js';
 import { takeNativeBudgetFailure } from './nativeWriteBudget.js';
 import type { WillMessage } from './will.js';
 import { copyUserProperties } from './userProperties.js';
-import type { SessionLease } from './sessionState.js';
+import type { SessionLease, StoredExchange } from './sessionState.js';
 import type { ReadonlyDeep } from './util/bytes.js';
 
 export type { ClientDiagnostic, DiagnosticObserver } from './diagnostics.js';
@@ -147,7 +147,7 @@ function connackRefusal(
 }
 type Connack = Extract<BrokerPacket, { cmd: 'connack' }>;
 type Acknowledgment =
-  | Readonly<{ cmd: 'connack'; connection: ConnectionInfo }>
+  | Readonly<{ cmd: 'connack'; connection: ConnectionInfo; resends: (() => readonly StoredExchange[]) | undefined }>
   | Readonly<{ cmd: 'connack'; error: string }>
   | Readonly<{ cmd: 'pingresp' }>;
 
@@ -426,9 +426,14 @@ class PortableClient<Bytes extends Uint8Array> {
       ...(serverReference === undefined ? {} : { serverReference }),
       ...(userProperties === undefined ? {} : { userProperties }),
     });
+    const resumed = this.session?.resume(connection, this.options.adoptBrokerSession === true);
+    if (resumed instanceof MqttError) {
+      void this.abort(resumed, 0).catch(() => {});
+      return;
+    }
     this.activation = 'accepted';
     this.inboundQos = this.acknowledgedQos;
-    pending({ cmd: 'connack', connection });
+    pending({ cmd: 'connack', connection, resends: resumed === undefined ? undefined : () => resumed });
   }
 
   async open(): Promise<ConnectionInfo> {
@@ -477,14 +482,10 @@ class PortableClient<Bytes extends Uint8Array> {
       this.session?.record,
     );
     this.outbound = outbound;
-    const resumed = this.session?.resume(connection, this.options.adoptBrokerSession === true);
-    if (resumed instanceof MqttError) {
-      await this.abort(resumed, 0);
-      throw resumed;
-    }
     // A session that this CONNACK started or that the state adopted is a change of the state. It is durable before any
     // packet follows the CONNACK, so a restarted process does not continue the session that the broker replaced.
     if (this.session?.commit !== undefined) await this.commitStep('operation');
+    const resumed = reply.resends?.();
     if (resumed !== undefined && resumed.length > 0) {
       const resends: Resumed<OutgoingPublication>[] = [];
       for (const [messageId, publication, released] of resumed) {

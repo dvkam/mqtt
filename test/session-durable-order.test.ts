@@ -122,6 +122,47 @@ test('a new session is durable before connect() resolves and before the client a
   await closing;
 });
 
+test('an adopted session commits before answering a coalesced PUBREL', async () => {
+  const store = durableSession({ mode: 'hand' });
+  const { peer, connecting } = connect(
+    store,
+    {
+      connack: () => ({ sessionPresent: true }),
+      answer: ({ cmd }) => (cmd === 'connect' ? [{ cmd: 'pubrel', messageId: 7, reasonCode: 0 }] : undefined),
+    },
+    { cleanStart: false, adoptBrokerSession: true },
+  );
+  await settle();
+  expect(store.changes()).toEqual(['session adopted']);
+  expect(store.durable()).toEqual([]);
+  expect(peer.sent(0)).toEqual([]);
+  expect(connecting.settled).toBe(false);
+  store.flush();
+  await connecting.promise;
+  await settle();
+  expect(peer.sent(0)).toEqual(['pubcomp 7']);
+});
+
+test('a committing store neither delivers nor acknowledges coalesced packets from a refused session', async () => {
+  const store = durableSession({ mode: 'hand' });
+  const receive = vi.fn<() => void>();
+  const { peer, connecting } = connect(
+    store,
+    {
+      connack: () => ({ sessionPresent: true }),
+      answer: ({ cmd }) =>
+        cmd === 'connect'
+          ? [{ cmd: 'publish', topic: 'early', payload: 'x' }, inbound(8), { cmd: 'pubrel', messageId: 7, reasonCode: 0 }]
+          : undefined,
+    },
+    { cleanStart: false, onMessage: receive, onQosOneMessage: receive, onQosTwoMessage: receive },
+  );
+  await expect(connecting.promise).rejects.toMatchObject({ code: 'ERR_MQTT_SESSION_MISSING', reasonCode: 0 });
+  expect(store.changes()).toEqual([]);
+  expect(receive).not.toHaveBeenCalled();
+  expect(peer.connection(0).frames).toEqual([[0xe0, 0]]);
+});
+
 test.each([1, 2] as const)('the record of a QoS %i publication is durable before its first PUBLISH', async (qos) => {
   const { store, session, sent } = await open({ answer: acknowledge });
   const first = track(session.publish('a', 'x', { qos }));

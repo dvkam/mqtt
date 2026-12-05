@@ -464,9 +464,12 @@ export function createReconnectingClient<Options extends Reconnectable>(
       ended(event);
     };
     const superseded = (): boolean => thisAttempt.ended || stopped();
-    opening = new AbortController();
-    const signal = userSignal === undefined ? opening.signal : AbortSignal.any([userSignal, opening.signal]);
+    const controller = new AbortController();
+    opening = controller;
+    const signal = userSignal === undefined ? controller.signal : AbortSignal.any([userSignal, controller.signal]);
     const onSessionEnd: SessionEndObserver = async (event) => {
+      // The session core owns teardown and may still be writing its DISCONNECT.
+      if (opening === controller) opening = undefined;
       end(event);
       await userEnd?.(event);
     };
