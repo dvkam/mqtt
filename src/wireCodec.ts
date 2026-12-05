@@ -679,6 +679,76 @@ class Reader {
   }
 }
 
+/** Add a Topic Alias to a PUBLISH that the ordinary encoder has validated. */
+export function aliasPublishFrame(
+  frame: ReadonlyBytes,
+  alias: number,
+  omitTopic: boolean,
+  maximumPacketSize = Number.POSITIVE_INFINITY,
+): Uint8Array<ArrayBuffer> | undefined {
+  const reader = new Reader(frame);
+  const header = reader.byte();
+  const originalRemaining = reader.variable();
+  const topic = reader.take(reader.uint16());
+  const messageId = (header & 6) === 0 ? undefined : reader.uint16();
+  const originalProperties = reader.variable();
+  const propertyLength = originalProperties + 3;
+  const remaining =
+    originalRemaining +
+    3 +
+    variableByteIntegerSize(propertyLength) -
+    variableByteIntegerSize(originalProperties) -
+    (omitTopic ? topic.length : 0);
+  if (remaining > 268_435_455) return undefined;
+  const length = 1 + variableByteIntegerSize(remaining) + remaining;
+  if (length > maximumPacketSize) return undefined;
+  const writer = new FrameWriter(length);
+  writer.byte(header);
+  writer.variable(remaining);
+  writer.uint16(omitTopic ? 0 : topic.length);
+  if (!omitTopic) writer.bytes(topic, topic.length);
+  if (messageId !== undefined) writer.uint16(messageId);
+  writer.variable(propertyLength);
+  writer.byte(0x23);
+  writer.uint16(alias);
+  const tail = reader.take(reader.remaining);
+  writer.bytes(tail, tail.length);
+  return writer.frame;
+}
+
+/** Encode a session PUBLISH whose topic is already bound on this connection. */
+export function encodePublishWithBoundAlias(
+  packet: ReadonlyDeep<Extract<ClientPacket, { cmd: 'publish' }>>,
+  alias: number,
+): Uint8Array<ArrayBuffer> {
+  if (
+    packet.userProperties !== undefined ||
+    packet.payloadFormatIndicator !== undefined ||
+    packet.messageExpiryInterval !== undefined ||
+    packet.contentType !== undefined ||
+    packet.responseTopic !== undefined ||
+    packet.correlationData !== undefined ||
+    packet.subscriptionIdentifiers !== undefined
+  ) {
+    const frame = aliasPublishFrame(encodePacket(packet), alias, true);
+    if (frame === undefined) throw new RangeError('MQTT PUBLISH with a bound alias is too large');
+    return frame;
+  }
+  const { qos, payload, retain, dup, messageId } = packet;
+  const payloadSize = binarySize(payload, 268_435_455);
+  const remaining = 6 + (messageId === undefined ? 0 : 2) + payloadSize;
+  const writer = new FrameWriter(1 + variableSize(remaining) + remaining);
+  writer.byte(0x30 | ((qos ?? 0) << 1) | (retain === true ? 1 : 0) | (dup === true ? 8 : 0));
+  writer.variable(remaining);
+  writer.uint16(0);
+  if (messageId !== undefined) writer.uint16(messageId);
+  writer.byte(3);
+  writer.byte(0x23);
+  writer.uint16(alias);
+  writer.bytes(payload, payloadSize);
+  return writer.frame;
+}
+
 const publicHeaders: ReadonlySet<number> = new Set([
   0x10, 0x20, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x3a, 0x3b, 0x3c, 0x3d, 0x40, 0x50, 0x62, 0x70, 0x82, 0x90, 0xa2, 0xb0, 0xc0,
   0xd0, 0xe0,

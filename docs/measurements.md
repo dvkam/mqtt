@@ -37,6 +37,13 @@ MQTT_TEST_WS_URL=ws://127.0.0.1:18881/mqtt node test/bench/packed-browser-echo.t
 
 The script runs five pairs in alternating order. Each fresh process checks inbound QoS 1, then measures 10,000 sequential TCP echoes by default. The publishing workload uses QoS 0 unless `MQTT_TEST_QOS=1` selects QoS 1. QoS 1 timings include waiting for the broker's PUBACK and for a QoS 0 echo to the subscriber. Each sample checks the echoed topic and payload. The output reports echo throughput and nearest-rank p50, p90, p95, and p99 round-trip latency. Preserve the individual observations, artifact versions, broker digest, and machine load. Compare medians and ranges. The probe includes client and broker work, and its sequential requests do not exercise burst capacity or browser delivery.
 
+For wire counts, copy [the TCP byte bench](../test/bench/wire-bytes.ts) into each installed consumer and run it with the same broker. It prints sent and received MQTT bytes by packet and field, checks the delivery of every payload, and excludes TCP, IP and TLS overhead. Compare the baseline with neither setting and the candidate with a cap of 3, which covers all topics in the mixed workload.
+
+```sh
+MQTT_TEST_PORT=18882 node /path/to/baseline/wire-bytes.ts
+MQTT_TEST_PORT=18882 MQTT_OUTBOUND_TOPIC_ALIAS_MAXIMUM=3 node /path/to/candidate/wire-bytes.ts
+```
+
 The Chromium script opens a fresh browser per run. It serves the installed package's bundle on a cross-origin-isolated loopback page. It checks 25 fresh MQTT connects and disconnects, then checks 1,000 warmup echoes and 10,000 measured echoes per publish QoS. Set `MQTT_BROWSER_PROFILE_DIR` to run separate candidate CPU and allocation sampling instead of the paired timings. The connection timing starts before factory construction and ends after CONNACK. The disconnect timing ends when the client releases the session. With 25 samples, p99 equals the maximum in each process.
 
 For a separate profile, copy `test/packed/broker.mjs` into the installed consumer and run the same workload with one diagnostic at a time.

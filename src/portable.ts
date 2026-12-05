@@ -437,7 +437,7 @@ class PortableClient<Bytes extends Uint8Array> {
     pending({ cmd: 'connack', connection, resends: resumed === undefined ? undefined : () => resumed });
   }
 
-  async open(): Promise<ConnectionInfo> {
+  async open(acceptConnection?: (connection: ReadonlyDeep<ConnectionInfo>) => void): Promise<ConnectionInfo> {
     let connectSentAt = 0;
     const reply = await this.exchange(
       {
@@ -469,6 +469,7 @@ class PortableClient<Bytes extends Uint8Array> {
       this.publications.limitPacketSize(connection.maximumPacketSize);
       this.subscriptions.limitPacketSize(connection.maximumPacketSize);
     }
+    acceptConnection?.(connection);
     const transmit = this.transmitter(false);
     const release = this.releasePublication.bind(this);
     // A broker with Maximum QoS 0 still gets the PUBREL of a stored QoS 2 exchange that has its PUBREC.
@@ -1488,11 +1489,12 @@ export async function connectPortable<Bytes extends Uint8Array = Uint8Array>(
   transport: PacketTransport<Bytes>,
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The client calls the methods of `options.session`, which change the stored session. A read-only parameter type would be false.
   options: PortableOptions<Bytes>,
+  acceptConnection?: (connection: ReadonlyDeep<ConnectionInfo>) => void,
 ): Promise<ClientSession> {
   const client = new PortableClient(transport, options);
   let connection: ConnectionInfo;
   try {
-    connection = await client.open();
+    connection = await client.open(acceptConnection);
   } catch (error) {
     const failure = transportFailure(error, 'MQTT connect failed');
     await client.abort(failure).catch(() => {});
