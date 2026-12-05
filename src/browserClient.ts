@@ -41,6 +41,11 @@ export interface BrowserClientOptions extends PublicationLimits, SubscriptionLim
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler receives `message` as its own, and the application owns the message and may write its fields and its payload, which `browserFactory` in test/types/mutable-contracts.ts checks. A read-only parameter type in this declaration would be false.
   onQosOneMessage?: (message: BrowserQosOneMessage) => void | Promise<void>;
   /**
+   * The CONNECT Receive Maximum for inbound QoS 1, an integer from 1 to 65,535 that needs `onQosOneMessage`. A value above 1
+   * cannot be combined with `onQosTwoMessage`. The handler still runs for one publication at a time. Defaults to 1.
+   */
+  receiveMaximum?: number;
+  /**
    * Receives each inbound QoS 2 publication once. The client sends PUBREC after the handler returns or its promise
    * fulfills. A handler that throws or rejects ends the session without PUBREC. It needs `onQosOneMessage` too, because a
    * QoS 2 subscription also delivers QoS 1 publications. Without it `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT`.
