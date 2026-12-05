@@ -27,7 +27,7 @@ export type ByteWriterWithFlush = ByteWriter & { [flushNativeWrites]?(): void };
 
 export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array>
   extends
-    Omit<PortableOptions<Bytes>, 'will' | 'password' | 'cleanStart' | 'sessionExpiryInterval' | 'session'>,
+    Omit<PortableOptions<Bytes>, 'will' | 'password' | 'cleanStart' | 'sessionExpiryInterval' | 'session' | 'adoptBrokerSession'>,
     SessionOptions,
     NativeWriteLimits {
   /** The CONNECT password, at most 65,535 bytes. A string is sent as its UTF-8 bytes. */
@@ -48,6 +48,8 @@ export interface SessionOptions {
    * a new one. False asks it to resume that session, and the CONNACK Session Present flag in `connection.sessionPresent`
    * says whether it did. Defaults to true. False needs a `sessionState`, and `connect()` rejects with
    * `ERR_MQTT_INVALID_ARGUMENT` when a subscription of that state was granted a QoS that the client has no handler for.
+   * While the state holds no session, false also needs a `sessionExpiryInterval` above 0 or `adoptBrokerSession`,
+   * because the broker would end a session it keeps when a connection without an interval closes.
    */
   cleanStart?: boolean;
   /**
@@ -65,23 +67,39 @@ export interface SessionOptions {
    * `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens without them.
    */
   sessionState?: SessionState;
+  /**
+   * Continue a session that the broker kept and the `sessionState` does not hold. Without it, a CONNACK with Session
+   * Present true for a state without a session ends the connection with `ERR_MQTT_SESSION_MISSING` (MQTT-3.2.2-4). Set
+   * it when a new process or a reloaded page has to keep the subscriptions and the queued messages of a session that an
+   * earlier one opened. The state then starts empty, so it knows nothing of the exchanges the earlier one left open. A
+   * QoS 2 publication that gets the Packet Identifier of one of them is answered by the broker and never delivered, and
+   * an inbound QoS 2 message whose handler already ran can reach the handler again. Without a `sessionExpiryInterval`
+   * above 0 the broker ends the adopted session when the connection closes. With Clean Start true the option has no
+   * effect. Defaults to false.
+   */
+  adoptBrokerSession?: boolean;
 }
 
 function captureSessionOptions(
   options: Readonly<SessionOptions>,
+  clientId: string,
   acknowledged: 0 | 1 | 2,
 ): Readonly<{
   cleanStart: boolean;
   sessionExpiryInterval: number | undefined;
   session: SessionBinding | undefined;
   releaseSession: (() => void) | undefined;
+  adoptBrokerSession: boolean;
 }> {
   const {
     cleanStart = true,
     sessionExpiryInterval,
     sessionState,
+    adoptBrokerSession = false,
   }: Readonly<Partial<Record<keyof SessionOptions, unknown>>> = options;
   if (typeof cleanStart !== 'boolean') throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT cleanStart must be a boolean');
+  if (typeof adoptBrokerSession !== 'boolean')
+    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT adoptBrokerSession must be a boolean');
   if (sessionExpiryInterval !== undefined && !isSessionExpiryInterval(sessionExpiryInterval, 0))
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT sessionExpiryInterval must be an integer from 0 to 4294967295');
   const session = sessionBinding(sessionState);
@@ -90,6 +108,21 @@ function captureSessionOptions(
   // MQTT-3.2.2-4: a client without session state must close on Session Present true, so Clean Start false needs one.
   if (!cleanStart && session === undefined)
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT cleanStart false needs a sessionState');
+  // A CONNECT without a Session Expiry Interval, or with 0, makes the broker end the session when this connection
+  // closes (MQTT 5 section 3.1.2.11.2). The client would refuse to continue a session that the state does not hold, and
+  // the broker would discard that session all the same. A CONNACK can lower the interval (section 3.2.2.3.2), which
+  // this check cannot see. An empty `clientId` is left to `claim`, which reports it.
+  if (
+    !cleanStart &&
+    !adoptBrokerSession &&
+    clientId !== '' &&
+    session?.holdsSession() === false &&
+    (sessionExpiryInterval ?? 0) === 0
+  )
+    throw new MqttError(
+      'ERR_MQTT_INVALID_ARGUMENT',
+      'MQTT cleanStart: false with a sessionState that holds no session needs a sessionExpiryInterval above 0 or adoptBrokerSession. Use cleanStart: true otherwise',
+    );
   // The broker delivers to the subscriptions of the resumed session at the QoS it granted them, so the handlers for that
   // QoS have to exist before the first PUBLISH arrives. Clean Start true makes the broker discard those subscriptions.
   const granted = cleanStart ? 0 : (session?.grantedQos() ?? 0);
@@ -101,10 +134,9 @@ function captureSessionOptions(
         ' subscription, which needs ' +
         (granted === 2 ? 'onQosTwoMessage and onQosOneMessage' : 'onQosOneMessage'),
     );
-  const releaseSession = session?.claim();
-  if (session !== undefined && releaseSession === undefined)
-    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT session state is in use by another connection');
-  return { cleanStart, sessionExpiryInterval, session, releaseSession };
+  const releaseSession = session?.claim(clientId);
+  if (releaseSession instanceof MqttError) throw releaseSession;
+  return { cleanStart, sessionExpiryInterval, session, releaseSession, adoptBrokerSession };
 }
 
 /**
@@ -144,7 +176,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   platform: Readonly<BytePlatform<Bytes>>,
 ): Promise<ClientSession> {
   const { name, supportsSharedSubscriptions = true, supportsPassword = true } = transport;
-  const { onDiagnostic, onSessionEnd, onQosOneMessage, onQosTwoMessage, signal } = options;
+  const { clientId, onDiagnostic, onSessionEnd, onQosOneMessage, onQosTwoMessage, signal } = options;
   const isAborted = (): boolean => signal?.aborted === true;
   const abortReason = () => {
     const reason: unknown = signal?.reason;
@@ -168,7 +200,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
     password = supportsPassword ? capturePassword(options.password) : undefined;
     will = captureWill(options.will);
     aliasMaximum = resolveOutboundTopicAliasMaximum(options.outboundTopicAliasMaximum);
-    session = captureSessionOptions(options, acknowledgedQos(options));
+    session = captureSessionOptions(options, clientId, acknowledgedQos(options));
   } catch (error) {
     if (isAborted()) throw abortReason();
     throw invalidOption(error, 'Invalid MQTT connection option');
@@ -337,7 +369,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
       const client = await connectPortable(
         packets,
         {
-          clientId: options.clientId,
+          clientId,
           username: options.username,
           password,
           will,

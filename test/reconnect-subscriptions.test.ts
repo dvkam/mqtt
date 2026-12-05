@@ -293,11 +293,11 @@ test.each(modes)(
   },
 );
 
-test.each(modes)('subscribes on a session that the broker kept from an earlier client, with %s', async (_name, mode) => {
+test.each(modes)('subscribes on a session that it adopts from an earlier client, with %s', async (_name, mode) => {
   const { reconnect, factory } = mode();
   const { peer, client, events } = supervise(
     { sessionPresent: () => true, suback: () => 1 },
-    { reconnect, factory: { ...factory, cleanStart: false } },
+    { reconnect, factory: { ...factory, cleanStart: false, adoptBrokerSession: true } },
   );
   await client.session();
   expect(peer.received(0).topics).toEqual(['commands/#']);

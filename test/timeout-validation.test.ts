@@ -4,6 +4,8 @@ import { createTcpClient } from '../src/tcpClient.js';
 import { connectPortable, type PacketTransport } from '../src/portable.js';
 import { createWebSocketClient } from '../src/websocketClient.js';
 import { openMqttWebSocket } from '../src/websocket.js';
+import { createSessionState, createTransportClient } from '../src/portableClient.js';
+import { exchangeBroker } from './experiments/exchange-broker.js';
 import { startCancellationPeer } from './experiments/node-cancellation-peer.js';
 import type { ClientPacket } from '../src/wireCodec.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
@@ -15,6 +17,25 @@ afterEach(() => {
 });
 
 const invalidTimeouts = [0, -1, 0.5, 1.5, Number.NaN, Infinity, -Infinity, 2_147_483_648];
+
+test('CONNECT keeps the Client Identifier validated before opening the transport', async () => {
+  const options = { clientId: 'sensor-a', sessionState: createSessionState(), sessionExpiryInterval: 60 };
+  const resuming = { ...options, cleanStart: false };
+  const peer = exchangeBroker({
+    connack: (connection) => ({ sessionPresent: connection === 2 }),
+    opening() {
+      resuming.clientId = 'sensor-b';
+    },
+  });
+  const first = await createTransportClient(peer.transport, options).connect();
+  await first.disconnect();
+
+  resuming.clientId = 'sensor-a';
+  const second = await createTransportClient(peer.transport, resuming).connect();
+  expect(peer.connection(1).packets[0]).toMatchObject({ cmd: 'connect', clientId: 'sensor-a' });
+  expect(second.connection.clientId).toBe('sensor-a');
+  await second.disconnect();
+});
 
 test.each(['tcp', 'websocket'] as const)('%s retains its deadline across transport-to-session handoff', async (kind) => {
   const peer = await startCancellationPeer(kind);

@@ -189,6 +189,87 @@ test.each(configurations.flatMap(({ name, handlers }) => early.map((vector) => (
   },
 );
 
+test.each([0, 1, 2] as const)('no handler runs for a coalesced QoS %i PUBLISH on an unheld session', async (qos) => {
+  const peer = exchangeBroker({
+    connack: () => ({ sessionPresent: true }),
+    answer: ({ cmd }) => (cmd === 'connect' ? [publication(qos)] : undefined),
+  });
+  const received: string[] = [];
+  const receive = ({ topic }: Readonly<{ topic: string }>): void => {
+    received.push(topic);
+  };
+  await expect(
+    createTransportClient(peer.transport, {
+      clientId: 'receiver',
+      cleanStart: false,
+      sessionExpiryInterval: 60,
+      sessionState: createSessionState(),
+      onMessage: receive,
+      onQosOneMessage: receive,
+      onQosTwoMessage: receive,
+    }).connect(),
+  ).rejects.toMatchObject({ code: 'ERR_MQTT_SESSION_MISSING', reasonCode: 0 });
+  await settle();
+  expect(received).toEqual([]);
+  expect(peer.sent(0)).toEqual(['disconnect']);
+  expect(peer.connection(0).frames).toEqual([[0xe0, 0]]);
+});
+
+test.each([
+  ['PUBREL', { cmd: 'pubrel', messageId: 7, reasonCode: 0 }],
+  ['PUBLISH above the handler QoS', publication(2)],
+] satisfies [string, Delivery][])('a coalesced %s does not change the missing-session refusal', async (_name, packet) => {
+  const peer = exchangeBroker({
+    connack: () => ({ sessionPresent: true }),
+    answer: ({ cmd }) => (cmd === 'connect' ? [packet] : undefined),
+  });
+  await expect(
+    createTransportClient(peer.transport, {
+      clientId: 'receiver',
+      cleanStart: false,
+      sessionExpiryInterval: 60,
+      sessionState: createSessionState(),
+    }).connect(),
+  ).rejects.toMatchObject({ code: 'ERR_MQTT_SESSION_MISSING', reasonCode: 0 });
+  expect(peer.connection(0).frames).toEqual([[0xe0, 0]]);
+});
+
+test('a held session delivers a coalesced QoS 0 PUBLISH once', async () => {
+  const sessionState = createSessionState();
+  const peer = exchangeBroker({
+    connack: (connection) => ({ sessionPresent: connection === 2 }),
+    answer: ({ cmd }, connection) => (cmd === 'connect' && connection === 2 ? [publication(0)] : undefined),
+  });
+  const onMessage = vi.fn<() => void>();
+  const options = { clientId: 'receiver', sessionExpiryInterval: 60, sessionState, onMessage };
+  const first = await createTransportClient(peer.transport, options).connect();
+  await first.disconnect();
+  const second = await createTransportClient(peer.transport, { ...options, cleanStart: false }).connect();
+  expect(onMessage).toHaveBeenCalledTimes(1);
+  await second.disconnect();
+});
+
+test('a coalesced QoS 0 PUBLISH does not reach the handler when stored exchanges conflict', async () => {
+  const sessionState = createSessionState();
+  const peer = exchangeBroker({
+    connack: (connection) => (connection === 2 ? { sessionPresent: true, maximumQoS: 0 } : {}),
+    answer: ({ cmd }, connection) => (cmd === 'connect' && connection === 2 ? [publication(0)] : undefined),
+  });
+  const onMessage = vi.fn<() => void>();
+  const options = { clientId: 'receiver', sessionExpiryInterval: 60, sessionState, onMessage };
+  const first = await createTransportClient(peer.transport, options).connect();
+  const publishing = first.publish('stored', 'x', { qos: 1 }).catch((error: unknown) => error);
+  await settle();
+  peer.connection(0).end();
+  await publishing;
+  await expect(createTransportClient(peer.transport, { ...options, cleanStart: false }).connect()).rejects.toMatchObject({
+    code: 'ERR_MQTT_SESSION_CONFLICT',
+    reasonCode: 0,
+  });
+  expect(onMessage).not.toHaveBeenCalled();
+  expect(peer.connection(1).frames).toEqual([[0xe0, 0]]);
+});
+
 test('a DISCONNECT before CONNACK ends the attempt with the reason code the broker sent', async () => {
   const peer = exchangeBroker({ early: [0xe0, 1, 0x89] });
   await expect(createTransportClient(peer.transport, { clientId: 'receiver' }).connect()).rejects.toMatchObject({
@@ -352,7 +433,7 @@ test('an unsubscribe does not lower what the session state was granted', async (
   });
 });
 
-test('a resumed broker session that the session state does not know ends on a PUBLISH above the handlers', async () => {
+test('an adopted broker session that the session state does not know ends on a PUBLISH above the handlers', async () => {
   // Another process subscribed at QoS 2 under this Client Identifier. The new state has no record of it.
   const peer = exchangeBroker({ connack: () => ({ sessionPresent: true }) });
   const ends: SessionEnd[] = [];
@@ -361,6 +442,7 @@ test('a resumed broker session that the session state does not know ends on a PU
     cleanStart: false,
     sessionExpiryInterval: 60,
     sessionState: createSessionState(),
+    adoptBrokerSession: true,
     onSessionEnd(event) {
       ends.push(event);
     },

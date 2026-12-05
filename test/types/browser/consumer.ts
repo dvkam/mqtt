@@ -82,5 +82,11 @@ export const resumedBrowser = createBrowserClient({
   sessionExpiryInterval: 600,
   sessionState: createSessionState(),
 });
+// A reloaded page has no session state, so it adopts the session that the page before it left at the broker.
+export const adoptingBrowser = createReconnectingClient(
+  createBrowserClient,
+  { url: 'wss://localhost/mqtt', clientId: 'adopting', cleanStart: false, sessionExpiryInterval: 600, adoptBrokerSession: true },
+  { resume: true },
+);
 
 export * from '../../packed/browser/consumer.js';

@@ -19,7 +19,9 @@ type Plan =
        * `endsBeforeEvent`: every SUBACK arrives and the connection ends before the client reads the last result.
        * `birthRefused`: the factory that `create` returns publishes at QoS 1 before it resolves `connect()`, and the
        * broker refuses that PUBLISH with 0x97. `handlerEarly`: a QoS 1 PUBLISH follows the CONNACK at once, whatever the
-       * session holds, and the handler rethrows the refusal of a publish it made elsewhere. `up`: nothing fails.
+       * session holds, and the handler rethrows the refusal of a publish it made elsewhere. `handlerMissingEarly`: the
+       * same PUBLISH, and the handler rethrows the `ERR_MQTT_SESSION_MISSING` error with which the `connect()` of another
+       * client rejected. `up`: nothing fails.
        */
       kind:
         | 'openFails'
@@ -29,6 +31,7 @@ type Plan =
         | 'endsBeforeEvent'
         | 'birthRefused'
         | 'handlerEarly'
+        | 'handlerMissingEarly'
         | 'up';
     }>
   | Readonly<{
@@ -36,8 +39,10 @@ type Plan =
        * `writeFails`: the write of the SUBSCRIBE rejects. `subscribeLost`: the SUBSCRIBE never reaches the broker.
        * `subackLost`: the broker processes the SUBSCRIBE and its SUBACK never arrives. `handlerLate`: a QoS 1 PUBLISH
        * follows the SUBACK, and the handler throws an error with the code and the flags of a refused CONNACK.
+       * `handlerMissingLate`: the same PUBLISH, and the handler rethrows the `ERR_MQTT_SESSION_MISSING` error of another
+       * client.
        */
-      kind: 'writeFails' | 'subscribeLost' | 'subackLost' | 'handlerLate';
+      kind: 'writeFails' | 'subscribeLost' | 'subackLost' | 'handlerLate' | 'handlerMissingLate';
       /** Which SUBSCRIBE of the connection, counted from 0. */
       index: number;
     }>;
@@ -53,7 +58,16 @@ interface Step {
   readonly action: 'none' | 'resetSession' | 'retryNow' | 'retryNow in the event';
 }
 
-type Mode = 'resume' | 'resume with Clean Start false' | 'a sessionState in the factory options';
+/**
+ * With Clean Start false and without `adoptBrokerSession`, the client does not continue a session that its state does
+ * not hold. It stops with `ERR_MQTT_SESSION_MISSING`, and the scenario ends there.
+ */
+type Mode =
+  | 'resume'
+  | 'resume with Clean Start false'
+  | 'resume with Clean Start false and adoptBrokerSession'
+  | 'a sessionState in the factory options'
+  | 'a sessionState and adoptBrokerSession in the factory options';
 type Initial = 'no session' | 'a session without subscriptions' | 'a session with the subscriptions';
 
 interface Scenario {
@@ -82,7 +96,14 @@ const intentSets: readonly (readonly SubscriptionIntent[])[] = [
   ],
   [],
 ];
-const modes: readonly Mode[] = ['resume', 'resume with Clean Start false', 'a sessionState in the factory options'];
+const modes: readonly Mode[] = [
+  'resume',
+  'resume with Clean Start false',
+  'resume with Clean Start false and adoptBrokerSession',
+  'a sessionState in the factory options',
+  'a sessionState and adoptBrokerSession in the factory options',
+];
+const sessionMissing = 'ERR_MQTT_SESSION_MISSING';
 const initials: readonly Initial[] = ['no session', 'a session without subscriptions', 'a session with the subscriptions'];
 
 interface Connection {
@@ -97,6 +118,11 @@ interface Connection {
   connected: boolean;
   /** The Session Present flag the broker chose. Undefined when it processed no CONNECT. */
   sessionPresent: boolean | undefined;
+  /**
+   * Whether the client has to stop on this connection: its CONNACK continues a session that the state does not hold, or
+   * its handler throws an `ERR_MQTT_SESSION_MISSING` error.
+   */
+  stops: boolean;
   subscribeWrites: number;
 }
 
@@ -114,6 +140,13 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
   const reported = new Set<string>();
   /** Whether a connected event listed the outcomes and only refused CONNACKs have followed it. */
   let knows = false;
+  const resumes = mode.startsWith('resume');
+  const adopts = mode.includes('adoptBrokerSession');
+  /** Whether the session state of the client holds a session: it accepted a CONNACK, and no reset followed. */
+  let holds = false;
+  /** Whether the client stopped where the model says it has to. An event sets it while the driver waits. */
+  const outcome = { halted: false };
+  const halted = (): boolean => outcome.halted;
 
   const transport: ByteTransport = {
     name: 'Model broker',
@@ -131,6 +164,7 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
         ended: false,
         connected: false,
         sessionPresent: undefined,
+        stops: false,
         subscribeWrites: 0,
       };
       connections.push(connection);
@@ -163,8 +197,14 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
                 session = new Set();
                 reported.clear();
               }
-              if (kind !== 'connackLost') reply({ cmd: 'connack', sessionPresent: connection.sessionPresent, reasonCode: 0 });
-              if (kind === 'handlerEarly') publish();
+              if (kind !== 'connackLost') {
+                reply({ cmd: 'connack', sessionPresent: connection.sessionPresent, reasonCode: 0 });
+                // MQTT-3.2.2-4: only a client with Clean Start true or adoptBrokerSession gets past this CONNACK.
+                if (connection.sessionPresent && !holds && !adopts) connection.stops = true;
+                else holds = true;
+              }
+              if (kind === 'handlerEarly' || kind === 'handlerMissingEarly') publish();
+              if (kind === 'handlerMissingEarly') connection.stops = true;
             } else if (packet.cmd === 'subscribe') {
               const index = connection.subscribeWrites;
               connection.subscribeWrites += 1;
@@ -180,7 +220,8 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
                 messageId: packet.messageId,
                 granted: [topic === refusedByBroker ? 0x87 : (packet.qos ?? 0)],
               });
-              if (here && kind === 'handlerLate') publish();
+              if (here && (kind === 'handlerLate' || kind === 'handlerMissingLate')) publish();
+              if (here && kind === 'handlerMissingLate') connection.stops = true;
             } else if (packet.cmd === 'publish' && packet.messageId !== undefined) {
               reply({ cmd: 'puback', messageId: packet.messageId, reasonCode: kind === 'birthRefused' ? 0x97 : 0 });
             }
@@ -194,7 +235,7 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
   };
 
   const events: ReconnectEvent[] = [];
-  const reconnect: ReconnectOptions = mode === 'a sessionState in the factory options' ? {} : { resume: true };
+  const reconnect: ReconnectOptions = resumes ? { resume: true } : {};
   /** How many steps have started their attempt. */
   let started = 0;
   /** What the broker and the application do before the attempt of `step`. */
@@ -211,6 +252,8 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
       found.push(`connection ${String(connections.length)}: ${what}`);
     };
     const outcomes = event.subscriptions;
+    if (connection.stops && connection.plan.kind !== 'handlerMissingLate')
+      say('a connected event for a session that the state does not hold');
     if (event.resumed !== connection.sessionPresent) say('resumed differs from the Session Present flag of the broker');
     if (outcomes.length !== 0 && outcomes.length !== intents.length) say('an outcome list that covers only some intents');
     if (knows && event.resumed && connection.subscribeWrites > 0)
@@ -268,12 +311,16 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
         if (kind === 'handlerEarly')
           throw new MqttError('ERR_MQTT_REFUSED', 'MQTT publication refused', { reasonCode: 0x97, fatal: false });
         if (kind === 'handlerLate') throw new MqttError('ERR_MQTT_REFUSED', 'Quota exceeded elsewhere', { reasonCode: 0x97 });
+        if (kind === 'handlerMissingEarly' || kind === 'handlerMissingLate')
+          throw new MqttError(sessionMissing, 'MQTT broker resumed a session that the session state does not hold', {
+            reasonCode: 0,
+          });
       },
       onSessionEnd() {
         connections.at(-1)?.sessionEnd.resolve();
       },
-      ...(mode === 'resume' ? {} : { cleanStart: false }),
-      ...(mode === 'a sessionState in the factory options' ? { sessionState: createSessionState() } : {}),
+      ...(mode === 'resume' ? {} : { cleanStart: false, adoptBrokerSession: adopts }),
+      ...(resumes ? {} : { sessionState: createSessionState() }),
     },
     {
       // Every retry delay is 50 ms.
@@ -287,12 +334,17 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
         events.push(event);
         const connection = connections.at(-1);
         if (connection === undefined) throw new Error('An event without a connection');
-        if (event.kind === 'stopped' && event.reason !== 'disconnect') found.push(`stopped with reason ${event.reason}`);
+        if (event.kind === 'stopped' && event.reason !== 'disconnect') {
+          const code = event.error instanceof MqttError ? event.error.code : undefined;
+          if (connection.stops && event.reason === 'fatal' && code === sessionMissing) outcome.halted = true;
+          else found.push(`stopped with reason ${event.reason}`);
+        }
         if (event.kind === 'connected') {
           connection.connected = true;
           inspect(event, connection);
         }
         if (event.kind !== 'retrying') return;
+        if (connection.stops) found.push('a retry after a connection on which the client has to stop');
         if (!connection.connected && connection.plan.kind !== 'connackRefused') knows = false;
         const next = steps[started];
         if (next?.action !== 'retryNow in the event' || scenario.disconnectAt === started) return;
@@ -307,6 +359,7 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
 
   let disconnected = false;
   for (const [index, step] of steps.entries()) {
+    if (halted()) break;
     if (scenario.disconnectAt === index) {
       await client.disconnect();
       disconnected = true;
@@ -321,7 +374,11 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
       await vi.advanceTimersByTimeAsync(0);
     } else {
       prepare(step);
-      if (step.action === 'resetSession') client.resetSession();
+      if (step.action === 'resetSession') {
+        client.resetSession();
+        // Without `resume` the client has no state of its own to reset.
+        if (resumes) holds = false;
+      }
       if (last !== undefined && !last.ended) {
         last.end();
         await vi.advanceTimersByTimeAsync(0);
@@ -339,7 +396,7 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
       current.end();
       await vi.advanceTimersByTimeAsync(0);
     }
-    if (started <= index || connections.length !== started)
+    if (!halted() && (started <= index || connections.length !== started))
       found.push(`step ${String(index)}: ${String(started)} attempts started and ${String(connections.length)} connections opened`);
   }
   if (!disconnected) await client.disconnect();
@@ -347,7 +404,11 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
   await vi.advanceTimersByTimeAsync(1000);
   if (events.length !== total) found.push('an event after disconnect()');
   const final = events.at(-1);
-  if (final?.kind !== 'stopped' || final.reason !== 'disconnect') found.push('no stopped event with reason disconnect');
+  let stops = false;
+  for (const connection of connections) stops ||= connection.stops;
+  if (stops && !halted()) found.push('no stop on a connection on which the client has to stop');
+  const last = halted() ? 'fatal' : 'disconnect';
+  if (final?.kind !== 'stopped' || final.reason !== last) found.push(`no stopped event with reason ${last} at the end`);
   return found;
 }
 
@@ -390,6 +451,9 @@ const refusals: readonly Plan[] = [
   { kind: 'handlerEarly' },
   { kind: 'handlerLate', index: 0 },
 ];
+
+/** The plans in which a handler lets the `ERR_MQTT_SESSION_MISSING` error of another client escape. */
+const foreignErrors: readonly Plan[] = [{ kind: 'handlerMissingEarly' }, { kind: 'handlerMissingLate', index: 0 }];
 
 function* sequences(alphabet: readonly Step[], length: number): Generator<Step[]> {
   if (length === 0) {
@@ -463,6 +527,35 @@ test.each(modes)(
   120_000,
 );
 
+test.each(modes)(
+  'an ERR_MQTT_SESSION_MISSING error from a handler stops the client at every place in three connections, with %s',
+  async (mode) => {
+    // The client must not take that error for the answer to its own CONNECT. It would start a new session and discard
+    // the one it holds.
+    const alphabet: Step[] = [];
+    for (const plan of [{ kind: 'up' }, { kind: 'connackLost' }, { kind: 'connackRefused' }, ...foreignErrors] as const)
+      for (const action of ['none', 'retryNow in the event'] as const) alphabet.push({ plan, lose: false, action });
+    const failed: string[] = [];
+    let count = 0;
+    for (const initial of initials) {
+      for (let length = 1; length <= 3; length += 1) {
+        for (const steps of sequences(alphabet, length)) {
+          // The first step has no retrying event that could start it.
+          if (steps[0]?.action !== 'none') continue;
+          const scenario: Scenario = { mode, initial, intents: one, steps };
+          const found = await violations(scenario);
+          count += 1;
+          if (found.length > 0) failed.push(`${describe(scenario)} => ${found.join('; ')}`);
+        }
+      }
+    }
+    expect(failed.slice(0, 5)).toEqual([]);
+    // 10 steps for a connection and 5 for the first, so 5 + 50 + 500 sequences for each of 3 broker states.
+    expect(count).toBe(1665);
+  },
+  120_000,
+);
+
 test('after seeded random sequences of up to ten connections the session holds what a connected event implies', async () => {
   // The Lehmer generator of Park and Miller, so a failure names a sequence that every run draws again.
   let state = 20_261_128;
@@ -487,7 +580,8 @@ test('after seeded random sequences of up to ten connections the session holds w
           ? ['none', 'none', 'resetSession']
           : ['none', 'none', 'none', 'resetSession', 'retryNow', 'retryNow in the event'],
       );
-      const plan: Plan = random() < 0.4 ? { kind: 'up' } : pick([...plans(Math.max(1, intents.length), true), ...refusals]);
+      const plan: Plan =
+        random() < 0.4 ? { kind: 'up' } : pick([...plans(Math.max(1, intents.length), true), ...refusals, ...foreignErrors]);
       steps.push({ plan, lose: random() < 0.25, action });
     }
     const scenario: Scenario = {

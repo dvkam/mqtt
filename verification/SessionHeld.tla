@@ -1,0 +1,61 @@
+------------------------------ MODULE SessionHeld ------------------------------
+\* Rule: A session state continues a broker session only when it holds that session, or when the caller set
+\* adoptBrokerSession. It continues the session it holds, and it keeps what it stored for that session until the broker
+\* answers Session Present false for the Client Identifier or a reconnecting client resets the state.
+\* Source: src/sessionState.ts (bindSessionState, claim, resume, drop, owner)
+\* Source: src/transportCore.ts (captureSessionOptions, adoptBrokerSession)
+\* Source: src/portable.ts (receiveConnack)
+\* Tests: test/session-resume.test.ts
+\* Mapping: Connect is one connection, from captureSessionOptions to its end. Its first conjunct is the owner check in
+\* claim, which runs before the transport opens. The broker answers Session Present true when Clean Start is false and
+\* it keeps a session of the Client Identifier. resume sets owner on Session Present false. On Session Present true it
+\* returns the ERR_MQTT_SESSION_MISSING error for a state without owner unless adopt is set, and it continues
+\* otherwise. Reset is drop, which resetSession of a reconnecting client calls. Expire is the broker discarding a
+\* session. The source has no variable for held. It names the Client Identifier whose broker session the stored
+\* exchanges belong to. receiveConnack checks the result before acceptance, which ConnackAgreement covers.
+\* Not modeled: A second program that connects under the same Client Identifier while the state holds the session,
+\* which the client cannot see. The claim of one connection at a time, the stored exchanges themselves, and the empty
+\* Client Identifier, which claim refuses. Session Present true after Clean Start true, which
+\* SessionPresentAgreement covers. The reconnecting client, which stops on ERR_MQTT_SESSION_MISSING and sends Clean
+\* Start true after a reset. The Session Expiry Interval is left out too. captureSessionOptions refuses Clean Start
+\* false without an interval for a state that holds no session, and the client does not notice a session that another
+\* program opens after its own expired at the broker.
+CONSTANT Fault
+Clients == {"a", "b"}
+VARIABLES owner, held, broker, unheld, refusedHeld, lost
+vars == <<owner, held, broker, unheld, refusedHeld, lost>>
+Init == /\ owner = "none" /\ held = "none"
+        \* A session of an earlier process can wait at the broker under either Client Identifier.
+        /\ broker \in [Clients -> BOOLEAN]
+        /\ unheld = FALSE /\ refusedHeld = FALSE /\ lost = FALSE
+Connect(c, clean, adopt) ==
+  /\ Fault = "identity" \/ owner \in {"none", c}
+  /\ LET present == broker[c] /\ ~clean
+     IN IF ~present
+        THEN /\ broker' = [broker EXCEPT ![c] = TRUE]
+             /\ lost' = (lost \/ (held \notin {"none", c} /\ broker[held]))
+             /\ held' = c
+             /\ owner' = IF Fault = "establish" THEN owner ELSE c
+             /\ UNCHANGED <<unheld, refusedHeld>>
+        ELSE IF owner = "none" /\ ~adopt /\ Fault # "guard"
+        THEN /\ refusedHeld' = (refusedHeld \/ held = c)
+             /\ UNCHANGED <<owner, held, broker, unheld, lost>>
+        ELSE /\ unheld' = (unheld \/ (held # c /\ ~adopt))
+             /\ held' = c
+             /\ owner' = c
+             /\ UNCHANGED <<broker, refusedHeld, lost>>
+Reset == /\ held' = "none"
+         /\ owner' = IF Fault = "reset" THEN owner ELSE "none"
+         /\ UNCHANGED <<broker, unheld, refusedHeld, lost>>
+Expire(c) == /\ broker[c]
+             /\ broker' = [broker EXCEPT ![c] = FALSE]
+             /\ UNCHANGED <<owner, held, unheld, refusedHeld, lost>>
+Next == \/ \E c \in Clients, clean, adopt \in BOOLEAN: Connect(c, clean, adopt)
+        \/ Reset
+        \/ \E c \in Clients: Expire(c)
+Spec == Init /\ [][Next]_vars
+OwnerIsHeld == owner = held
+ContinuesOnlyHeld == ~unheld
+ContinuesHeld == ~refusedHeld
+KeepsHeld == ~lost
+=============================================================================

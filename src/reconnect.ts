@@ -15,8 +15,13 @@ import { bindSessionState, isSessionExpiryInterval, type SessionState } from './
 /** The factory options that `createReconnectingClient` reads, or replaces with its own on each attempt. */
 export interface Reconnectable {
   /**
-   * The Clean Start flag of each attempt. With `resume`, only the first attempt uses it. Later attempts send false once a
-   * session connected, and true again after `resetSession()`. Without `resume`, false needs a `sessionState`.
+   * The Clean Start flag of each attempt. With `resume`, the attempts use it until a session connected. Later attempts
+   * send false, and true again after `resetSession()`. With `resume` and false, the client asks the broker to continue a
+   * session that an earlier process left. Its state does not hold that session, so it stops with reason `fatal` and
+   * `ERR_MQTT_SESSION_MISSING` when the broker keeps one, unless `adoptBrokerSession` is set. It never replaces a broker
+   * session that the application asked it to continue. A CONNACK of the first CONNECT that is lost leaves such a session
+   * at the broker, so the client then stops too. Set false together with `adoptBrokerSession` unless that stop is
+   * wanted. Without `resume`, false needs a `sessionState`.
    */
   cleanStart?: boolean;
   /**
@@ -361,6 +366,9 @@ export function createReconnectingClient<Options extends Reconnectable>(
 
   const shared = resume
     ? bindSessionState({
+        dropped(publications) {
+          for (const publication of publications) dropped.push(publication);
+        },
         resent(kind, topic, messageId, reasonCode) {
           const event: ReconnectEvent = { kind, topic, messageId, reasonCode };
           if (held === undefined) report(event);
@@ -459,9 +467,12 @@ export function createReconnectingClient<Options extends Reconnectable>(
       ended(event);
     };
     const superseded = (): boolean => thisAttempt.ended || stopped();
-    opening = new AbortController();
-    const signal = userSignal === undefined ? opening.signal : AbortSignal.any([userSignal, opening.signal]);
+    const controller = new AbortController();
+    opening = controller;
+    const signal = userSignal === undefined ? controller.signal : AbortSignal.any([userSignal, controller.signal]);
     const onSessionEnd: SessionEndObserver = async (event) => {
+      // The session core owns teardown and may still be writing its DISCONNECT.
+      if (opening === controller) opening = undefined;
       end(event);
       await userEnd?.(event);
     };
@@ -498,10 +509,7 @@ export function createReconnectingClient<Options extends Reconnectable>(
       current = session;
       connectedAt = performance.now();
       const resumed = session.connection.sessionPresent;
-      if (shared !== undefined) {
-        cleanStart = false;
-        if (!resumed) dropped.push(...stored);
-      }
+      if (shared !== undefined) cleanStart = false;
       let holds = resumed && known;
       let subscriptions: SubscriptionRestore[] = [];
       if (!holds) {

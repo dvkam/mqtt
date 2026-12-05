@@ -31,7 +31,7 @@ import { isPubackReason } from './pubackReason.js';
 import { takeNativeBudgetFailure } from './nativeWriteBudget.js';
 import type { WillMessage } from './will.js';
 import { copyUserProperties } from './userProperties.js';
-import type { SessionBinding } from './sessionState.js';
+import type { SessionBinding, StoredExchange } from './sessionState.js';
 import type { ReadonlyDeep } from './util/bytes.js';
 
 export type { ClientDiagnostic, DiagnosticObserver } from './diagnostics.js';
@@ -83,6 +83,8 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
   session?: SessionBinding;
   /** Releases the claim on `session`. The client calls it when the connection ends. */
   releaseSession?: () => void;
+  /** Whether `session` takes a session that the broker kept and it does not hold. Defaults to false. */
+  adoptBrokerSession?: boolean;
   timeoutMs?: number;
   onDiagnostic?: DiagnosticObserver;
   onSessionEnd?: SessionEndObserver;
@@ -144,7 +146,7 @@ function connackRefusal(
 }
 type Connack = Extract<BrokerPacket, { cmd: 'connack' }>;
 type Acknowledgment =
-  | Readonly<{ cmd: 'connack'; connection: ConnectionInfo }>
+  | Readonly<{ cmd: 'connack'; connection: ConnectionInfo; resends: (() => readonly StoredExchange[]) | undefined }>
   | Readonly<{ cmd: 'connack'; error: string }>
   | Readonly<{ cmd: 'pingresp' }>;
 
@@ -420,9 +422,14 @@ class PortableClient<Bytes extends Uint8Array> {
       ...(serverReference === undefined ? {} : { serverReference }),
       ...(userProperties === undefined ? {} : { userProperties }),
     });
+    const resumed = this.session?.resume(connection, this.options.adoptBrokerSession === true);
+    if (resumed instanceof MqttError) {
+      void this.abort(resumed, 0).catch(() => {});
+      return;
+    }
     this.activation = 'accepted';
     this.inboundQos = this.acknowledgedQos;
-    pending({ cmd: 'connack', connection });
+    pending({ cmd: 'connack', connection, resends: resumed === undefined ? undefined : () => resumed });
   }
 
   async open(acceptConnection?: (connection: ReadonlyDeep<ConnectionInfo>) => void): Promise<ConnectionInfo> {
@@ -468,11 +475,7 @@ class PortableClient<Bytes extends Uint8Array> {
       this.session?.record,
     );
     this.outbound = outbound;
-    const resumed = this.session?.resume(connection);
-    if (resumed instanceof MqttError) {
-      await this.abort(resumed, 0);
-      throw resumed;
-    }
+    const resumed = reply.resends?.();
     if (resumed !== undefined && resumed.length > 0) {
       const resends: Resumed<OutgoingPublication>[] = [];
       for (const [messageId, publication, released] of resumed) {
