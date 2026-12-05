@@ -7,7 +7,10 @@ import { createByteClient, flushNativeWrites, type ByteClientOptions, type ByteW
 import { MqttError } from './mqttError.js';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 
-export type TcpTlsOptions = Pick<ConnectionOptions, 'ca' | 'cert' | 'key' | 'servername'>;
+export type TcpTlsOptions = Pick<
+  ConnectionOptions,
+  'ca' | 'cert' | 'key' | 'servername' | 'ALPNProtocols' | 'minVersion' | 'maxVersion'
+>;
 
 export interface TcpClientOptions extends ByteClientOptions<Buffer> {
   host: string;
@@ -39,6 +42,7 @@ async function openTcpSocket(
   context: ReadonlyDeep<OpenContext>,
 ): Promise<ByteWriter> {
   const tlsOptions = options.tls;
+  const offeredProtocols = alpnProtocols(tlsOptions?.ALPNProtocols);
   const connectionLabel = tlsOptions === undefined ? 'TCP' : 'TLS';
   const connectionEvent = tlsOptions === undefined ? 'connect' : 'secureConnect';
   const socket =
@@ -48,6 +52,9 @@ async function openTcpSocket(
           ca: tlsOptions.ca,
           cert: tlsOptions.cert,
           key: tlsOptions.key,
+          ALPNProtocols: tlsOptions.ALPNProtocols,
+          minVersion: tlsOptions.minVersion,
+          maxVersion: tlsOptions.maxVersion,
           rejectUnauthorized: true,
           host: options.host,
           port: options.port ?? 8883,
@@ -127,6 +134,14 @@ async function openTcpSocket(
       context.signal.removeEventListener('abort', cancel);
     };
     const connected = () => {
+      if (offeredProtocols !== undefined) {
+        const negotiated = socket instanceof tls.TLSSocket ? socket.alpnProtocol : false;
+        if (typeof negotiated !== 'string' || !offeredProtocols.includes(negotiated)) {
+          // The close listener rejects the opening with this failure, before any MQTT bytes are written.
+          socket.destroy(new MqttError('ERR_MQTT_TRANSPORT', 'TLS handshake negotiated no offered ALPN protocol'));
+          return;
+        }
+      }
       socket.off('close', failed);
       settle();
       resolve(writer);
@@ -139,4 +154,27 @@ async function openTcpSocket(
     socket.once(connectionEvent, connected);
     socket.once('close', failed);
   });
+}
+
+/**
+ * The protocol names a caller offers through `ALPNProtocols`, or `undefined` when it offers none. A byte view uses the
+ * ALPN wire format, a length byte before each name. Each name is decoded as Latin-1, as Node decodes `alpnProtocol`.
+ */
+function alpnProtocols(
+  protocols: readonly string[] | Readonly<NodeJS.ArrayBufferView<Readonly<ArrayBufferLike>>> | undefined,
+): readonly string[] | undefined {
+  if (protocols === undefined) return undefined;
+  const names: string[] = [];
+  if (ArrayBuffer.isView(protocols)) {
+    const wire = Buffer.from(protocols.buffer, protocols.byteOffset, protocols.byteLength);
+    if (wire.length === 0) return undefined;
+    for (let offset = 0; offset < wire.length;) {
+      const end = offset + 1 + wire.readUInt8(offset);
+      names.push(wire.toString('latin1', offset + 1, end));
+      offset = end;
+    }
+    return names;
+  }
+  for (const name of protocols) if (typeof name === 'string') names.push(Buffer.from(name).toString('latin1'));
+  return protocols.length === 0 ? undefined : names;
 }

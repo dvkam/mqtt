@@ -10,6 +10,7 @@ import type {
   SessionEnd,
   SessionState,
   TcpClientOptions,
+  TcpTlsOptions,
   UserProperty,
 } from '../../dist/index.js';
 
@@ -63,6 +64,17 @@ const websocketOptions: WebSocketClientOptions = {
 };
 
 export const tcpFactory: ClientFactory = createTcpClient(tcpOptions);
+
+export const negotiatedTls = {
+  ALPNProtocols: ['mqtt'],
+  minVersion: 'TLSv1.2',
+  maxVersion: 'TLSv1.3',
+} satisfies TcpTlsOptions;
+export const wireAlpnTls = { ALPNProtocols: new Uint8Array([4, 0x6d, 0x71, 0x74, 0x74]) } satisfies TcpTlsOptions;
+// @ts-expect-error TLS versions are Node's named protocol versions.
+export const unknownTlsVersion = { minVersion: 'TLSv9' } satisfies TcpTlsOptions;
+// @ts-expect-error Certificate verification cannot be turned off.
+export const unverifiedTls = { rejectUnauthorized: false } satisfies TcpTlsOptions;
 export const websocketFactory: ClientFactory = createWebSocketClient(websocketOptions);
 
 type NodePassword = NonNullable<TcpClientOptions['password']>;
