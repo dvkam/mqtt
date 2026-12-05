@@ -97,8 +97,8 @@ export type WirePacket =
   | { cmd: 'pingresp' };
 
 /**
- * A broker packet as `decodeFramedPacket` returns it for the clients. It adds AUTH and the Topic Alias, which the session
- * rejects. The public `mqtt/codec` entry does not export it.
+ * A broker packet as `decodeFramedPacket` returns it for the clients. It adds AUTH and the Topic Alias for the client's
+ * input policy. The public `mqtt/codec` entry does not export it.
  */
 export type FramedPacket =
   | Exclude<WirePacket, { cmd: 'publish' }>
@@ -677,6 +677,33 @@ class Reader {
   end(): void {
     if (this.remaining !== 0) throw new Error('Trailing MQTT bytes');
   }
+}
+
+/** Advertise the client's inbound maximum without extending the public codec's CONNECT profile. */
+export function encodeWithInboundTopicAliasMaximum(
+  maximum: number,
+  packet: ReadonlyDeep<ClientPacket>,
+  options: Readonly<{ sharedSubscriptions?: boolean }>,
+): Uint8Array<ArrayBuffer> {
+  const original = encodePacket(packet, options);
+  if (packet.cmd !== 'connect') return original;
+  const reader = new Reader(original);
+  const header = reader.byte();
+  const originalRemaining = reader.variable();
+  const variableHeader = reader.take(10);
+  const originalProperties = reader.variable();
+  const propertyLength = originalProperties + 3;
+  const remaining = originalRemaining + 3 + variableSize(propertyLength) - variableSize(originalProperties);
+  const writer = new FrameWriter(1 + variableSize(remaining) + remaining);
+  writer.byte(header);
+  writer.variable(remaining);
+  writer.bytes(variableHeader, variableHeader.length);
+  writer.variable(propertyLength);
+  writer.byte(0x22);
+  writer.uint16(maximum);
+  const tail = reader.take(reader.remaining);
+  writer.bytes(tail, tail.length);
+  return writer.frame;
 }
 
 /** Add a Topic Alias to a PUBLISH that the ordinary encoder has validated. */

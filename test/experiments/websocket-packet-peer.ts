@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { generate, parser, type IPublishPacket, type Packet } from 'mqtt-packet';
+import { generate, parser, type IConnectPacket, type IPublishPacket, type Packet } from 'mqtt-packet';
 import { WebSocketServer, type RawData } from 'ws';
 import type { ReadonlyDeep } from '../../src/util/bytes.js';
 
@@ -14,6 +14,7 @@ export async function startWebSocketPacketPeer(mode: string, pingReply?: readonl
   if (address === null || typeof address === 'string') throw new Error('Expected TCP address');
   const commands: string[] = [];
   const publications: ReadonlyDeep<IPublishPacket>[] = [];
+  const connects: ReadonlyDeep<IConnectPacket>[] = [];
   const disconnectReasons: number[] = [];
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler calls `close`, `send` and `terminate` on `socket`, which is how this scripted peer answers, stalls or cuts off the client under test. The rule accepts only a read-only type, and that would be false for this parameter.
   server.on('connection', (socket) => {
@@ -28,6 +29,7 @@ export async function startWebSocketPacketPeer(mode: string, pingReply?: readonl
     decoder.on('packet', (packet: ReadonlyDeep<Packet>) => {
       commands.push(packet.cmd);
       if (packet.cmd === 'connect') {
+        connects.push(packet);
         if (mode === 'fixed-connect' && pingReply) socket.send(Uint8Array.from(pingReply));
         else if (mode === 'limit-connect') socket.send(Uint8Array.of(0x20, 7));
         else if (mode === 'prefix-connect') socket.send(Uint8Array.from([...connack, ...excess]));
@@ -107,6 +109,7 @@ export async function startWebSocketPacketPeer(mode: string, pingReply?: readonl
     url: 'ws://127.0.0.1:' + address.port,
     commands,
     publications,
+    connects,
     connections: () => server.clients.size,
     disconnectReasons,
     async close() {
