@@ -18,13 +18,30 @@ Node handlers receive a `Buffer`. Browser handlers receive a `Uint8Array`. The Q
 
 ## Flow control
 
-The opt-in advertises Receive Maximum 1 in CONNECT. The client sends PUBACK after the handler returns or fulfills. The operation deadline covers the handler and PUBACK write. Control packets and QoS 0 callbacks can proceed while the handler waits. Incoming IDs are scoped to the broker-to-client direction, so an outgoing exchange may hold the same number. The broker can reuse an ID after PUBACK. The new delivery still reaches the handler when its DUP flag is set. [MQTT 5 sections 2.2.1, 3.1.2.11, 4.3.2, 4.6 and 4.9](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)
+The opt-in advertises Receive Maximum 1 in CONNECT, or the value of `receiveMaximum` when it is set. The client sends PUBACK after the handler returns or fulfills. The operation deadline covers the handler and PUBACK write. Control packets and QoS 0 callbacks can proceed while the handler waits. Incoming IDs are scoped to the broker-to-client direction, so an outgoing exchange may hold the same number. The broker can reuse an ID after PUBACK. The new delivery still reaches the handler when its DUP flag is set. [MQTT 5 sections 2.2.1, 3.1.2.11, 4.3.2, 4.6 and 4.9](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)
 
 A QoS 1 publication can arrive with successful CONNACK while the local CONNECT write is settling. The session retains one such publication and delivers it at activation. The handler can run before the connection promise resolves. After activation, a publication received before PUBACK submission exceeds the one-slot window if another handler is running. Once PUBACK is submitted, the peer can receive it before the native send callback completes. The client retains at most one next publication during that interval and dispatches it after the write settles. This gives one active delivery and one locally retained follower. Native framing and packet size limits apply separately.
 
+### A larger window
+
+Set `receiveMaximum` to an integer from 1 to 65,535 to let the broker have that many QoS 1 publications outstanding before the client submitted their PUBACKs. The client advertises the exact value in CONNECT. The option needs `onQosOneMessage`, and a value above 1 does not allow `onQosTwoMessage`, because inbound QoS 2 keeps one receive slot. An invalid value makes `connect()` reject with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. Omitting it keeps the window of 1 described above.
+
+```ts
+const client = await createTcpClient({
+  host: 'localhost',
+  clientId: 'reader',
+  receiveMaximum: 16,
+  async onQosOneMessage(message) {
+    await saveReading(message.topic, message.payload);
+  },
+}).connect();
+```
+
+The window holds the publication whose handler runs and the publications that wait for it, including those that arrive with CONNACK. Handlers still run one at a time, in arrival order, and the PUBACKs leave in that order. A submitted PUBACK frees its slot while its write is pending, so the broker can send the next publication then. A publication beyond the window ends the session with DISCONNECT 0x93, as below, and the waiting publications reach no handler.
+
 ## Failure and close
 
-A handler rejection, inbound deadline, or failed PUBACK write retires the connection and preserves its first failure. An excess publication triggers a bounded attempt to send DISCONNECT with reason 0x93 before forcing transport closure. The public error keeps code 0x93 if that report cannot be written. Graceful disconnect stops new deliveries, discards the follower and prevents late PUBACK submission. An already-running handler can finish its own application work. The client cannot cancel that work.
+A handler rejection, inbound deadline, or failed PUBACK write retires the connection and preserves its first failure. An excess publication triggers a bounded attempt to send DISCONNECT with reason 0x93 before forcing transport closure. The public error keeps code 0x93 if that report cannot be written. Graceful disconnect stops new deliveries, discards the waiting publications and prevents late PUBACK submission. An already-running handler can finish its own application work. The client cannot cancel that work.
 
 QoS 1 delivers at least once. The client keeps no record of inbound QoS 1 messages between connections. When a session resumes with `cleanStart: false`, the broker sends again, with DUP set, each message the client has not acknowledged, and the handler receives it again. The application owns durable or idempotent processing and should handle repeat delivery. [Resuming the session](reconnect.md#resuming-the-session) [QoS 2](qos2.md#receive-at-qos-2) describes delivery that happens once.
 
