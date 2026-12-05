@@ -1,3 +1,4 @@
+/// <reference path="../src/main.ts" />
 // Builds the playground, serves the build and drives it in Chromium. Set MQTT_PLAYGROUND_WS_URL to also run the same
 // steps against a broker over WebSocket. Run from the repository root after installing the packed tarball into playground.
 import assert from 'node:assert/strict';
@@ -276,6 +277,65 @@ try {
   assert.deepEqual((await page.pageErrors()).map(String), []);
   console.log('Playground offered ws:// for an http:// URL and "Retry now" with the broker command after a failed handshake');
   await page.close();
+
+  // Drive the live browser page exclusively through window.mqttPlayground and confirm the DOM reflects every interaction.
+  const apiPage = await browser.newPage();
+  await apiPage.goto(address);
+  const apiConnected = await apiPage.evaluate(() => {
+    const api = window.mqttPlayground;
+    if (api === undefined) throw new Error('window.mqttPlayground is missing');
+    api.setFields({
+      mode: 'scripted',
+      clientId: 'playground-api-parity',
+      willTopic: 'playground/api/status',
+    });
+    return api.connect();
+  });
+  assert.equal(apiConnected, true);
+  await apiPage.getByTestId('results').getByText('connected as playground-api-parity').waitFor();
+  assert.equal(await apiPage.inputValue('#client-id'), 'playground-api-parity');
+  assert.equal(await apiPage.getByRole('status').textContent(), 'Connected as playground-api-parity, session 1.');
+
+  const apiRoundTrip = await apiPage.evaluate(async () => {
+    const api = window.mqttPlayground;
+    if (api === undefined) throw new Error('window.mqttPlayground is missing');
+    const sub = await api.subscribe({ filter: 'playground/api/#', qos: 1 });
+    const pub = await api.publish({ topic: 'playground/api/hello', payload: 'driven-by-api', qos: 1, retain: false });
+    const dropped = api.drop();
+    return { sub, pub, dropped };
+  });
+  assert.equal(apiRoundTrip.sub.ok, true);
+  assert.equal(apiRoundTrip.pub.ok, true);
+  assert.equal(apiRoundTrip.dropped, true);
+  await apiPage.getByTestId('messages').getByText('playground/api/hello [QoS 1] driven-by-api').waitFor();
+  await apiPage
+    .getByTestId('reconnects')
+    .getByText(/^retrying attempt 2/u)
+    .waitFor();
+
+  const apiRecovered = await apiPage.evaluate(() => {
+    const api = window.mqttPlayground;
+    if (api === undefined) throw new Error('window.mqttPlayground is missing');
+    return api.recover();
+  });
+  assert.equal(apiRecovered, true);
+  await apiPage
+    .getByTestId('reconnects')
+    .getByText(/connected generation 2/u)
+    .waitFor();
+  await apiPage.getByTestId('messages').getByText('playground/api/status [QoS 0, retained] offline').waitFor();
+
+  const apiDisconnected = await apiPage.evaluate(async () => {
+    const api = window.mqttPlayground;
+    if (api === undefined) throw new Error('window.mqttPlayground is missing');
+    const result = await api.disconnect({ drain: true, sendWill: false });
+    return { ok: result.ok, connectionState: api.getState().connectionState };
+  });
+  assert.deepEqual(apiDisconnected, { ok: true, connectionState: 'idle' });
+  assert.equal(await apiPage.getByRole('status').textContent(), 'Not connected.');
+  assert.deepEqual((await apiPage.pageErrors()).map(String), []);
+  console.log('Playground window.mqttPlayground drove connect, subscribe, publish, drop, recover and disconnect with DOM parity');
+  await apiPage.close();
 } finally {
   await browser.close();
   await server.close();

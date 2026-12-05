@@ -142,6 +142,7 @@ jobs:
           pnpm exec tsc -p playground/tsconfig.json
           pnpm lint:playground
           node --test playground/test/scripted.test.mjs
+          node --test playground/test/api.test.mjs
       - run: pnpm exec playwright install --with-deps chromium
       - name: Drive the playground in Chromium, scripted and against Mosquitto over WebSocket
         run: |

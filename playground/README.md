@@ -19,6 +19,10 @@ Each list is a `log` region that a screen reader announces and the keyboard can 
 
 The page keeps the mode, the URL, the client identifier, the Will topic, the filter, the topic and the QoS choices in `sessionStorage`, so a reload restores them. It never stores the user name, the password or the payload, and it stores no URL that carries credentials or a query. The user name and the password stay in their form fields until the page reloads or closes.
 
+## Programmatic API
+
+Every form control and button in the playground delegates to `PlaygroundApi` from `playground/src/api.ts`, and the browser page exposes the active instance on `window.mqttPlayground`. Callers in Node or browser automation can drive the same interactions without touching the DOM: `setFields`, the individual field setters, `connect`, `recover`, `subscribe`, `publish`, `disconnect`, `drop`, `retryNow`, `getState` and `onStateChange`.
+
 ## Run it
 
 From the repository root:
@@ -39,11 +43,14 @@ For the broker mode, start Mosquitto in another terminal with `mosquitto -c play
 pnpm exec tsc -p playground/tsconfig.json
 pnpm lint:playground
 node --test playground/test/scripted.test.mjs
+node --test playground/test/api.test.mjs
 node playground/test/smoke.mjs
 ```
 
 `scripted.test.mjs` drives the scripted broker through its byte transport. It checks topic matching, the Packet Identifier after 65,535 deliveries, the delivered QoS, retained messages and the Will.
 
-`smoke.mjs` builds the page, fails when Vite reports an import of a Node built-in, serves the build and drives it in Chromium. Set `MQTT_PLAYGROUND_WS_URL=ws://127.0.0.1:18900` to run the same steps against the broker too. In each mode it checks the `log` and `status` roles, the focus after "Connect" and "Disconnect", QoS 0 and 1, a retained message and its removal, "Retry now" while connected, a page return, an invalid topic that leaves the session usable, the contrast of the result colors in the light and the dark scheme, and that a reload restores the nonsecret fields. It dispatches the visibility events with a replaced `document.visibilityState` getter, because a headless page stays visible. In scripted mode it connects with a user name and a password and checks that the page neither shows nor stores them. It then drops the connection with a QoS 1 publication in flight, uses the recovery button, and checks that the second session connects within 2 seconds, lists the publication as uncertain and receives the retained Will. A last run enters an `http://` URL, takes the suggested `ws://` URL and checks the recovery text after the failed handshake. CI runs all four commands in the `playground` job.
+`api.test.mjs` drives every playground interaction headlessly through `createPlayground()` in Node, checking field setters, nonsecret storage persistence, URL validation and recovery, publish/subscribe, retained messages, connection drop recovery and disconnect.
+
+`smoke.mjs` builds the page, fails when Vite reports an import of a Node built-in, serves the build and drives it in Chromium. Set `MQTT_PLAYGROUND_WS_URL=ws://127.0.0.1:18900` to run the same steps against the broker too. In each mode it checks the `log` and `status` roles, the focus after "Connect" and "Disconnect", QoS 0 and 1, a retained message and its removal, "Retry now" while connected, a page return, an invalid topic that leaves the session usable, the contrast of the result colors in the light and the dark scheme, and that a reload restores the nonsecret fields. It dispatches the visibility events with a replaced `document.visibilityState` getter, because a headless page stays visible. In scripted mode it connects with a user name and a password and checks that the page neither shows nor stores them. It then drops the connection with a QoS 1 publication in flight, uses the recovery button, and checks that the second session connects within 2 seconds, lists the publication as uncertain and receives the retained Will. A last run enters an `http://` URL, takes the suggested `ws://` URL and checks the recovery text after the failed handshake, and an API parity run drives the live page through `window.mqttPlayground` to confirm DOM and programmatic state stay in sync. CI runs all five commands in the `playground` job.
 
 This is a proof of concept for #21. A real back-forward cache restore is covered for the client by `test/packed/page-lifecycle.ts`, not for this page.
