@@ -511,7 +511,6 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     status = { text: 'Connecting.', kind: 'info' };
     connectionState = 'waiting';
     withdrawRecovery();
-    emit();
     const shared = {
       clientId: fields.clientId,
       onDiagnostic,
@@ -537,6 +536,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
       : createReconnectingClient(createBrowserClient, { ...shared, url: fields.url }, reconnect);
     client = created;
     stopWatching = watchPageLifecycle(created, { onReturn });
+    emit();
     return true;
   };
 

@@ -212,3 +212,27 @@ await test('subscribe, publish and disconnect report failure without an active s
     false,
   );
 });
+
+await test('disconnect called during the Connecting notification cancels the attempt', async () => {
+  const playground = createPlayground();
+  /** @type {Promise<import('../src/api.ts').DisconnectOutcome> | undefined} */
+  let cancelResult;
+  const stop = playground.onStateChange((state) => {
+    if (state.connectionState === 'waiting' && state.status.text === 'Connecting.' && cancelResult === undefined)
+      cancelResult = playground.disconnect();
+  });
+  try {
+    assert.equal(playground.connect(), true);
+    assert.ok(cancelResult !== undefined, 'listener observed the Connecting notification');
+    const outcome = await cancelResult;
+    assert.deepEqual(outcome, { ok: true });
+    const idle = await waitForState(playground, (state) => state.connectionState === 'idle');
+    assert.equal(idle.snapshot, undefined);
+    assert.equal(
+      idle.logs.reconnects.some((entry) => entry.text.includes('connected generation')),
+      false,
+    );
+  } finally {
+    stop();
+  }
+});
