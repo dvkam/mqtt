@@ -8,7 +8,8 @@
 \* reason no expected fault limits the check to opening. Activate is open setting activation to active. Deliver is
 \* the onMessage call.
 \* Not modeled: Clean Start false and stored session state. With cleanStart false, receiveConnack accepts Session
-\* Present true with reason code 0 only, and open resumes the stored publications. A refused CONNACK with Session
+\* Present true with reason code 0 only. It checks the session state before accepting the reply, and open then sends
+\* the stored publications. A refused CONNACK with Session
 \* Present true stays a protocol error. No model covers that check. test/session-resume.test.ts checks it.
 \* SessionHeld covers whether the session state then continues the broker's session. Packet bytes and the notice are
 \* also left out.

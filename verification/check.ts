@@ -33,6 +33,7 @@ const models: readonly VerificationCase[] = [
   ['ConnackAgreement', 'ConnackAgreementMethod', 'ValidateBeforeAcceptance'],
   ['ConnackAgreement', 'ConnackAgreementData', 'ValidateBeforeAcceptance'],
   ['ConnackAgreement', 'ConnackAgreementAssignment', 'ValidateBeforeAcceptance'],
+  ['ConnackAgreement', 'ConnackAgreementSession', 'ValidateBeforeAcceptance'],
   ['ConnackAgreement', 'ConnackAgreementLate', 'ValidateBeforeAcceptance'],
   ['ConnackAgreement', 'ConnackAgreementAuth', 'UnsolicitedAuthRetires'],
   ['ConnackAgreement', 'ConnackAgreementSnapshot', 'CapturedIdentitySent'],

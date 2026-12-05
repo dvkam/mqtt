@@ -37,6 +37,8 @@ export interface ExchangeConnection {
 }
 
 export interface ExchangeScript {
+  /** Called when the transport opens. */
+  opening?: () => void;
   /** The CONNACK fields for the nth connection, starting at 1, besides the cmd and a reason code of 0. */
   connack?: (connection: number) => Partial<Omit<Connack, 'cmd'>>;
   /** Bytes the broker sends in answer to CONNECT before its CONNACK. */
@@ -97,6 +99,7 @@ export function exchangeBroker(script: Readonly<ExchangeScript> = {}) {
     name: 'Exchange broker',
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types, typescript/require-await -- Removing it would cost developer experience. This fixture calls `end` on `inbound`, which ends the session's input, as the transport it scripts would. The rule accepts only a read-only type, and that would be false for this parameter. Developer experience: ByteTransport.open in src/byteTransport.ts returns a promise, and promise-function-async requires an async function for that. This opener has nothing to wait for, and an await added for the rule would put every scripted connection one microtask later than the tests state.
     async open(inbound: ByteInbound) {
+      script.opening?.();
       const decoder = new PacketDecoder();
       const index = connections.length + 1;
       const seen: ReadPacket[] = [];

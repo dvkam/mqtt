@@ -13,6 +13,7 @@ import { bindSessionState } from '../src/sessionState.js';
 import type { PublishMessage } from '../src/messageProperties.js';
 import type { QosOneMessage } from '../src/session.js';
 import type { ReadonlyBytes, ReadonlyDeep } from '../src/util/bytes.js';
+import { exchangeBroker, settle } from './experiments/exchange-broker.js';
 
 type Connack = Extract<BrokerPacket, { cmd: 'connack' }>;
 type Publish = Extract<ClientPacket, { cmd: 'publish' }>;
@@ -1204,3 +1205,24 @@ test('without resume, the reconnecting client stops when the broker resumed a se
   expect(peer.connections).toHaveLength(1);
   expect(events).toMatchObject([{ kind: 'stopped', reason: 'fatal', error: { code: 'ERR_MQTT_SESSION_MISSING' } }]);
 });
+
+test.each(['flush', 'timeout'])(
+  'a reconnecting client lets the missing-session DISCONNECT %s before force-closing',
+  async (end) => {
+    const peer = exchangeBroker({
+      connack: () => ({ sessionPresent: true }),
+      hold: ({ cmd }) => cmd === 'disconnect',
+    });
+    const { client: reconnecting, events } = supervise(peer.transport, {}, { cleanStart: false, sessionExpiryInterval: 600 });
+    await expect(reconnecting.session()).rejects.toMatchObject({ code: 'ERR_MQTT_SESSION_MISSING', reasonCode: 0 });
+    await settle();
+    expect(peer.connection(0).frames).toEqual([[0xe0, 0]]);
+    expect(peer.connection(0).closes).toEqual([]);
+    if (end === 'flush') peer.releaseWrites();
+    else await vi.advanceTimersToNextTimerAsync();
+    await settle();
+    expect(peer.connection(0).closes).toEqual([true]);
+    peer.releaseWrites();
+    expect(events).toMatchObject([{ kind: 'stopped', reason: 'fatal', error: { code: 'ERR_MQTT_SESSION_MISSING' } }]);
+  },
+);
