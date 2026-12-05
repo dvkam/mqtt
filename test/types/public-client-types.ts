@@ -10,6 +10,7 @@ import type {
   SessionEnd,
   SessionState,
   TcpClientOptions,
+  TcpTlsOptions,
   UserProperty,
 } from '../../dist/index.js';
 
@@ -42,6 +43,18 @@ export type NodeQosOneKeepsProperties = RequireTrue<NodeQosOneMessage extends Me
 export type NodeContentTypeIsOptionalText = RequireTrue<CallbackMessage['contentType'] extends string | undefined ? true : false>;
 export type PortRejectsText = RequireFalse<string extends NonNullable<TcpClientOptions['port']> ? true : false>;
 export type SessionIsNamed = RequireTrue<Awaited<ReturnType<ClientFactory['connect']>> extends ClientSession ? true : false>;
+
+export const tlsSettings: TcpTlsOptions = {
+  ALPNProtocols: ['mqtt'],
+  minVersion: 'TLSv1.2',
+  maxVersion: 'TLSv1.3',
+  servername: 'broker.example',
+};
+export const wireAlpnSettings: TcpTlsOptions = { ALPNProtocols: new Uint8Array([4, 0x6d, 0x71, 0x74, 0x74]) };
+// @ts-expect-error A TLS version bound takes only a native version name.
+export const unknownTlsVersion: TcpTlsOptions = { minVersion: 'TLSv9' };
+// @ts-expect-error Certificate verification stays mandatory, so the type has no field that disables it.
+export const disabledVerification: TcpTlsOptions = { rejectUnauthorized: false };
 
 const tcpOptions: TcpClientOptions = {
   host: '127.0.0.1',

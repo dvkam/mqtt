@@ -233,6 +233,7 @@ const models: readonly VerificationCase[] = [
   ['TcpTlsHandshake', 'TcpTlsHandshakeEarly', 'MqttRequiresAuthentication'],
   ['TcpTlsHandshake', 'TcpTlsHandshakeReplace', 'FirstFailureWins'],
   ['TcpTlsHandshake', 'TcpTlsHandshakeLeak', 'SettledFailureReleasesResources'],
+  ['TcpTlsHandshake', 'TcpTlsHandshakeAlpn', 'MqttRequiresOfferedProtocol'],
 ];
 
 const java = process.env['JAVA'] ?? 'java';

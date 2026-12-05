@@ -7,7 +7,10 @@ import { createByteClient, flushNativeWrites, type ByteClientOptions, type ByteW
 import { MqttError } from './mqttError.js';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 
-export type TcpTlsOptions = Pick<ConnectionOptions, 'ca' | 'cert' | 'key' | 'servername'>;
+export type TcpTlsOptions = Pick<
+  ConnectionOptions,
+  'ALPNProtocols' | 'ca' | 'cert' | 'key' | 'maxVersion' | 'minVersion' | 'servername'
+>;
 
 export interface TcpClientOptions extends ByteClientOptions<Buffer> {
   host: string;
@@ -41,18 +44,25 @@ async function openTcpSocket(
   const tlsOptions = options.tls;
   const connectionLabel = tlsOptions === undefined ? 'TCP' : 'TLS';
   const connectionEvent = tlsOptions === undefined ? 'connect' : 'secureConnect';
-  const socket =
+  const alpnProtocols = tlsOptions?.ALPNProtocols;
+  const tlsSocket =
     tlsOptions === undefined
-      ? createConnection({ host: options.host, port: options.port ?? 1883 })
+      ? undefined
       : tls.connect({
+          ALPNProtocols: alpnProtocols,
           ca: tlsOptions.ca,
           cert: tlsOptions.cert,
           key: tlsOptions.key,
+          minVersion: tlsOptions.minVersion,
+          maxVersion: tlsOptions.maxVersion,
           rejectUnauthorized: true,
           host: options.host,
           port: options.port ?? 8883,
           servername: tlsOptions.servername ?? (isIP(options.host) === 0 ? options.host : undefined),
         });
+  // Read after `tls.connect` accepted the value, so the names match what Node sent even if the caller changes the list.
+  const offeredProtocols = alpnProtocols === undefined ? undefined : offeredAlpnNames(alpnProtocols);
+  const socket = tlsSocket ?? createConnection({ host: options.host, port: options.port ?? 1883 });
   socket.setNoDelay(true);
   socket.on('error', (error: Readonly<Error>) => {
     inbound.fail(error);
@@ -127,6 +137,12 @@ async function openTcpSocket(
       context.signal.removeEventListener('abort', cancel);
     };
     const connected = () => {
+      const negotiated = tlsSocket?.alpnProtocol;
+      if (offeredProtocols !== undefined && (typeof negotiated !== 'string' || !offeredProtocols.has(negotiated))) {
+        // The error event retires the input with this cause, and the close event then rejects the open before CONNECT.
+        socket.destroy(new MqttError('ERR_MQTT_TRANSPORT', 'TLS server negotiated no offered ALPN protocol'));
+        return;
+      }
       socket.off('close', failed);
       settle();
       resolve(writer);
@@ -139,4 +155,25 @@ async function openTcpSocket(
     socket.once(connectionEvent, connected);
     socket.once('close', failed);
   });
+}
+
+/**
+ * The ALPN names in the form `TLSSocket.alpnProtocol` reports them, which decodes the protocol bytes as Latin-1. Returns
+ * undefined when the list offers no protocol, because Node then sends no ALPN extension.
+ */
+function offeredAlpnNames(protocols: ReadonlyDeep<NonNullable<TcpTlsOptions['ALPNProtocols']>>): ReadonlySet<string> | undefined {
+  const names = new Set<string>();
+  if (!ArrayBuffer.isView(protocols)) {
+    for (const protocol of protocols) names.add(Buffer.from(protocol).toString('latin1'));
+    return protocols.length === 0 ? undefined : names;
+  }
+  const wire = Buffer.from(protocols.buffer, protocols.byteOffset, protocols.byteLength);
+  if (wire.length === 0) return undefined;
+  // `tls.connect` has already rejected a truncated length-prefixed list.
+  for (let offset = 0; offset < wire.length;) {
+    const end = offset + 1 + wire.readUInt8(offset);
+    names.add(wire.toString('latin1', offset + 1, end));
+    offset = end;
+  }
+  return names;
 }
