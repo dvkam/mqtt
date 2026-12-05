@@ -7,7 +7,10 @@ import { createByteClient, flushNativeWrites, type ByteClientOptions, type ByteW
 import { MqttError } from './mqttError.js';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 
-export type TcpTlsOptions = Pick<ConnectionOptions, 'ca' | 'cert' | 'key' | 'servername'>;
+export type TcpTlsOptions = Pick<
+  ConnectionOptions,
+  'ca' | 'cert' | 'key' | 'servername' | 'ALPNProtocols' | 'minVersion' | 'maxVersion'
+>;
 
 export interface TcpClientOptions extends ByteClientOptions<Buffer> {
   host: string;
@@ -41,18 +44,24 @@ async function openTcpSocket(
   const tlsOptions = options.tls;
   const connectionLabel = tlsOptions === undefined ? 'TCP' : 'TLS';
   const connectionEvent = tlsOptions === undefined ? 'connect' : 'secureConnect';
-  const socket =
+  const tlsSocket =
     tlsOptions === undefined
-      ? createConnection({ host: options.host, port: options.port ?? 1883 })
+      ? undefined
       : tls.connect({
           ca: tlsOptions.ca,
           cert: tlsOptions.cert,
           key: tlsOptions.key,
+          ALPNProtocols: tlsOptions.ALPNProtocols,
+          minVersion: tlsOptions.minVersion,
+          maxVersion: tlsOptions.maxVersion,
           rejectUnauthorized: true,
           host: options.host,
           port: options.port ?? 8883,
           servername: tlsOptions.servername ?? (isIP(options.host) === 0 ? options.host : undefined),
         });
+  const socket = tlsSocket ?? createConnection({ host: options.host, port: options.port ?? 1883 });
+  // Read after `tls.connect`, which has already rejected a malformed list with its own error.
+  const offeredProtocols = alpnProtocolList(tlsOptions?.ALPNProtocols);
   socket.setNoDelay(true);
   socket.on('error', (error: Readonly<Error>) => {
     inbound.fail(error);
@@ -127,6 +136,11 @@ async function openTcpSocket(
       context.signal.removeEventListener('abort', cancel);
     };
     const connected = () => {
+      if (offeredProtocols.length > 0 && !offeredProtocols.some(negotiatedProtocol(tlsSocket?.alpnProtocol))) {
+        // The close event that follows rejects the open through `failed`, and the input keeps this error as the cause.
+        socket.destroy(new MqttError('ERR_MQTT_TRANSPORT', 'TLS server negotiated none of the offered ALPN protocols'));
+        return;
+      }
       socket.off('close', failed);
       settle();
       resolve(writer);
@@ -139,4 +153,25 @@ async function openTcpSocket(
     socket.once(connectionEvent, connected);
     socket.once('close', failed);
   });
+}
+
+/** The protocols of an `ALPNProtocols` value, as the bytes Node sends: UTF-8 strings or a length-prefixed wire buffer. */
+function alpnProtocolList(protocols: ReadonlyDeep<TcpTlsOptions['ALPNProtocols']>): readonly ReadonlyBytes[] {
+  if (protocols === undefined) return [];
+  if (!ArrayBuffer.isView(protocols)) return protocols.map((protocol) => Buffer.from(protocol));
+  const wire = new Uint8Array(protocols.buffer, protocols.byteOffset, protocols.byteLength);
+  const list: ReadonlyBytes[] = [];
+  for (let offset = 0; offset < wire.length;) {
+    const length = wire[offset] ?? 0;
+    list.push(wire.subarray(offset + 1, offset + 1 + length));
+    offset += 1 + length;
+  }
+  return list;
+}
+
+/** A predicate that matches the protocol the handshake selected. Node reports it as a Latin-1 string of its bytes. */
+function negotiatedProtocol(selected: string | false | null | undefined): (offered: ReadonlyBytes) => boolean {
+  if (typeof selected !== 'string') return () => false;
+  const bytes = Buffer.from(selected, 'latin1');
+  return (offered) => bytes.equals(offered);
 }

@@ -190,7 +190,7 @@ export function checkCodecDeclarations() {
 export const secureTcpConsumer = createTcpClient({
   host: 'broker.example',
   clientId: 'packed-tls',
-  tls: { servername: 'broker.example' } satisfies import('mqtt').TcpTlsOptions,
+  tls: { servername: 'broker.example', ALPNProtocols: ['mqtt'], minVersion: 'TLSv1.2' } satisfies import('mqtt').TcpTlsOptions,
 });
 
 import { isMqttError, type MqttErrorCode } from 'mqtt';

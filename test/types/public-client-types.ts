@@ -10,6 +10,7 @@ import type {
   SessionEnd,
   SessionState,
   TcpClientOptions,
+  TcpTlsOptions,
   UserProperty,
 } from '../../dist/index.js';
 
@@ -154,3 +155,12 @@ export type ConnectedEventReportsResumption = RequireTrue<
 export type PubackEventCarriesTheReasonCode = RequireTrue<
   Extract<ReconnectEvent, { kind: 'puback' }>['reasonCode'] extends number ? true : false
 >;
+
+export const alpnTls: TcpTlsOptions = { ALPNProtocols: ['mqtt'], minVersion: 'TLSv1.2', maxVersion: 'TLSv1.3' };
+export const wireAlpnTls: TcpTlsOptions = { ALPNProtocols: Buffer.from([4, 0x6d, 0x71, 0x74, 0x74]) };
+// @ts-expect-error TcpTlsOptions has no field that turns off certificate verification.
+export const unverifiedTls: TcpTlsOptions = { rejectUnauthorized: false };
+// @ts-expect-error TcpTlsOptions has no field that replaces hostname verification.
+export const unnamedTls: TcpTlsOptions = { checkServerIdentity: () => undefined };
+// @ts-expect-error minVersion takes a TLS version name.
+export const unknownVersionTls: TcpTlsOptions = { minVersion: 'SSLv3' };

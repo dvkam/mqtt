@@ -231,6 +231,7 @@ const models: readonly VerificationCase[] = [
   ['PacketDiagnostics', 'PacketDiagnosticsFinally', 'ReportOnlyAfterReturn'],
   ['TcpTlsHandshake', 'TcpTlsHandshake'],
   ['TcpTlsHandshake', 'TcpTlsHandshakeEarly', 'MqttRequiresAuthentication'],
+  ['TcpTlsHandshake', 'TcpTlsHandshakeAlpn', 'MqttRequiresNegotiatedProtocol'],
   ['TcpTlsHandshake', 'TcpTlsHandshakeReplace', 'FirstFailureWins'],
   ['TcpTlsHandshake', 'TcpTlsHandshakeLeak', 'SettledFailureReleasesResources'],
 ];
