@@ -124,3 +124,28 @@ await test('the Will is published unless the client sent DISCONNECT with reason 
   assert.equal(broker.drop(), false);
   assert.deepEqual(await retained(), ['status offline retain=true']);
 });
+
+await test('a blank Client Identifier receives an Assigned Client Identifier in CONNACK', async () => {
+  const broker = scriptedBroker();
+  const decoder = new PacketDecoder();
+  /** @type {import('mqtt/codec').WirePacket[]} */
+  const received = [];
+  const writer = await broker.transport.open(
+    {
+      bytes(chunk) {
+        received.push(...decoder.push(chunk));
+      },
+      end() {},
+      fail() {},
+    },
+    context,
+  );
+  await writer.write(encodePacket({ cmd: 'connect', clientId: '' }));
+  await macrotask();
+  await writer.close(false);
+  let connack;
+  for (const packet of received) if (packet.cmd === 'connack') connack = packet;
+  assert.ok(connack !== undefined);
+  assert.equal(connack.reasonCode, 0);
+  assert.equal(connack.assignedClientIdentifier, 'scripted-client');
+});

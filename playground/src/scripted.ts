@@ -102,7 +102,16 @@ export function scriptedBroker(): ScriptedBroker {
                   const { topic, payload, qos = 0, retain = false } = packet.will;
                   will = { topic, payload: payload.slice(), qos, retain };
                 }
-                send(encodePacket({ cmd: 'connack', sessionPresent: false, reasonCode: 0, receiveMaximum: 16, maximumQoS: 1 }));
+                send(
+                  encodePacket({
+                    cmd: 'connack',
+                    sessionPresent: false,
+                    reasonCode: 0,
+                    receiveMaximum: 16,
+                    maximumQoS: 1,
+                    ...(packet.clientId === '' ? { assignedClientIdentifier: 'scripted-client' } : {}),
+                  }),
+                );
                 break;
               case 'subscribe': {
                 const granted: 0 | 1 = packet.qos === 0 || packet.qos === undefined ? 0 : 1;
