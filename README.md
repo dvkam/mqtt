@@ -112,6 +112,8 @@ See the [browser client profile](docs/browser-client.md) and the [byte transport
 
 ## Supported profile and limits
 
+The [implemented MQTT 5 profile and requirements ledger](docs/mqtt5-profile.md) lists supported transports, options, error responses, pre-CONNACK and MQTT 3.1.1 refusal matrices, and clause-by-clause test owners.
+
 The [deadline guide](docs/deadlines.md) defines timeout validation, captured settings and the limits of relative operation budgets.
 
 The [outgoing admission guide](docs/outgoing-admission.md) defines publication count and wire-byte limits. Defaults allow 32 pending publications within 1 MiB. Capacity rejection occurs before sending and leaves the session usable.
