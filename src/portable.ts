@@ -80,6 +80,11 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
   /** Seconds, sent as the CONNECT Session Expiry Interval when set. */
   sessionExpiryInterval?: number;
   /**
+   * The CONNECT Keep Alive in seconds, an integer from 0 to 65,535. 0 disables automatic PINGREQ unless the broker
+   * sends a positive Server Keep Alive in CONNACK. Defaults to 0.
+   */
+  keepAlive?: number;
+  /**
    * The lease on the state that keeps unfinished QoS 1 and QoS 2 exchanges across connections. The client releases it
    * when the connection ends.
    */
@@ -131,6 +136,14 @@ export function acknowledgedQos(handlers: Readonly<{ onQosOneMessage?: unknown; 
   return one ? 1 : 0;
 }
 
+/** Validate and capture CONNECT Keep Alive in seconds, defaulting to 0. */
+export function resolveKeepAlive(value: unknown): number {
+  if (value === undefined) return 0;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 65_535)
+    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT keepAlive must be an integer from 0 to 65535');
+  return value === 0 ? 0 : value;
+}
+
 function disconnectReason(value: unknown): DisconnectOptions['reasonCode'] {
   if (value === undefined || value === 0 || value === 4) return value;
   throw new RangeError('Unsupported MQTT disconnect reason code');
@@ -173,6 +186,7 @@ class PortableClient<Bytes extends Uint8Array> {
   private readonly clientId: string;
   private readonly will: WillMessage | undefined;
   private readonly cleanStart: boolean;
+  private readonly keepAliveSeconds: number;
   private readonly session: SessionLease | undefined;
   // The last commit of a session state that makes its changes durable, from the release of the lease.
   private released?: Promise<void>;
@@ -218,6 +232,7 @@ class PortableClient<Bytes extends Uint8Array> {
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The client calls `send`, `listen` and `close` on `transport`, which write to and end the connection, and it calls the methods of `options.session`, which change the stored session. Read-only parameter types would be false for both.
   constructor(transport: PacketTransport<Bytes>, options: PortableOptions<Bytes>) {
     this.timeoutMs = resolveTimeout(options.timeoutMs);
+    this.keepAliveSeconds = resolveKeepAlive(options.keepAlive);
     this.publications = new PublicationAdmission(options);
     this.qosZeroWrites = new QosZeroWrites(this.timeoutMs, () => {
       void this.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT operation timed out')).catch(() => {});
@@ -398,7 +413,7 @@ class PortableClient<Bytes extends Uint8Array> {
       sessionPresent,
       sessionExpiryInterval = this.options.sessionExpiryInterval ?? 0,
       retainAvailable = true,
-      serverKeepAlive = 0,
+      serverKeepAlive = this.keepAliveSeconds,
       topicAliasMaximum = 0,
       wildcardSubscriptionAvailable = true,
       subscriptionIdentifiersAvailable = true,
@@ -444,7 +459,7 @@ class PortableClient<Bytes extends Uint8Array> {
         cmd: 'connect',
         clientId: this.clientId,
         cleanStart: this.cleanStart,
-        keepAlive: 0,
+        keepAlive: this.keepAliveSeconds,
         ...(this.options.sessionExpiryInterval === undefined ? {} : { sessionExpiryInterval: this.options.sessionExpiryInterval }),
         username: this.options.username,
         password: this.options.password,
@@ -1134,7 +1149,7 @@ class PortableClient<Bytes extends Uint8Array> {
     const keepAlive: KeepAlive = { intervalMs, deadline: lastSentAt + intervalMs };
     this.keepAlive = keepAlive;
     const send = this.sendPacket;
-    // Only a session with a positive override observes completed writes.
+    // Only a session with a positive Keep Alive observes completed writes.
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` goes to `PacketTransport.send`, and the transport receives it as its own with writable fields and a writable payload (`packetTransport` in test/types/mutable-contracts.ts replaces the payload). A read-only parameter type would be false.
     this.sendPacket = async (packet) => {
       await send(packet);
