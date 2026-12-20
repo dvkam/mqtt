@@ -25,7 +25,15 @@ export function urlProblem(value: string): UrlProblem | undefined {
   if (!URL.canParse(value))
     return { message: `"${value}" is not a URL. Enter the broker's WebSocket URL, such as ${localBroker}.` };
   const parsed = new URL(value);
-  if (parsed.protocol === 'ws:' || parsed.protocol === 'wss:') return undefined;
+  if (parsed.protocol === 'ws:' || parsed.protocol === 'wss:') {
+    if (parsed.hash !== '') {
+      return {
+        message: 'A WebSocket URL cannot include a fragment. Remove the fragment.',
+        suggestion: `${parsed.protocol}//${parsed.host}${parsed.pathname}${parsed.search}`,
+      };
+    }
+    return undefined;
+  }
   if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
     const scheme = parsed.protocol === 'http:' ? 'ws://' : 'wss://';
     return {

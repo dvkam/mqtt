@@ -132,6 +132,11 @@ await test('broker URL validation reports errors, focuses URL when unrecoverable
   assert.equal(playground.connect(), false);
   assert.equal(playground.getState().urlInvalid, true);
   assert.equal(playground.getState().recovery?.label, 'Use ws://127.0.0.1:18900/mqtt');
+
+  playground.setUrl('ws://127.0.0.1:18900/mqtt#frag');
+  assert.equal(playground.connect(), false);
+  assert.equal(playground.getState().urlInvalid, true);
+  assert.equal(playground.getState().recovery?.label, 'Use ws://127.0.0.1:18900/mqtt');
 });
 
 await test('every scripted broker interaction works end to end through PlaygroundApi', async () => {
