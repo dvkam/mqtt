@@ -1,16 +1,26 @@
 import { afterEach, expect, test, vi } from 'vitest';
-import { createTransportClient, type ByteInbound, type ByteTransport, type SessionEnd } from '../src/index.js';
+import { createTcpClient, createTransportClient, type ByteInbound, type ByteTransport, type SessionEnd } from '../src/index.js';
+import { PacketDecoder } from '../src/codec.js';
+import { connectPortable, type PacketTransport } from '../src/portable.js';
+import { createWebSocketClient } from '../src/websocketClient.js';
 import type { ReadonlyBytes } from '../src/util/bytes.js';
 
 const connack = Uint8Array.of(0x20, 6, 0, 0, 3, 0x13, 0, 1);
+const connackWithoutKeepAlive = Uint8Array.of(0x20, 3, 0, 0, 0);
+const connackWithZeroKeepAlive = Uint8Array.of(0x20, 6, 0, 0, 3, 0x13, 0, 0);
 const pingresp = Uint8Array.of(0xd0, 0);
+
+function connackWithServerKeepAlive(seconds: number): Uint8Array {
+  return Uint8Array.of(0x20, 6, 0, 0, 3, 0x13, (seconds >> 8) & 0xff, seconds & 0xff);
+}
 
 afterEach(() => {
   vi.useRealTimers();
 });
 
-function scriptedPeer(reply: ReadonlyBytes = connack, connackDelayMs = 0, timeoutMs = 250) {
+function scriptedPeer(reply: ReadonlyBytes = connack, connackDelayMs = 0, timeoutMs = 250, keepAlive?: number) {
   let inbound: ByteInbound | undefined;
+  let connectKeepAlive: number | undefined;
   const commands: number[] = [];
   const closed: boolean[] = [];
   const ends: SessionEnd[] = [];
@@ -29,6 +39,8 @@ function scriptedPeer(reply: ReadonlyBytes = connack, connackDelayMs = 0, timeou
           const command = (bytes[0] ?? 0) >> 4;
           commands.push(command);
           if (command === 1) {
+            const [packet] = new PacketDecoder().push(bytes);
+            if (packet?.cmd === 'connect') connectKeepAlive = packet.keepAlive;
             if (connackDelayMs === 0) input.bytes(reply);
             else
               setTimeout(() => {
@@ -55,6 +67,7 @@ function scriptedPeer(reply: ReadonlyBytes = connack, connackDelayMs = 0, timeou
   };
   const factory = createTransportClient(transport, {
     clientId: 'server-keep-alive',
+    keepAlive,
     signal: caller.signal,
     timeoutMs,
     onSessionEnd: (outcome) => {
@@ -67,6 +80,9 @@ function scriptedPeer(reply: ReadonlyBytes = connack, connackDelayMs = 0, timeou
     commands,
     closed,
     ends,
+    connectKeepAlive() {
+      return connectKeepAlive;
+    },
     answerPing() {
       inbound?.bytes(pingresp);
     },
@@ -279,4 +295,216 @@ test('the live connection keeps its heartbeat while disconnect waits for PUBACK'
     peer.caller.abort(new Error('fixture ended'));
     await settled;
   }
+});
+
+test('client Keep Alive defaults to 0 on CONNECT and reports 0 when the broker omits Server Keep Alive', async () => {
+  vi.useFakeTimers();
+  const peer = scriptedPeer(connackWithoutKeepAlive);
+  const client = await peer.factory.connect();
+  expect(peer.connectKeepAlive()).toBe(0);
+  expect(client.connection.serverKeepAlive).toBe(0);
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(peer.commands).toEqual([1]);
+  await client.disconnect();
+});
+
+test('client Keep Alive schedules automatic PINGREQ when the broker omits Server Keep Alive', async () => {
+  vi.useFakeTimers();
+  const peer = scriptedPeer(connackWithoutKeepAlive, 0, 250, 2);
+  const client = await peer.factory.connect();
+  expect(peer.connectKeepAlive()).toBe(2);
+  expect(client.connection.serverKeepAlive).toBe(2);
+
+  await vi.advanceTimersByTimeAsync(1200);
+  await client.publish('ci/idle', 'hello');
+  await vi.advanceTimersByTimeAsync(1999);
+  expect(peer.commands).toEqual([1, 3]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(peer.commands).toEqual([1, 3, 12]);
+
+  peer.answerPing();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(peer.commands).toEqual([1, 3, 12, 12]);
+  peer.answerPing();
+  await client.disconnect();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('explicit broker Server Keep Alive 0 disables automatic pings even when client Keep Alive is positive', async () => {
+  vi.useFakeTimers();
+  const peer = scriptedPeer(connackWithZeroKeepAlive, 0, 250, 2);
+  const client = await peer.factory.connect();
+  expect(peer.connectKeepAlive()).toBe(2);
+  expect(client.connection.serverKeepAlive).toBe(0);
+  expect(vi.getTimerCount()).toBe(0);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(peer.commands).toEqual([1]);
+  await client.disconnect();
+});
+
+test.each([
+  ['shorter', 5, 1],
+  ['longer', 1, 3],
+] as const)(
+  'a %s broker Server Keep Alive (%i -> %i) overrides the client Keep Alive',
+  async (_kind, requested, brokerOverride) => {
+    vi.useFakeTimers();
+    const peer = scriptedPeer(connackWithServerKeepAlive(brokerOverride), 0, 250, requested);
+    const client = await peer.factory.connect();
+    expect(peer.connectKeepAlive()).toBe(requested);
+    expect(client.connection.serverKeepAlive).toBe(brokerOverride);
+    await vi.advanceTimersByTimeAsync(brokerOverride * 1000 - 1);
+    expect(peer.commands).toEqual([1]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(peer.commands).toEqual([1, 12]);
+    peer.answerPing();
+    await client.disconnect();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
+test('client Keep Alive 65535 encodes uint16 max and schedules PINGREQ at 65,535 seconds', async () => {
+  vi.useFakeTimers();
+  const peer = scriptedPeer(connackWithoutKeepAlive, 0, 250, 65_535);
+  const client = await peer.factory.connect();
+  expect(peer.connectKeepAlive()).toBe(65_535);
+  expect(client.connection.serverKeepAlive).toBe(65_535);
+  await vi.advanceTimersByTimeAsync(65_535_000 - 1);
+  expect(peer.commands).toEqual([1]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(peer.commands).toEqual([1, 12]);
+  peer.answerPing();
+  await client.disconnect();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('negative zero Keep Alive normalizes to 0', async () => {
+  vi.useFakeTimers();
+  const peer = scriptedPeer(connackWithoutKeepAlive, 0, 250, -0);
+  const client = await peer.factory.connect();
+  expect(peer.connectKeepAlive()).toBe(0);
+  expect(Object.is(client.connection.serverKeepAlive, 0)).toBe(true);
+  expect(vi.getTimerCount()).toBe(0);
+  await client.disconnect();
+});
+
+test('client Keep Alive retains the value captured at connect across option mutation', async () => {
+  vi.useFakeTimers();
+  let inbound: ByteInbound | undefined;
+  let connectKeepAlive: number | undefined;
+  const commands: number[] = [];
+  const options = { clientId: 'stable-keep-alive', keepAlive: 2 };
+  const transport: ByteTransport = {
+    name: 'Mutating Keep Alive peer',
+    async open(input: Readonly<ByteInbound>) {
+      inbound = input;
+      options.keepAlive = Infinity;
+      return Promise.resolve({
+        bufferedBytes: 0,
+        async write(bytes: ReadonlyBytes) {
+          const command = (bytes[0] ?? 0) >> 4;
+          commands.push(command);
+          if (command === 1) {
+            const [packet] = new PacketDecoder().push(bytes);
+            if (packet?.cmd === 'connect') connectKeepAlive = packet.keepAlive;
+            input.bytes(connackWithoutKeepAlive);
+          }
+          return Promise.resolve();
+        },
+        async close() {
+          return Promise.resolve();
+        },
+      });
+    },
+  };
+  const client = await createTransportClient(transport, options).connect();
+  expect(connectKeepAlive).toBe(2);
+  expect(client.connection.serverKeepAlive).toBe(2);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(commands).toEqual([1, 12]);
+  inbound?.bytes(pingresp);
+  await client.disconnect();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+const invalidKeepAlives = [-1, 0.5, 1.5, 65_536, Number.NaN, Infinity, -Infinity];
+
+test.each(invalidKeepAlives)('rejects invalid custom transport Keep Alive %s before opening', async (keepAlive) => {
+  const open = vi.fn<ByteTransport['open']>(() => {
+    throw new Error('transport opened');
+  });
+  const factory = createTransportClient({ name: 'unused', open }, { clientId: 'invalid-keep-alive', keepAlive });
+  await expect(factory.connect()).rejects.toMatchObject({
+    code: 'ERR_MQTT_INVALID_ARGUMENT',
+    message: 'MQTT keepAlive must be an integer from 0 to 65535',
+    fatal: false,
+  });
+  expect(open).not.toHaveBeenCalled();
+});
+
+test.each(invalidKeepAlives)('rejects invalid TCP Keep Alive %s before endpoint access', async (keepAlive) => {
+  const endpoint = vi.fn<() => never>(() => {
+    throw new Error('endpoint accessed');
+  });
+  const factory = createTcpClient({
+    clientId: 'invalid-keep-alive',
+    keepAlive,
+    get host(): string {
+      return endpoint();
+    },
+  });
+  await expect(factory.connect()).rejects.toMatchObject({
+    code: 'ERR_MQTT_INVALID_ARGUMENT',
+    message: 'MQTT keepAlive must be an integer from 0 to 65535',
+    fatal: false,
+  });
+  expect(endpoint).not.toHaveBeenCalled();
+});
+
+test.each(invalidKeepAlives)('rejects invalid Node WebSocket Keep Alive %s before endpoint access', async (keepAlive) => {
+  const endpoint = vi.fn<() => never>(() => {
+    throw new Error('endpoint accessed');
+  });
+  const factory = createWebSocketClient({
+    clientId: 'invalid-keep-alive',
+    keepAlive,
+    get url(): string {
+      return endpoint();
+    },
+  });
+  await expect(factory.connect()).rejects.toMatchObject({
+    code: 'ERR_MQTT_INVALID_ARGUMENT',
+    message: 'MQTT keepAlive must be an integer from 0 to 65535',
+    fatal: false,
+  });
+  expect(endpoint).not.toHaveBeenCalled();
+});
+
+test.each(invalidKeepAlives)('rejects invalid portable Keep Alive %s before registration', async (keepAlive) => {
+  const listen = vi.fn<() => never>(() => {
+    throw new Error('transport registered');
+  });
+  const send = vi.fn<() => Promise<void>>(async () => {});
+  const close = vi.fn<() => Promise<void>>(async () => {});
+  const transport: PacketTransport = { listen, send, close };
+  await expect(connectPortable(transport, { clientId: 'invalid-keep-alive', keepAlive })).rejects.toMatchObject({
+    code: 'ERR_MQTT_INVALID_ARGUMENT',
+    message: 'MQTT keepAlive must be an integer from 0 to 65535',
+    fatal: false,
+  });
+  expect(listen).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+});
+
+test('pre-aborted connection keeps its abort reason ahead of invalid Keep Alive', async () => {
+  const reason = new Error('already aborted');
+  const factory = createTcpClient({
+    clientId: 'aborted',
+    host: 'unused',
+    keepAlive: -1,
+    signal: AbortSignal.abort(reason),
+  });
+  await expect(factory.connect()).rejects.toBe(reason);
 });

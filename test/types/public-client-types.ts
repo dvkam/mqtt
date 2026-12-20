@@ -41,6 +41,11 @@ export type NodePayloadFormatIsNumeric = RequireTrue<
 export type NodeQosOneKeepsProperties = RequireTrue<NodeQosOneMessage extends MessageProperties ? true : false>;
 export type NodeContentTypeIsOptionalText = RequireTrue<CallbackMessage['contentType'] extends string | undefined ? true : false>;
 export type PortRejectsText = RequireFalse<string extends NonNullable<TcpClientOptions['port']> ? true : false>;
+export type TcpKeepAliveAcceptsNumber = RequireTrue<number extends NonNullable<TcpClientOptions['keepAlive']> ? true : false>;
+export type TcpKeepAliveRejectsText = RequireFalse<string extends NonNullable<TcpClientOptions['keepAlive']> ? true : false>;
+export type WebSocketKeepAliveAcceptsNumber = RequireTrue<
+  number extends NonNullable<WebSocketClientOptions['keepAlive']> ? true : false
+>;
 export type SessionIsNamed = RequireTrue<Awaited<ReturnType<ClientFactory['connect']>> extends ClientSession ? true : false>;
 
 const tcpOptions: TcpClientOptions = {

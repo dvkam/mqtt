@@ -30,6 +30,11 @@ export interface BrowserClientOptions extends PublicationLimits, SubscriptionLim
   /** The CONNECT password, at most 65,535 bytes. A string is sent as its UTF-8 bytes. MQTT 5 allows it without a username. */
   password?: string | Uint8Array;
   signal?: AbortSignal;
+  /**
+   * The CONNECT Keep Alive in seconds, an integer from 0 to 65,535. 0 disables automatic PINGREQ unless the broker
+   * sends a positive Server Keep Alive in CONNACK. Defaults to 0.
+   */
+  keepAlive?: number;
   timeoutMs?: number;
   maxPacketBytes?: number;
   maxWebSocketMessageBytes?: number;

@@ -125,8 +125,8 @@ export interface ConnectionInfo {
   /** Whether the broker accepts retained messages. True when the broker sent no Retain Available. */
   readonly retainAvailable: boolean;
   /**
-   * The Server Keep Alive in seconds, 0 when absent. When above 0, the client sends PINGREQ after that long without a
-   * write.
+   * The Keep Alive in effect, in seconds: the Server Keep Alive the broker sent in CONNACK, or else the Keep Alive
+   * CONNECT sent, or else 0. When above 0, the client sends PINGREQ after that long without a write.
    */
   readonly serverKeepAlive: number;
   /** The highest Topic Alias the broker accepts from the client, 0 when absent. */
