@@ -192,6 +192,7 @@ const models: readonly VerificationCase[] = [
   ['JournalFencing', 'JournalFencing'],
   ['JournalFencing', 'JournalFencingReadBeforeFence', 'AcknowledgedSurvivesTakeover'],
   ['JournalFencing', 'JournalFencingPreSyncCheck', 'AcknowledgedSurvivesTakeover'],
+  ['JournalFencing', 'JournalFencingNextOnlyCheck', 'AcknowledgedSurvivesTakeover'],
   ['QosOneOutbound', 'QosOneOutbound'],
   ['QosOneOutbound', 'QosOneOutboundQuota', 'BoundedQuota'],
   ['QosOneOutbound', 'QosOneOutboundItems', 'BoundedItems'],

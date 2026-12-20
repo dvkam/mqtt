@@ -20,17 +20,20 @@ import type { ReadonlyBytes } from '../../src/util/bytes.js';
 
 /**
  * Test-only local Linux POSIX verification harness for durable session journal restart and competing-writer fencing.
- * The package does not export this module. It exercises `src/journalFormat.ts` against real Linux files and processes
- * to verify fence-before-read + post-sync verification against pre-fix buggy protocols.
+ * The package does not export this module. It exercises `src/journalFormat.ts` directly against real Linux files and
+ * processes to verify fence-before-read + monotonic post-sync verification against pre-fix buggy protocols.
  *
- * Unverified platforms and durability limits:
+ * Scope and unverified limits:
  * - Local Linux POSIX filesystems only. Windows (`fsync(dir)` fails and unlinking an open segment returns `EBUSY`),
  *   macOS (`fs/promises` does not issue `F_FULLFSYNC`), and NFS/network filesystems are not verified here.
  * - `SIGKILL` tests prove process restart under the same running kernel, not an OS crash, kernel reboot, physical
  *   power loss, or drive write-cache loss.
+ * - Simultaneous openers racing on `G + 1` fail with `EEXIST` from `O_CREAT | O_EXCL`; retry/backoff is not implemented.
+ * - Generations start at `1` (`highest + 1`) rather than the random initial generation planned for the production store.
+ * - No `SessionLease`, `src/portable.ts`, or `src/reconnect.ts` integration is exercised here.
  */
 
-export type FencingMode = 'strict' | 'read-before-fence' | 'pre-sync-check';
+export type FencingMode = 'strict' | 'read-before-fence' | 'pre-sync-check' | 'next-only-check';
 
 export interface JournalHooks {
   readonly afterFence?: () => Promise<void>;
@@ -85,14 +88,18 @@ async function syncDirectory(directory: string): Promise<void> {
   }
 }
 
-async function pathExists(path: string): Promise<boolean> {
+async function statIfPresent(path: string): Promise<Readonly<{ dev: number; ino: number }> | undefined> {
   try {
-    await stat(path);
-    return true;
+    const info = await stat(path);
+    return { dev: info.dev, ino: info.ino };
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false;
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined;
     throw error;
   }
+}
+
+async function pathExists(path: string): Promise<boolean> {
+  return (await statIfPresent(path)) !== undefined;
 }
 
 async function listGenerations(directory: string): Promise<number[]> {
@@ -240,9 +247,12 @@ export async function openJournal(options: Readonly<OpenJournalOptions>): Promis
   let fenced = false;
   let batch = 2;
   let offset = 0;
+  let ownStat: Readonly<{ dev: number; ino: number }>;
   const mirror: JournalMirror = journalMirror(recovered.state);
 
   try {
+    const info = await handle.stat();
+    ownStat = { dev: info.dev, ino: info.ino };
     offset = await writeSegmentStart(handle, generation, nonce, owner, recovered.state, Date.now());
     await syncDirectory(directory);
     for (const oldGeneration of recovered.sourceGenerations) {
@@ -258,7 +268,17 @@ export async function openJournal(options: Readonly<OpenJournalOptions>): Promis
   }
 
   const verifyFence = async (): Promise<void> => {
-    if (await pathExists(segmentPath(directory, generation + 1))) {
+    if (fencing === 'next-only-check') {
+      if (await pathExists(segmentPath(directory, generation + 1))) {
+        fenced = true;
+        throw new FencedWriterError(generation);
+      }
+      return;
+    }
+    const [generations, currentStat] = await Promise.all([listGenerations(directory), statIfPresent(nextPath)]);
+    const superseded = generations.some((entry) => entry > generation);
+    const missingOrReplaced = currentStat === undefined || currentStat.dev !== ownStat.dev || currentStat.ino !== ownStat.ino;
+    if (superseded || missingOrReplaced) {
       fenced = true;
       throw new FencedWriterError(generation);
     }
@@ -378,7 +398,9 @@ function parseWorkerConfig(raw: string): WorkerConfig {
   if (typeof directory !== 'string' || typeof clientId !== 'string' || typeof broker !== 'string')
     throw new Error('Worker config requires directory, clientId and broker');
   const mode: FencingMode | undefined =
-    fencing === 'strict' || fencing === 'read-before-fence' || fencing === 'pre-sync-check' ? fencing : undefined;
+    fencing === 'strict' || fencing === 'read-before-fence' || fencing === 'pre-sync-check' || fencing === 'next-only-check'
+      ? fencing
+      : undefined;
   const pause: WorkerConfig['pauseAt'] =
     pauseAt === 'beforeWrite' || pauseAt === 'afterSync' || pauseAt === 'afterRead' || pauseAt === 'afterFence'
       ? pauseAt
