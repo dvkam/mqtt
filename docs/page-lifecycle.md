@@ -64,7 +64,7 @@ A browser can discard a hidden tab to free memory. Chromium fires `pagehide` wit
 
 ## Pages in the back-forward cache
 
-On a `pagehide` with `persisted` true, the adapter leaves the connection open. A reconnecting client cannot connect again after a disconnect, so a disconnect on `pagehide` would leave nothing to restore. Chromium keeps such a page in the back-forward cache with its WebSocket. When the page is restored, the WebSocket fails, the session ends, and the adapter starts the next attempt at once. The broker counts the client as connected until the page is restored or evicted, because the client sends Keep Alive 0. The connection then ends without DISCONNECT, so the broker publishes the Will if one is set.
+On a `pagehide` with `persisted` true, the adapter leaves the connection open. A reconnecting client cannot connect again after a disconnect, so a disconnect on `pagehide` would leave nothing to restore. Chromium keeps such a page in the back-forward cache with its WebSocket. When the page is restored, the WebSocket fails, the session ends, and the adapter starts the next attempt at once. With the default Keep Alive of 0, the broker counts the client as connected until the page is restored or evicted. The connection then ends without DISCONNECT, so the broker publishes the Will if one is set.
 
 An application that must send DISCONNECT before the page enters the cache disconnects the client in its own `pagehide` handler, then creates a new reconnecting client and a new adapter in its `pageshow` handler.
 

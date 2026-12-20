@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { createServer } from 'node:net';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createTcpClient } from 'mqtt';
 
 /**
@@ -12,6 +13,7 @@ import { createTcpClient } from 'mqtt';
  *   connack: readonly number[];
  *   expectedEffectiveKeepAlive: number;
  *   expectPing: boolean;
+ *   waitMs?: number;
  * }>} scenario
  */
 async function runScenario(scenario) {
@@ -70,6 +72,7 @@ async function runScenario(scenario) {
     }).connect();
     const client = scenario.expectPing ? (await Promise.all([connecting, once(peer, 'ping', { signal })]))[0] : await connecting;
     assert.equal(client.connection.serverKeepAlive, scenario.expectedEffectiveKeepAlive);
+    if (scenario.waitMs !== undefined) await delay(scenario.waitMs, undefined, { signal });
     await Promise.all([once(peer, 'disconnect', { signal }), client.disconnect()]);
     assert.deepEqual(commands, scenario.expectPing ? [0x10, 0xc0, 0xe0] : [0x10, 0xe0]);
   } finally {
@@ -97,5 +100,6 @@ await runScenario({
   connack: [0x20, 6, 0, 0, 3, 0x13, 0, 0],
   expectedEffectiveKeepAlive: 0,
   expectPing: false,
+  waitMs: 1300,
 });
 console.log('Packed TCP client passed negotiated Keep Alive checks');
