@@ -198,7 +198,7 @@ export class PublicationAdmission {
           const next = Promise.withResolvers<void>();
           waiter.wake = next.resolve;
           request.ready = next.promise;
-          this.nativeDrain?.watch(this.wake);
+          this.nativeDrain?.watch(this.onDrain);
           return request;
         }
         const release = this.admit(size);
@@ -209,14 +209,16 @@ export class PublicationAdmission {
     return request;
   }
 
-  private readonly wake = (): void => {
+  private readonly onDrain = this.wake.bind(this);
+
+  private wake(): void {
     const head = this.head;
     if (head === undefined || !this.fits(head.size)) {
       this.nativeDrain?.watch(undefined);
       return;
     }
     head.wake();
-  };
+  }
 
   private admit(size: number): () => void {
     this.items++;

@@ -91,7 +91,7 @@ export class NativeDrain {
     this.registering = false;
     // The writer can cancel the last waiter or drain between the counter read and registration.
     if (this.waiting === undefined && this.first === undefined) this.observe();
-    else if (this.unlisten === undefined) this.timer = setTimeout(this.drain, 10);
+    else if (this.unlisten === undefined) this.timer = setTimeout(this.checkDrain, 10);
     else this.notify();
   }
 
@@ -99,10 +99,12 @@ export class NativeDrain {
   private readonly notify = (): void => {
     if (this.scheduled) return;
     this.scheduled = true;
-    queueMicrotask(this.drain);
+    queueMicrotask(this.checkDrain);
   };
 
-  private readonly drain = (): void => {
+  private readonly checkDrain = this.drain.bind(this);
+
+  private drain(): void {
     this.scheduled = false;
     clearTimeout(this.timer);
     this.timer = undefined;
@@ -123,5 +125,5 @@ export class NativeDrain {
     }
     this.waiting?.();
     this.observe();
-  };
+  }
 }

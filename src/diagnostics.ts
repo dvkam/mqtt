@@ -43,10 +43,10 @@ export function packetSender<Packet extends Readonly<{ cmd: Command }>, Result>(
   transport: { send(packet: Packet, wait?: boolean): Result },
   observer: DiagnosticObserver | undefined,
 ): (packet: Packet, wait?: boolean) => Result {
-  if (observer === undefined) return (packet, wait) => transport.send(packet, wait);
+  if (observer === undefined) return (packet, wait) => (wait === true ? transport.send(packet, true) : transport.send(packet));
   return (packet, wait) => {
     const { cmd } = packet;
-    const sent = transport.send(packet, wait);
+    const sent = wait === true ? transport.send(packet, true) : transport.send(packet);
     reportPacket(observer, 'outbound', cmd);
     return sent;
   };
