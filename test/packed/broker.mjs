@@ -92,6 +92,32 @@ try {
   releaseInbound();
   await second;
   assert.deepEqual(inbound, ['first', 'second']);
+  // The filters overlap, so the broker sends one copy with both identifiers or a copy for each subscription.
+  assert.ok(client.connection.subscriptionIdentifiersAvailable);
+  /** @type {string[]} */
+  const handled = [];
+  for (const filter of ['ci/overlap/one', 'ci/overlap/+'])
+    await client.subscribe(filter, {
+      qos: 1,
+      /** @param {{readonly topic: string, readonly payload: unknown}} message */
+      onMessage(message) {
+        assert.ok(Buffer.isBuffer(message.payload));
+        handled.push(`${filter} ${message.topic} ${message.payload.toString()}`);
+      },
+    });
+  await client.publish('ci/overlap/one', '1', { qos: 1 });
+  await client.publish('ci/overlap/two', '2', { qos: 1 });
+  await client.unsubscribe('ci/overlap/+');
+  await client.publish('ci/overlap/one', '3', { qos: 1 });
+  await client.publish('ci/overlap/two', '4', { qos: 1 });
+  await client.ping();
+  assert.deepEqual(handled.sort(), [
+    'ci/overlap/+ ci/overlap/one 1',
+    'ci/overlap/+ ci/overlap/two 2',
+    'ci/overlap/one ci/overlap/one 1',
+    'ci/overlap/one ci/overlap/one 3',
+  ]);
+  assert.deepEqual(inbound, ['first', 'second']);
   const samples = [];
   const iterations = Number(process.env['MQTT_TEST_ITERATIONS'] ?? 1);
   assert.ok(Number.isSafeInteger(iterations) && iterations > 0, 'MQTT_TEST_ITERATIONS must be a positive integer');

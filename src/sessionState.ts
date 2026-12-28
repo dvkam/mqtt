@@ -4,6 +4,7 @@ import type { OutgoingPublication } from './publication.js';
 import { publishSize } from './publicationAdmission.js';
 import type { ConnectionInfo, UncertainPublication } from './session.js';
 import { utf8Length } from './util/utf8.js';
+import { SubscriptionRoutes, type SessionRoutes } from './subscriptionRoutes.js';
 import type { ReadonlyDeep } from './util/bytes.js';
 
 const sessionStateBrand: unique symbol = Symbol('SessionState');
@@ -102,6 +103,11 @@ export interface SessionLease {
    * keeps an outcome of an earlier epoch from changing anything.
    */
   readonly inbound: InboundQosTwo;
+  /**
+   * The subscription handlers of the session. The leases of a state share them, because a resumed session delivers to its
+   * subscriptions without a new SUBSCRIBE. A process that restarts has none.
+   */
+  readonly routes: SessionRoutes;
   /** A SUBACK of this session granted `qos`. */
   readonly granted: (qos: 0 | 1 | 2) => void;
   /**
@@ -277,6 +283,7 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
   let publications: Stored = new Map();
   let releases: Stored = new Map();
   const inbound = inboundQosTwo();
+  const routes = new SubscriptionRoutes();
   let grantedQos: 0 | 1 | 2 = 0;
   let epoch = 0;
   const inFlight = (): UncertainPublication[] => {
@@ -315,6 +322,7 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
             events?.dropped(inFlight());
             clear();
             inbound.clear();
+            routes.clear();
             grantedQos = 0;
             // MQTT-3.2.2-5: the broker replaced the session that the state held, so the next epoch starts. A state that
             // held none gets its first session in the epoch it has.
@@ -332,6 +340,7 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
               'MQTT broker resumed a session that the session state does not hold. Set adoptBrokerSession to continue it, or cleanStart: true to replace it',
               { reasonCode: 0 },
             );
+          if (owner === undefined) routes.adopt();
           owner = connection.clientId;
           // A PUBREL fits every Maximum Packet Size the client accepts, and no CONNACK capability applies to it.
           for (const [messageId, publication] of ownReleases) stored.push([messageId, publication, true]);
@@ -354,6 +363,7 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
         completed: steps.completed,
         forget: steps.forget,
         inbound,
+        routes,
         granted(qos) {
           if (leaseEpoch === epoch && qos > grantedQos) grantedQos = qos;
         },
@@ -379,6 +389,7 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
       publications = new Map();
       releases = new Map();
       inbound.clear();
+      routes.clear();
       grantedQos = 0;
       owner = undefined;
       epoch += 1;

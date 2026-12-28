@@ -94,7 +94,7 @@ export type InboundMethodsNeedNoReceiver = RequireTrue<
   >
 >;
 export type BothEntriesReturnAFactory = RequireTrue<
-  Same<ReturnType<typeof createTransportClient>, ClientFactory> extends true
+  Same<ReturnType<typeof createTransportClient>, ClientFactory<Buffer>> extends true
     ? Same<ReturnType<typeof createPortableTransportClient>, ClientFactory>
     : false
 >;

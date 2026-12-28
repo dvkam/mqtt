@@ -8,6 +8,7 @@ import type {
   SessionEnd,
   SessionEndObserver,
   SubscribeResult,
+  SubscriptionHandler,
   UncertainPublication,
 } from './session.js';
 import { bindSessionState, isSessionExpiryInterval, type SessionState } from './sessionState.js';
@@ -44,11 +45,16 @@ export interface Reconnectable {
  * A subscription the reconnecting client makes after a CONNACK, in the order given, unless it knows that the session
  * already holds its subscriptions.
  */
-export interface SubscriptionIntent {
+export interface SubscriptionIntent<Bytes extends Uint8Array = Uint8Array> {
   /** The topic filter. */
   readonly topic: string;
   /** The requested QoS. Defaults to 0. */
   readonly qos?: 0 | 1 | 2;
+  /**
+   * Receives the messages of this subscription, as the `onMessage` option of `subscribe()` does. On a resumed session it
+   * also receives the messages that arrive before the `connected` event.
+   */
+  readonly onMessage?: SubscriptionHandler<Bytes>;
 }
 
 /** The outcome of one subscription after a CONNACK. A refused SUBACK keeps the session. */
@@ -71,7 +77,7 @@ export type SubscriptionRestore = Readonly<
 >;
 
 /** What `onReconnect` receives. */
-export type ReconnectEvent =
+export type ReconnectEvent<Bytes extends Uint8Array = Uint8Array> =
   | Readonly<{
       /**
        * A session connected, and `session()` resolves with it. The client made its subscriptions first, unless it knows
@@ -83,7 +89,7 @@ export type ReconnectEvent =
       /** The number of attempts since the last stable session, starting at 1, including this one. */
       attempt: number;
       /** The session that connected. */
-      session: Readonly<ClientSession>;
+      session: Readonly<ClientSession<Bytes>>;
       /**
        * How the session of the previous `connected` event ended. Its `uncertain` field lists the QoS 1 and QoS 2
        * publications whose outcome is unknown. Failed attempts since then do not replace it. Absent on the first
@@ -158,7 +164,7 @@ export type ReconnectEvent =
  * The reconnect policy. `createReconnectingClient` throws a RangeError at once when a number in it is invalid, or when
  * `resume` is set and the factory options have no `sessionExpiryInterval` from 1 to 4,294,967,295.
  */
-export interface ReconnectOptions {
+export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
   /**
    * The subscriptions the session is to hold. After a CONNACK the client sends one SUBSCRIBE for each, unless it knows
    * that the session already holds them. It knows that once a `connected` event has listed a SUBACK, also a refused
@@ -167,7 +173,7 @@ export interface ReconnectOptions {
    * SUBSCRIBE for a subscription that the session holds replaces it, and the broker sends the retained messages that
    * match the filter again.
    */
-  readonly subscriptions?: readonly SubscriptionIntent[];
+  readonly subscriptions?: readonly SubscriptionIntent<Bytes>[];
   /**
    * Resume the MQTT session on later attempts. Every attempt after a connected session sends Clean Start false and shares
    * one session state, so a session the broker resumed continues the unfinished QoS 1 and QoS 2 exchanges and keeps its
@@ -198,17 +204,17 @@ export interface ReconnectOptions {
   /** A source of numbers in [0, 1) for the jitter. Defaults to Math.random. */
   readonly random?: () => number;
   /** Receives every `connected`, `retrying` and `stopped` event. A thrown error or a rejection is ignored. */
-  readonly onReconnect?: (event: ReconnectEvent) => void | Promise<void>;
+  readonly onReconnect?: (event: ReconnectEvent<Bytes>) => void | Promise<void>;
 }
 
 /** A client that opens a new session after each failure. */
-export interface ReconnectingClient {
+export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
   /**
    * The current session, or the next one once it connects and its subscriptions are made. Repeated calls return the same
    * promise until that session ends. After the client stops, it rejects with the error of the `stopped` event, or with
    * `ERR_MQTT_CLOSING` after a disconnect.
    */
-  session(): Promise<ClientSession>;
+  session(): Promise<ClientSession<Bytes>>;
   /**
    * Starts the next attempt now when the client waits for its retry timer, and clears that timer. The attempt counts
    * toward `maxAttempts` as one the timer started would. Returns true when it started an attempt. While an attempt
@@ -280,16 +286,16 @@ function closed(): MqttError {
   return new MqttError('ERR_MQTT_CLOSING', 'Client disconnected');
 }
 
-interface Waiter {
-  readonly promise: Promise<ClientSession>;
-  readonly resolve: (session: Readonly<ClientSession>) => void;
+interface Waiter<Bytes extends Uint8Array> {
+  readonly promise: Promise<ClientSession<Bytes>>;
+  readonly resolve: (session: Readonly<ClientSession<Bytes>>) => void;
   readonly reject: (reason: Readonly<Error>) => void;
 }
 
-function waiter(): Waiter {
-  let resolve: (session: Readonly<ClientSession>) => void = () => {};
+function waiter<Bytes extends Uint8Array>(): Waiter<Bytes> {
+  let resolve: (session: Readonly<ClientSession<Bytes>>) => void = () => {};
   let reject: (reason: Readonly<Error>) => void = () => {};
-  const promise = new Promise<ClientSession>((onResolve, onReject) => {
+  const promise = new Promise<ClientSession<Bytes>>((onResolve, onReject) => {
     resolve = onResolve;
     reject = onReject;
   });
@@ -306,11 +312,11 @@ function waiter(): Waiter {
  * continues its exchange with its Packet Identifier. Throws a RangeError at once when an option in `reconnect` is
  * invalid, or when `resume` is set and `options` has no `sessionExpiryInterval` from 1 to 4,294,967,295.
  */
-export function createReconnectingClient<Options extends Reconnectable>(
-  create: (options: Options) => ClientFactory,
+export function createReconnectingClient<Options extends Reconnectable, Bytes extends Uint8Array = Uint8Array>(
+  create: (options: Options) => ClientFactory<Bytes>,
   options: Options,
-  reconnect: Readonly<ReconnectOptions> = {},
-): ReconnectingClient {
+  reconnect: Readonly<ReconnectOptions<Bytes>> = {},
+): ReconnectingClient<Bytes> {
   const initialDelayMs = milliseconds(reconnect.initialDelayMs, 1000, 'initialDelayMs');
   const maxDelayMs = Math.max(initialDelayMs, milliseconds(reconnect.maxDelayMs, 30_000, 'maxDelayMs'));
   const maxAttempts = reconnect.maxAttempts ?? 10;
@@ -319,9 +325,10 @@ export function createReconnectingClient<Options extends Reconnectable>(
   const random = reconnect.random ?? Math.random;
   const intents = [...(reconnect.subscriptions ?? [])];
   for (const intent of intents) {
-    const { topic, qos }: Readonly<Partial<Record<'topic' | 'qos', unknown>>> = intent;
+    const { topic, qos, onMessage }: Readonly<Partial<Record<'topic' | 'qos' | 'onMessage', unknown>>> = intent;
     if (typeof topic !== 'string' || !validateTopic(topic)) throw new RangeError('Invalid MQTT subscription topic filter');
     if (qos !== undefined && qos !== 0 && qos !== 1 && qos !== 2) throw new RangeError('Invalid MQTT subscription QoS');
+    if (onMessage !== undefined && typeof onMessage !== 'function') throw new RangeError('Invalid MQTT subscription handler');
   }
   const { onReconnect } = reconnect;
   const userSignal = options.signal;
@@ -335,8 +342,8 @@ export function createReconnectingClient<Options extends Reconnectable>(
   let generation = 0;
   // The number of attempts since the last stable session.
   let attempt = 0;
-  let next = waiter();
-  let current: Readonly<ClientSession> | undefined;
+  let next = waiter<Bytes>();
+  let current: Readonly<ClientSession<Bytes>> | undefined;
   let connectedAt = 0;
   let previous: SessionEnd | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -346,7 +353,7 @@ export function createReconnectingClient<Options extends Reconnectable>(
   let resetRequested = false;
   let dropped: UncertainPublication[] = [];
   // PUBACK events of a resumed session, held until its connected event or its end.
-  let held: ReconnectEvent[] | undefined;
+  let held: ReconnectEvent<Bytes>[] | undefined;
   // Whether the client knows that the broker session holds the subscriptions. No other state records it, so a journal for
   // #14 can store this one value with the session.
   let subscribed = false;
@@ -354,7 +361,7 @@ export function createReconnectingClient<Options extends Reconnectable>(
   // A function, so a check after an await reads the state instead of the type narrowed before it.
   const stopped = (): boolean => state === 'stopped';
 
-  const report = (event: ReconnectEvent): void => {
+  const report = (event: ReconnectEvent<Bytes>): void => {
     if (onReconnect !== undefined) void notifyObserver(onReconnect, event);
   };
 
@@ -370,7 +377,7 @@ export function createReconnectingClient<Options extends Reconnectable>(
           for (const publication of publications) dropped.push(publication);
         },
         resent(kind, topic, messageId, reasonCode) {
-          const event: ReconnectEvent = { kind, topic, messageId, reasonCode };
+          const event: ReconnectEvent<Bytes> = { kind, topic, messageId, reasonCode };
           if (held === undefined) report(event);
           else held.push(event);
         },
@@ -432,11 +439,15 @@ export function createReconnectingClient<Options extends Reconnectable>(
     report({ kind: 'retrying', attempt: attempt + 1, delayMs, error });
   };
 
-  const restore = async (session: Readonly<ClientSession>): Promise<SubscriptionRestore[]> => {
+  const restore = async (session: Readonly<ClientSession<Bytes>>): Promise<SubscriptionRestore[]> => {
     const results: SubscriptionRestore[] = [];
-    for (const { topic, qos = 0 } of intents) {
+    for (const { topic, qos = 0, onMessage } of intents) {
       try {
-        results.push({ topic, qos, result: await session.subscribe(topic, { qos }) });
+        results.push({
+          topic,
+          qos,
+          result: await session.subscribe(topic, onMessage === undefined ? { qos } : { qos, onMessage }),
+        });
       } catch (error) {
         // A fatal MqttError, or an error of another class such as a failed SUBSCRIBE write, ended the session, and
         // onSessionEnd schedules the next attempt.
@@ -488,7 +499,7 @@ export function createReconnectingClient<Options extends Reconnectable>(
       held = [];
       attemptOptions = { ...attemptOptions, cleanStart, sessionState: shared.state };
     }
-    let factory: ClientFactory;
+    let factory: ClientFactory<Bytes>;
     try {
       factory = create(attemptOptions);
     } catch (error) {
@@ -496,7 +507,7 @@ export function createReconnectingClient<Options extends Reconnectable>(
       return;
     }
     void (async () => {
-      let session: Readonly<ClientSession>;
+      let session: Readonly<ClientSession<Bytes>>;
       try {
         session = await factory.connect();
       } catch (error) {

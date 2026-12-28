@@ -19,6 +19,7 @@ export interface DecodedProperties {
   correlationData?: Uint8Array;
   delayInterval?: number;
   subscriptionIdentifiers?: number[];
+  subscriptionIdentifier?: number;
   sessionExpiryInterval?: number;
   serverKeepAlive?: number;
   authenticationMethod?: string;
@@ -63,7 +64,7 @@ const assignedKinds: Readonly<Record<number, number>> = {
   0x03: kinds.publish | kinds.will,
   0x08: kinds.publish | kinds.will,
   0x09: kinds.publish | kinds.will,
-  0x0b: kinds.publish,
+  0x0b: kinds.publish | kinds.subscribe,
   0x11: kinds.connect | kinds.connack,
   0x12: kinds.connack,
   0x13: kinds.connack,
@@ -256,6 +257,12 @@ export function readProperties(bytes: Uint8Array, start: number, kind: PropertyK
         properties.correlationData = section.binary();
         break;
       case 0x0b:
+        if (bit === kinds.subscribe) {
+          // SUBSCRIBE carries one identifier, and PUBLISH one for each matching subscription.
+          if (properties.subscriptionIdentifier !== undefined) throw section.duplicate();
+          properties.subscriptionIdentifier = section.nonzero(section.variable());
+          break;
+        }
         (properties.subscriptionIdentifiers ??= []).push(section.nonzero(section.variable()));
         break;
       case 0x11:

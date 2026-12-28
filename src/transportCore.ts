@@ -35,7 +35,10 @@ export type ByteWriterWithFlush = ByteWriter & { [flushNativeWrites]?(): void };
 
 export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array>
   extends
-    Omit<PortableOptions<Bytes>, 'will' | 'password' | 'cleanStart' | 'sessionExpiryInterval' | 'session' | 'adoptBrokerSession'>,
+    Omit<
+      PortableOptions<Bytes>,
+      'will' | 'password' | 'cleanStart' | 'sessionExpiryInterval' | 'session' | 'adoptBrokerSession' | 'toBytes'
+    >,
     SessionOptions,
     NativeWriteLimits {
   /** The CONNECT password, at most 65,535 bytes. A string is sent as its UTF-8 bytes. */
@@ -154,8 +157,8 @@ export function createByteClient<Bytes extends Uint8Array>(
   transport: Readonly<ByteTransport>,
   options: ReadonlyDeep<ByteClientOptions<Bytes>>,
   platform: Readonly<BytePlatform<Bytes>>,
-): ClientFactory {
-  let connection: Promise<ClientSession> | undefined;
+): ClientFactory<Bytes> {
+  let connection: Promise<ClientSession<Bytes>> | undefined;
   return {
     // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost developer experience. `connect` returns the one stored promise to every caller, which the comment of `createByteClient` documents and the test 'opens once however often the factory connects' in test/byte-transport-conformance.test.ts relies on. An async method would return a new promise on each call, so a caller could no longer compare the promises.
     connect() {
@@ -181,7 +184,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   transport: Readonly<ByteTransport>,
   options: ReadonlyDeep<ByteClientOptions<Bytes>>,
   platform: Readonly<BytePlatform<Bytes>>,
-): Promise<ClientSession> {
+): Promise<ClientSession<Bytes>> {
   const { name, supportsSharedSubscriptions = true, supportsPassword = true } = transport;
   const { clientId, onDiagnostic, onSessionEnd, onQosOneMessage, onQosTwoMessage, signal } = options;
   const isAborted = (): boolean => signal?.aborted === true;
@@ -406,6 +409,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
           keepAlive,
           receiveMaximum,
           ...sessionOptions,
+          toBytes: platform.bytes,
           onMessage: options.onMessage,
           onDiagnostic,
           onSessionEnd,

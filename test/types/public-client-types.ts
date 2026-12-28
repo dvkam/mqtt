@@ -139,6 +139,38 @@ export async function publishWithProperties(session: Readonly<ClientSession>, si
   });
 }
 
+export async function subscribeWithHandler(): Promise<void> {
+  const session = await createTcpClient(tcpOptions).connect();
+  await session.subscribe('sensor/+', {
+    qos: 1,
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler writes the message and assigns its payload to a `Buffer` constant to pin the types the TCP client delivers. A parameter type written here would replace the delivered type, and the assignments would check nothing.
+    onMessage(message) {
+      const payload: Buffer = message.payload;
+      payload.fill(0);
+      message.topic = 'consumer-normalized';
+      if (message.qos !== 0) message.messageId = 0;
+    },
+  });
+  // @ts-expect-error A handler is a function.
+  await session.subscribe('sensor/+', { onMessage: 'handler' });
+}
+export const reconnectingWithHandler = createReconnectingClient(
+  createTcpClient,
+  { host: 'localhost', clientId: 'reconnecting' },
+  {
+    subscriptions: [
+      {
+        topic: 'sensor/+',
+        // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler fills the delivered payload on purpose, to check that the published types give a Node consumer writable `Buffer` bytes. A read-only parameter type would be false and would remove that check.
+        onMessage(message) {
+          const payload: Buffer = message.payload;
+          payload.fill(0);
+        },
+      },
+    ],
+  },
+);
+
 export const reconnectingTcp = createReconnectingClient(
   createTcpClient,
   { host: 'localhost', clientId: 'reconnecting' },
