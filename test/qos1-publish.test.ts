@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events';
 import { setImmediate } from 'node:timers/promises';
 import { generate } from 'mqtt-packet';
 import type { ClientPacket } from '../src/codec.js';
@@ -466,17 +467,22 @@ test.each(['any', 'addEventListener'] as const)(
       if (observing === 'any') outbound.stop(terminal);
       return observed;
     });
-    const listen = vi.spyOn(observed, 'addEventListener').mockImplementation(() => {
-      outbound.stop(terminal);
-    });
+    const register = observed.addEventListener.bind(observed);
+    if (observing === 'addEventListener')
+      Object.defineProperty(observed, 'addEventListener', {
+        get() {
+          outbound.stop(terminal);
+          return register;
+        },
+      });
     const releaseBudget = vi.fn<() => void>();
     try {
       await expect(outbound.enqueue('a', releaseBudget, new AbortController().signal)).rejects.toBe(terminal);
       expect(releaseBudget).toHaveBeenCalledTimes(1);
       expect(transmit).not.toHaveBeenCalled();
+      expect(getEventListeners(observed, 'abort')).toHaveLength(0);
     } finally {
       any.mockRestore();
-      listen.mockRestore();
     }
   },
 );

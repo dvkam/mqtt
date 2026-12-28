@@ -168,11 +168,14 @@ export class OutboundQosOne<Item> {
       observed = AbortSignal.any([signal]);
       observed.addEventListener('abort', cancel, { once: true });
     } catch (reason) {
+      detach();
       if (this.queued.delete(publication)) releaseBudget();
       reject(reason instanceof Error ? reason : new Error('Unable to observe publish cancellation'));
       return;
     }
-    cancelIfAborted();
+    // `stop` detaches too early when it ran before the listener was registered.
+    if (this.stopped) detach();
+    else cancelIfAborted();
   }
 
   /**
