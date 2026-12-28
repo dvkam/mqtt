@@ -34,6 +34,12 @@ The adapter forwards these options by name and always verifies the broker's cert
 
 `createWebSocketClient` accepts the same options at the top level for `wss:` URLs, except `servername` and `ALPNProtocols`. The host of the URL is the server name, and the WebSocket handshake speaks HTTP/1.1. It verifies the certificate as well, unless you pass an `agent`. Node uses that agent's own options before the client's, so a custom agent must verify the server itself.
 
+## Connect to an address
+
+Write an IPv6 address without brackets in `host`, for example `::1`. A URL for `createWebSocketClient` needs them, as in `wss://[::1]:8084`. The certificate must list the address as an IP address in its subject alternative names. A certificate that only has the DNS name of the broker fails with `ERR_TLS_CERT_ALTNAME_INVALID`. For TCP, set `servername` to that DNS name to check the certificate against it.
+
+An address sends no SNI, because [RFC 6066 section 3](https://www.rfc-editor.org/rfc/rfc6066#section-3) allows only DNS names there. A broker that picks its certificate by server name can then use its default one or refuse the connection.
+
 ## Trust a private CA
 
 Use a broker with an MQTT TLS listener. The [local echo configuration](running-the-sample.md) only accepts plain TCP and WebSocket. Obtain the public CA certificate in PEM format from the broker operator. Save it as `ca.pem` in your project. You do not need the CA private key.
@@ -86,6 +92,8 @@ The established session uses the same parser, packet limits, publication and sub
 A real TCP peer holds the TLS handshake open. The test observes the actual TLS socket after TCP connection and checks that no MQTT CONNECT is submitted. A controlled timer checks timeout cleanup, and another test injects a native failure followed by cancellation. Source faults for early MQTT, replaced failure and retained abort listeners fail their regressions.
 
 The installed tarball completes MQTT 5 exchanges over TLS and mutual TLS against Mosquitto. It rejects an unknown CA, a wrong hostname and a missing client certificate. The fixture supplies extra verification-disable settings to confirm that the adapter discards them. The same broker script retains WS/WSS and proxy checks.
+
+A test connects over TCP and WebSocket to brokers on `127.0.0.1` and `::1`. It checks the server name that the broker sees and that a certificate without the address is rejected.
 
 The opening model checks authentication before MQTT, first failure and release of opening resources. It abstracts cryptography, byte contents, event-loop timing, native TLS buffers and MQTT acknowledgment processing.
 
