@@ -165,18 +165,19 @@ test('PUBACK and PUBREC leave in arrival order, and the next handler does not wa
   expect(answers(connection.frames).slice(4)).toEqual(['PUBCOMP 1', 'PUBCOMP 3']);
 });
 
-test('a QoS 2 publication holds its place until PUBREL, and a QoS 1 publication until PUBACK', async () => {
+test('a QoS 2 publication holds its place until PUBCOMP, and a QoS 1 publication until PUBACK', async () => {
   const { connection, handler, ends } = await receiver({ receiveMaximum: 2 });
   connection.deliver(publish(1, 2));
   connection.deliver(publish(2, 1));
   await settle();
   await handler.finish();
   await handler.finish();
-  // The PUBACK freed one place. The QoS 2 publication waits for PUBREL and holds the other.
+  // The PUBACK freed one place. The QoS 2 publication holds the other until its PUBCOMP.
   connection.deliver(publish(3, 1));
   await settle();
   expect(ends).toEqual([]);
   connection.deliver(pubrel(1));
+  await settle();
   connection.deliver(publish(4, 1));
   await settle();
   expect(ends).toEqual([]);
@@ -347,4 +348,32 @@ test('the PUBCOMP for an exchange of an earlier connection gives no place back i
   await kept.handler.finish();
   expect(answers(kept.connection.frames)).toEqual(['PUBCOMP 1', 'PUBACK 2', 'PUBACK 3']);
   expect(kept.ends).toEqual([]);
+});
+
+test.each([1, 2])(
+  'a QoS 2 publication holds its place until the client writes its PUBCOMP, with Receive Maximum %i',
+  async (receiveMaximum) => {
+    const { connection, handler } = await receiver({ receiveMaximum });
+    for (let id = 1; id <= receiveMaximum; id++) connection.deliver(publish(id, 2));
+    await settle();
+    for (let id = 1; id <= receiveMaximum; id++) await handler.finish();
+    // The broker sends the PUBLISH before it can have the PUBCOMP.
+    connection.deliver(pubrel(1));
+    connection.deliver(publish(9, 2));
+    await settle();
+    expect(answers(connection.frames).at(-1)).toBe('DISCONNECT 147');
+    expect(handler.calls).not.toContain('m9');
+  },
+);
+
+test('a PUBLISH that reuses a Packet Identifier before its PUBCOMP is a protocol error', async () => {
+  const { connection, handler } = await receiver({ receiveMaximum: 4 });
+  connection.deliver(publish(1, 2));
+  await settle();
+  await handler.finish();
+  connection.deliver(pubrel(1));
+  connection.deliver(publish(1, 2));
+  await settle();
+  expect(answers(connection.frames).at(-1)).toBe('DISCONNECT 130');
+  expect(handler.calls).toEqual(['m1']);
 });

@@ -114,6 +114,11 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
   onQosTwoMessage?: (packet: QosTwoMessage<PublishMessage<Bytes>>) => void | Promise<void>;
 }
 
+/**
+ * Where a QoS 2 publication of this connection is. `received` waits for its PUBREC, `acknowledged` for its PUBREL and
+ * `released` for the write of its PUBCOMP.
+ */
+type InboundExchange = 'received' | 'acknowledged' | 'released';
 type DeadlineOwner = 'operation' | 'inbound-publish' | 'outbound-publish' | 'auto-ping';
 
 /** Whether the option `name` holds a handler. A value that is neither undefined nor a function is an invalid argument. */
@@ -233,16 +238,15 @@ class PortableClient<Bytes extends Uint8Array> {
   private inboundQos: 0 | 1 | 2 = 0;
   private readonly receiveMaximum: number;
   // The inbound publications that hold a place in the Receive Maximum. A QoS 1 publication leaves when its PUBACK is
-  // submitted, and a QoS 2 publication when its PUBREL arrives.
+  // submitted, and a QoS 2 publication when its PUBCOMP is.
   private inboundOutstanding = 0;
   // The deliveries and PUBCOMP writes that have not settled. A handler starts only at 0, so handlers run one at a time
   // and PUBACK and PUBREC leave in arrival order (MQTT-4.6.0-2 and MQTT-4.6.0-3).
   private inboundUnsettled = 0;
   // The publications that wait for their handler, in arrival order.
   private readonly inboundQueue: AcknowledgedMessage<Bytes>[] = [];
-  // The Packet Identifiers of the QoS 2 publications of this connection that hold a place in the Receive Maximum. The
-  // value says whether the client submitted PUBREC.
-  private readonly inboundExchanges = new Map<number, boolean>();
+  // The QoS 2 publications of this connection that hold a place in the Receive Maximum, by Packet Identifier.
+  private readonly inboundExchanges = new Map<number, InboundExchange>();
   // The inbound QoS 2 publications whose exchange has not ended. A session state shares its own, so they outlive the
   // connection.
   private inbound?: InboundQosTwo;
@@ -591,7 +595,10 @@ class PortableClient<Bytes extends Uint8Array> {
       // once the client submitted the first one, and until then the PUBREC that follows the handler answers it.
       const received = this.inboundExchanges.get(packet.messageId);
       if (received !== undefined) {
-        if (received) this.answer({ cmd: 'pubrec', messageId: packet.messageId, reasonCode: 0 });
+        // MQTT-2.2.1-4: the broker may not use the identifier again before it has the PUBCOMP.
+        if (received === 'released')
+          this.rejectProtocolInput(new ProtocolInputError('MQTT PUBLISH reused a Packet Identifier before PUBCOMP', 0x82));
+        else if (received === 'acknowledged') this.answer({ cmd: 'pubrec', messageId: packet.messageId, reasonCode: 0 });
         return;
       }
     }
@@ -602,7 +609,7 @@ class PortableClient<Bytes extends Uint8Array> {
       return;
     }
     this.inboundOutstanding += 1;
-    if (packet.qos === 2) this.inboundExchanges.set(packet.messageId, false);
+    if (packet.qos === 2) this.inboundExchanges.set(packet.messageId, 'received');
     if (this.activation === 'active' && this.inboundUnsettled === 0) this.deliver(packet);
     else this.inboundQueue.push(packet);
   }
@@ -675,7 +682,7 @@ class PortableClient<Bytes extends Uint8Array> {
           await Promise.resolve();
         }
         if (this.failure || this.closing) return;
-        this.inboundExchanges.set(messageId, true);
+        if (this.session?.commit === undefined) this.advanceExchange('pubrec', messageId);
         await this.sendPacket({ cmd: 'pubrec', messageId, reasonCode: 0 });
         this.wrote = true;
       }, 'inbound-publish');
@@ -690,6 +697,21 @@ class PortableClient<Bytes extends Uint8Array> {
   private failInbound(reason: unknown): void {
     if (!this.failure && !this.closing)
       void this.abort(reason instanceof Error ? endingFailure(reason) : new Error('MQTT inbound delivery failed')).catch(() => {});
+  }
+
+  /**
+   * The client writes a PUBREC or PUBCOMP next, after any commit that it had to wait for. From then on the broker may
+   * send the PUBREL, or another publication. The state changes before the write, because the broker can answer before the
+   * write settles.
+   */
+  private advanceExchange(cmd: 'pubrec' | 'pubcomp', messageId: number): void {
+    const exchange = this.inboundExchanges.get(messageId);
+    if (cmd === 'pubrec') {
+      if (exchange === 'received') this.inboundExchanges.set(messageId, 'acknowledged');
+    } else if (exchange === 'released') {
+      this.inboundExchanges.delete(messageId);
+      this.inboundOutstanding -= 1;
+    }
   }
 
   /** A delivery or a PUBCOMP write settled. The next publication starts once none is left. */
@@ -739,7 +761,7 @@ class PortableClient<Bytes extends Uint8Array> {
     }
     const received = this.inboundExchanges.get(messageId);
     // The client has sent no PUBREC, so `release` must not end the record that an earlier connection may have left.
-    const released = received === false ? 'handling' : this.inbound?.release(messageId);
+    const released = received === 'received' ? 'handling' : this.inbound?.release(messageId);
     if (released === undefined) {
       this.answerUnknown({ cmd: 'pubcomp', messageId, reasonCode: this.unknownIdentifierReason() });
       return;
@@ -754,8 +776,7 @@ class PortableClient<Bytes extends Uint8Array> {
       this.answer({ cmd: 'pubcomp', messageId, reasonCode: 0 });
       return;
     }
-    this.inboundExchanges.delete(messageId);
-    this.inboundOutstanding -= 1;
+    this.inboundExchanges.set(messageId, 'released');
     this.inboundUnsettled += 1;
     this.answer({ cmd: 'pubcomp', messageId, reasonCode: 0 }, true);
   }
@@ -788,6 +809,7 @@ class PortableClient<Bytes extends Uint8Array> {
   private answer(packet: Readonly<Extract<ClientPacket, { cmd: 'pubrec' | 'pubrel' | 'pubcomp' }>>, endsExchange = false): void {
     void this.run(async () => {
       await Promise.resolve();
+      if (endsExchange && this.session?.commit === undefined) this.advanceExchange('pubcomp', packet.messageId);
       await this.sendPacket(packet);
       this.wrote = true;
     }, 'inbound-publish')
@@ -966,6 +988,7 @@ class PortableClient<Bytes extends Uint8Array> {
         // MQTT-3.14.4-1: nothing follows a DISCONNECT that became due during the wait. A session that ended before the
         // call has no wait, and its change may not be durable either.
         if (this.writesEnded) throw this.writesEnded;
+        this.advanceExchange(packet.cmd, packet.messageId);
       }
       await send(packet);
     };

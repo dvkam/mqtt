@@ -227,6 +227,7 @@ const models: readonly VerificationCase[] = [
   ['QosTwoInbound', 'QosTwoInboundDuplicate', 'DeliveredOnce'],
   ['QosTwoInbound', 'QosTwoInboundRestart', 'DeliveredOnce'],
   ['QosTwoInbound', 'QosTwoInboundSlot', 'BoundedWindow'],
+  ['QosTwoInbound', 'QosTwoInboundEarly', 'BoundedWindow'],
   ['QosTwoInbound', 'QosTwoInboundKeep', 'FailedHandlerForgets'],
   ['QosTwoInbound', 'QosTwoInboundLate', 'NoAnswerAfterStop'],
   ['QosTwoInbound', 'QosTwoInboundShared', 'DeliveredOnce'],
