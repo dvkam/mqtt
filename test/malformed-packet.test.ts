@@ -5,6 +5,7 @@ import { exchangeBroker, settle } from './experiments/exchange-broker.js';
 
 const malformed = [
   ['reserved DISCONNECT flags', [0xe1, 0]],
+  ['reserved AUTH flags', [0xf1, 0]],
   ['invalid PUBREL flags', [0x60]],
   ['invalid flags before the direction check', [0x11]],
   ['both PUBLISH QoS bits', [0x36]],
