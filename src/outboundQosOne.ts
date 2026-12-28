@@ -125,10 +125,11 @@ export class OutboundQosOne<Item> {
     this.dispatched = dispatched;
   }
 
-  async enqueue(outgoing: Item, releaseBudget: () => void, signal?: Readonly<AbortSignal>): Promise<void> {
+  // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every QoS 1 and QoS 2 publish. docs/measurements.md#fewer-objects-per-publish records the cost.
+  enqueue(outgoing: Item, releaseBudget: () => void, signal?: Readonly<AbortSignal>): Promise<void> {
     if (this.stopped) {
       releaseBudget();
-      throw this.stopped;
+      return Promise.reject(this.stopped);
     }
     return new Promise((resolve, reject) => {
       if (signal === undefined) this.queued.add({ outgoing, releaseBudget, resolve, reject, cancellation: undefined });

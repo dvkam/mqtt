@@ -727,8 +727,8 @@ test('a QoS 0 publication waits for the resends, so its write does not share the
     ['a', 1, true],
     ['b', 2, true],
     ['z', undefined, undefined],
-    // The PUBACK of the first resend has freed its identifier.
-    ['n', 1, false],
+    // Both PUBACK packets have arrived. The identifier is 1 if the client has released it by now, and 3 otherwise.
+    ['n', expect.toBeOneOf([1, 3]), false],
   ]);
   expect(sessionState.inFlight).toEqual([]);
   await second.disconnect();

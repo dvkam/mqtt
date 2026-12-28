@@ -2,7 +2,7 @@
 \* Rule: One timer covers every pending QoS 0 write. Each write keeps its own deadline. The session retires no
 \* earlier than the earliest deadline, and retirement clears every pending write.
 \* Source: src/qosZeroWrites.ts (QosZeroWrites, run, wake, arm, retire)
-\* Source: src/portable.ts (publish)
+\* Source: src/portable.ts (startPublish)
 \* Tests: test/operation-timeout.test.ts
 \* Mapping: Write is run. Finish is a write settling, where run compares the earliest deadline with the clock. Tick
 \* is the clock. Wake is wake, which arms the timer for the earliest pending write or calls onTimeout.

@@ -143,6 +143,40 @@ test('sequential QoS 0 writes share a timer and a later stalled write keeps its 
   }
 });
 
+test.each([1, 2, 3])('%i of four QoS 0 writes settle in any order and the others keep their deadlines', async (settled) => {
+  vi.useFakeTimers();
+  const orders = (left: readonly number[]): readonly (readonly number[])[] =>
+    left.length === 0 ? [[]] : left.flatMap((id) => orders(left.filter((other) => other !== id)).map((rest) => [id, ...rest]));
+  for (const order of orders([0, 1, 2, 3])) {
+    const peer = stalledPeer();
+    const client = await connectPortable(peer.transport, { clientId: 'write-order', timeoutMs: 100 });
+    const outcomes: Promise<unknown>[] = [];
+    for (const id of [0, 1, 2, 3]) {
+      outcomes.push(
+        client.publish('a', String(id)).then(
+          () => 'sent',
+          (reason: unknown) => reason,
+        ),
+      );
+      await vi.advanceTimersByTimeAsync(10);
+    }
+    const failure = new Error('write failed');
+    for (const [index, id] of order.slice(0, settled).entries()) {
+      if (index === 1) entryAt(peer.writes, id).reject(failure);
+      else entryAt(peer.writes, id).resolve();
+      expect(await outcomes[id]).toBe(index === 1 ? failure : 'sent');
+    }
+    const pending = order.slice(settled);
+    // The write with number `id` started at 10 * id, and the clock is at 40.
+    await vi.advanceTimersByTimeAsync(10 * Math.min(...pending) + 59);
+    expect(peer.close).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(peer.close).toHaveBeenCalledExactlyOnceWith(true);
+    for (const id of pending) expect(await outcomes[id]).toMatchObject({ code: 'ERR_MQTT_TIMEOUT', fatal: true });
+    expect(vi.getTimerCount()).toBe(0);
+  }
+});
+
 test('an expired QoS 0 write retires a later write that completes before the shared timer wakes', async () => {
   vi.useFakeTimers();
   const peer = stalledPeer();

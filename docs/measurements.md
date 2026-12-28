@@ -178,6 +178,23 @@ On 28 December 2026 one shared timer replaced a timer, an extra promise and a `P
 
 QoS 0 did not change. `packed-qos1-qos2.ts` sampled 10,057 bytes per QoS 1 publish before and 9,224 after, and 18,601 and 16,960 at QoS 2. [Deadline model](../verification/OperationDeadline.tla)
 
+### Fewer objects per publish
+
+On 28 December 2026 the publish path lost several short-lived objects per message. Pending QoS 0 writes form a linked list instead of a `Map`. `publish`, `send` and the QoS 1 queue return the promise they were given and are not `async`. The encoder checks the packet's fields without an array of their names, and `send` creates a function for a write only when that write waits or is the CONNECT. Both builds alternated in one process on a laptop with an i7-7500U and Node 26.13.0. The table shows the time per message against the build before, with a 95% interval.
+
+| Message | New against old | Old against old |
+| --- | --- | --- |
+| Publish QoS 0 | 0.819 (0.803 to 0.832) | 1.001 (0.978 to 1.035) |
+| Publish QoS 1 | 0.905 (0.882 to 0.935) | 0.998 (0.982 to 1.018) |
+| Publish QoS 2 | 0.936 (0.914 to 0.961) | 1.002 (0.979 to 1.025) |
+| Receive QoS 0 | 0.996 (0.987 to 1.006) | 1.003 (0.987 to 1.020) |
+| Receive QoS 1 | 0.952 (0.938 to 0.969) | 0.991 (0.979 to 1.002) |
+| Receive QoS 2 | 0.957 (0.945 to 0.969) | 1.003 (0.986 to 1.027) |
+
+The packed benches sampled 3,063 bytes per QoS 0 publish before and 1,758 after, 7,958 and 6,532 at QoS 1, and 14,778 and 12,828 at QoS 2. [Write list](../src/qosZeroWrites.ts)
+
+A prototype changed one thing at a time and measured QoS 0 publishes in the same way. The linked list took 0.887 of the time, `send` without `async` 0.921, `publish` without `async` 0.941 and the field check 1.009. The field check stays because it saves an array per packet.
+
 ### Forwarded and async promises
 
 `promise-function-async` asks for an `async` function wherever a function returns a promise, and `require-await` asks an `async` function to wait for something or to return a promise. [The benchmark](../test/bench/promise-forwarding.ts) measures what each form costs for a call that returns a promise it was given, which is what the QoS 0 publish path and a transport writer do. It has no client and no I/O. Three runs under Node 26.13.0 on Linux x64, 4,000,000 calls per timing and 100,000 calls per allocation reading:
