@@ -39,7 +39,8 @@
   },
   "files": [
     "dist",
-    "!dist/journalFormat.*"
+    "!dist/journalFormat.*",
+    "!dist/**/*.js.map"
   ],
   "sideEffects": [
     "./dist/browserRoot.js"

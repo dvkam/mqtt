@@ -139,6 +139,9 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/mqtt-artifact"
           pnpm pack --pack-destination "$RUNNER_TEMP/mqtt-artifact"
+      # Shows what a release would contain. A dry run needs no account and uploads nothing.
+      - name: Dry-run the npm release
+        run: npm publish --dry-run --tag next "$RUNNER_TEMP"/mqtt-artifact/*.tgz
       - uses: actions/upload-artifact@v7
         with:
           name: mqtt-tarball
@@ -157,6 +160,7 @@ jobs:
           npm install --prefix "$consumer" --engine-strict --ignore-scripts --no-audit --no-fund "ws@$(node -p "require('./package.json').devDependencies.ws")"
           pnpm exec tsc -p "$consumer/tsconfig.json"
           (cd "$consumer" && node --input-type=module -e 'import * as root from "mqtt"; import { createWebSocketClient } from "mqtt/ws"; if (typeof createWebSocketClient !== "function" || "connect" in root) process.exit(1);')
+          (cd "$consumer" && node --input-type=commonjs -e 'import("mqtt").then(({ createTcpClient }) => { if (typeof createTcpClient !== "function") process.exit(1); });')
       - name: Check the packed bundle sizes
         run: node test/packed/bundle-size.ts "$RUNNER_TEMP/mqtt-consumer" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Run the MQTT 5 echo against Mosquitto

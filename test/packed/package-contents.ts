@@ -42,12 +42,13 @@ for (const [path, name] of Object.entries(modules)) {
   assert.throws(() => consumerRequire.resolve(specifier), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' }, specifier);
 }
 
-// Each source module ships its JavaScript, declaration and source map except for the private journal format.
+// Each source module ships its JavaScript and its declaration, except for the private journal format. A source map would
+// name a file in src/ that the package does not contain, and Vite warns about every such map.
 const expectedFiles = ['LICENSE.md', 'README.md', 'package.json'];
 for (const source of readdirSync(resolve(import.meta.dirname, '../../src'), { recursive: true, encoding: 'utf8' })) {
   if (!source.endsWith('.ts') || source.endsWith('.d.ts') || source === 'journalFormat.ts') continue;
   const stem = join('dist', source.slice(0, -3));
-  expectedFiles.push(stem + '.js', stem + '.d.ts', stem + '.js.map');
+  expectedFiles.push(stem + '.js', stem + '.d.ts');
 }
 const files: string[] = [];
 for (const entry of readdirSync(installed, { recursive: true, withFileTypes: true })) {

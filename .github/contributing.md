@@ -33,6 +33,8 @@ Compare installed baseline and candidate packages with the same workload, as [Pa
 
 ## Releases and governance
 
+Add an entry to [CHANGELOG.md](../CHANGELOG.md) under Unreleased when an application can notice your change. Update [the supported platforms](../docs/support.md) when CI starts or stops checking a version. CI runs `npm publish --dry-run` on the tarball of each change.
+
 The publishing name, ownership and opt-in canary process remain in [#24](https://github.com/dvkam/mqtt/issues/24). A tarball artifact is a testable preview, not an npm release. Do not publish under the inherited package identity without resolving that work.
 
 Issue [#48](https://github.com/dvkam/mqtt/issues/48) tracks license verification, inherited media, and a maintainer-approved conduct reporting contact. The existing conduct file still needs that review; do not assume its inherited contact represents this fork.
