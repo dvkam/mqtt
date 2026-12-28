@@ -692,9 +692,9 @@ The implementation departs from the #155 proposal in the places below. They were
 
 Update, 28 December 2026: the pull request for `feat/complete-error-codes` gives a code to every error that the client creates, before the API is frozen. A later change of an error's class or code would break its readers.
 
-- Invalid options report `ERR_MQTT_INVALID_ARGUMENT`. The check `instanceof RangeError` stops working for them. One class for every error of the client was judged worth more than that check.
+- Invalid options report `ERR_MQTT_INVALID_ARGUMENT`. The check `instanceof RangeError` stops working for them. An invalid `drainTimeoutMs` or `reasonCode` of `disconnect()` had that code already, and its `cause` no longer holds a `RangeError`. One class for every error of the client was judged worth more than that check.
 - A publication that the write budget refuses rejects with `ERR_MQTT_CAPACITY`. A refused control packet ends the session with `ERR_MQTT_TRANSPORT`. It does not use `ERR_MQTT_CAPACITY`, because that error rejects every pending call, and a caller that retries on `ERR_MQTT_CAPACITY` would retry on a session that ended.
-- Broker input over a receive limit reports the new code `ERR_MQTT_RECEIVE_LIMIT`, for the same reason. The reconnecting client retries on it, as it did on the `RangeError`.
+- Broker input over a receive limit reports the new code `ERR_MQTT_RECEIVE_LIMIT`, for the same reason. The reconnecting client retries on it, as it did on the `RangeError`. A custom transport over `ws` that passes on the raw `RangeError` of `ws` now makes that client stop. It has to pass an error with the new code, as [the transport guide](byte-transport.md) says.
 - Errors from outside the client keep their class. [docs/errors.md](errors.md#errors-from-outside-the-client) lists them.
 
 What follows: one #155 acceptance item is open. Some tests still assert only the message of a rejection that now has a code, and no check fails when `src/` adds an uncoded error.

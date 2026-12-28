@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'vitest';
+import { encodePacket } from '../src/codec.js';
 import { validateTopic, validateTopics } from '../src/util/validateTopic.js';
 
 describe('topic filter wildcards', () => {
@@ -44,4 +45,27 @@ describe('MQTT topic filter strings', () => {
     expect(validateTopics(['é'.repeat(32_767) + 'a'])).toBeNull();
     expect(validateTopics([])).toBe('empty_topic_list');
   });
+});
+
+// The client checks a filter before it takes a Packet Identifier. A filter that only the encoder refuses would end the session.
+test('the validator and the SUBSCRIBE encoder accept the same filters', () => {
+  const levels = ['$share', 'g', '', '+', '#', 'a+'];
+  let filters = levels;
+  const disagreements: string[] = [];
+  let accepted = 0;
+  for (let depth = 1; depth <= 5; depth++) {
+    for (const filter of filters) {
+      let encodes = true;
+      try {
+        encodePacket({ cmd: 'subscribe', messageId: 1, topics: [filter] }, { sharedSubscriptions: true });
+      } catch {
+        encodes = false;
+      }
+      if (encodes) accepted++;
+      if (validateTopic(filter) !== encodes) disagreements.push(filter);
+    }
+    filters = filters.flatMap((filter) => levels.map((level) => filter + '/' + level));
+  }
+  expect(disagreements).toEqual([]);
+  expect(accepted).toBeGreaterThan(100);
 });

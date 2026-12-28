@@ -21,7 +21,10 @@ export interface MqttErrorDetails {
    * `ERR_MQTT_CAPACITY` and `ERR_MQTT_INVALID_ARGUMENT` and to true for every other code.
    */
   readonly fatal?: boolean;
-  /** The MQTT reason code the broker sent, or the one the client sent in DISCONNECT. */
+  /**
+   * The MQTT reason code that the broker sent, or the DISCONNECT reason for what the client found. The client does not send
+   * that DISCONNECT before it accepted CONNACK or once it is disconnecting.
+   */
   readonly reasonCode?: number;
   /** The MQTT 5 Reason String the broker sent. */
   readonly reasonString?: string;

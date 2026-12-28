@@ -94,7 +94,7 @@ export class PacketFramer {
   push(bytes: ReadonlyBytes): void {
     this.assertOpen();
     if (this.ended) throw new Error('MQTT decoder has ended');
-    if (this.pushing) throw this.reject(new Error('MQTT decoder input is reentrant'));
+    if (this.pushing) throw this.reject(new MqttError('ERR_MQTT_TRANSPORT', 'MQTT decoder input is reentrant'));
     this.pushing = true;
     try {
       let index = 0;
@@ -151,7 +151,7 @@ export class PacketFramer {
 
   finish(): void {
     this.assertOpen();
-    if (this.pushing) throw this.reject(new Error('MQTT decoder completion is reentrant'));
+    if (this.pushing) throw this.reject(new MqttError('ERR_MQTT_TRANSPORT', 'MQTT decoder completion is reentrant'));
     if (this.header !== undefined) throw this.reject(new MqttError('ERR_MQTT_TRANSPORT', 'Truncated MQTT packet at end of input'));
     this.ended = true;
     this.open = false;

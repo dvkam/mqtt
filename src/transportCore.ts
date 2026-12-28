@@ -29,6 +29,7 @@ import { captureWill, type WillMessage, type WillOptions } from './will.js';
 import { isSessionExpiryInterval, sessionBinding, type SessionLease, type SessionState } from './sessionState.js';
 import { encodeWithInboundTopicAliasMaximum, type ClientPacket } from './wireCodec.js';
 import type { ReadonlyDeep } from './util/bytes.js';
+import { checkConnectionSignal } from './util/signal.js';
 import { validateMqttString } from './util/validateTopic.js';
 import { OutboundTopicAliases, resolveOutboundTopicAliasMaximum } from './outboundTopicAliases.js';
 
@@ -214,6 +215,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
       ? reason
       : Object.assign(new MqttError('ERR_MQTT_ABORTED', name + ' connection aborted', { cause: reason }), { name: 'AbortError' });
   };
+  checkConnectionSignal(signal);
   if (isAborted()) throw abortReason();
 
   const timeoutMs = resolveTimeout(options.timeoutMs);

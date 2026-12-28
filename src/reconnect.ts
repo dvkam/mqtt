@@ -1,4 +1,5 @@
 import { notifyObserver } from './diagnostics.js';
+import { checkConnectionSignal } from './util/signal.js';
 import { validateTopic } from './util/validateTopic.js';
 import { MqttError, transportFailure, type MqttErrorCode } from './mqttError.js';
 import type {
@@ -162,7 +163,7 @@ export type ReconnectEvent<Bytes extends Uint8Array = Uint8Array> =
     }>;
 
 /**
- * The reconnect policy. `createReconnectingClient` throws `ERR_MQTT_INVALID_ARGUMENT` at once when a value in it is invalid, or when
+ * The reconnect policy. `createReconnectingClient` throws `ERR_MQTT_INVALID_ARGUMENT` at once when a value in it is invalid, when `signal` is not an AbortSignal, or when
  * `resume` is set and the factory options have no `sessionExpiryInterval` from 1 to 4,294,967,295.
  */
 export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
@@ -278,10 +279,34 @@ function refusedConnack(error: Readonly<Error>): boolean {
   return error instanceof MqttError && error.code === 'ERR_MQTT_REFUSED' && error.fatal && error.cause === undefined;
 }
 
+function invalid(message: string): MqttError {
+  return new MqttError('ERR_MQTT_INVALID_ARGUMENT', message);
+}
+
+/** A checked copy of a subscription, without the options it does not set. */
+function captureIntent<Bytes extends Uint8Array>(entry: Readonly<SubscriptionIntent<Bytes>>): SubscriptionIntent<Bytes> {
+  const given: unknown = entry;
+  if (typeof given !== 'object' || given === null) throw invalid('An MQTT subscription must be an object');
+  const { topic, qos, noLocal, retainAsPublished, retainHandling, onMessage } = entry;
+  if (!validateTopic(topic)) throw invalid('Invalid MQTT subscription topic filter');
+  const { level, handler }: Readonly<Record<'level' | 'handler', unknown>> = { level: qos, handler: onMessage };
+  if (level !== undefined && level !== 0 && level !== 1 && level !== 2) throw invalid('Invalid MQTT subscription QoS');
+  if (handler !== undefined && typeof handler !== 'function') throw invalid('Invalid MQTT subscription handler');
+  const problem = subscriptionFlagsProblem(topic, { noLocal, retainAsPublished, retainHandling });
+  if (problem !== undefined) throw invalid(problem);
+  return {
+    topic,
+    ...(qos === undefined ? {} : { qos }),
+    ...(noLocal === undefined ? {} : { noLocal }),
+    ...(retainAsPublished === undefined ? {} : { retainAsPublished }),
+    ...(retainHandling === undefined ? {} : { retainHandling }),
+    ...(onMessage === undefined ? {} : { onMessage }),
+  };
+}
+
 function milliseconds(value: number | undefined, fallback: number, name: string): number {
   if (value === undefined) return fallback;
-  if (!(Number.isFinite(value) && value >= 0))
-    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', name + ' must be a finite number of 0 or more');
+  if (!(Number.isFinite(value) && value >= 0)) throw invalid(name + ' must be a finite number of 0 or more');
   return value;
 }
 
@@ -322,38 +347,23 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
 ): ReconnectingClient<Bytes> {
   const initialDelayMs = milliseconds(reconnect.initialDelayMs, 1000, 'initialDelayMs');
   const maxDelayMs = Math.max(initialDelayMs, milliseconds(reconnect.maxDelayMs, 30_000, 'maxDelayMs'));
-  const maxAttempts = reconnect.maxAttempts ?? 10;
-  if (!(maxAttempts >= 0)) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'maxAttempts must be a number of 0 or more');
+  const { maxAttempts = 10, random = Math.random, onReconnect, resume = false, subscriptions = [] } = reconnect;
+  // The types exclude the values that some of these checks catch, but a JavaScript caller can pass them.
+  if (typeof maxAttempts !== 'number' || !(maxAttempts >= 0)) throw invalid('maxAttempts must be a number of 0 or more');
   const stableAfterMs = milliseconds(reconnect.stableAfterMs, maxDelayMs, 'stableAfterMs');
-  const random = reconnect.random ?? Math.random;
-  // Each field is read once. A getter that throws later would otherwise leave an attempt that never ends.
-  const intents = (reconnect.subscriptions ?? []).map(
-    ({ topic, qos, noLocal, retainAsPublished, retainHandling, onMessage }: Readonly<SubscriptionIntent<Bytes>>) => ({
-      topic,
-      ...(qos === undefined ? {} : { qos }),
-      ...(noLocal === undefined ? {} : { noLocal }),
-      ...(retainAsPublished === undefined ? {} : { retainAsPublished }),
-      ...(retainHandling === undefined ? {} : { retainHandling }),
-      ...(onMessage === undefined ? {} : { onMessage }),
-    }),
-  );
-  for (const intent of intents) {
-    const { topic, qos, onMessage }: Readonly<Partial<Record<'topic' | 'qos' | 'onMessage', unknown>>> = intent;
-    if (typeof topic !== 'string' || !validateTopic(topic))
-      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT subscription topic filter');
-    if (qos !== undefined && qos !== 0 && qos !== 1 && qos !== 2)
-      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT subscription QoS');
-    if (onMessage !== undefined && typeof onMessage !== 'function')
-      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT subscription handler');
-    const problem = subscriptionFlagsProblem(topic, intent);
-    if (problem !== undefined) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', problem);
-  }
-  const { onReconnect } = reconnect;
+  if (typeof random !== 'function') throw invalid('random must be a function');
+  if (onReconnect !== undefined && typeof onReconnect !== 'function') throw invalid('onReconnect must be a function');
+  if (typeof resume !== 'boolean') throw invalid('resume must be a boolean');
+  const list: unknown = subscriptions;
+  if (!Array.isArray(list)) throw invalid('subscriptions must be an array');
+  // Each entry and each field is read once. A getter that throws later would otherwise leave an attempt that never ends.
+  const intents: SubscriptionIntent<Bytes>[] = [];
+  for (const entry of subscriptions) intents.push(captureIntent(entry));
   const userSignal = options.signal;
+  checkConnectionSignal(userSignal);
   const userEnd = options.onSessionEnd;
-  const resume = reconnect.resume === true;
   if (resume && !isSessionExpiryInterval(options.sessionExpiryInterval, 1))
-    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'resume needs a sessionExpiryInterval from 1 to 4294967295');
+    throw invalid('resume needs a sessionExpiryInterval from 1 to 4294967295');
 
   let state: 'connecting' | 'connected' | 'waiting' | 'stopped' = 'connecting';
   // The number of sessions reported in a connected event.

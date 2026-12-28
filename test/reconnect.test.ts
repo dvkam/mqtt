@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { ByteTransport } from '../src/byteTransport.js';
 import { MqttError } from '../src/mqttError.js';
 import { createTransportClient } from '../src/portableClient.js';
-import { createReconnectingClient, type ReconnectEvent, type ReconnectOptions } from '../src/reconnect.js';
+import { createReconnectingClient, type ReconnectEvent, type ReconnectOptions, type SubscriptionIntent } from '../src/reconnect.js';
 import type { ByteClientOptions } from '../src/transportCore.js';
 import { broker } from './experiments/scripted-broker.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
@@ -463,6 +463,56 @@ test('retries after a broker packet over maxPacketBytes', async () => {
   await client.disconnect();
 });
 
+test.each<readonly [name: string, value: unknown, message: string]>([
+  ['random', 1, 'random must be a function'],
+  ['onReconnect', {}, 'onReconnect must be a function'],
+  ['resume', 'true', 'resume must be a boolean'],
+  ['maxAttempts', '2', 'maxAttempts must be a number of 0 or more'],
+  ['initialDelayMs', '5', 'initialDelayMs must be a finite number of 0 or more'],
+  ['random', null, 'random must be a function'],
+  ['maxAttempts', null, 'maxAttempts must be a number of 0 or more'],
+  ['subscriptions', 'a', 'subscriptions must be an array'],
+  ['subscriptions', [null], 'An MQTT subscription must be an object'],
+  ['subscriptions', Array(1), 'An MQTT subscription must be an object'],
+])('rejects the reconnect option %s: %j', (name, value, message) => {
+  const peer = broker();
+  expect(() =>
+    createReconnectingClient(
+      (options: ReadonlyDeep<ByteClientOptions>) => createTransportClient(peer.transport, options),
+      { clientId: 'invalid' },
+      { [name]: value },
+    ),
+  ).toThrow(new MqttError('ERR_MQTT_INVALID_ARGUMENT', message));
+  expect(peer.connections).toHaveLength(0);
+});
+
+test('reads each subscription once', async () => {
+  const peer = broker();
+  const subscriptions: ReadonlyDeep<SubscriptionIntent>[] = [];
+  let reads = 0;
+  Object.defineProperty(subscriptions, 0, {
+    enumerable: true,
+    get() {
+      reads++;
+      return { topic: 'a' };
+    },
+  });
+  const { client } = reconnecting(peer.transport, { subscriptions });
+  await client.session();
+  expect(reads).toBe(1);
+  expect(peer.received(0).topics).toEqual(['a']);
+  await client.disconnect();
+});
+
+test('rejects a signal that is not an AbortSignal at once', () => {
+  const peer = broker();
+  const invalid: Record<string, unknown> = { signal: {} };
+  expect(() => reconnecting(peer.transport, {}, invalid)).toThrow(
+    new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT connection signal must be an AbortSignal'),
+  );
+  expect(peer.connections).toHaveLength(0);
+});
+
 test('stops for a username that no attempt can send', async () => {
   const peer = broker();
   const { client, events } = reconnecting(peer.transport, {}, { username: 'nul\u0000' });
@@ -520,6 +570,11 @@ test.each([0, 1] as const)('retries after a QoS %i handler threw a value that is
 
 test.each([
   ['a topic that is not a string', (): Record<string, unknown> => ({ topic: 5 }), 'Invalid MQTT subscription topic filter'],
+  [
+    'a shared filter without a filter after the group',
+    (): Record<string, unknown> => ({ topic: '$share/g' }),
+    'Invalid MQTT subscription topic filter',
+  ],
   ['an invalid topic filter', (): Record<string, unknown> => ({ topic: 'a/#/b' }), 'Invalid MQTT subscription topic filter'],
   ['an unsupported QoS', (): Record<string, unknown> => ({ topic: 'a', qos: 3 }), 'Invalid MQTT subscription QoS'],
 ])('rejects a subscription with %s before any attempt', (_name, make, message) => {

@@ -957,7 +957,8 @@ class PortableClient<Bytes extends Uint8Array> {
     const publication = capturePublication(
       topic,
       payload,
-      options,
+      // A JavaScript caller can pass null. It means no options here, as it does for subscribe and disconnect.
+      options ?? undefined,
       this.retainAvailable,
       this.publications.byteLimit,
       this.publications.packetLimit,

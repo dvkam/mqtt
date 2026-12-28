@@ -402,7 +402,7 @@ test.each(['push', 'finish'] as const)('reentrant %s fails permanently before an
   const failure = captureFailure(() => {
     decoder.push(publication);
   });
-  expect(failure).toBeInstanceOf(Error);
+  expect(failure).toMatchObject({ code: 'ERR_MQTT_TRANSPORT', fatal: true });
   expect(
     captureFailure(() => {
       decoder.push(publication);

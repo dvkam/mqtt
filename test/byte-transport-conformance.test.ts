@@ -7,6 +7,7 @@ import { build, normalizePath } from 'vite';
 import { describe, expect, test, vi } from 'vitest';
 import type { ByteInbound, ByteTransport, ByteWriter, OpenContext } from '../src/byteTransport.js';
 import type { SessionEnd } from '../src/session.js';
+import { createSessionState } from '../src/sessionState.js';
 import type { BytePlatform } from '../src/bytePlatform.js';
 import { nodePlatform } from '../src/nodePlatform.js';
 import { portablePlatform } from '../src/portablePlatform.js';
@@ -855,6 +856,18 @@ describe('the core while it opens a transport', () => {
       message: `MQTT ${name} must be a string of at most 65,535 UTF-8 bytes without U+0000`,
     });
     expect(peer.opens()).toBe(0);
+  });
+
+  test('a value that is not a signal rejects and leaves the session state free', async () => {
+    const { peer } = memoryPeer();
+    const session = { clientId: 'c', cleanStart: false, sessionExpiryInterval: 60, sessionState: createSessionState() };
+    const invalid: Record<string, unknown> = { signal: {} };
+    await expect(nodeClient(peer.transport, { ...session, ...invalid }).connect()).rejects.toMatchObject({
+      code: 'ERR_MQTT_INVALID_ARGUMENT',
+      message: 'MQTT connection signal must be an AbortSignal',
+    });
+    expect(peer.opens()).toBe(0);
+    await (await nodeClient(peer.transport, session).connect()).disconnect();
   });
 
   test('rejects an invalid option before it opens the transport', async () => {

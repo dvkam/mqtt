@@ -8,7 +8,10 @@ export interface NativeWriteLimits {
 }
 
 export function resolveNativeWriteLimits(options: Readonly<NativeWriteLimits>) {
-  const { maxBufferedBytes = 1024 * 1024, reservedControlBytes = Math.min(128 * 1024, Math.floor(maxBufferedBytes / 4)) } = options;
+  const { maxBufferedBytes = 1024 * 1024 } = options;
+  // A BigInt cannot be divided by a number, so an invalid total has no default reserve.
+  const quarter = Number.isSafeInteger(maxBufferedBytes) ? Math.floor(maxBufferedBytes / 4) : 0;
+  const { reservedControlBytes = Math.min(128 * 1024, quarter) } = options;
   if (
     !Number.isSafeInteger(maxBufferedBytes) ||
     maxBufferedBytes <= 0 ||
