@@ -11,6 +11,41 @@ Two terms used below:
 - The inbound rules are what the client does with each packet the broker sends: which packet types it accepts, how it shapes QoS 0 and QoS 1 messages, how it handles AUTH, and how it closes. At 351f172 the Node clients apply them in `src/nodePacketListener.ts` and `src/nodePacketInput.ts`, and the browser client has its own in `src/browserClient.ts` and `src/browserTransport.ts`.
 - A packet-level seam is a public hook for a custom transport that sends and receives decoded MQTT packets instead of bytes.
 
+## One package with an entry for each platform
+
+Written on 28 December 2026 for [#5](https://github.com/dvkam/mqtt/issues/5). The package already has this layout, and [the move of `ws`](#ws-moves-to-its-own-entry-mqttws) and other entries below record the owner's choices about parts of it. The comparison with split packages was not put to the owner as a question. It can change until the first release.
+
+Question: does each transport get a package of its own?
+
+| Option | Trade-off |
+| --- | --- |
+| One package with the entries `mqtt`, `mqtt/browser`, `mqtt/ws`, `mqtt/portable`, `mqtt/codec` and `mqtt/websocket` (chosen) | One version covers the session core and every transport, so they always match. An application downloads the files of all platforms, but a bundle holds only what it imports. |
+| A core package and one package for each transport | An application installs only its transport. Each fix in the core needs releases that fit together, and an install can hold two versions of the core. Two copies of `MqttError` would exist then. |
+| One entry that chooses the transport from the URL, as MQTT.js 5 does | One import for all platforms. The bundle then has to hold every transport, or the package has to load it at run time. |
+
+Reason, given by the author of this file: splitting saves disk space and nothing in a bundle. The tarball has 170 KB and unpacks to 743 KB, source maps and all platforms included. The package has no runtime dependency, and `ws` is an optional peer that only `mqtt/ws` loads. A browser application with `createBrowserClient` has about a quarter of the size of one with MQTT.js 5.18.1. [Packed bundle sizes](bundle-size.md)
+
+Other clients decided this in different ways:
+
+- MQTT.js 5.18.1 ships one package with one entry. Its `browser` condition selects a prebuilt bundle. The [plan for version 6](https://github.com/mqttjs/MQTT.js/issues/2038) has a package for each transport in one repository. That client starts from about 75 packages in an install, so moving a transport out removes dependencies. Here it would remove none.
+- u8-mqtt 0.6.7 and Opifex 2.4.7 each ship one package with an entry for each platform or role, as this one does.
+
+The parts of the contract, with the reason for each:
+
+| Part of `package.json` | Reason |
+| --- | --- |
+| `type: module`, and no `require` condition | There is one build, so an application cannot load two copies of the client. `require('mqtt')` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`. CommonJS code loads the client with `await import('mqtt')`. |
+| `exports` names six entries and nothing else | A path inside `dist` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`, so files can move without breaking an application. No deep import is public. MQTT.js and u8-mqtt export their build directories. |
+| `browser` before `types` and `import` in the root entry | Conditions match in order. A bundler for browsers gets a module that throws and names `mqtt/browser`, instead of an error about `node:net`. |
+| `types` before `import` | TypeScript also uses the first condition that matches. |
+| `sideEffects` lists `browserRoot.js` only | A bundler may drop every other module that an application does not use. Without this entry it could drop the module whose only purpose is to throw. |
+| `engines` with `^24.24.0 \|\| ^26.13.0` | CI runs the tests on both minimums. An odd release or a later major version is not tested, so the range leaves it out. |
+| `files` with `dist` | npm adds the README, the license and the manifest. Sources and tests stay in the repository. |
+
+The package has no command line tool. MQTT.js ships one in the library, and its plan for version 6 moves the tool to a package of its own because its dependencies reach every application.
+
+What follows: the packed checks install the tarball and compare its files, entries, declarations and bundle sizes with this contract. The package name stays with [#24](https://github.com/dvkam/mqtt/issues/24).
+
 ## Wait for capacity on the publish call
 
 Written on 28 December 2026 for [#154](https://github.com/dvkam/mqtt/issues/154). These options were not put to the owner. The pull request author chose the API below. The owner has not accepted it yet.
