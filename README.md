@@ -178,7 +178,7 @@ The [design decision record](docs/design-decisions.md) records decisions about t
 
 ## Development and evidence
 
-Read the [contribution guide](.github/contributing.md) for local checks and the [CI workflow](.github/workflows/ci.yml) for the platform, packed-consumer and browser jobs. Wider browser and fault coverage remains work under [#23](https://github.com/dvkam/mqtt/issues/23).
+Read the [contribution guide](.github/contributing.md) for local checks and the [CI workflow](.github/workflows/ci.yml) for the platform, packed-consumer and browser jobs. The [capability map](docs/packed-broker.md#capability-map) lists the checks against Mosquitto, EMQX and scripted peers.
 
 The [model notes](verification/README.md) describe bounded lifecycle models and their limits. Models supplement regression and integration tests; they do not prove the entire implementation correct.
 
