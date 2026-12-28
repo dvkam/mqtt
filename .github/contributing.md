@@ -37,4 +37,4 @@ Add an entry to [CHANGELOG.md](../CHANGELOG.md) under Unreleased when an applica
 
 The publishing name, ownership and opt-in canary process remain in [#24](https://github.com/dvkam/mqtt/issues/24). A tarball artifact is a testable preview, not an npm release. Do not publish under the inherited package identity without resolving that work.
 
-Issue [#48](https://github.com/dvkam/mqtt/issues/48) tracks a conduct reporting contact that the maintainer approved. The address in the [code of conduct](code_of_conduct.md) comes from an earlier project and does not belong to this fork.
+In [#48](https://github.com/dvkam/mqtt/issues/48) the maintainer still needs to choose who handles conduct reports and how to reach them. The address in the [code of conduct](code_of_conduct.md) comes from an earlier project and does not belong to this fork.
