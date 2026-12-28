@@ -10,6 +10,14 @@ The session also validates Receive Maximum and Maximum QoS and checks the sessio
 
 [MQTT 5 section 4.12](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html) forbids server AUTH and CONNACK Authentication Method when CONNECT omitted the method. Authentication Data has no agreed interpretation in this profile and is rejected too. This change does not add an authentication exchange or method-selection interface.
 
+## An unanswered Clean Start
+
+A broker that accepts Clean Start replaces the old session, even if its CONNACK never reaches the client. Session Present on the next connection can then refer to the new session. Repeating an old PUBLISH or PUBREL there would continue an exchange the broker discarded. An old inbound QoS 2 Packet Identifier could also hide a new message.
+
+If a `sessionState` already holds a session and the transport took a CONNECT with `cleanStart: true` without a valid answer, `connect()` with that state and `cleanStart: false` rejects with `ERR_MQTT_INVALID_ARGUMENT` before opening the transport. This also applies with `adoptBrokerSession`. Read `sessionState.inFlight` for the unfinished publications. Connect with `cleanStart: true` again to start a new session and clear the old state. A [reconnecting client](reconnect.md#resuming-the-session) with `resume` retries Clean Start on its own until it connects, also after `resetSession()`.
+
+A failure before the transport takes the write leaves the state as it was. So does a refused CONNACK. The broker processes Clean Start only when it accepts CONNECT, and a refusal says nothing about an earlier unanswered CONNECT. See [MQTT 5 sections 3.1.2.4 and 3.1.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html).
+
 ## Assigned identity
 
 A successful connection with an empty requested client ID requires a nonempty Assigned Client Identifier. The session rejects NUL, unpaired surrogates and strings exceeding 65,535 UTF-8 bytes, including at custom decoded transports. These checks preserve valid surrogate pairs and U+FEFF.

@@ -1244,3 +1244,159 @@ test.each(['flush', 'timeout'])(
     expect(events).toMatchObject([{ kind: 'stopped', reason: 'fatal', error: { code: 'ERR_MQTT_SESSION_MISSING' } }]);
   },
 );
+
+test.each([true, false])('a lost CONNACK after Clean Start prevents replay with immediate transport end %s', async (immediate) => {
+  const peer = exchangeBroker({
+    immediate,
+    connack: (index) => {
+      const connect = peer.connection(index - 1).packets[0];
+      if (index === 3 && connect?.cmd === 'connect' && connect.cleanStart === true) return { reasonCode: 0x87 };
+      return { sessionPresent: index === 3 || index === 5 };
+    },
+    answer(packet, index) {
+      // The broker accepted the second CONNECT and replaced the session. Its CONNACK never arrived.
+      if (index === 2 && packet.cmd === 'connect') {
+        const close = () => {
+          peer.connection(1).end();
+        };
+        if (immediate) close();
+        else queueMicrotask(close);
+      }
+      return undefined;
+    },
+  });
+  const sessionState = createSessionState();
+  const options = { sessionState, sessionExpiryInterval: 60 };
+  const first = await client(peer.transport, options).connect();
+  const lost = first.publish('old', 'x', { qos: 2 });
+  await settle();
+  peer.connection(0).end();
+  await expect(lost).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+  await expect(client(peer.transport, options).connect()).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+  expect(peer.connection(1).packets[0]).toMatchObject({ cmd: 'connect', cleanStart: true });
+  const resume = async () => client(peer.transport, { ...options, cleanStart: false }).connect();
+  const blocked = {
+    code: 'ERR_MQTT_INVALID_ARGUMENT',
+    message: 'Unconfirmed MQTT Clean Start. Retry with cleanStart: true',
+  };
+  await expect(resume()).rejects.toMatchObject(blocked);
+  await expect(
+    client(peer.transport, { ...options, cleanStart: false, adoptBrokerSession: true, onQosTwoMessage() {} }).connect(),
+  ).rejects.toMatchObject(blocked);
+  expect(peer.connections).toHaveLength(2);
+  // A refusal says nothing about the previous CONNECT.
+  await expect(client(peer.transport, options).connect()).rejects.toMatchObject({ code: 'ERR_MQTT_REFUSED' });
+  await expect(resume()).rejects.toMatchObject(blocked);
+  expect(peer.connections).toHaveLength(3);
+  expect(sessionState.inFlight).toEqual([{ topic: 'old', messageId: 1, qos: 2, acknowledged: false }]);
+  const fresh = await client(peer.transport, options).connect();
+  expect(sessionState.inFlight).toEqual([]);
+  await fresh.disconnect();
+  const resumed = await resume();
+  expect(peer.sent(4)).toEqual([]);
+  await resumed.disconnect();
+});
+
+test.each(['open', 'budget', 'refusal'])('a Clean Start stopped by %s leaves the earlier session usable', async (failure) => {
+  const peer = broker({
+    connack: (index) => (index === 2 && failure === 'refusal' ? { reasonCode: 0x87 } : { sessionPresent: index !== 1 }),
+    puback: (index) => index !== 1,
+  });
+  const sessionState = createSessionState();
+  const options = { sessionState, sessionExpiryInterval: 60 };
+  const first = await client(peer.transport, options).connect();
+  const lost = first.publish('held', 'x', { qos: 1 });
+  await settle();
+  peer.connections[0]?.end();
+  await expect(lost).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+  if (failure === 'open') vi.spyOn(peer.transport, 'open').mockRejectedValueOnce(new Error('open failed'));
+  const attempt = createTransportClient(peer.transport, {
+    ...options,
+    clientId: 'resume',
+    ...(failure === 'budget' ? { maxBufferedBytes: 1 } : {}),
+  });
+  const expected =
+    failure === 'open' ? { message: 'open failed' } : { code: failure === 'refusal' ? 'ERR_MQTT_REFUSED' : 'ERR_MQTT_TRANSPORT' };
+  await expect(attempt.connect()).rejects.toMatchObject(expected);
+  const resumed = await client(peer.transport, { ...options, cleanStart: false }).connect();
+  await settle();
+  expect(peer.sent(peer.connections.length - 1)).toEqual([['held', 1, true]]);
+  await resumed.disconnect();
+});
+
+test.each([false, true])('the reconnecting client retries a lost Clean Start with resetSession %s', async (reset) => {
+  const lostAt = reset ? 2 : 1;
+  const peer = exchangeBroker({
+    answer(packet, index) {
+      if (index === lostAt && packet.cmd === 'connect')
+        queueMicrotask(() => {
+          peer.connection(index - 1).end();
+        });
+      return undefined;
+    },
+    connack: (index) => ({ sessionPresent: index === lostAt + 2 }),
+  });
+  const { client: reconnecting, events } = supervise(peer.transport, { subscriptions: [] });
+  if (reset) {
+    const first = await reconnecting.session();
+    const lost = first.publish('old', 'x', { qos: 1 });
+    await settle();
+    reconnecting.resetSession();
+    peer.connection(0).end();
+    await Promise.allSettled([lost]);
+  }
+  await vi.advanceTimersByTimeAsync(1500);
+  await reconnecting.session();
+  expect(peer.connection(lostAt - 1).packets[0]).toMatchObject({ cleanStart: true });
+  expect(peer.connection(lostAt).packets[0]).toMatchObject({ cleanStart: true });
+  const last = events.at(-1);
+  expect(last?.kind === 'connected' ? last.dropped : undefined).toEqual(
+    reset ? [{ topic: 'old', messageId: 1, qos: 1, acknowledged: false }] : undefined,
+  );
+  peer.connection(lostAt).end();
+  await vi.advanceTimersByTimeAsync(2000);
+  await reconnecting.session();
+  expect(peer.connection(lostAt + 1).packets[0]).toMatchObject({ cleanStart: false });
+  expect(events.at(-1)).toMatchObject({ kind: 'connected', resumed: true });
+  expect(events.at(-1)).not.toHaveProperty('dropped');
+  await reconnecting.disconnect();
+});
+
+test('a lost first Clean Start leaves a new state free to refuse or adopt a session', async () => {
+  const peer = exchangeBroker({
+    connack: (index) => ({ sessionPresent: index > 1 }),
+    answer(packet, index) {
+      if (index === 1 && packet.cmd === 'connect') peer.connection(0).end();
+      return undefined;
+    },
+  });
+  const options = { sessionState: createSessionState(), sessionExpiryInterval: 60 };
+  await expect(client(peer.transport, options).connect()).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+  await expect(client(peer.transport, { ...options, cleanStart: false }).connect()).rejects.toMatchObject({
+    code: 'ERR_MQTT_SESSION_MISSING',
+  });
+  expect(peer.sent(1)).toEqual(['disconnect']);
+  const adopted = await client(peer.transport, {
+    ...options,
+    cleanStart: false,
+    adoptBrokerSession: true,
+    onQosTwoMessage() {},
+  }).connect();
+  expect(adopted.connection.sessionPresent).toBe(true);
+  await adopted.disconnect();
+});
+
+test('a successful Clean Start with an invalid Authentication Method prevents a resume', async () => {
+  const peer = exchangeBroker({ connack: (index) => (index === 2 ? { authenticationMethod: 'unsolicited' } : {}) });
+  const options = { sessionState: createSessionState(), sessionExpiryInterval: 60 };
+  const first = await client(peer.transport, options).connect();
+  await first.disconnect();
+  await expect(client(peer.transport, options).connect()).rejects.toMatchObject({
+    code: 'ERR_MQTT_PROTOCOL',
+    message: 'Unexpected MQTT authentication properties',
+  });
+  await expect(client(peer.transport, { ...options, cleanStart: false }).connect()).rejects.toMatchObject({
+    code: 'ERR_MQTT_INVALID_ARGUMENT',
+  });
+  expect(peer.connections).toHaveLength(2);
+});

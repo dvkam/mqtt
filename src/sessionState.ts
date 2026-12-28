@@ -28,6 +28,10 @@ const sessionStateBrand: unique symbol = Symbol('SessionState');
  * the state still holds none. From the CONNACK that it accepts, the state belongs to the Client Identifier of the
  * connection, and `connect()` with another `clientId` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport
  * opens (MQTT-3.1.3-2).
+ *
+ * If the transport took a CONNECT with Clean Start true and the client got no valid CONNACK, the broker may have
+ * replaced the session. The state still lists its publications in `inFlight`, but `cleanStart: false` rejects with
+ * `ERR_MQTT_INVALID_ARGUMENT` until a connection with `cleanStart: true` starts a new session.
  */
 export interface SessionState {
   /** A key that no caller can name, so only `createSessionState` makes a `SessionState`. */
@@ -73,6 +77,8 @@ export interface SessionLease {
    * call through a lease of an earlier epoch changes nothing.
    */
   readonly epoch: () => number;
+  /** True when the transport takes a CONNECT with Clean Start true, false when the broker refuses that CONNECT. */
+  readonly setCleanStartPending: (pending: boolean) => void;
   /**
    * Continue the stored session after CONNACK. Session Present false drops everything stored, and the state then holds
    * the new session of the connection's Client Identifier. With Session Present true, returns the stored exchanges in the
@@ -157,6 +163,8 @@ export interface SessionBinding {
   readonly deliveryQos: () => 0 | 1 | 2;
   /** Whether the state holds a session: a connection with it accepted a CONNACK, and no `drop` followed. */
   readonly holdsSession: () => boolean;
+  /** An unanswered Clean Start may have replaced the session that the state holds. */
+  readonly requiresCleanStart: () => boolean;
   /**
    * Delete every stored publication and inbound Packet Identifier, reset the delivery QoS, start the next session epoch
    * and return the publications. The state then holds no session until a connection with it accepts a CONNACK. A lease
@@ -306,6 +314,7 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
   // The Client Identifier whose session the state holds. A CONNACK that the connection accepts sets it, and `drop`
   // clears it.
   let owner: string | undefined;
+  let requiresCleanStart = false;
   const binding: SessionBinding = {
     state: sessionStateOf(inFlight),
     claim(clientId) {
@@ -317,6 +326,7 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
         return invalid('MQTT session state holds the session of another Client Identifier');
       claimed = true;
       let released = false;
+      let unansweredCleanStart = false;
       let leaseEpoch = epoch;
       const { publications: own, releases: ownReleases, clear, steps } = exchanges(publications, releases, events);
       publications = own;
@@ -325,10 +335,16 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
       // spread in a hash table, and every call of a step would look its function up there.
       return {
         epoch: () => leaseEpoch,
+        setCleanStartPending(pending) {
+          // A refusal only answers this CONNECT. An earlier unanswered Clean Start still rules out a resume.
+          unansweredCleanStart = pending && owner !== undefined;
+        },
         resume(connection, adopt) {
           if (released || leaseEpoch !== epoch) return conflict('MQTT session state no longer serves this connection');
           const stored: StoredExchange[] = [];
           if (!connection.sessionPresent) {
+            unansweredCleanStart = false;
+            requiresCleanStart = false;
             events?.dropped(inFlight());
             clear();
             inbound.clear();
@@ -395,6 +411,9 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
           // A lease that `drop` ended has nothing to leave. Any other leaves copies, so its own maps are no longer the
           // state.
           if (leaseEpoch === epoch) {
+            // MQTT-3.1.2-4. Session Present on a later connection could refer to a new session, so it would be
+            // unsafe to send these publications again or suppress a delivery by its old Packet Identifier.
+            if (unansweredCleanStart) requiresCleanStart = true;
             publications = new Map(own);
             releases = new Map(ownReleases);
           }
@@ -408,6 +427,7 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
       return grantedQos === 1 || unanswered[1] > 0 ? 1 : 0;
     },
     holdsSession: () => owner !== undefined,
+    requiresCleanStart: () => requiresCleanStart,
     drop() {
       const dropped = inFlight();
       publications = new Map();
@@ -417,6 +437,7 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
       grantedQos = 0;
       unanswered.fill(0);
       owner = undefined;
+      requiresCleanStart = false;
       epoch += 1;
       return dropped;
     },

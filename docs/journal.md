@@ -12,6 +12,7 @@ A connection claims the state before its transport opens and gets a lease. One l
 
 | Member | When the client calls it |
 | --- | --- |
+| `setCleanStartPending` | With true just before the transport takes a CONNECT with Clean Start true, and with false when a valid CONNACK refuses that CONNECT. |
 | `resume` | After CONNACK, with the Session Present flag. It returns the stored exchanges or the error that ends the connection. |
 | `record` | When a new QoS 1 or QoS 2 publication gets its Packet Identifier, before its first PUBLISH. |
 | `settle` | When a PUBACK arrives. |
@@ -26,6 +27,8 @@ A connection claims the state before its transport opens and gets a lease. One l
 | `granted` | When a SUBACK grants a QoS. |
 | `commit` | Before each packet of the next table. A store that keeps nothing durable has no `commit`. |
 | `release` | When the connection ended. |
+
+If the state held a session and a Clean Start went unanswered, `release` leaves `requiresCleanStart()` true. The next connection must [start a new session](connack-agreement.md#an-unanswered-clean-start). A store that survives a restart will need to record that possibility before the CONNECT write. The in-memory state and the test store track it within one process. The journal format does not yet record it.
 
 The lease has a session epoch. The epoch counts the broker sessions that the state has held. It goes up when a CONNACK with Session Present false replaces a session that the state held, and when a reconnecting client resets the state. A step through a lease of an earlier epoch changes nothing, and neither does a step through a lease that was released. Two exceptions follow from the client. A handler of an inbound QoS 2 message can settle after its connection ended, so `inbound.delivered` and `inbound.failed` still count, and the token of the delivery keeps them away from a later session. A SUBSCRIBE that the write budget refuses ends the connection before the client calls `answered`, so `granted` and `answered` count until the epoch changes.
 
