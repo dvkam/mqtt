@@ -18,8 +18,8 @@ A client that drops messages can look fast. In each run the gate also measures a
 
 | QoS | Measurement | Local result | Limit |
 | --- | --- | ---: | ---: |
-| 0 | Messages per second, client divided by socket | 0.77 to 0.89 | at least 0.50 |
-| 1 | Messages per second, client divided by socket | 0.86 to 1.11 | at least 0.65 |
+| 0 | Messages per second, client divided by socket | 0.74 to 0.89 | at least 0.50 |
+| 1 | Messages per second, client divided by socket | 0.81 to 1.11 | at least 0.65 |
 | 0 | p99 echo latency, client divided by socket | 0.98 to 1.62 | at most 4.00 |
 | 1 | p99 echo latency, client divided by socket | 0.96 to 1.56 | at most 4.00 |
 | 0 | Sampled bytes per echo | 5,702 to 5,909 | at most 6,500 |
@@ -28,7 +28,7 @@ A client that drops messages can look fast. In each run the gate also measures a
 | 1 | Sampled bytes per publish | 7,922 to 7,992 | at most 8,250 |
 | 2 | Sampled bytes per publish | 14,728 to 14,849 | at most 15,350 |
 
-The local results come from seven runs, and from six for the bytes per publish, at 2f85800 on an Intel i7-7500U with two cores, Node 26.13.0 and Mosquitto 2.0.22. The messages per second of the client ranged from 30,490 to 46,183 at QoS 0 over these runs, a factor of 1.5. The median ratio changed by a factor of 1.16.
+The throughput ratios come from fifteen local runs at QoS 0 and from eight at QoS 1, all eight with the final socket program. The other results come from seven runs, and from six for the bytes per publish. All ran the client at 2f85800 on an Intel i7-7500U with two cores, Node 26.13.0 and Mosquitto 2.0.22. The messages per second of the client ranged from 30,490 to 46,183 at QoS 0 over these runs, a factor of 1.5. The median ratio changed by a factor of 1.2.
 
 At QoS 1 the client keeps up with the socket because it joins the packets of a burst into fewer writes.
 

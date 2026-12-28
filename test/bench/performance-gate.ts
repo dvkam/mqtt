@@ -156,17 +156,27 @@ const openSocket: OpenPeer = async (qos, topic, receive) => {
 
 /** A client that replaces the first message with one that nobody published. The number of deliveries stays right. */
 const openReplacing: OpenPeer = async (qos, topic, receive) => {
-  const peer = await openClient(qos, topic, receive);
+  const complete = Promise.withResolvers<void>();
+  let arrived = 0;
+  const peer = await openClient(qos, topic, (payload) => {
+    receive(payload);
+    if (++arrived === burst) complete.resolve();
+  });
   let count = 0;
   return {
-    close: async () => peer.close(),
+    async close() {
+      // The unknown message is the last one, and the workload does not wait for it.
+      await complete.promise;
+      await peer.close();
+    },
     async publish(payload) {
-      if (count++ === 0) return;
-      await peer.publish(payload);
-      if (count !== burst) return;
+      const sequence = count++;
+      if (sequence === 0) return;
+      const published = peer.publish(payload);
+      if (sequence < burst - 1) return published;
       const unexpected = Buffer.from(payload);
-      unexpected.writeUInt32BE(count, 0);
-      await peer.publish(unexpected);
+      unexpected.writeUInt32BE(burst, 0);
+      await Promise.all([published, peer.publish(unexpected)]);
     },
   };
 };
@@ -338,7 +348,8 @@ for (const { qos, minimumThroughput, maximumP99, maximumBytes } of limits) {
   const [loss] = deliveryFailures(lossy);
   assert.ok(loss !== undefined, 'The gate accepted a client that loses messages');
   const replacing = await run(openReplacing, qos, burst, burst);
-  assert.notDeepEqual(deliveryFailures(replacing), [], 'The gate accepted a client that replaces a message');
+  assert.equal(replacing.delivered, burst, 'The client that replaces a message has to deliver the right number');
+  assert.ok(replacing.misplaced > 0, 'The gate accepted a client that replaces a message');
   lines.push(`| ${String(qos)} | client that loses messages, per second | ${lossy.perSecond.toFixed(0)} | | ${loss} | must fail |`);
 }
 for (const { qos, script, maximumBytes } of publishLimits)
