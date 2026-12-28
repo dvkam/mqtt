@@ -76,7 +76,8 @@
   "scripts": {
     "build": "tsc",
     "test": "vitest run",
-    "test:types": "tsc --emitDeclarationOnly && tsc -p test/types/tsconfig.json && tsc -p test/types/consumer/tsconfig.json && tsc --emitDeclarationOnly --outDir .type-fixtures/browser-api && tsc -p test/types/browser/tsconfig.json && tsc -p test/tsconfig.json",
+    "api:write": "tsc --emitDeclarationOnly --removeComments --outDir .type-fixtures/browser-api && node lint/publicApi.ts --write",
+    "test:types": "tsc --emitDeclarationOnly && tsc -p test/types/tsconfig.json && tsc -p test/types/consumer/tsconfig.json && tsc --emitDeclarationOnly --removeComments --outDir .type-fixtures/browser-api && node lint/publicApi.ts && tsc -p test/types/browser/tsconfig.json && tsc -p test/tsconfig.json",
     "lint": "oxlint -c oxlint.config.mjs --deny-warnings --report-unused-disable-directives src test sample lint verification vitest.config.ts oxlint.config.mjs oxfmt.config.mjs && node lint/typePolicy.ts",
     "lint:policy": "node lint/typePolicy.ts",
     "lint:playground": "oxlint -c oxlint.config.mjs --deny-warnings --report-unused-disable-directives playground/src playground/test",

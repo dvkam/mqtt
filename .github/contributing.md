@@ -17,7 +17,7 @@ pnpm format:check
 pnpm build
 ```
 
-Add a regression that fails for the reported behavior before fixing a bug. Check the failure reason and process exit code. Tests should inspect observable protocol, lifecycle or public API behavior rather than copy an implementation. For type changes, include valid and invalid consumers and verify contextual inference.
+Add a regression that fails for the reported behavior before fixing a bug. Check the failure reason and process exit code. Tests should inspect observable protocol, lifecycle or public API behavior rather than copy an implementation. For a public API change, review and update the [public API record](../docs/public-types.md#public-api-freeze). For type changes, include valid and invalid consumers and verify contextual inference.
 
 Use descriptive local, callback and type-parameter names. Preserve MQTT wire fields and external API names. See [AGENTS.md](../AGENTS.md) for when a suppression is justified and the [type policy](../docs/type-policy.md) for the compiler-backed checks.
 
