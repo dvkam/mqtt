@@ -676,9 +676,11 @@ class PortableClient<Bytes extends Uint8Array> {
       if (retainHandling !== undefined) packet.retainHandling = retainHandling;
     }
     return this.operations.run(async () => {
+      if (subscribing) this.session?.requested(qos);
       try {
         const sent = this.sendIdentified(packet, subscribing ? 'MQTT subscription send failed' : 'MQTT unsubscribe send failed');
         const [{ reasonCode, reasonString, userProperties }] = await Promise.all([reservation.acknowledged, sent]);
+        if (subscribing) this.session?.answered(qos);
         const details = reasonString === undefined ? {} : { reasonString };
         if (subscribing && (reasonCode === 0 || reasonCode === 1 || reasonCode === 2) && reasonCode <= qos) {
           this.session?.granted(reasonCode);
@@ -691,6 +693,11 @@ class PortableClient<Bytes extends Uint8Array> {
           reasonString,
           userProperties,
         });
+      } catch (reason) {
+        // The client refused the SUBSCRIBE before its write, so the broker holds nothing for it.
+        if (subscribing && reason instanceof MqttError && reason.code === 'ERR_MQTT_CAPACITY' && !reason.fatal)
+          this.session?.answered(qos);
+        throw reason;
       } finally {
         reservation.release();
       }

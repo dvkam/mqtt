@@ -74,7 +74,7 @@ export interface SessionOptions {
    * The CONNECT Clean Start flag. True asks the broker to discard any session it keeps for the client identifier and start
    * a new one. False asks it to resume that session, and the CONNACK Session Present flag in `connection.sessionPresent`
    * says whether it did. Defaults to true. False needs a `sessionState`, and `connect()` rejects with
-   * `ERR_MQTT_INVALID_ARGUMENT` when a subscription of that state was granted a QoS that the client has no handler for.
+   * `ERR_MQTT_INVALID_ARGUMENT` when that session can hold a subscription at a QoS that the client has no handler for.
    * While the state holds no session, false also needs a `sessionExpiryInterval` above 0 or `adoptBrokerSession`,
    * because the broker would end a session it keeps when a connection without an interval closes.
    */
@@ -89,8 +89,8 @@ export interface SessionOptions {
   /**
    * The QoS 1 and QoS 2 exchanges that a connection did not finish, kept for the next connection of the same session.
    * Pass the object `createSessionState()` returns. A connection with Clean Start false that the broker answers with
-   * Session Present true continues them before any new publication. The state also records the highest QoS that a
-   * subscription of the session was granted. A connection with Clean Start false needs the handlers for that QoS, and
+   * Session Present true continues them before any new publication. The state also records the highest QoS at which
+   * the broker can deliver to the session. A connection with Clean Start false needs the handlers for that QoS, and
    * `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens without them.
    */
   sessionState?: SessionState;
@@ -98,7 +98,9 @@ export interface SessionOptions {
    * Continue a session that the broker kept and the `sessionState` does not hold. Without it, a CONNACK with Session
    * Present true for a state without a session ends the connection with `ERR_MQTT_SESSION_MISSING` (MQTT-3.2.2-4). Set
    * it when a new process or a reloaded page has to keep the subscriptions and the queued messages of a session that an
-   * earlier one opened. The state then starts empty, so it knows nothing of the exchanges the earlier one left open. A
+   * earlier one opened. The broker can hold a subscription at any QoS then, so `connect()` rejects with
+   * `ERR_MQTT_INVALID_ARGUMENT` before the transport opens unless the client has `onQosOneMessage` and
+   * `onQosTwoMessage`. The state starts empty, so it knows nothing of the exchanges the earlier one left open. A
    * QoS 2 publication that gets the Packet Identifier of one of them is answered by the broker and never delivered, and
    * an inbound QoS 2 message whose handler already ran can reach the handler again. Without a `sessionExpiryInterval`
    * above 0 the broker ends the adopted session when the connection closes. With Clean Start true the option has no
@@ -155,16 +157,23 @@ function captureSessionOptions(
       'ERR_MQTT_INVALID_ARGUMENT',
       'MQTT cleanStart: false with a sessionState that holds no session needs a sessionExpiryInterval above 0 or adoptBrokerSession. Use cleanStart: true otherwise',
     );
-  // The broker delivers to the subscriptions of the resumed session at the QoS it granted them, so the handlers for that
-  // QoS have to exist before the first PUBLISH arrives. Clean Start true makes the broker discard those subscriptions.
-  const granted = cleanStart ? 0 : (binding?.grantedQos() ?? 0);
-  if (granted > acknowledged)
+  // The broker delivers to the subscriptions of a resumed session, so the handlers for them have to exist before the first
+  // PUBLISH arrives. MQTT has no answer that makes the broker keep a message for later: a PUBACK or PUBREC with an error
+  // code ends the delivery (MQTT-4.4.0-2). Clean Start true makes the broker discard those subscriptions. Nothing tells
+  // the client what an adopted session holds, so it needs both handlers. An empty `clientId` is left to `claim`.
+  if (!cleanStart && adoptBrokerSession && clientId !== '' && binding?.holdsSession() === false && acknowledged < 2)
     throw new MqttError(
       'ERR_MQTT_INVALID_ARGUMENT',
-      'MQTT session state was granted a QoS ' +
-        String(granted) +
+      'MQTT adoptBrokerSession needs onQosTwoMessage and onQosOneMessage, because the session can hold a subscription at any QoS',
+    );
+  const deliveryQos = cleanStart ? 0 : (binding?.deliveryQos() ?? 0);
+  if (deliveryQos > acknowledged)
+    throw new MqttError(
+      'ERR_MQTT_INVALID_ARGUMENT',
+      'MQTT session can hold a QoS ' +
+        String(deliveryQos) +
         ' subscription, which needs ' +
-        (granted === 2 ? 'onQosTwoMessage and onQosOneMessage' : 'onQosOneMessage'),
+        (deliveryQos === 2 ? 'onQosTwoMessage and onQosOneMessage' : 'onQosOneMessage'),
     );
   const session = binding?.claim(clientId);
   if (session instanceof MqttError) throw session;

@@ -283,6 +283,8 @@ What follows: [Inbound QoS 1](qos1-receive.md#a-publish-the-client-cannot-acknow
 
 Update, 29 November 2026: a new state no longer continues the session of an earlier process unless the caller sets `adoptBrokerSession`. Only then can a subscription of that process deliver above the handlers.
 
+Update, 28 December 2026: the owner chose that `adoptBrokerSession` needs `onQosOneMessage` and `onQosTwoMessage`, and that the QoS of a SUBSCRIBE counts before its SUBACK arrives. The owner asked how to follow MQTT-4.5.0-2 without losing a message that no handler takes. A PUBACK or PUBREC with an error code ends the delivery (MQTT-4.4.0-2), so the client can only make sure that the handlers exist before the broker delivers. The state counts the SUBSCRIBE packets without a SUBACK. A connection is therefore not rejected when the broker granted less than the request, which was the drawback of the option in the table above. MQTT.js 5.18.1 takes no such step. It acknowledges a message with success when no listener exists.
+
 ## The session journal is a segment of checksummed commit frames
 
 Written on 28 November 2026 (UTC), for [#14](https://github.com/dvkam/mqtt/issues/14). A design for the session journal was written in a working session, with options and a recommendation for each choice, and the pull requests for #14 follow it. The options below were not put to the owner as a question. The pull request author chose among them, and the owner has not accepted them yet. Status: in the pull request for `feat/journal-format`, not merged when this entry was written. That pull request adds the format and its recovery rules as functions over bytes. Nothing reads or writes a file yet, and no entry point exports the module.

@@ -80,8 +80,8 @@ interface Scenario {
 }
 
 const refusedByBroker = 'denied/#';
-// The factory options have no onQosTwoMessage handler, so the client rejects this QoS 2 intent on every connection.
-const rejectedByClient = 'exact/#';
+// The broker announces that it has no shared subscriptions, so the client rejects this intent on every connection.
+const rejectedByClient = '$share/readers/exact/#';
 const one: readonly SubscriptionIntent[] = [{ topic: 'commands/#', qos: 1 }];
 const intentSets: readonly (readonly SubscriptionIntent[])[] = [
   one,
@@ -92,7 +92,7 @@ const intentSets: readonly (readonly SubscriptionIntent[])[] = [
   [{ topic: 'commands/#', qos: 1 }, { topic: refusedByBroker }],
   [
     { topic: 'commands/#', qos: 1 },
-    { topic: rejectedByClient, qos: 2 },
+    { topic: rejectedByClient, qos: 1 },
   ],
   [],
 ];
@@ -198,7 +198,12 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
                 reported.clear();
               }
               if (kind !== 'connackLost') {
-                reply({ cmd: 'connack', sessionPresent: connection.sessionPresent, reasonCode: 0 });
+                reply({
+                  cmd: 'connack',
+                  sessionPresent: connection.sessionPresent,
+                  reasonCode: 0,
+                  sharedSubscriptionAvailable: false,
+                });
                 // MQTT-3.2.2-4: only a client with Clean Start true or adoptBrokerSession gets past this CONNACK.
                 if (connection.sessionPresent && !holds && !adopts) connection.stops = true;
                 else holds = true;
@@ -319,7 +324,7 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
       onSessionEnd() {
         connections.at(-1)?.sessionEnd.resolve();
       },
-      ...(mode === 'resume' ? {} : { cleanStart: false, adoptBrokerSession: adopts }),
+      ...(mode === 'resume' ? {} : { cleanStart: false, adoptBrokerSession: adopts, ...(adopts ? { onQosTwoMessage() {} } : {}) }),
       ...(resumes ? {} : { sessionState: createSessionState() }),
     },
     {

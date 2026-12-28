@@ -10,7 +10,7 @@ export type Change =
   | Readonly<{ kind: 'record'; messageId: number; publication: OutgoingPublication }>
   | Readonly<{ kind: 'settle' | 'received' | 'completed'; messageId: number; reasonCode: number }>
   | Readonly<{ kind: 'forget' | 'delivered' | 'released'; messageId: number }>
-  | Readonly<{ kind: 'granted'; qos: 0 | 1 | 2 }>
+  | Readonly<{ kind: 'requested' | 'answered' | 'granted'; qos: 0 | 1 | 2 }>
   | Readonly<{ kind: 'drop' }>;
 
 export interface DurableSessionOptions {
@@ -75,8 +75,8 @@ export function connectionInfo(fields: Readonly<Partial<ConnectionInfo>> = {}): 
 
 function describe(change: ReadonlyDeep<Change>): string {
   if (change.kind === 'session') return change.fresh ? 'session started' : 'session adopted';
-  if (change.kind === 'granted') return 'granted ' + String(change.qos);
-  return change.kind === 'drop' ? 'drop' : change.kind + ' ' + String(change.messageId);
+  if (change.kind === 'drop') return 'drop';
+  return change.kind + ' ' + String('messageId' in change ? change.messageId : change.qos);
 }
 
 function copied(publication: ReadonlyDeep<OutgoingPublication>): OutgoingPublication {
@@ -110,6 +110,8 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
   // Whether the state holds a session, so that the log tells a started session from an adopted one.
   let held = false;
   let endLease: (() => void) | undefined;
+  // Counts the sessions of the state as the epoch does. The steps of a subscribe() count after the lease was released.
+  let generation = 0;
 
   const start = (): void => {
     const batch = waiting;
@@ -174,6 +176,11 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
     const note = (change: ReadonlyDeep<Change>): void => {
       if (!ended) log.push(change);
     };
+    let mine = generation;
+    const noteSubscribe = (kind: 'requested' | 'answered' | 'granted', qos: 0 | 1 | 2): void => {
+      inner[kind](qos);
+      if (mine === generation) log.push({ kind, qos });
+    };
     const { inbound } = inner;
     return {
       epoch: inner.epoch,
@@ -182,6 +189,8 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
         if (stored instanceof MqttError) return stored;
         if (!connection.sessionPresent) note({ kind: 'session', clientId: connection.clientId, fresh: true });
         else if (!held) note({ kind: 'session', clientId: connection.clientId, fresh: false });
+        if (!connection.sessionPresent && held && mine === generation) generation += 1;
+        mine = generation;
         held = true;
         return stored;
       },
@@ -220,10 +229,14 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
           return released;
         },
       },
+      requested(qos) {
+        noteSubscribe('requested', qos);
+      },
+      answered(qos) {
+        noteSubscribe('answered', qos);
+      },
       granted(qos) {
-        const before = memory.grantedQos();
-        inner.granted(qos);
-        if (memory.grantedQos() !== before) log.push({ kind: 'granted', qos });
+        noteSubscribe('granted', qos);
       },
       commit(): Promise<void> | undefined {
         commitCalls += 1;
@@ -240,12 +253,13 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
   const binding: SessionBinding = {
     state: memory.state,
     claim,
-    grantedQos: memory.grantedQos,
+    deliveryQos: memory.deliveryQos,
     holdsSession: memory.holdsSession,
     drop() {
       const dropped = memory.drop();
       endLease?.();
       held = false;
+      generation += 1;
       log.push({ kind: 'drop' });
       return dropped;
     },
@@ -288,8 +302,10 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
       case 'released':
         lease.inbound.release(change.messageId);
         break;
+      case 'requested':
+      case 'answered':
       case 'granted':
-        lease.granted(change.qos);
+        lease[change.kind](change.qos);
         break;
     }
   }

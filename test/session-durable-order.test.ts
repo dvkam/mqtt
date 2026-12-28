@@ -130,7 +130,7 @@ test('an adopted session commits before answering a coalesced PUBREL', async () 
       connack: () => ({ sessionPresent: true }),
       answer: ({ cmd }) => (cmd === 'connect' ? [{ cmd: 'pubrel', messageId: 7, reasonCode: 0 }] : undefined),
     },
-    { cleanStart: false, adoptBrokerSession: true },
+    { cleanStart: false, adoptBrokerSession: true, onQosOneMessage() {}, onQosTwoMessage() {} },
   );
   await settle();
   expect(store.changes()).toEqual(['session adopted']);
