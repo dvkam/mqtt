@@ -27,7 +27,7 @@ Every place where the client can hold data for a peer or an application that is 
 | Packet Identifiers of incoming QoS 2 messages before PUBREL, with the state of each delivery | `receiveMaximum` for each connection, and 65,535 in a session state | A number for each | The broker has to wait, as in the first row. |
 | Topic names behind incoming Topic Aliases | `inboundTopicAliasMaximum`, 0 | 65,535 for each name | The session ends with reason code 0x94. |
 
-QoS 0 messages do not wait in the client. It calls `onMessage` while it reads and does not wait for a promise that the handler returns. An `async` handler for QoS 0 can therefore run many times at once, and the application has to limit that work. A handler that blocks the thread stops the client from reading. TCP then slows the broker down, and the broker drops or queues messages by its own rules. Use QoS 1 when a slow handler must not lose messages.
+QoS 0 messages do not wait in the client. It calls `onMessage` while it reads and does not wait for a promise that the handler returns. A rejection ends the session, even if the client has already delivered more messages. An `async` handler for QoS 0 can therefore run many times at once, and the application has to limit that work. A handler that blocks the thread stops the client from reading. TCP then slows the broker down, and the broker drops or queues messages by its own rules. Use QoS 1 when a slow handler must not lose messages.
 
 ## What the client cannot limit
 

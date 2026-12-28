@@ -250,8 +250,8 @@ export interface BrowserClientOptions extends PublicationLimits, SubscriptionLim
     will?: WillOptions;
     onDiagnostic?: DiagnosticObserver;
     onSessionEnd?: SessionEndObserver;
-    onMessage?: (message: BrowserMessage) => void;
-    onQosOneMessage?: (message: BrowserQosOneMessage) => void | Promise<void>;
+    onMessage?: (this: void, message: BrowserMessage) => void;
+    onQosOneMessage?: (this: void, message: BrowserQosOneMessage) => void | Promise<void>;
     onQosTwoMessage?: NonNullable<PortableOptions['onQosTwoMessage']>;
     onUnhandledMessage?: NonNullable<PortableOptions['onUnhandledMessage']>;
 }
@@ -317,7 +317,7 @@ export type ClientDiagnostic = Readonly<{
     kind: 'refused';
     qos: 1 | 2;
 }>;
-export type DiagnosticObserver = (event: ClientDiagnostic) => void | Promise<void>;
+export type DiagnosticObserver = (this: void, event: ClientDiagnostic) => void | Promise<void>;
 
 ## index.d.ts
 import type { ByteTransport } from './byteTransport.js';
@@ -441,7 +441,7 @@ export interface PageReturn {
 }
 export interface PageLifecycleOptions {
     readonly checkAfterMs?: number;
-    readonly onReturn?: (event: PageReturn) => void | Promise<void>;
+    readonly onReturn?: (this: void, event: PageReturn) => void | Promise<void>;
 }
 export declare function watchPageLifecycle(client: Readonly<ReconnectingClient>, options?: Readonly<PageLifecycleOptions>): () => void;
 
@@ -466,9 +466,9 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
     timeoutMs?: number;
     onDiagnostic?: DiagnosticObserver;
     onSessionEnd?: SessionEndObserver;
-    onMessage?: (packet: PublishMessage<Bytes>) => void;
-    onQosOneMessage?: (packet: QosOneMessage<PublishMessage<Bytes>>) => void | Promise<void>;
-    onQosTwoMessage?: (packet: QosTwoMessage<PublishMessage<Bytes>>) => void | Promise<void>;
+    onMessage?: (this: void, packet: PublishMessage<Bytes>) => void;
+    onQosOneMessage?: (this: void, packet: QosOneMessage<PublishMessage<Bytes>>) => void | Promise<void>;
+    onQosTwoMessage?: (this: void, packet: QosTwoMessage<PublishMessage<Bytes>>) => void | Promise<void>;
     onUnhandledMessage?: SubscriptionHandler<Bytes>;
 }
 
@@ -618,7 +618,7 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
     readonly maxAttempts?: number;
     readonly stableAfterMs?: number;
     readonly random?: () => number;
-    readonly onReconnect?: (event: ReconnectEvent<Bytes>) => void | Promise<void>;
+    readonly onReconnect?: (this: void, event: ReconnectEvent<Bytes>) => void | Promise<void>;
 }
 export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
     readonly sessionState?: SessionState;
@@ -647,14 +647,14 @@ export type SessionEnd = Readonly<{
     error: Readonly<Error>;
     uncertain?: readonly UncertainPublication[];
 }>;
-export type SessionEndObserver = (event: SessionEnd) => void | Promise<void>;
+export type SessionEndObserver = (this: void, event: SessionEnd) => void | Promise<void>;
 export interface PublishOptions extends PublishProperties {
     qos?: 0 | 1 | 2;
     wait?: boolean;
     signal?: AbortSignal;
 }
 export type SubscriptionMessage<Bytes extends Uint8Array = Uint8Array> = PublishMessage<Bytes> | QosOneMessage<PublishMessage<Bytes>> | QosTwoMessage<PublishMessage<Bytes>>;
-export type SubscriptionHandler<Bytes extends Uint8Array = Uint8Array> = (message: SubscriptionMessage<Bytes>) => void | Promise<void>;
+export type SubscriptionHandler<Bytes extends Uint8Array = Uint8Array> = (this: void, message: SubscriptionMessage<Bytes>) => void | Promise<void>;
 export type SubscribeOptions<Bytes extends Uint8Array = Uint8Array> = SubscriptionFlags & {
     qos?: 0 | 1 | 2;
     onMessage?: SubscriptionHandler<Bytes>;

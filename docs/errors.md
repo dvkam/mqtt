@@ -67,7 +67,7 @@ When the decoder rejects broker input with a `ProtocolInputError`, the session s
 
 These errors are not made by the client. They reach you unchanged, so `isMqttError` is false for most of them.
 
-- An Error that one of your message handlers throws ends the session with that error. A non-fatal `MqttError` becomes a fatal copy, as described above. A value that is not an Error is wrapped in a plain `Error`, and `cause` holds the value.
+- A message handler that throws an Error or rejects with one ends the session with that error. This includes the client option `onMessage` at QoS 0. A non-fatal `MqttError` becomes a fatal copy, as described above. A value that is not an Error is wrapped in a plain `Error`, and `cause` holds the value.
 - An abort passes on the reason of the signal when that reason is an Error.
 - Errors of the Node socket, of TLS and of `ws` keep their own `code`, such as `ECONNREFUSED` or `ERR_TLS_CERT_ALTNAME_INVALID`. The one exception is a WebSocket message over the limit, which has `ERR_MQTT_RECEIVE_LIMIT` and the `ws` error as its cause. Node checks its own options too, and throws a `RangeError` for a port above 65,535.
 - Errors of a custom transport pass through unchanged. A QoS 0 publish write and the transport `close` during `disconnect()` reject with the transport's own value, even when it is not an Error.

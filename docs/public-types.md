@@ -55,7 +55,11 @@ Check `isMqttError(error, 'ERR_MQTT_RECEIVE_LIMIT')` for a packet or WebSocket m
 
 `subscribe()` accepts an `onMessage` handler for one filter. `SubscriptionHandler` and `SubscriptionMessage` name its type and its message. See [handlers for one subscription](subscription-handlers.md). The rest of this section is about the handlers in the client options.
 
-`onMessage` handles QoS 0. Register `onQosOneMessage` before requesting a QoS 1 subscription. Its message adds a packet identifier and a DUP flag, with the same platform-specific payload type. The client acknowledges the delivery after that handler succeeds. See [inbound QoS 1 delivery](qos1-receive.md). A QoS 2 subscription needs `onQosTwoMessage` and `onQosOneMessage`, and `connect()` rejects a client that has `onQosTwoMessage` alone. The client calls `onQosTwoMessage` for each QoS 2 publication and sends PUBREC after the handler succeeds. A duplicate PUBLISH of the same exchange calls it again only when the earlier call failed. See [QoS 2](qos2.md#receive-at-qos-2).
+The client calls message handlers and observers without a receiver. If a method uses `this`, bind it first, for example `onMessage: inbox.receive.bind(inbox)`.
+
+`onMessage` handles QoS 0. The client keeps reading while a returned promise is pending. A throw or rejection ends the session. The return type stays `void` so TypeScript accepts callbacks such as `message => list.push(message)`, whose numeric result the client ignores.
+
+Register `onQosOneMessage` before requesting a QoS 1 subscription. Its message adds a packet identifier and a DUP flag, with the same platform-specific payload type. The client acknowledges the delivery after that handler succeeds. See [inbound QoS 1 delivery](qos1-receive.md). A QoS 2 subscription needs `onQosTwoMessage` and `onQosOneMessage`, and `connect()` rejects a client that has `onQosTwoMessage` alone. The client calls `onQosTwoMessage` for each QoS 2 publication and sends PUBREC after the handler succeeds. A duplicate PUBLISH of the same exchange calls it again only when the earlier call failed. See [QoS 2](qos2.md#receive-at-qos-2).
 
 `onUnhandledMessage` receives each message that no other handler takes, at every QoS, and its type is `SubscriptionHandler`. It can replace any of the other three handlers or all of them. The client refuses a QoS 1 or QoS 2 message that [no handler takes](qos1-receive.md#a-message-without-a-handler).
 

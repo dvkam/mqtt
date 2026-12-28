@@ -21,6 +21,8 @@ Each list keeps its 200 most recent entries in a `log` region that a screen read
 
 The page keeps the mode, the URL, the client identifier, the Will topic, the Keep Alive, the Receive Maximum, the filter, the topic and the QoS choices in `sessionStorage`, so a reload restores them. It never stores the user name, the password or the payload, and it stores only WebSocket URLs without credentials, a query or a fragment. Keep secrets out of the URL path. The user name and the password stay in their form fields until the page reloads or closes.
 
+The page uses `onUnhandledMessage` for messages without a subscription handler. Both handlers and the observers that update the panels use local variables. The client calls them without a receiver, so a method that needs `this` must be bound first.
+
 ## Programmatic API
 
 Every form control and button in the playground delegates to `PlaygroundApi` from `playground/src/api.ts`, and the browser page exposes the active instance on `window.mqttPlayground`. Callers in Node or browser automation can drive the same interactions without touching the DOM: `setFields`, the individual field setters, `connect`, `recover`, `subscribe`, `unsubscribe`, `publish`, `disconnect`, `drop`, `retryNow`, `getState` and `onStateChange`.

@@ -26,7 +26,7 @@ export type ClientDiagnostic =
   /** The client refused a message with reason code 0x83, because no handler took it. */
   | Readonly<{ kind: 'refused'; qos: 1 | 2 }>;
 
-export type DiagnosticObserver = (event: ClientDiagnostic) => void | Promise<void>;
+export type DiagnosticObserver = (this: void, event: ClientDiagnostic) => void | Promise<void>;
 
 export async function notifyObserver<Event>(observer: (event: Event) => void | Promise<void>, event: Event): Promise<void> {
   try {

@@ -30,7 +30,7 @@ export type SessionEnd =
   | Readonly<{ kind: 'disconnect' }>
   | Readonly<{ kind: 'error'; error: Readonly<Error>; uncertain?: readonly UncertainPublication[] }>;
 
-export type SessionEndObserver = (event: SessionEnd) => void | Promise<void>;
+export type SessionEndObserver = (this: void, event: SessionEnd) => void | Promise<void>;
 
 /**
  * Publish options. A signal that is already aborted rejects the call before anything is sent. At QoS 1 and QoS 2 a later
@@ -61,6 +61,7 @@ export type SubscriptionMessage<Bytes extends Uint8Array = Uint8Array> =
  * fulfilled. A handler that throws or rejects ends the session at every QoS.
  */
 export type SubscriptionHandler<Bytes extends Uint8Array = Uint8Array> = (
+  this: void,
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The application's handler receives `message` as its own message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type in this declaration would be false.
   message: SubscriptionMessage<Bytes>,
 ) => void | Promise<void>;

@@ -37,7 +37,7 @@ export interface PageLifecycleOptions {
    */
   readonly checkAfterMs?: number;
   /** Receives one event for each return, once its check settled. A thrown error or a rejection is ignored. */
-  readonly onReturn?: (event: PageReturn) => void | Promise<void>;
+  readonly onReturn?: (this: void, event: PageReturn) => void | Promise<void>;
 }
 
 type Outcome = PageReturn['outcome'];
