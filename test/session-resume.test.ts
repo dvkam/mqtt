@@ -463,33 +463,44 @@ test.each([
   },
 );
 
-test('a stored publication larger than the new Maximum Packet Size ends the connection before any PUBLISH', async () => {
-  const peer = broker({
-    puback: (index) => index !== 1,
-    connack: (index) => (index === 1 ? {} : { sessionPresent: true, maximumPacketSize: index === 2 ? 32 : 1024 }),
-  });
-  const sessionState = createSessionState();
-  const options = { cleanStart: false, sessionExpiryInterval: 600, sessionState };
-  const first = await client(peer.transport, options).connect();
-  const lost = first.publish('large', 'x'.repeat(64), { qos: 1 });
-  await vi.advanceTimersByTimeAsync(0);
-  peer.connections[0]?.end();
-  await expect(lost).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
-  await expect(client(peer.transport, options).connect()).rejects.toMatchObject({
-    code: 'ERR_MQTT_SESSION_CONFLICT',
-    fatal: true,
-    reasonCode: 0,
-    message: 'Stored MQTT publication exceeds the Maximum Packet Size',
-  });
-  expect(peer.commands(1)).toEqual(['connect', 'disconnect']);
-  expect(peer.connections[1]?.packets[1]).toEqual({ cmd: 'disconnect' });
-  expect(sessionState.inFlight).toEqual([{ topic: 'large', messageId: 1, qos: 1, acknowledged: false }]);
-  const third = await client(peer.transport, options).connect();
-  await vi.advanceTimersByTimeAsync(0);
-  expect(peer.sent(2)).toEqual([['large', 1, true]]);
-  expect(sessionState.inFlight).toEqual([]);
-  await third.disconnect();
-});
+// Remaining Length is 127 without properties and 128 with Content Type, so the second packet needs another length byte.
+test.each([
+  { payloadBytes: 117, properties: {}, packetBytes: 129 },
+  { payloadBytes: 105, properties: { contentType: 'text/plain' }, packetBytes: 131 },
+] as const)(
+  'a stored $packetBytes-byte PUBLISH resumes at the exact limit but not one byte below it',
+  async ({ payloadBytes, properties, packetBytes }) => {
+    const peer = broker({
+      puback: (index) => index !== 1,
+      connack: (index) =>
+        index === 1 ? {} : { sessionPresent: true, maximumPacketSize: index === 2 ? packetBytes - 1 : packetBytes },
+    });
+    const sessionState = createSessionState();
+    const options = { cleanStart: false, sessionExpiryInterval: 600, sessionState };
+    const first = await client(peer.transport, options).connect();
+    const lost = first.publish('large', 'x'.repeat(payloadBytes), { qos: 1, ...properties });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(peer.connections[0]?.publishBytes).toEqual([packetBytes]);
+    peer.connections[0]?.end();
+    await expect(lost).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+    await expect(client(peer.transport, options).connect()).rejects.toMatchObject({
+      code: 'ERR_MQTT_SESSION_CONFLICT',
+      fatal: true,
+      reasonCode: 0,
+      message: 'Stored MQTT publication exceeds the Maximum Packet Size',
+    });
+    expect(peer.commands(1)).toEqual(['connect', 'disconnect']);
+    expect(peer.connections[1]?.packets[1]).toEqual({ cmd: 'disconnect' });
+    expect(sessionState.inFlight).toEqual([{ topic: 'large', messageId: 1, qos: 1, acknowledged: false }]);
+    const third = await client(peer.transport, options).connect();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(peer.sent(2)).toEqual([['large', 1, true]]);
+    expect(peer.connections[2]?.publishBytes).toEqual([packetBytes]);
+    expect(peer.publishes(2)[0]).toMatchObject(properties);
+    expect(sessionState.inFlight).toEqual([]);
+    await third.disconnect();
+  },
+);
 
 test('a failed open releases the session state', async () => {
   const sessionState = createSessionState();
