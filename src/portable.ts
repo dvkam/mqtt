@@ -600,7 +600,7 @@ class PortableClient<Bytes extends Uint8Array> {
         // MQTT-2.2.1-4: the broker may not use the identifier for another message before it has the PUBCOMP.
         if (received === 'released' || packet.qos === 1)
           this.rejectProtocolInput(new ProtocolInputError('MQTT PUBLISH reused a Packet Identifier before PUBCOMP', 0x82));
-        else if (received === 'acknowledged') this.answer({ cmd: 'pubrec', messageId: packet.messageId, reasonCode: 0 });
+        else if (received === 'acknowledged') void this.answer({ cmd: 'pubrec', messageId: packet.messageId, reasonCode: 0 });
         return;
       }
     }
@@ -775,12 +775,12 @@ class PortableClient<Bytes extends Uint8Array> {
       return;
     }
     if (received === undefined) {
-      this.answer({ cmd: 'pubcomp', messageId, reasonCode: 0 });
+      void this.answer({ cmd: 'pubcomp', messageId, reasonCode: 0 });
       return;
     }
     this.inboundExchanges.set(messageId, 'released');
     this.inboundUnsettled += 1;
-    this.answer({ cmd: 'pubcomp', messageId, reasonCode: 0 }, true);
+    void this.answer({ cmd: 'pubcomp', messageId, reasonCode: 0 }, true);
   }
 
   /**
@@ -793,11 +793,11 @@ class PortableClient<Bytes extends Uint8Array> {
 
   private answerUnknown(packet: Readonly<Extract<ClientPacket, { cmd: 'pubrel' | 'pubcomp' }>>): void {
     if (this.session?.commit === undefined) {
-      this.answer(packet);
+      void this.answer(packet);
       return;
     }
     void this.afterReleaseCommit(false, () => {
-      if (!this.writesEnded && !this.closing) this.answer(packet);
+      if (!this.writesEnded && !this.closing) void this.answer(packet);
     }).catch(this.failInbound.bind(this));
   }
 
@@ -808,17 +808,22 @@ class PortableClient<Bytes extends Uint8Array> {
    * `endsExchange` marks the PUBCOMP of a publication of this connection, so the next waiting PUBLISH starts once the
    * write settled.
    */
-  private answer(packet: Readonly<Extract<ClientPacket, { cmd: 'pubrec' | 'pubrel' | 'pubcomp' }>>, endsExchange = false): void {
-    void this.run(async () => {
-      await Promise.resolve();
-      if (endsExchange && this.session?.commit === undefined) this.advanceExchange('pubcomp', packet.messageId);
-      await this.sendPacket(packet);
-      this.wrote = true;
-    }, 'inbound-publish')
-      .catch(this.failInbound.bind(this))
-      .finally(() => {
-        if (endsExchange) this.advanceInbound();
-      });
+  private async answer(
+    packet: Readonly<Extract<ClientPacket, { cmd: 'pubrec' | 'pubrel' | 'pubcomp' }>>,
+    endsExchange = false,
+  ): Promise<void> {
+    try {
+      await this.run(async () => {
+        await Promise.resolve();
+        if (endsExchange && this.session?.commit === undefined) this.advanceExchange('pubcomp', packet.messageId);
+        await this.sendPacket(packet);
+        this.wrote = true;
+      }, 'inbound-publish');
+    } catch (reason) {
+      this.failInbound(reason);
+    } finally {
+      if (endsExchange) this.advanceInbound();
+    }
   }
 
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The client hands `payload` to `PacketTransport.send` inside a `ClientPacket` without a copy, and a custom transport receives that packet with a writable payload (`packetTransport` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
