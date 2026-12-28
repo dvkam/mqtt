@@ -158,8 +158,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const client = (transport: Readonly<ByteTransport>, options: Readonly<SessionOptions & { timeoutMs?: number }> = {}) =>
-  createTransportClient(transport, { clientId: 'resume', onQosOneMessage() {}, ...options });
+const client = (
+  transport: Readonly<ByteTransport>,
+  options: Readonly<SessionOptions & Pick<ByteClientOptions, 'timeoutMs' | 'onQosTwoMessage'>> = {},
+) => createTransportClient(transport, { clientId: 'resume', onQosOneMessage() {}, ...options });
 
 test('CONNECT carries Clean Start false and the Session Expiry Interval, and CONNACK may lower the interval', async () => {
   const peer = broker({
@@ -170,6 +172,7 @@ test('CONNECT carries Clean Start false and the Session Expiry Interval, and CON
     sessionExpiryInterval: 600,
     sessionState: createSessionState(),
     adoptBrokerSession: true,
+    onQosTwoMessage() {},
   }).connect();
   expect(peer.connect(0)).toMatchObject({ cleanStart: false, sessionExpiryInterval: 600 });
   expect(first.connection).toMatchObject({ sessionPresent: true, sessionExpiryInterval: 600 });
@@ -368,7 +371,7 @@ test('a session state holds a session from its first CONNACK on, also when it st
 test('adoptBrokerSession continues a session that the broker kept and the session state does not hold', async () => {
   const peer = broker({ connack: () => ({ sessionPresent: true }) });
   const sessionState = createSessionState();
-  const options = { cleanStart: false, sessionExpiryInterval: 600, sessionState };
+  const options = { cleanStart: false, sessionExpiryInterval: 600, sessionState, onQosTwoMessage() {} };
   const first = await client(peer.transport, { ...options, adoptBrokerSession: true }).connect();
   expect(first.connection.sessionPresent).toBe(true);
   expect(peer.commands(0)).toEqual(['connect']);
@@ -442,12 +445,18 @@ test.each([
     const adopting = await client(peer.transport, {
       cleanStart: false,
       adoptBrokerSession: true,
+      onQosTwoMessage() {},
       sessionState,
       ...expiry,
     }).connect();
     await adopting.disconnect();
     // So may a caller whose state holds the session.
-    const holding = await client(peer.transport, { cleanStart: false, sessionState, ...expiry }).connect();
+    const holding = await client(peer.transport, {
+      cleanStart: false,
+      sessionState,
+      onQosTwoMessage() {},
+      ...expiry,
+    }).connect();
     expect(holding.connection.sessionPresent).toBe(true);
     await holding.disconnect();
     expect(peer.connections).toHaveLength(2);
@@ -886,7 +895,9 @@ interface Supervised {
 function supervise(
   transport: Readonly<ByteTransport>,
   reconnect: Readonly<ReconnectOptions> = {},
-  factory: Readonly<SessionOptions & Pick<ByteClientOptions, 'onQosOneMessage'>> = { sessionExpiryInterval: 600 },
+  factory: Readonly<SessionOptions & Pick<ByteClientOptions, 'onQosOneMessage' | 'onQosTwoMessage'>> = {
+    sessionExpiryInterval: 600,
+  },
 ): Supervised {
   const events: ReconnectEvent[] = [];
   const messages: { topic: string; dup: boolean }[] = [];
@@ -1189,7 +1200,7 @@ test('the reconnecting client continues a session of an earlier process when ado
   const { client: reconnecting, events } = supervise(
     peer.transport,
     {},
-    { cleanStart: false, sessionExpiryInterval: 600, adoptBrokerSession: true },
+    { cleanStart: false, sessionExpiryInterval: 600, adoptBrokerSession: true, onQosTwoMessage() {} },
   );
   const session = await reconnecting.session();
   expect(session.connection.sessionPresent).toBe(true);

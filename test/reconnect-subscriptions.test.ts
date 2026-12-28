@@ -297,7 +297,7 @@ test.each(modes)('subscribes on a session that it adopts from an earlier client,
   const { reconnect, factory } = mode();
   const { peer, client, events } = supervise(
     { sessionPresent: () => true, suback: () => 1 },
-    { reconnect, factory: { ...factory, cleanStart: false, adoptBrokerSession: true } },
+    { reconnect, factory: { ...factory, cleanStart: false, adoptBrokerSession: true, onQosTwoMessage() {} } },
   );
   await client.session();
   expect(peer.received(0).topics).toEqual(['commands/#']);

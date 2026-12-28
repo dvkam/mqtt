@@ -664,7 +664,11 @@ class PortableClient<Bytes extends Uint8Array> {
       : this.routes.unsubscribe(topic);
     let reservation: ReturnType<SubscriptionExchanges['reserve']>;
     try {
-      reservation = this.subscriptions.reserve(topic, subscribing ? 'suback' : 'unsuback', qos, change);
+      reservation = this.subscriptions.reserve(topic, subscribing ? 'suback' : 'unsuback', qos, change, (reasonCode) => {
+        if (!subscribing) return;
+        this.session?.answered(qos);
+        if (reasonCode === 0 || reasonCode === 1 || reasonCode === 2) this.session?.granted(reasonCode);
+      });
     } catch (error) {
       change?.settle(false);
       throw error;
@@ -680,12 +684,12 @@ class PortableClient<Bytes extends Uint8Array> {
       if (retainHandling !== undefined) packet.retainHandling = retainHandling;
     }
     return this.operations.run(async () => {
+      if (subscribing) this.session?.requested(qos);
       try {
         const sent = this.sendIdentified(packet, subscribing ? 'MQTT subscription send failed' : 'MQTT unsubscribe send failed');
         const [{ reasonCode, reasonString, userProperties }] = await Promise.all([reservation.acknowledged, sent]);
         const details = reasonString === undefined ? {} : { reasonString };
         if (subscribing && (reasonCode === 0 || reasonCode === 1 || reasonCode === 2) && reasonCode <= qos) {
-          this.session?.granted(reasonCode);
           return { grantedQos: reasonCode, reasonCode, ...details, ...(userProperties === undefined ? {} : { userProperties }) };
         }
         if (!subscribing && (reasonCode === 0 || reasonCode === 17)) return { reasonCode, ...details };
@@ -695,6 +699,10 @@ class PortableClient<Bytes extends Uint8Array> {
           reasonString,
           userProperties,
         });
+      } catch (reason) {
+        // The write budget refused the SUBSCRIBE before its write, so the broker holds nothing for it.
+        if (subscribing && takeNativeBudgetFailure(packet, reason) !== undefined) this.session?.answered(qos);
+        throw reason;
       } finally {
         reservation.release();
       }

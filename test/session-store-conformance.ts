@@ -278,6 +278,7 @@ const cases: readonly Case[] = [
         lease.received(1, 0, false);
         lease.completed(1, 0, false);
         lease.forget(1);
+        lease.requested(2);
         lease.granted(2);
         expect(lease.resume(present, false)).toBeInstanceOf(MqttError);
         expect(lease.resume(absent, false)).toBeInstanceOf(MqttError);
@@ -300,7 +301,7 @@ const cases: readonly Case[] = [
       expect(store.binding.state.inFlight).toEqual([]);
       late(first);
       expect(store.binding.state.inFlight).toEqual([]);
-      expect(store.binding.grantedQos()).toBe(0);
+      expect(store.binding.deliveryQos()).toBe(0);
       second.record(publication('b'), 1);
       await disconnect(store, second);
 
@@ -309,7 +310,7 @@ const cases: readonly Case[] = [
       late(first);
       late(second);
       expect(store.binding.state.inFlight).toEqual([]);
-      expect(store.binding.grantedQos()).toBe(0);
+      expect(store.binding.deliveryQos()).toBe(0);
 
       // A lease that is held when drop runs ends with it.
       const third = claim(store);
@@ -321,7 +322,7 @@ const cases: readonly Case[] = [
       expect(store.binding.drop()).toEqual([{ topic: 'c', messageId: 1, qos: 1, acknowledged: false }]);
       late(third);
       expect(store.binding.state.inFlight).toEqual([]);
-      expect(store.binding.grantedQos()).toBe(0);
+      expect(store.binding.deliveryQos()).toBe(0);
       // The state stays reserved until that lease is released, and the release brings nothing back.
       expect(store.binding.claim('client')).toBeInstanceOf(MqttError);
       await disconnect(store, third);
@@ -380,28 +381,56 @@ const cases: readonly Case[] = [
     },
   ],
   [
-    'the granted QoS lasts for the session',
+    'the granted QoS and the QoS of a SUBSCRIBE without a SUBACK last for the session',
     async (create) => {
       const store = create();
       const [lease] = await connect(store);
-      expect(store.binding.grantedQos()).toBe(0);
+      expect(store.binding.deliveryQos()).toBe(0);
       lease.granted(1);
       lease.granted(2);
       lease.granted(1);
-      expect(store.binding.grantedQos()).toBe(2);
+      expect(store.binding.deliveryQos()).toBe(2);
       await disconnect(store, lease);
       const [next] = await connect(store, present);
-      expect(store.binding.grantedQos()).toBe(2);
+      expect(store.binding.deliveryQos()).toBe(2);
       await disconnect(store, next);
       const [fresh] = await connect(store, absent);
-      expect(store.binding.grantedQos()).toBe(0);
+      expect(store.binding.deliveryQos()).toBe(0);
       fresh.granted(1);
       await disconnect(store, fresh);
       // A SUBACK can settle its subscribe() after the connection ended. It still belongs to the session.
       fresh.granted(2);
-      expect(store.binding.grantedQos()).toBe(2);
+      expect(store.binding.deliveryQos()).toBe(2);
       store.binding.drop();
-      expect(store.binding.grantedQos()).toBe(0);
+      expect(store.binding.deliveryQos()).toBe(0);
+
+      const [asking] = await connect(store, absent);
+      asking.requested(1);
+      expect(store.binding.deliveryQos()).toBe(1);
+      asking.requested(2);
+      asking.requested(2);
+      asking.answered(2);
+      // One of the two SUBSCRIBE packets still has no SUBACK.
+      expect(store.binding.deliveryQos()).toBe(2);
+      asking.answered(2);
+      expect(store.binding.deliveryQos()).toBe(1);
+      asking.requested(2);
+      await disconnect(store, asking);
+      const [resumed] = await connect(store, present);
+      expect(store.binding.deliveryQos()).toBe(2);
+      await disconnect(store, resumed);
+      const [renewed] = await connect(store, absent);
+      expect(store.binding.deliveryQos()).toBe(0);
+      await disconnect(store, renewed);
+      store.binding.drop();
+
+      // The broker does not say which subscriptions an adopted session holds.
+      const adopting = claim(store);
+      expect(adopting.resume(present, true)).toEqual([]);
+      expect(store.binding.deliveryQos()).toBe(2);
+      await commit(store, adopting);
+      await disconnect(store, adopting);
+      expect(store.binding.deliveryQos()).toBe(2);
     },
   ],
 ];
@@ -458,7 +487,13 @@ const durableCases: readonly Case[] = [
           lease.inbound.release(7);
         },
         () => {
+          lease.requested(1);
+        },
+        () => {
           lease.granted(1);
+        },
+        () => {
+          lease.answered(1);
         },
       ]) {
         change();
@@ -516,7 +551,8 @@ const durableCases: readonly Case[] = [
       lease.inbound.release(8);
       // A handler that still runs has delivered nothing.
       lease.inbound.begin(9);
-      lease.granted(2);
+      lease.requested(2);
+      lease.granted(1);
       await commit(store, lease);
       const stored = [
         { topic: 'b', messageId: 2, qos: 2, acknowledged: true },
@@ -529,7 +565,7 @@ const durableCases: readonly Case[] = [
       const reopened = store.durable?.reopen();
       if (reopened === undefined) throw new Error('A durable store reopens');
       expect(reopened.binding.state.inFlight).toEqual(stored);
-      expect(reopened.binding.grantedQos()).toBe(2);
+      expect(reopened.binding.deliveryQos()).toBe(2);
       expect(reopened.binding.holdsSession()).toBe(true);
       expect(reopened.binding.claim('other')).toBeInstanceOf(MqttError);
       const [next, resumed] = await connect(reopened, present);
@@ -548,7 +584,7 @@ const durableCases: readonly Case[] = [
       await disconnect(reopened, again);
       const third = reopened.durable?.reopen();
       expect(third?.binding.state.inFlight).toEqual([{ topic: 'g', messageId: 1, qos: 1, acknowledged: false }]);
-      expect(third?.binding.grantedQos()).toBe(0);
+      expect(third?.binding.deliveryQos()).toBe(0);
       third?.binding.drop();
       const dropped = third === undefined ? undefined : claim(third, 'other');
       if (third === undefined || dropped === undefined) throw new Error('A durable store reopens');

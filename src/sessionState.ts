@@ -13,11 +13,11 @@ const sessionStateBrand: unique symbol = Symbol('SessionState');
  * The client side of an MQTT session that outlives one connection. It holds each QoS 1 and QoS 2 publication that was
  * written and whose exchange has not ended, with its Packet Identifier. It also holds the Packet Identifier of each
  * inbound QoS 2 publication that the application received and that the broker has not released with PUBREL, and the
- * highest QoS that the broker granted a subscription of the session. Pass the same object as `sessionState` to every
- * connection of the session. When a connection sends Clean Start false and the broker answers with Session Present true,
- * the client continues each stored exchange with its Packet Identifier. It sends PUBREL for a QoS 2 publication that has
+ * highest QoS at which the broker can deliver to the subscriptions of the session. Pass the same object as
+ * `sessionState` to every connection of the session. When a connection sends Clean Start false and the broker answers
+ * with Session Present true, the client continues each stored exchange with its Packet Identifier. It sends PUBREL for a QoS 2 publication that has
  * its PUBREC, and the PUBLISH with DUP set for any other. The broker also delivers to the subscriptions of the session
- * again, so a connection with Clean Start false needs the handlers for the granted QoS. Without them `connect()` rejects
+ * again, so a connection with Clean Start false needs the handlers for that QoS. Without them `connect()` rejects
  * with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. When the broker answers with Session Present false, the
  * client drops everything stored. Only `createSessionState` makes one, and one connection uses it at a time.
  *
@@ -61,8 +61,8 @@ export type StoredExchange = readonly [messageId: number, publication: OutgoingP
  * later, and `commit` says when they are durable.
  *
  * A lease ends with `release`, and also when `drop` of its binding runs. After that `record`, `settle`, `received`,
- * `completed` and `forget` change nothing. `granted` still counts after `release` until the session epoch changes,
- * because a SUBACK can settle its `subscribe()` after the connection ended.
+ * `completed` and `forget` change nothing. `granted` and `answered` still count after `release` until the session
+ * epoch changes, because a SUBSCRIBE that the write budget refused ends the connection before `answered` runs.
  */
 export interface SessionLease {
   /**
@@ -108,6 +108,13 @@ export interface SessionLease {
    * subscriptions without a new SUBSCRIBE. A process that restarts has none.
    */
   readonly routes: SessionRoutes;
+  /**
+   * The client writes a SUBSCRIBE at `qos` next. The broker can hold that subscription from then on, also when its SUBACK
+   * never arrives. The QoS therefore counts until `answered`.
+   */
+  readonly requested: (qos: 0 | 1 | 2) => void;
+  /** The SUBSCRIBE at `qos` got its SUBACK, or the client refused it before its write. */
+  readonly answered: (qos: 0 | 1 | 2) => void;
   /** A SUBACK of this session granted `qos`. */
   readonly granted: (qos: 0 | 1 | 2) => void;
   /**
@@ -143,14 +150,15 @@ export interface SessionBinding {
    */
   readonly claim: (clientId: string) => SessionLease | MqttError;
   /**
-   * The highest QoS that a SUBACK of this session granted, so the highest QoS at which the broker delivers to the
-   * subscriptions the state knows. An unsubscribe does not lower it. Session Present false and `drop` reset it to 0.
+   * The highest QoS at which the broker can deliver to the subscriptions of the session. That is the highest QoS that a
+   * SUBACK granted or that a SUBSCRIBE without a SUBACK requested, and 2 after the state adopted a session. An
+   * unsubscribe does not lower it. Session Present false and `drop` reset it to 0.
    */
-  readonly grantedQos: () => 0 | 1 | 2;
+  readonly deliveryQos: () => 0 | 1 | 2;
   /** Whether the state holds a session: a connection with it accepted a CONNACK, and no `drop` followed. */
   readonly holdsSession: () => boolean;
   /**
-   * Delete every stored publication and inbound Packet Identifier, reset the granted QoS, start the next session epoch
+   * Delete every stored publication and inbound Packet Identifier, reset the delivery QoS, start the next session epoch
    * and return the publications. The state then holds no session until a connection with it accepts a CONNACK. A lease
    * that is held ends.
    */
@@ -285,6 +293,8 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
   const inbound = inboundQosTwo();
   const routes = new SubscriptionRoutes();
   let grantedQos: 0 | 1 | 2 = 0;
+  // The SUBSCRIBE packets without a SUBACK, by the QoS they requested.
+  const unanswered: [number, number, number] = [0, 0, 0];
   let epoch = 0;
   const inFlight = (): UncertainPublication[] => {
     const list: UncertainPublication[] = [];
@@ -324,6 +334,7 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
             inbound.clear();
             routes.clear();
             grantedQos = 0;
+            unanswered.fill(0);
             // MQTT-3.2.2-5: the broker replaced the session that the state held, so the next epoch starts. A state that
             // held none gets its first session in the epoch it has.
             if (owner !== undefined) leaseEpoch = epoch += 1;
@@ -340,7 +351,11 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
               'MQTT broker resumed a session that the session state does not hold. Set adoptBrokerSession to continue it, or cleanStart: true to replace it',
               { reasonCode: 0 },
             );
-          if (owner === undefined) routes.adopt();
+          if (owner === undefined) {
+            routes.adopt();
+            // Another process made the subscriptions of this session, and no packet says which.
+            grantedQos = 2;
+          }
           owner = connection.clientId;
           // A PUBREL fits every Maximum Packet Size the client accepts, and no CONNACK capability applies to it.
           for (const [messageId, publication] of ownReleases) stored.push([messageId, publication, true]);
@@ -364,6 +379,12 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
         forget: steps.forget,
         inbound,
         routes,
+        requested(qos) {
+          if (leaseEpoch === epoch) unanswered[qos] += 1;
+        },
+        answered(qos) {
+          if (leaseEpoch === epoch) unanswered[qos] -= 1;
+        },
         granted(qos) {
           if (leaseEpoch === epoch && qos > grantedQos) grantedQos = qos;
         },
@@ -382,7 +403,10 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
         },
       };
     },
-    grantedQos: () => grantedQos,
+    deliveryQos() {
+      if (grantedQos === 2 || unanswered[2] > 0) return 2;
+      return grantedQos === 1 || unanswered[1] > 0 ? 1 : 0;
+    },
     holdsSession: () => owner !== undefined,
     drop() {
       const dropped = inFlight();
@@ -391,6 +415,7 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
       inbound.clear();
       routes.clear();
       grantedQos = 0;
+      unanswered.fill(0);
       owner = undefined;
       epoch += 1;
       return dropped;

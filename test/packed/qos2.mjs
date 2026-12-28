@@ -329,9 +329,9 @@ try {
   ]);
 
   // A broker session that another process left behind holds a QoS 2 subscription. A new session state holds no
-  // session, so the client closes the connection when the broker resumes one (MQTT-3.2.2-4). With adoptBrokerSession
-  // a client without onQosTwoMessage continues that session with a state that knows nothing of the subscription. The
-  // broker delivers at QoS 2, and the client ends the session instead of leaving the PUBLISH without an answer.
+  // session, so the client closes the connection when the broker resumes one (MQTT-3.2.2-4). A client that adopts the
+  // session needs both handlers, because no packet tells it at which QoS the broker delivers. The message that the
+  // broker queued in between then reaches its handler.
   const leftBehind = { host, port: brokerPort, clientId: `packed-qos2-left-${process.pid}`, sessionExpiryInterval: 60 };
   const owner = await createTcpClient({ ...leftBehind, onQosOneMessage() {}, onQosTwoMessage() {} }).connect();
   assert.deepEqual(await owner.subscribe(`${topic}/left/#`, { qos: 2 }), { grantedQos: 2, reasonCode: 2 });
@@ -339,26 +339,24 @@ try {
   await assert.rejects(createTcpClient({ ...leftBehind, cleanStart: false, sessionState: createSessionState() }).connect(), {
     code: 'ERR_MQTT_SESSION_MISSING',
   });
-  /** @type {import('mqtt').SessionEnd[]} */
-  const ends = [];
+  const adopting = { ...leftBehind, cleanStart: false, sessionState: createSessionState(), adoptBrokerSession: true };
+  await assert.rejects(createTcpClient({ ...adopting, onQosOneMessage() {} }).connect(), { code: 'ERR_MQTT_INVALID_ARGUMENT' });
+  await peer.publish(`${topic}/left/a`, 'queued for the next process', { qos: 2 });
+  /** @type {string[]} */
+  const adopted = [];
+  /** @param {Readonly<{ payload: Readonly<{ toString(): string }> }>} message */
+  const onAdopted = (message) => {
+    adopted.push(message.payload.toString());
+  };
   const successor = await createTcpClient({
-    ...leftBehind,
-    cleanStart: false,
-    sessionState: createSessionState(),
-    adoptBrokerSession: true,
+    ...adopting,
     onQosOneMessage() {},
-    onSessionEnd(event) {
-      ends.push(event);
-    },
+    onQosTwoMessage: onAdopted,
   }).connect();
   assert.equal(successor.connection.sessionPresent, true);
-  await peer.publish(`${topic}/left/a`, 'above the handlers', { qos: 2 });
-  await waitFor(() => ends.length === 1);
-  const [end] = ends;
-  assert.ok(end?.kind === 'error' && 'code' in end.error && 'reasonCode' in end.error);
-  assert.equal(end.error.code, 'ERR_MQTT_PROTOCOL');
-  assert.equal(end.error.reasonCode, 0x9b);
-  assert.equal(end.error.message, 'Inbound QoS 2 PUBLISH exceeds the QoS this client acknowledges');
+  await waitFor(() => adopted.length === 1);
+  assert.deepEqual(adopted, ['queued for the next process']);
+  await successor.disconnect();
   // A session state that saw the SUBACK knows the subscription, so a client without the handlers fails before it opens
   // a connection.
   const known = createSessionState();
@@ -380,5 +378,5 @@ try {
 }
 
 console.log(
-  'Packed TCP clients exchanged QoS 2 publications through Mosquitto, each delivered once, with each of PUBREC, PUBREL and PUBCOMP lost once in either direction, a PUBREC held for a handler of an earlier connection, and a session ended on a PUBLISH above the handlers',
+  'Packed TCP clients exchanged QoS 2 publications through Mosquitto, each delivered once, with each of PUBREC, PUBREL and PUBCOMP lost once in either direction, a PUBREC held for a handler of an earlier connection, and a queued message delivered to a client that adopted the session',
 );

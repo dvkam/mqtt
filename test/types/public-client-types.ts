@@ -207,10 +207,20 @@ export const adoptingTcp = createTcpClient({
   sessionExpiryInterval: 3600,
   sessionState: createSessionState(),
   adoptBrokerSession: true,
+  onQosOneMessage() {},
+  onQosTwoMessage() {},
 });
 export const adoptingResume = createReconnectingClient(
   createTcpClient,
-  { host: 'localhost', clientId: 'adopting', cleanStart: false, sessionExpiryInterval: 3600, adoptBrokerSession: true },
+  {
+    host: 'localhost',
+    clientId: 'adopting',
+    cleanStart: false,
+    sessionExpiryInterval: 3600,
+    adoptBrokerSession: true,
+    onQosOneMessage() {},
+    onQosTwoMessage() {},
+  },
   { resume: true },
 );
 export type SessionStateIsBranded = RequireFalse<
