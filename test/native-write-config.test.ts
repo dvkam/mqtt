@@ -29,7 +29,7 @@ test.each([
         return endpoint();
       },
     }).connect(),
-  ).rejects.toBeInstanceOf(RangeError);
+  ).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
   await expect(
     createWebSocketClient({
       ...limits,
@@ -38,7 +38,7 @@ test.each([
         return endpoint();
       },
     }).connect(),
-  ).rejects.toBeInstanceOf(RangeError);
+  ).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
   await expect(
     createBrowserClient({
       ...limits,
@@ -47,7 +47,7 @@ test.each([
         return endpoint();
       },
     }).connect(),
-  ).rejects.toBeInstanceOf(RangeError);
+  ).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
   expect(endpoint).not.toHaveBeenCalled();
 });
 

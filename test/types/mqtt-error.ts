@@ -26,6 +26,7 @@ export function otherServer(error: unknown): string | undefined {
 }
 
 export const sessionMissing: MqttErrorCode = 'ERR_MQTT_SESSION_MISSING';
+export const receiveLimit: MqttErrorCode = 'ERR_MQTT_RECEIVE_LIMIT';
 
 // @ts-expect-error The code is a closed union.
 export const unknownCode: MqttErrorCode = 'ERR_MQTT_OTHER';

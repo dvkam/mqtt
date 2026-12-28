@@ -148,7 +148,9 @@ test('a connection end rejects every waiter with its cause and carries none to a
 
 test.each(['maxWaitingPublishes', 'maxWaitingPublishBytes'])('checks %s before opening a transport', async (key) => {
   const broker = exchangeBroker();
-  await expect(createTransportClient(broker.transport, { clientId: 'bad', [key]: 0 }).connect()).rejects.toThrow(RangeError);
+  await expect(createTransportClient(broker.transport, { clientId: 'bad', [key]: 0 }).connect()).rejects.toMatchObject({
+    code: 'ERR_MQTT_INVALID_ARGUMENT',
+  });
   expect(broker.connections).toHaveLength(0);
 });
 

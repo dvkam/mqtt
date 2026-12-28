@@ -1,4 +1,4 @@
-import { createBrowserClient } from 'mqtt/browser';
+import { createBrowserClient, MqttError } from 'mqtt/browser';
 
 export async function probeReceive(url: string) {
   const accepted = [];
@@ -51,7 +51,7 @@ export async function probeReceive(url: string) {
     }
     rejected.push({
       mode,
-      rangeError: failure instanceof RangeError,
+      code: failure instanceof MqttError ? failure.code : null,
       message: failure instanceof Error ? failure.message : null,
       sameFailure,
       delivered,

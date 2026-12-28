@@ -1,3 +1,5 @@
+import { MqttError } from './mqttError.js';
+
 export type WriteTraffic = 'publication' | 'control';
 
 export interface NativeWriteLimits {
@@ -14,7 +16,10 @@ export function resolveNativeWriteLimits(options: Readonly<NativeWriteLimits>) {
     reservedControlBytes < 0 ||
     reservedControlBytes > maxBufferedBytes
   ) {
-    throw new RangeError('Native write limits require a positive safe budget and a reserve from zero through that budget');
+    throw new MqttError(
+      'ERR_MQTT_INVALID_ARGUMENT',
+      'Native write limits require a positive safe budget and a reserve from zero through that budget',
+    );
   }
   return { maxBufferedBytes, reservedControlBytes };
 }
@@ -35,6 +40,14 @@ export function allowsNativeWrite(
     default:
       return false;
   }
+}
+
+/**
+ * A refused publication leaves the session usable, so its caller can try again later. A refused control packet ends the
+ * session, and its error rejects every pending call. ERR_MQTT_CAPACITY would tell those callers to try again.
+ */
+export function writeBudgetExceeded(name: string, traffic: WriteTraffic): MqttError {
+  return new MqttError(traffic === 'publication' ? 'ERR_MQTT_CAPACITY' : 'ERR_MQTT_TRANSPORT', name + ' write budget exceeded');
 }
 
 // The proof must outlive neither the failed attempt nor its error.

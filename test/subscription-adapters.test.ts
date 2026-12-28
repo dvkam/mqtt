@@ -35,7 +35,7 @@ test.each(['tcp', 'websocket', 'browser'] as const)(
           : kind === 'websocket'
             ? createWebSocketClient(options)
             : createBrowserClient(options);
-      await expect(factory.connect()).rejects.toBeInstanceOf(RangeError);
+      await expect(factory.connect()).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
       expect(accesses).toBe(0);
     }
   },

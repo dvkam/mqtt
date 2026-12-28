@@ -47,7 +47,7 @@ Without a resumed session the client sends neither packet again. An entry with `
 - Queued and active QoS 2 publications count toward `maxPendingPublishes` and `maxPendingPublishBytes`, as QoS 1 publications do. [Outbound QoS 1](qos1-publish.md#admission-and-quota)
 - Each step has its own operation deadline of `timeoutMs`. The first covers the PUBLISH write and the PUBREC. The second starts when the PUBREC arrives and covers the PUBREL write and the PUBCOMP. A missed deadline ends the session with `ERR_MQTT_TIMEOUT`. The exchange keeps its slot until both writes have settled.
 - A `signal` withdraws a publication that is still queued. After dispatch an abort rejects the caller's promise with the abort reason, and the exchange still runs to PUBCOMP and keeps its slot until then.
-- A built-in transport that refuses the PUBLISH at its write budget rejects that publish and leaves the session usable, as at QoS 1.
+- A built-in transport that refuses the PUBLISH at its write budget rejects that publish with `ERR_MQTT_CAPACITY` and leaves the session usable, as at QoS 1.
 
 ### Unexpected acknowledgments
 

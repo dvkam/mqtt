@@ -39,7 +39,7 @@ While a ping from an earlier check is pending, a new check sends no second ping.
 | `stopped` | The client had stopped, also when it stopped with `exhausted` or `fatal` while the page was away |
 | `skipped` | The absence was shorter than `checkAfterMs`, a ping from an earlier check was pending, or the ping rejected with `ERR_MQTT_CAPACITY` because a ping from the application waits for its PINGRESP |
 
-A thrown error or a rejection from `onReturn` is ignored. An invalid `checkAfterMs` throws a `RangeError` from `watchPageLifecycle`.
+A thrown error or a rejection from `onReturn` is ignored. An invalid `checkAfterMs` makes `watchPageLifecycle` throw `ERR_MQTT_INVALID_ARGUMENT`.
 
 The adapter never disconnects. The function it returns removes the five listeners and stops `onReturn`, also for a check that is still running. Without `window` and `document`, as in a server render, the adapter listens for nothing and returns a function that does nothing.
 

@@ -1,6 +1,6 @@
 import { notifyObserver } from './diagnostics.js';
 import { validateTopic } from './util/validateTopic.js';
-import { MqttError, ReceiveLimitError, transportFailure, type MqttErrorCode } from './mqttError.js';
+import { MqttError, transportFailure, type MqttErrorCode } from './mqttError.js';
 import type {
   ClientFactory,
   ClientSession,
@@ -162,7 +162,7 @@ export type ReconnectEvent<Bytes extends Uint8Array = Uint8Array> =
     }>;
 
 /**
- * The reconnect policy. `createReconnectingClient` throws a RangeError at once when a number in it is invalid, or when
+ * The reconnect policy. `createReconnectingClient` throws `ERR_MQTT_INVALID_ARGUMENT` at once when a value in it is invalid, or when
  * `resume` is set and the factory options have no `sessionExpiryInterval` from 1 to 4,294,967,295.
  */
 export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
@@ -238,11 +238,12 @@ const retryRefusals: ReadonlySet<number | undefined> = new Set([0x88, 0x89, 0x97
 // server and Server moved.
 const stopDisconnects: ReadonlySet<number | undefined> = new Set([0x81, 0x82, 0x87, 0x8e, 0x9c, 0x9d]);
 // The codes besides ERR_MQTT_REFUSED and ERR_MQTT_BROKER_DISCONNECT that retry. The reason code decides for those two.
-const retryCodes: ReadonlySet<MqttErrorCode> = new Set(['ERR_MQTT_TRANSPORT', 'ERR_MQTT_TIMEOUT', 'ERR_MQTT_SESSION_CONFLICT']);
-
-// The factories reject with a RangeError for an invalid option. Broker input over a receive limit is a RangeError too,
-// either a ReceiveLimitError or the error with this code that ws/lib/receiver.js raises for a message over maxPayload.
-const wsMessageTooLong = 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH';
+const retryCodes: ReadonlySet<MqttErrorCode> = new Set([
+  'ERR_MQTT_TRANSPORT',
+  'ERR_MQTT_TIMEOUT',
+  'ERR_MQTT_RECEIVE_LIMIT',
+  'ERR_MQTT_SESSION_CONFLICT',
+]);
 
 type StopReason = Extract<ReconnectEvent, { kind: 'stopped' }>['reason'];
 
@@ -252,8 +253,8 @@ function stopReason(error: Readonly<Error>): 'refused' | 'fatal' | undefined {
     if (error.code === 'ERR_MQTT_BROKER_DISCONNECT') return stopDisconnects.has(error.reasonCode) ? 'fatal' : undefined;
     return retryCodes.has(error.code) ? undefined : 'fatal';
   }
-  if (!(error instanceof RangeError) || error instanceof ReceiveLimitError) return undefined;
-  return 'code' in error && error.code === wsMessageTooLong ? undefined : 'fatal';
+  // Node rejects an option of its own that is out of range, such as a port, with a RangeError on every attempt.
+  return error instanceof RangeError ? 'fatal' : undefined;
 }
 
 /**
@@ -279,7 +280,8 @@ function refusedConnack(error: Readonly<Error>): boolean {
 
 function milliseconds(value: number | undefined, fallback: number, name: string): number {
   if (value === undefined) return fallback;
-  if (!(Number.isFinite(value) && value >= 0)) throw new RangeError(name + ' must be a finite number of 0 or more');
+  if (!(Number.isFinite(value) && value >= 0))
+    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', name + ' must be a finite number of 0 or more');
   return value;
 }
 
@@ -310,7 +312,7 @@ function waiter<Bytes extends Uint8Array>(): Waiter<Bytes> {
  * `(options) => createTcpClient(options)`. After a CONNACK, the client makes `subscriptions` unless it knows that the
  * session already holds them. A QoS 1 or QoS 2 publication that was in flight when a session ended is reported in the
  * next `connected` event. Without `resume`, the client never sends it again. With `resume`, a session the broker resumed
- * continues its exchange with its Packet Identifier. Throws a RangeError at once when an option in `reconnect` is
+ * continues its exchange with its Packet Identifier. Throws `ERR_MQTT_INVALID_ARGUMENT` at once when an option in `reconnect` is
  * invalid, or when `resume` is set and `options` has no `sessionExpiryInterval` from 1 to 4,294,967,295.
  */
 export function createReconnectingClient<Options extends Reconnectable, Bytes extends Uint8Array = Uint8Array>(
@@ -321,7 +323,7 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
   const initialDelayMs = milliseconds(reconnect.initialDelayMs, 1000, 'initialDelayMs');
   const maxDelayMs = Math.max(initialDelayMs, milliseconds(reconnect.maxDelayMs, 30_000, 'maxDelayMs'));
   const maxAttempts = reconnect.maxAttempts ?? 10;
-  if (!(maxAttempts >= 0)) throw new RangeError('maxAttempts must be a number of 0 or more');
+  if (!(maxAttempts >= 0)) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'maxAttempts must be a number of 0 or more');
   const stableAfterMs = milliseconds(reconnect.stableAfterMs, maxDelayMs, 'stableAfterMs');
   const random = reconnect.random ?? Math.random;
   // Each field is read once. A getter that throws later would otherwise leave an attempt that never ends.
@@ -337,18 +339,21 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
   );
   for (const intent of intents) {
     const { topic, qos, onMessage }: Readonly<Partial<Record<'topic' | 'qos' | 'onMessage', unknown>>> = intent;
-    if (typeof topic !== 'string' || !validateTopic(topic)) throw new RangeError('Invalid MQTT subscription topic filter');
-    if (qos !== undefined && qos !== 0 && qos !== 1 && qos !== 2) throw new RangeError('Invalid MQTT subscription QoS');
-    if (onMessage !== undefined && typeof onMessage !== 'function') throw new RangeError('Invalid MQTT subscription handler');
+    if (typeof topic !== 'string' || !validateTopic(topic))
+      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT subscription topic filter');
+    if (qos !== undefined && qos !== 0 && qos !== 1 && qos !== 2)
+      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT subscription QoS');
+    if (onMessage !== undefined && typeof onMessage !== 'function')
+      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT subscription handler');
     const problem = subscriptionFlagsProblem(topic, intent);
-    if (problem !== undefined) throw new RangeError(problem);
+    if (problem !== undefined) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', problem);
   }
   const { onReconnect } = reconnect;
   const userSignal = options.signal;
   const userEnd = options.onSessionEnd;
   const resume = reconnect.resume === true;
   if (resume && !isSessionExpiryInterval(options.sessionExpiryInterval, 1))
-    throw new RangeError('resume needs a sessionExpiryInterval from 1 to 4294967295');
+    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'resume needs a sessionExpiryInterval from 1 to 4294967295');
 
   let state: 'connecting' | 'connected' | 'waiting' | 'stopped' = 'connecting';
   // The number of sessions reported in a connected event.

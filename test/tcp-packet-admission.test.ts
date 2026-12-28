@@ -17,7 +17,7 @@ test.each([0, 1, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 268_435_461])(
         clientId: 'invalid-packet-cap',
         maxPacketBytes,
       }).connect(),
-    ).rejects.toBeInstanceOf(RangeError);
+    ).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
     expect(accesses).toBe(0);
   },
 );
@@ -26,7 +26,7 @@ test.each(['limit-connect', 'prefix-connect'])('TCP %s rejects pending opening b
   const peer = await startTcpPacketPeer(mode);
   try {
     await expect(createTcpClient({ ...peer, clientId: mode, maxPacketBytes: 8, timeoutMs: 1000 }).connect()).rejects.toMatchObject({
-      name: 'RangeError',
+      code: 'ERR_MQTT_RECEIVE_LIMIT',
       message: 'MQTT packet allocation limit exceeded',
     });
   } finally {
@@ -48,7 +48,7 @@ test.each(['limit-subscribe', 'prefix-subscribe', 'limit-ping', 'prefix-ping', '
         onMessage,
       }).connect();
       const failure = await (mode.includes('subscribe') ? client.subscribe('a') : client.ping()).catch((reason: unknown) => reason);
-      expect(failure).toMatchObject({ name: 'RangeError', message: 'MQTT packet allocation limit exceeded' });
+      expect(failure).toMatchObject({ code: 'ERR_MQTT_RECEIVE_LIMIT', message: 'MQTT packet allocation limit exceeded' });
       await expect(client.publish('a', 'late')).rejects.toBe(failure);
       await expect(client.subscribe('a')).rejects.toBe(failure);
       expect(onMessage).not.toHaveBeenCalled();
@@ -100,7 +100,7 @@ test.each(['eof-ping', 'eof-body'])('TCP %s reports truncation to the pending op
   try {
     const client = await createTcpClient({ ...peer, clientId: mode }).connect();
     const failure = await client.ping().catch((reason: unknown) => reason);
-    expect(failure).toMatchObject({ message: 'Truncated MQTT packet at end of input' });
+    expect(failure).toMatchObject({ code: 'ERR_MQTT_TRANSPORT', message: 'Truncated MQTT packet at end of input' });
     await expect(client.publish('a', 'late')).rejects.toBe(failure);
   } finally {
     await peer.close();

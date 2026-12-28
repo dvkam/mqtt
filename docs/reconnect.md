@@ -25,7 +25,7 @@ await client.disconnect();
 
 Each entry of `subscriptions` can have an `onMessage` [handler of its own](subscription-handlers.md#handlers-and-reconnecting).
 
-The first argument can be `createTcpClient`, `createWebSocketClient`, `createBrowserClient` or a function such as `(options) => createTransportClient(transport, options)`. The client passes the options to it on every attempt. It replaces `onSessionEnd` and `signal` with its own. It calls the `onSessionEnd` you set after it has handled each session end. Each attempt receives `AbortSignal.any` of the `signal` you set and the client's own signal. An invalid number in the reconnect options throws a `RangeError` from `createReconnectingClient` itself.
+The first argument can be `createTcpClient`, `createWebSocketClient`, `createBrowserClient` or a function such as `(options) => createTransportClient(transport, options)`. The client passes the options to it on every attempt. It replaces `onSessionEnd` and `signal` with its own. It calls the `onSessionEnd` you set after it has handled each session end. Each attempt receives `AbortSignal.any` of the `signal` you set and the client's own signal. An invalid value in the reconnect options makes `createReconnectingClient` itself throw `ERR_MQTT_INVALID_ARGUMENT`.
 
 ## Sessions
 
@@ -73,7 +73,7 @@ const client = createReconnectingClient(
 );
 ```
 
-Until a session has connected, each attempt sends the factory's `cleanStart` flag, true by default. Once a session has connected, every later attempt sends Clean Start false. All attempts share one session state, which holds each QoS 1 publication from its first write until its PUBACK arrives, and each QoS 2 publication until its PUBCOMP or a refusing PUBREC arrives. It also holds the Packet Identifier of each inbound QoS 2 publication that reached `onQosTwoMessage` and waits for PUBREL, and the highest QoS that a subscription of the session was granted. The client copies the payload and the Correlation Data into the state, so the caller may reuse its bytes once the publish promise settles. `createReconnectingClient` throws a RangeError when `resume` is set and `sessionExpiryInterval` is missing, 0 or not an integer up to 4,294,967,295. The broker can lower the interval in CONNACK, and `session.connection.sessionExpiryInterval` holds the value in effect.
+Until a session has connected, each attempt sends the factory's `cleanStart` flag, true by default. Once a session has connected, every later attempt sends Clean Start false. All attempts share one session state, which holds each QoS 1 publication from its first write until its PUBACK arrives, and each QoS 2 publication until its PUBCOMP or a refusing PUBREC arrives. It also holds the Packet Identifier of each inbound QoS 2 publication that reached `onQosTwoMessage` and waits for PUBREL, and the highest QoS that a subscription of the session was granted. The client copies the payload and the Correlation Data into the state, so the caller may reuse its bytes once the publish promise settles. `createReconnectingClient` throws `ERR_MQTT_INVALID_ARGUMENT` when `resume` is set and `sessionExpiryInterval` is missing, 0 or not an integer up to 4,294,967,295. The broker can lower the interval in CONNACK, and `session.connection.sessionExpiryInterval` holds the value in effect.
 
 | CONNACK | What the client does |
 | --- | --- |
@@ -139,15 +139,14 @@ The delay before attempt `n + 1` is drawn from half to all of `min(maxDelayMs, i
 
 | Outcome | Next step |
 | --- | --- |
-| `ERR_MQTT_TRANSPORT`, `ERR_MQTT_TIMEOUT` or `ERR_MQTT_SESSION_CONFLICT` | Retry |
+| `ERR_MQTT_TRANSPORT`, `ERR_MQTT_TIMEOUT`, `ERR_MQTT_RECEIVE_LIMIT` or `ERR_MQTT_SESSION_CONFLICT` | Retry |
 | An error that is neither an `MqttError` nor a `RangeError` | Retry |
-| A `RangeError` for broker input over a receive limit: a packet over `maxPacketBytes`, the browser receive message limit, or a `ws` message over its limit | Retry |
 | CONNACK Server unavailable (0x88), Server busy (0x89), Quota exceeded (0x97) or Connection rate exceeded (0x9F) | Retry |
 | Any other CONNACK refusal | Stop with reason `refused` |
 | Broker DISCONNECT Malformed Packet (0x81), Protocol Error (0x82), Not authorized (0x87), Session taken over (0x8E), Use another server (0x9C) or Server moved (0x9D) | Stop with reason `fatal` |
 | Any other broker DISCONNECT | Retry |
 | Any other `MqttError` code, such as `ERR_MQTT_PROTOCOL`, `ERR_MQTT_INVALID_ARGUMENT` or `ERR_MQTT_SESSION_MISSING` | Stop with reason `fatal` |
-| Any other `RangeError`, such as one for an invalid factory option like `timeoutMs` | Stop with reason `fatal` |
+| A `RangeError`, such as the one of Node for a port above 65,535 | Stop with reason `fatal` |
 | Any error thrown by `create` | Stop with reason `fatal` |
 | `maxAttempts` attempts since the last stable session | Stop with reason `exhausted` |
 | `client.disconnect()` or `disconnect()` on the session | Stop with reason `disconnect` |

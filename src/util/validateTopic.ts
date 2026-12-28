@@ -10,12 +10,12 @@ export function validateMqttString(value: string): boolean {
   return length <= maxTopicBytes / 3 || topicEncoder.encode(value).byteLength <= maxTopicBytes;
 }
 
-function validateTopicString(topic: string): boolean {
-  return topic.length !== 0 && validateMqttString(topic);
+function validateTopicString(topic: unknown): topic is string {
+  return typeof topic === 'string' && topic.length !== 0 && validateMqttString(topic);
 }
 
-export function validateTopicName(topic: string): boolean {
-  return !topic.includes('+') && !topic.includes('#') && validateTopicString(topic);
+export function validateTopicName(topic: unknown): boolean {
+  return typeof topic === 'string' && !topic.includes('+') && !topic.includes('#') && validateTopicString(topic);
 }
 
 /**
@@ -37,7 +37,7 @@ export function validateTopicName(topic: string): boolean {
  * @param {String} topic - A topic
  * @returns {Boolean} If the topic is valid, returns true. Otherwise, returns false.
  */
-export function validateTopic(topic: string) {
+export function validateTopic(topic: unknown) {
   if (!validateTopicString(topic)) return false;
   if (!topic.includes('+') && !topic.includes('#')) return true;
   const levels: string[] = topic.split('/');

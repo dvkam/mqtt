@@ -177,7 +177,7 @@ export function resolveReceiveMaximum(value: unknown): number {
 
 function disconnectReason(value: unknown): DisconnectOptions['reasonCode'] {
   if (value === undefined || value === 0 || value === 4) return value;
-  throw new RangeError('Unsupported MQTT disconnect reason code');
+  throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported MQTT disconnect reason code');
 }
 
 function connackRefusal(
@@ -809,7 +809,9 @@ class PortableClient<Bytes extends Uint8Array> {
   /** A handler that failed, or an acknowledgment that could not be written, ends the session. */
   private failInbound(reason: unknown): void {
     if (!this.failure && !this.closing)
-      void this.abort(reason instanceof Error ? endingFailure(reason) : new Error('MQTT inbound delivery failed')).catch(() => {});
+      void this.abort(
+        reason instanceof Error ? endingFailure(reason) : new Error('MQTT inbound delivery failed', { cause: reason }),
+      ).catch(() => {});
   }
 
   /**

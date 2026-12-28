@@ -1,6 +1,7 @@
 import { generate } from 'mqtt-packet';
 import { describe, expect, test } from 'vitest';
 import { encodePacket, PacketDecoder, type BrokerPacket } from '../src/codec.js';
+import { MqttError } from '../src/mqttError.js';
 import { createTransportClient, type ByteClientOptions, type ByteInbound, type ReadonlyBytes } from '../src/portableClient.js';
 import { createReconnectingClient, type ReconnectEvent } from '../src/reconnect.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
@@ -253,9 +254,9 @@ describe('createReconnectingClient', () => {
   });
 
   test.each([
-    { topic: 'a', retainHandling: 3 },
-    { topic: '$share/g/a', noLocal: true },
-  ])('rejects %o before any attempt', (subscription: Readonly<Record<string, unknown>>) => {
+    [{ topic: 'a', retainHandling: 3 }, 'MQTT subscription retainHandling must be 0, 1 or 2'],
+    [{ topic: '$share/g/a', noLocal: true }, 'A shared MQTT subscription cannot set noLocal'],
+  ])('rejects %o before any attempt', (subscription: Readonly<Record<string, unknown>>, message) => {
     const peer = exchangeBroker({});
     expect(() => {
       Reflect.apply(createReconnectingClient, undefined, [
@@ -263,6 +264,6 @@ describe('createReconnectingClient', () => {
         { clientId: 'options' },
         { subscriptions: [subscription] },
       ]);
-    }).toThrow(RangeError);
+    }).toThrow(new MqttError('ERR_MQTT_INVALID_ARGUMENT', message));
   });
 });

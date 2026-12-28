@@ -18,7 +18,7 @@ test.each([0, 1, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 268_435_461])(
         clientId: 'invalid-packet-cap',
         maxPacketBytes,
       }).connect(),
-    ).rejects.toBeInstanceOf(RangeError);
+    ).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
     expect(accesses).toBe(0);
   },
 );
@@ -53,7 +53,7 @@ test.each([
       timeoutMs: 200,
     }).connect();
     const reason = await (mode.includes('subscribe') ? client.subscribe('a') : client.ping()).catch((failure: unknown) => failure);
-    expect(reason).toMatchObject({ name: 'RangeError', message: 'MQTT packet allocation limit exceeded' });
+    expect(reason).toMatchObject({ code: 'ERR_MQTT_RECEIVE_LIMIT', message: 'MQTT packet allocation limit exceeded' });
     await expect(client.publish('a', 'late')).rejects.toBe(reason);
   } finally {
     await peer.close();
@@ -267,7 +267,7 @@ test('WS native message limit keeps its reason ahead of partial MQTT EOF', async
   try {
     const client = await createWebSocketClient({ ...peer, clientId: 'native-limit', maxWebSocketMessageBytes: 8 }).connect();
     const reason = await client.ping().catch((failure: unknown) => failure);
-    expect(reason).toMatchObject({ code: 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH' });
+    expect(reason).toMatchObject({ code: 'ERR_MQTT_RECEIVE_LIMIT', cause: { code: 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH' } });
     await expect(client.publish('a', 'late')).rejects.toBe(reason);
   } finally {
     await peer.close();

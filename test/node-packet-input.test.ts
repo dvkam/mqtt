@@ -2,6 +2,7 @@ import { expect, test, vi } from 'vitest';
 import { NodePacketInput } from '../src/nodePacketInput.js';
 import { NodePacketDecoder } from '../src/nodePacketDecoder.js';
 import { nodePlatform } from '../src/nodePlatform.js';
+import { MqttError } from '../src/mqttError.js';
 import * as inboundTopicAliases from '../src/inboundTopicAliases.js';
 import { PacketInput } from '../src/packetInput.js';
 import { connectPortable, type PacketTransport } from '../src/portable.js';
@@ -70,7 +71,7 @@ test('an early input failure rejects core construction without writing CONNECT',
 test('null capacity is rejected at the JavaScript constructor boundary', () => {
   expect(() => {
     Reflect.construct(NodePacketDecoder, [{ maxPacketBytes: null, onPacket() {} }]);
-  }).toThrow(RangeError);
+  }).toThrow(new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT packet capacity must be an integer from 2 to 268435460'));
 });
 
 test('input failure before registration replays its exact reason once', () => {

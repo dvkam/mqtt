@@ -3,6 +3,7 @@ import type { UserProperty } from './codec.js';
 /** Stable reasons for an MQTT client rejection. Compare `error.code` instead of the message text. */
 export type MqttErrorCode =
   | 'ERR_MQTT_CAPACITY'
+  | 'ERR_MQTT_RECEIVE_LIMIT'
   | 'ERR_MQTT_TIMEOUT'
   | 'ERR_MQTT_REFUSED'
   | 'ERR_MQTT_PROTOCOL'
@@ -69,15 +70,14 @@ export function isMqttError<Code extends MqttErrorCode = MqttErrorCode>(
 
 // The package entries export MqttError and isMqttError only. The class and helpers below are internal.
 
-/**
- * Broker input over a receive limit, such as a packet over `maxPacketBytes`. It stays a RangeError for callers, and the
- * reconnecting client retries on it while it stops on the RangeError of an invalid option.
- */
-export class ReceiveLimitError extends RangeError {}
-
 /** A packet over `maxPacketBytes`. `reasonCode` is the DISCONNECT reason when CONNECT announced the limit: Packet too large. */
-export class PacketLimitError extends ReceiveLimitError {
-  readonly reasonCode = 0x95;
+export class PacketLimitError extends MqttError {
+  declare readonly code: 'ERR_MQTT_RECEIVE_LIMIT';
+  declare readonly reasonCode: 0x95;
+
+  constructor() {
+    super('ERR_MQTT_RECEIVE_LIMIT', 'MQTT packet allocation limit exceeded', { reasonCode: 0x95 });
+  }
 }
 
 /** `reason` when it is an Error. Otherwise an ERR_MQTT_TRANSPORT error that keeps the value as its cause. */

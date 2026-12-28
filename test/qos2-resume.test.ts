@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { ByteInbound, ByteTransport, OpenContext } from '../src/byteTransport.js';
+import { MqttError } from '../src/mqttError.js';
 import {
   createSessionState,
   createTransportClient,
@@ -396,7 +397,7 @@ test('the reconnecting client restores a QoS 2 subscription and rejects an inval
       {},
       invalid,
     ]);
-  }).toThrow(new RangeError('Invalid MQTT subscription QoS'));
+  }).toThrow(new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT subscription QoS'));
 });
 
 /** Handlers that record each QoS 2 delivery as its Packet Identifier, with ` dup` when DUP is set. */
