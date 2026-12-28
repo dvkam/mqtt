@@ -63,6 +63,15 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: git clean -ffdxq -e /node_modules && pnpm build
 
+      # Run the suite again with the same dependencies after all five Node 26 checks.
+      - uses: actions/setup-node@v7
+        if: runner.os == 'Linux'
+        with:
+          node-version: 24.24.0
+      - name: Test on Node 24
+        if: runner.os == 'Linux'
+        run: git clean -ffdxq -e /node_modules && node --run test
+
   verify-windows:
     name: checks (windows-latest)
     runs-on: windows-latest
@@ -143,6 +152,7 @@ jobs:
           printf '{"private":true,"type":"module"}\n' > "$consumer/package.json"
           npm install --prefix "$consumer" --engine-strict --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP"/mqtt-artifact/*.tgz "@types/node@$(node -p "require('./package.json').devDependencies['@types/node']")"
           (cd "$consumer" && node tcp-only-check.mjs) | tee -a "$GITHUB_STEP_SUMMARY"
+          node test/packed/package-contents.ts "$consumer" | tee -a "$GITHUB_STEP_SUMMARY"
           (cd "$consumer" && node server-keep-alive.mjs) | tee -a "$GITHUB_STEP_SUMMARY"
           npm install --prefix "$consumer" --engine-strict --ignore-scripts --no-audit --no-fund "ws@$(node -p "require('./package.json').devDependencies.ws")"
           pnpm exec tsc -p "$consumer/tsconfig.json"

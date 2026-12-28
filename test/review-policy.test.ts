@@ -97,12 +97,14 @@ test('recognizes risk fields in a list item continued after a blank line', () =>
 
 function targetProblems(version: string, nodeRange: unknown, target: unknown): string[] {
   return [
-    ...(/^26\.\d+\.\d+$/u.test(version) && nodeRange === `^${version}` ? [] : ['Use one matching Node 26 pin and range.']),
+    ...(/^26\.\d+\.\d+$/u.test(version) && nodeRange === `^24.24.0 || ^${version}`
+      ? []
+      : ['Use the tested Node 24 and 26 minimums.']),
     ...(target === 'ES2025' ? [] : ['Build for ES2025.']),
   ];
 }
 
-test('the engine range matches the Node 26 pin and the compiler emits ES2025', () => {
+test('the engine range matches both tested Node versions and the compiler emits ES2025', () => {
   const version = readFileSync('.node-version', 'utf8').trim();
   const pkg: unknown = JSON.parse(readFileSync('package.json', 'utf8'));
   const tsconfig: unknown = JSON.parse(readFileSync('tsconfig.json', 'utf8'));
@@ -122,8 +124,9 @@ test('the engine range matches the Node 26 pin and the compiler emits ES2025', (
   )
     throw new Error('Expected an engine range and a compiler target.');
   expect(targetProblems(version, pkg.engines.node, tsconfig.compilerOptions.target)).toEqual([]);
-  expect(targetProblems('25.0.0', '^25.0.0', 'ES2024')).toEqual(['Use one matching Node 26 pin and range.', 'Build for ES2025.']);
-  expect(targetProblems('26.13.0', '>=26', 'ES2025')).toEqual(['Use one matching Node 26 pin and range.']);
+  expect(targetProblems('25.0.0', '^25.0.0', 'ES2024')).toEqual(['Use the tested Node 24 and 26 minimums.', 'Build for ES2025.']);
+  expect(targetProblems('26.13.0', '^26.13.0', 'ES2025')).toEqual(['Use the tested Node 24 and 26 minimums.']);
+  expect(targetProblems('26.13.0', '>=26', 'ES2025')).toEqual(['Use the tested Node 24 and 26 minimums.']);
 });
 
 function missingDeclarations(source: string, names: readonly string[]): string[] {

@@ -2,7 +2,7 @@
 
 This fork of [mqttjs-v5](https://github.com/mqttjs/mqttjs-v5) explores a TypeScript-first MQTT 5 client for new Node and browser applications. It builds on work from [MQTT.js](https://github.com/mqttjs/MQTT.js). The current preview supports a small, tested protocol profile; it is not yet a full MQTT.js replacement.
 
-The package is ESM only. Node consumers are supported on Node 26.13.0 and later releases of Node 26, the current LTS line. CI tests that minimum. Development uses the exact Node version in [.node-version](.node-version) and the pnpm version in [package.json](package.json).
+The package is ESM only. Use Node 24.24.0 or later in the 24.x line, or Node 26.13.0 or later in the 26.x line. CI tests both minimums. Development uses the exact Node version in [.node-version](.node-version) and the pnpm version in [package.json](package.json).
 
 ## Try the preview
 
@@ -21,6 +21,22 @@ npm init -y
 npm pkg set type=module
 npm install /absolute/path/to/artifacts/mqtt-0.1.0.tgz
 ```
+
+## TypeScript
+
+Use TypeScript 7.0.2 or later. For `mqtt` and `mqtt/ws`, install `@types/node` as a development dependency. Include `"node"` in `compilerOptions.types` in your `tsconfig.json`. Keep any other entries your project uses. Without the Node types, TypeScript 7 reports missing names such as `Buffer` and `node:tls`.
+
+```json
+{
+  "compilerOptions": {
+    "module": "NodeNext",
+    "target": "ES2025",
+    "types": ["node"]
+  }
+}
+```
+
+Browser projects can use `mqtt/browser` with the DOM library and no Node types. Bundlers that select the `browser` condition for `mqtt` get an error at import time directing them to `mqtt/browser`.
 
 ## Node TCP
 
