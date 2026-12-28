@@ -34,6 +34,32 @@ The adapter forwards these options by name and always verifies the broker's cert
 
 `createWebSocketClient` accepts the same options at the top level for `wss:` URLs, except `servername` and `ALPNProtocols`. The host of the URL is the server name, and the WebSocket handshake speaks HTTP/1.1. It verifies the certificate as well, unless you pass an `agent`. Node uses that agent's own options before the client's, so a custom agent must verify the server itself.
 
+## Trust a private CA
+
+Use a broker with an MQTT TLS listener. The [local echo configuration](running-the-sample.md) only accepts plain TCP and WebSocket. Obtain the public CA certificate in PEM format from the broker operator. Save it as `ca.pem` in your project. You do not need the CA private key.
+
+Save this as `tls.mjs` beside `ca.pem`. Replace `broker.example` with a name on the server certificate. Set `port` if the broker uses a port other than 8883. Run `node tls.mjs` in that directory. A successful handshake and MQTT ping print `Broker answered the ping over TLS`.
+
+```js
+import { readFileSync } from 'node:fs';
+import { createTcpClient } from 'mqtt';
+
+const client = await createTcpClient({
+  host: 'broker.example',
+  clientId: 'private-ca',
+  tls: { ca: readFileSync('ca.pem') },
+}).connect();
+
+try {
+  await client.ping();
+} finally {
+  await client.disconnect();
+}
+console.log('Broker answered the ping over TLS');
+```
+
+If Node cannot verify the issuer, check the CA file and the chain the broker sends. For `ERR_TLS_CERT_ALTNAME_INVALID`, check the host against the certificate's subject alternative names. Fix the trust or name and create a fresh factory. For Node WebSocket use `wss://` and pass `ca` alongside `url`. In a browser, configure trust in the browser or operating system.
+
 ## ALPN
 
 A broker that shares port 443 with other protocols can require ALPN. Offer the protocol name the broker documents, for example `mqtt`:
