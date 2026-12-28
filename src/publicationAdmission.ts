@@ -4,11 +4,20 @@ import { utf8Length } from './util/utf8.js';
 export interface PublicationLimits {
   maxPendingPublishes?: number;
   maxPendingPublishBytes?: number;
+  /** Maximum calls waiting for publication capacity. Defaults to 1,024. */
+  maxWaitingPublishes?: number;
+  /** Maximum sum of PUBLISH wire sizes waiting for publication capacity. Defaults to 1 MiB. */
+  maxWaitingPublishBytes?: number;
 }
 
 export function resolvePublicationLimits(options: Readonly<PublicationLimits>) {
   const { maxPendingPublishes = 32, maxPendingPublishBytes = 1024 * 1024 } = options;
+  const { maxWaitingPublishes = 1024, maxWaitingPublishBytes = 1024 * 1024 } = options;
   if (
+    !Number.isSafeInteger(maxWaitingPublishes) ||
+    maxWaitingPublishes <= 0 ||
+    !Number.isSafeInteger(maxWaitingPublishBytes) ||
+    maxWaitingPublishBytes <= 0 ||
     !Number.isSafeInteger(maxPendingPublishes) ||
     maxPendingPublishes <= 0 ||
     !Number.isSafeInteger(maxPendingPublishBytes) ||
@@ -16,7 +25,7 @@ export function resolvePublicationLimits(options: Readonly<PublicationLimits>) {
   ) {
     throw new RangeError('MQTT publication limits must be positive safe integers');
   }
-  return { maxPendingPublishes, maxPendingPublishBytes };
+  return { maxPendingPublishes, maxPendingPublishBytes, maxWaitingPublishes, maxWaitingPublishBytes };
 }
 
 /** The largest packet MQTT can frame, with a four-byte Remaining Length of 268,435,455. */
@@ -41,7 +50,20 @@ export function oversizedPacket(): MqttError {
   return new MqttError('ERR_MQTT_CAPACITY', 'MQTT packet exceeds the Maximum Packet Size');
 }
 
+interface Waiter {
+  previous: Waiter | undefined;
+  next: Waiter | undefined;
+  readonly size: number;
+  readonly wake: () => void;
+  readonly detach: () => void;
+}
+
 export class PublicationAdmission {
+  private head?: Waiter;
+  private tail?: Waiter;
+  private waitingItems = 0;
+  private waitingBytes = 0;
+  private stopped?: Error;
   private readonly limits: ReturnType<typeof resolvePublicationLimits>;
   private items = 0;
   private bytes = 0;
@@ -69,11 +91,96 @@ export class PublicationAdmission {
    * `propertyBytes` is the encoded property section with its length. An empty section is one byte. A publication larger
    * than the packet limit rejects before the slot and byte checks, because no later retry can send it.
    */
-  reserve(topic: string, payloadBytes: number, propertyBytes: number, qos: 0 | 1 | 2 = 0): () => void {
+  reserve(
+    topic: string,
+    payloadBytes: number,
+    propertyBytes: number,
+    qos: 0 | 1 | 2 = 0,
+    wait = false,
+    signal?: Readonly<AbortSignal>,
+  ): (() => void) | { ready: Promise<void>; claim: () => () => void } {
     const size = publishSize(utf8Length(topic, this.maximumPacketSize), payloadBytes, propertyBytes, qos);
     if (size > this.maximumPacketSize) throw oversizedPacket();
-    if (this.items >= this.limits.maxPendingPublishes || size > this.limits.maxPendingPublishBytes - this.bytes)
+    if (this.stopped) throw this.stopped;
+    if (this.head !== undefined || !this.fits(size)) {
+      if (!wait || size > this.byteLimit) throw capacityExceeded();
+      return this.queue(size, signal);
+    }
+    return this.admit(size);
+  }
+
+  stop(error: Readonly<Error>): void {
+    this.stopped ??= error;
+    for (let waiter = this.head; waiter !== undefined; waiter = waiter.next) {
+      waiter.detach();
+      waiter.wake();
+    }
+    this.head = undefined;
+    this.tail = undefined;
+    this.waitingItems = 0;
+    this.waitingBytes = 0;
+  }
+
+  private fits(size: number): boolean {
+    return this.items < this.limits.maxPendingPublishes && size <= this.byteLimit - this.bytes;
+  }
+
+  private queue(size: number, signal: Readonly<AbortSignal> | undefined) {
+    if (this.waitingItems >= this.limits.maxWaitingPublishes || size > this.limits.maxWaitingPublishBytes - this.waitingBytes)
       throw capacityExceeded();
+    const cancellation = signal === undefined ? undefined : AbortSignal.any([signal]);
+    const { promise, resolve } = Promise.withResolvers<void>();
+    let cancelled = false;
+    // A linked queue keeps both the head lookup and an abort anywhere in the queue constant in cost.
+    const remove = () => {
+      if (waiter.previous === undefined) this.head = waiter.next;
+      else waiter.previous.next = waiter.next;
+      if (waiter.next === undefined) this.tail = waiter.previous;
+      else waiter.next.previous = waiter.previous;
+      waiter.previous = undefined;
+      waiter.next = undefined;
+      this.waitingItems--;
+      this.waitingBytes -= size;
+      waiter.detach();
+      this.wake();
+    };
+    const cancel = () => {
+      cancelled = true;
+      remove();
+      resolve();
+    };
+    const waiter: Waiter = {
+      previous: this.tail,
+      next: undefined,
+      size,
+      wake: resolve,
+      detach: () => cancellation?.removeEventListener('abort', cancel),
+    };
+    cancellation?.addEventListener('abort', cancel, { once: true });
+    if (this.tail === undefined) this.head = waiter;
+    else this.tail.next = waiter;
+    this.tail = waiter;
+    this.waitingItems++;
+    this.waitingBytes += size;
+    if (cancellation?.aborted === true) cancel();
+    return {
+      ready: promise,
+      // Keep the head in the queue until publish resumes. Another call cannot take its place in between.
+      claim: () => {
+        if (cancelled) cancellation?.throwIfAborted();
+        if (this.stopped) throw this.stopped;
+        const release = this.admit(size);
+        remove();
+        return release;
+      },
+    };
+  }
+
+  private wake(): void {
+    if (this.head !== undefined && this.fits(this.head.size)) this.head.wake();
+  }
+
+  private admit(size: number): () => void {
     this.items++;
     this.bytes += size;
     let released = false;
@@ -82,6 +189,7 @@ export class PublicationAdmission {
       released = true;
       this.items--;
       this.bytes -= size;
+      if (this.head !== undefined) this.wake();
     };
   }
 }

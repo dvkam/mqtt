@@ -833,6 +833,9 @@ class PortableClient<Bytes extends Uint8Array> {
     if (!validateTopicName(topic)) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT topic name');
     const qos: unknown = options?.qos ?? 0;
     if (qos !== 0 && qos !== 1 && qos !== 2) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported MQTT publish QoS');
+    const wait: unknown = options?.wait;
+    if (wait !== undefined && typeof wait !== 'boolean')
+      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT publish wait must be a boolean');
     const signal: unknown = options?.signal;
     if (signal !== undefined && !isAbortSignal(signal))
       throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT publish signal must be an AbortSignal');
@@ -847,9 +850,16 @@ class PortableClient<Bytes extends Uint8Array> {
       this.publications.packetLimit,
       qos,
     );
-    const release = this.publications.reserve(topic, publication.payloadBytes, publication.propertyBytes, qos);
+    if (wait === true) signal?.throwIfAborted();
+    const admission = this.publications.reserve(topic, publication.payloadBytes, publication.propertyBytes, qos, wait, signal);
+    let release: () => void;
+    if (typeof admission === 'function') release = admission;
+    else {
+      await admission.ready;
+      release = admission.claim();
+    }
     if (qos !== 0 && this.outbound) {
-      await this.outbound.enqueue(qos === 1 ? publication : { ...publication, qos }, release, signal);
+      await this.outbound.enqueue(publication, release, signal);
       return;
     }
     if (this.resendPhase !== undefined)
@@ -1286,7 +1296,9 @@ class PortableClient<Bytes extends Uint8Array> {
     }
     this.drainingPublications = timeout !== undefined && this.outbound?.hasActive === true;
     if (!this.drainingPublications) this.stopKeepAlive();
-    this.dropResends(this.outbound?.stop(closingError()) ?? 0);
+    const error = closingError();
+    this.publications.stop(error);
+    this.dropResends(this.outbound?.stop(error) ?? 0);
     this.inboundQueue.clear();
     void Promise.resolve()
       .then(async () => this.end(timeout, reasonCode))
@@ -1461,6 +1473,7 @@ class PortableClient<Bytes extends Uint8Array> {
   private fail(error: Readonly<Error>, kind: 'error' | 'disconnect' = 'error'): void {
     if (this.failure) return;
     this.failure = error;
+    this.publications.stop(error);
     const released = this.session?.release();
     // `end` waits for the last commit. After an error nothing waits for it, and that error stays the outcome.
     released?.catch(ignore);
