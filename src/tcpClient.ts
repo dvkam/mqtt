@@ -7,7 +7,23 @@ import { createByteClient, flushNativeWrites, type ByteClientOptions, type ByteW
 import { MqttError } from './mqttError.js';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 
-export type TcpTlsOptions = Pick<ConnectionOptions, 'ca' | 'cert' | 'key' | 'servername'>;
+export type TcpTlsOptions = Pick<
+  ConnectionOptions,
+  | 'ca'
+  | 'cert'
+  | 'key'
+  | 'pfx'
+  | 'passphrase'
+  | 'crl'
+  | 'servername'
+  | 'ALPNProtocols'
+  | 'minVersion'
+  | 'maxVersion'
+  | 'ciphers'
+  | 'sigalgs'
+  | 'ecdhCurve'
+  | 'secureContext'
+>;
 
 export interface TcpClientOptions extends ByteClientOptions<Buffer> {
   host: string;
@@ -39,6 +55,8 @@ async function openTcpSocket(
   context: ReadonlyDeep<OpenContext>,
 ): Promise<ByteWriter> {
   const tlsOptions = options.tls;
+  // The caller can reuse and change the options while the handshake runs, so this list is read once.
+  const alpnProtocols = tlsOptions?.ALPNProtocols;
   const connectionLabel = tlsOptions === undefined ? 'TCP' : 'TLS';
   const connectionEvent = tlsOptions === undefined ? 'connect' : 'secureConnect';
   const socket =
@@ -48,6 +66,16 @@ async function openTcpSocket(
           ca: tlsOptions.ca,
           cert: tlsOptions.cert,
           key: tlsOptions.key,
+          pfx: tlsOptions.pfx,
+          passphrase: tlsOptions.passphrase,
+          crl: tlsOptions.crl,
+          ALPNProtocols: alpnProtocols,
+          minVersion: tlsOptions.minVersion,
+          maxVersion: tlsOptions.maxVersion,
+          ciphers: tlsOptions.ciphers,
+          sigalgs: tlsOptions.sigalgs,
+          ecdhCurve: tlsOptions.ecdhCurve,
+          secureContext: tlsOptions.secureContext,
           rejectUnauthorized: true,
           host: options.host,
           port: options.port ?? 8883,
@@ -139,6 +167,14 @@ async function openTcpSocket(
       context.signal.removeEventListener('abort', cancel);
     };
     const connected = () => {
+      // Node reports false when the server ignored the ALPN offer. Such a server may speak another protocol on this port.
+      if (alpnProtocols !== undefined && 'alpnProtocol' in socket && socket.alpnProtocol === false) {
+        const refusal = new MqttError('ERR_MQTT_TRANSPORT', 'TLS server selected none of the ALPN protocols');
+        // `destroy` reports its error in a later turn, and a cancellation before that would replace it.
+        inbound.fail(refusal);
+        socket.destroy(refusal);
+        return;
+      }
       socket.off('close', failed);
       settle();
       resolve(writer);

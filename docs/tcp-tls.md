@@ -15,7 +15,41 @@ await client.publish('sensors/temperature', '21.5', { qos: 1 });
 await client.disconnect();
 ```
 
-`TcpTlsOptions` exposes `ca`, `cert`, `key` and `servername` with their native Node types. The adapter forwards these fields explicitly and requires certificate verification. Supply `ca` for a private broker authority. Supply `cert` and `key` for mutual TLS. The default SNI value is the DNS host. IP addresses omit automatic SNI, and an explicit `servername` uses Node's certificate-name verification rules. [Node TLS options](https://nodejs.org/api/tls.html#tlsconnectoptions-callback)
+`TcpTlsOptions` has these options of Node's TLS client with their native types. [Node TLS options](https://nodejs.org/api/tls.html#tlsconnectoptions-callback)
+
+| Option | Use |
+| --- | --- |
+| `ca` | The certificate authorities to trust instead of the platform's |
+| `cert`, `key` | The client certificate and its private key for mutual TLS |
+| `pfx` | The client certificate and key as one PKCS#12 bundle |
+| `passphrase` | Decrypts `key` or `pfx` |
+| `crl` | Certificate revocation lists |
+| `servername` | The name for SNI and for the certificate check. The default is the DNS host. An IP address sends no SNI by default. |
+| `ALPNProtocols` | The application protocols to offer. See [ALPN](#alpn). |
+| `minVersion`, `maxVersion` | The TLS versions to accept |
+| `ciphers`, `sigalgs`, `ecdhCurve` | The cipher suites, signature algorithms and key exchange groups to offer |
+| `secureContext` | A context from `tls.createSecureContext()`. Node then ignores the options above that build a context: the authorities, certificates, keys, revocation lists, versions and ciphers. |
+
+The adapter forwards these options by name and always verifies the broker's certificate. It drops `rejectUnauthorized`, `checkServerIdentity` and every other field.
+
+`createWebSocketClient` accepts the same options at the top level for `wss:` URLs, except `servername` and `ALPNProtocols`. The host of the URL is the server name, and the WebSocket handshake speaks HTTP/1.1. It verifies the certificate as well, unless you pass an `agent`. Node uses that agent's own options before the client's, so a custom agent must verify the server itself.
+
+## ALPN
+
+A broker that shares port 443 with other protocols can require ALPN. Offer the protocol name the broker documents, for example `mqtt`:
+
+```ts
+const factory = createTcpClient({
+  host: 'broker.example',
+  port: 443,
+  clientId: 'alpn-client',
+  tls: { ALPNProtocols: ['mqtt'] },
+});
+```
+
+If the server selects none of the offered protocols, the attempt fails with `ERR_MQTT_TRANSPORT` and the message `TLS server selected none of the ALPN protocols`, and the client sends no CONNECT. A server can also refuse the handshake itself. Then `connect()` rejects with Node's TLS error.
+
+## Handshake and session
 
 The client waits for `secureConnect` before creating the MQTT CONNECT exchange. Its connection timeout covers the TLS handshake. Cancellation closes a pending attempt and preserves the caller's Error. A native failure selected before cancellation keeps its outcome through teardown. Factory calls still share one connection promise.
 

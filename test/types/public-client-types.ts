@@ -76,6 +76,13 @@ const websocketOptions: WebSocketClientOptions = {
   },
 };
 
+// The caller cannot turn certificate verification off, and the WebSocket handshake takes no ALPN protocol.
+type ExposesNoVerificationSetting = RequireFalse<
+  'rejectUnauthorized' extends keyof NonNullable<TcpClientOptions['tls']> | keyof WebSocketClientOptions ? true : false
+>;
+type WebSocketTakesNoAlpn = RequireFalse<'ALPNProtocols' extends keyof WebSocketClientOptions ? true : false>;
+export const tlsTypeChecks: [ExposesNoVerificationSetting, WebSocketTakesNoAlpn] = [false, false];
+
 export const tcpFactory: ClientFactory = createTcpClient(tcpOptions);
 export const websocketFactory: ClientFactory = createWebSocketClient(websocketOptions);
 
