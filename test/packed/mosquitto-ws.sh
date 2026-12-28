@@ -62,7 +62,7 @@ fi
 start_broker() {
   "${MOSQUITTO_BIN:-mosquitto}" -c "$broker_conf" &
   broker=$!
-  timeout 10 bash -c 'until ( : > /dev/tcp/127.0.0.1/18885 ) 2>/dev/null; do sleep 0.1; done'
+  timeout 60 bash -c 'until ( : > /dev/tcp/127.0.0.1/18885 ) 2>/dev/null; do sleep 0.1; done'
   kill -0 "$broker"
 }
 trap 'kill "$broker" ${gateway:+"$gateway"} ${example:+"$example"} 2>/dev/null || true' EXIT
