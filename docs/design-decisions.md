@@ -23,7 +23,7 @@ How can a producer wait for capacity without retrying on a timer?
 | `publish(topic, payload, { wait: true, signal })` (chosen) | The client knows the packet size and can hold the next place for the oldest caller. It must bound the waiting data and handle cancellation. |
 | Both | A producer can ask about readiness before it builds a packet. It still has to handle losing the place to another producer. |
 
-The default remains rejection. Waiting calls have [separate limits on count and wire bytes](outgoing-admission.md#waiting-for-admission). The first change covers publication admission. The native write budget needs a separate wake-up when the underlying connection drains.
+The default remains rejection. Waiting calls have [separate limits on count and wire bytes](outgoing-admission.md#waiting-for-admission). The same option covers the native write budget. A writer can report a drain. The browser client checks its buffered amount on a timer only while blocked.
 
 ## A lease on the session state, and a commit that the client waits for
 

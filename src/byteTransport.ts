@@ -33,10 +33,15 @@ export interface OpenContext {
   readonly maxPacketBytes?: number;
 }
 
-/** What the opener returns. It holds no callback. */
+/** What the opener returns. */
 export interface ByteWriter {
   /** Bytes accepted but not yet flushed. The core reads it before every write to apply the write budget. */
   readonly bufferedBytes: number;
+  /**
+   * Notify the client when bufferedBytes may have fallen, even below a stream's high water mark. Return a function
+   * that removes the listener. Without this hook the client checks the counter every 10 ms while blocked.
+   */
+  onDrain?(wake: () => void): () => void;
   /** Extra wire bytes that a write of `length` bytes costs, such as WebSocket framing. */
   frameOverhead?(length: number): number;
   /**

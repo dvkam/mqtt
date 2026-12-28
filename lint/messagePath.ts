@@ -31,6 +31,7 @@ export const messagePath: Readonly<Record<string, readonly string[]>> = {
   ],
   'src/diagnostics.ts': ['packetSender', 'packetReceiver'],
   'src/transportCore.ts': ['send'],
+  'src/nativeDrain.ts': ['ready', 'watch', 'defer', 'observe', 'drain'],
   'src/nativeWriteBudget.ts': ['allowsNativeWrite'],
   'src/wireCodec.ts': ['encodePacket', 'decodeFramedPacket'],
   'src/tcpClient.ts': ['write'],

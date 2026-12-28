@@ -17,7 +17,7 @@ Each limit must be a positive safe integer. Each factory validates and captures 
 
 ## Waiting for admission
 
-When a place and enough bytes are available, both modes reserve them in the calling turn. Otherwise a call with `wait: true` joins a queue. Only the oldest waiter can take the next place. Even a smaller call waits behind it. A call without `wait: true` rejects while anyone is waiting. The order is the order of admission. Broker quota and [resends](qos1-publish.md) can still delay a write. The [native write budget](native-write-reserve.md) can still reject it.
+When a place and enough bytes are available, both modes reserve them in the calling turn. Otherwise a call with `wait: true` joins a queue. Only the oldest waiter can take the next place. Even a smaller call waits behind it. A call without `wait: true` rejects while anyone is waiting. The order is the order of admission. Broker quota and [resends](qos1-publish.md) can still delay a write. A call with `wait: true` also waits for the [native write budget](native-write-reserve.md).
 
 A waiting call holds no publication slot, broker quota, Packet Identifier or operation timer. Aborting its signal removes it and rejects with the signal's reason. Use `AbortSignal.timeout(ms)` to bound the wait. Once admitted, the usual [cancellation rules](publishing.md#cancellation) apply. A valid `disconnect()` rejects waiters with `ERR_MQTT_CLOSING` even when it drains active exchanges. A session failure rejects them with the session's error. A reconnecting client does not transfer them to a new connection.
 
@@ -26,6 +26,14 @@ If either waiting limit would be exceeded, the call rejects with `ERR_MQTT_CAPAC
 The two pools together hold at most `maxPendingPublishes + maxWaitingPublishes` publications and `maxPendingPublishBytes + maxWaitingPublishBytes` bytes of PUBLISH data measured on the wire. The defaults give 1,056 publications and 2 MiB. This bounds the encoded data. Promises, signals, property objects, application strings and the backing buffers of byte views also take memory. A small view can keep a larger buffer alive. Keep the payload and Correlation Data unchanged until the promise settles.
 
 The byte count includes the first header byte, Remaining Length encoding, two-byte Topic Name length, UTF-8 Topic Name, the property section with its length and the payload. QoS 1 and 2 add two identifier bytes. The client encodes a string payload once, before admission, and counts the encoded bytes. A string with more code units than the byte limit is rejected with `ERR_MQTT_CAPACITY` without encoding it. A string with an unpaired surrogate is rejected with `ERR_MQTT_INVALID_ARGUMENT`. Ordinary topic validation still occurs first.
+
+### Waiting for the transport
+
+A waiting publish needs enough room for its full topic, payload and properties, plus the transport's frame overhead. It cannot use the control reserve. If that charge exceeds the native publication budget even on an empty connection, the call rejects with `ERR_MQTT_CAPACITY`. A later Topic Alias can make the actual write smaller. A call without `wait: true` still checks the actual frame at the write.
+
+TCP and TLS report a drain and completion of individual writes. A write can finish below the stream's high water mark without a drain event. Node WebSocket reports completion of a send and checks every 100 ms while blocked, because an automatic WebSocket reply can leave the queue without a callback on a client send. A custom byte writer can implement `onDrain(wake)` and return a function that removes the listener. The browser WebSocket has no drain event. The client checks its `bufferedAmount` every 10 ms while blocked. A custom writer without `onDrain` uses the same timer. The client shares one listener or timer across the connection and releases it once nothing waits.
+
+A drain tells the client to check the counter again. A control packet can use the bytes before the waiting call runs. Broker quota, resends and durable commits can also delay a write after admission. If the native queue fills in that time, the dispatched writes wait in order and keep their original reservations. Their operation deadlines and the usual cancellation rules after dispatch still apply. The client never retries a write that reached the writer.
 
 ## Maximum Packet Size
 

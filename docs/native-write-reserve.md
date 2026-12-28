@@ -1,6 +1,6 @@
 # Native write admission and control reserve
 
-The supported TCP, Node WS/WSS and browser clients reserve part of their observed native write budget for control packets. Publications can use `maxBufferedBytes - reservedControlBytes`; controls can use the full budget. The check includes bytes already queued, uses subtraction and rejects excess before native send. There is no waiting queue or priority scheduler.
+The supported TCP, Node WS/WSS and browser clients reserve part of their observed native write budget for control packets. Publications can use `maxBufferedBytes - reservedControlBytes`; controls can use the full budget. The check includes bytes already queued, uses subtraction and rejects excess before native send. A publication with [`wait: true`](outgoing-admission.md#waiting-for-the-transport) waits for room. Control packets never wait for the budget.
 
 | Option               | Default                                                       | Accepted values                          |
 | -------------------- | ------------------------------------------------------------- | ---------------------------------------- |

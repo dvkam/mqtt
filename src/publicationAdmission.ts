@@ -1,3 +1,4 @@
+import type { NativeDrain } from './nativeDrain.js';
 import { MqttError } from './mqttError.js';
 import { utf8Length } from './util/utf8.js';
 
@@ -50,15 +51,21 @@ export function oversizedPacket(): MqttError {
   return new MqttError('ERR_MQTT_CAPACITY', 'MQTT packet exceeds the Maximum Packet Size');
 }
 
+interface Waiting {
+  ready: Promise<void>;
+  claim: () => (() => void) | Waiting;
+}
+
 interface Waiter {
   previous: Waiter | undefined;
   next: Waiter | undefined;
   readonly size: number;
-  readonly wake: () => void;
+  wake: () => void;
   readonly detach: () => void;
 }
 
 export class PublicationAdmission {
+  nativeDrain: Pick<NativeDrain, 'ready' | 'watch'> | undefined;
   private head?: Waiter;
   private tail?: Waiter;
   private waitingItems = 0;
@@ -98,11 +105,13 @@ export class PublicationAdmission {
     qos: 0 | 1 | 2 = 0,
     wait = false,
     signal?: Readonly<AbortSignal>,
-  ): (() => void) | { ready: Promise<void>; claim: () => () => void } {
+  ): (() => void) | Waiting {
     const size = publishSize(utf8Length(topic, this.maximumPacketSize), payloadBytes, propertyBytes, qos);
     if (size > this.maximumPacketSize) throw oversizedPacket();
+    const blocked = wait && this.nativeDrain?.ready(size) === false;
     if (this.stopped) throw this.stopped;
-    if (this.head !== undefined || !this.fits(size)) {
+    if (wait) signal?.throwIfAborted();
+    if (this.head !== undefined || !this.fits(size) || blocked) {
       if (!wait || size > this.byteLimit) throw capacityExceeded();
       return this.queue(size, signal);
     }
@@ -115,6 +124,7 @@ export class PublicationAdmission {
       waiter.detach();
       waiter.wake();
     }
+    this.nativeDrain?.watch(undefined);
     this.head = undefined;
     this.tail = undefined;
     this.waitingItems = 0;
@@ -147,7 +157,7 @@ export class PublicationAdmission {
     const cancel = () => {
       cancelled = true;
       remove();
-      resolve();
+      waiter.wake();
     };
     const waiter: Waiter = {
       previous: this.tail,
@@ -163,22 +173,50 @@ export class PublicationAdmission {
     this.waitingItems++;
     this.waitingBytes += size;
     if (cancellation?.aborted === true) cancel();
-    return {
+    else if (this.head === waiter) this.wake();
+    const check = () => {
+      if (cancelled) cancellation?.throwIfAborted();
+      if (this.stopped) throw this.stopped;
+    };
+    const request: Waiting = {
       ready: promise,
       // Keep the head in the queue until publish resumes. Another call cannot take its place in between.
       claim: () => {
-        if (cancelled) cancellation?.throwIfAborted();
-        if (this.stopped) throw this.stopped;
+        check();
+        // A control write can use the bytes between the notification and this turn.
+        let blocked: boolean;
+        try {
+          blocked = this.nativeDrain?.ready(size) === false;
+        } catch (reason) {
+          check();
+          remove();
+          throw reason;
+        }
+        // A custom writer's counter can call user code that aborted or closed the session.
+        check();
+        if (blocked) {
+          const next = Promise.withResolvers<void>();
+          waiter.wake = next.resolve;
+          request.ready = next.promise;
+          this.nativeDrain?.watch(this.wake);
+          return request;
+        }
         const release = this.admit(size);
         remove();
         return release;
       },
     };
+    return request;
   }
 
-  private wake(): void {
-    if (this.head !== undefined && this.fits(this.head.size)) this.head.wake();
-  }
+  private readonly wake = (): void => {
+    const head = this.head;
+    if (head === undefined || !this.fits(head.size)) {
+      this.nativeDrain?.watch(undefined);
+      return;
+    }
+    head.wake();
+  };
 
   private admit(size: number): () => void {
     this.items++;
