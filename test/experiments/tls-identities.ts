@@ -1,6 +1,6 @@
 /**
  * A certificate authority and two identities made for these tests with OpenSSL. They protect nothing and expire in 2126.
- * The server certificate names `localhost`.
+ * The server certificate names `localhost`. The certificate in `addresses` names the two loopback addresses and signs itself.
  */
 export const authority = `-----BEGIN CERTIFICATE-----
 MIIBhTCCASugAwIBAgIUETDFJIEfcKXS6DmMu1GYfCcmJQcwCgYIKoZIzj0EAwIw
@@ -78,4 +78,26 @@ wQVIOUjnSw==
     'base64',
   ),
   passphrase: 'client-secret',
+};
+
+export const addresses = {
+  cert: `-----BEGIN CERTIFICATE-----
+MIIBzTCCAXOgAwIBAgIUYFJzKzJt/zyfR2LaxH0B0ISb/uEwCgYIKoZIzj0EAwIw
+HjEcMBoGA1UEAwwTTVFUVCB0ZXN0IGFkZHJlc3NlczAgFw0yNjEyMjgyMDAyMzla
+GA8yMTI2MTIwNDIwMDIzOVowHjEcMBoGA1UEAwwTTVFUVCB0ZXN0IGFkZHJlc3Nl
+czBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABBYwemrzKqrqbBnHm847lpm9l/cT
+UY72GO+bdayZeMdgXlz8kJ7JfkObh33ZumWB3QiEv2fuRFxZbppBaS3bRhqjgYww
+gYkwHQYDVR0OBBYEFGXsRasfL6JWt2DzoyphbAc4SQsRMB8GA1UdIwQYMBaAFGXs
+RasfL6JWt2DzoyphbAc4SQsRMA8GA1UdEwEB/wQFMAMBAf8wIQYDVR0RBBowGIcE
+fwAAAYcQAAAAAAAAAAAAAAAAAAAAATATBgNVHSUEDDAKBggrBgEFBQcDATAKBggq
+hkjOPQQDAgNIADBFAiBXVtO0d0Y0g2yohcE5baXDDOJJweXhUHI18kl7aTHAaQIh
+AMsLBk7NZVyEp2LOW7/0XweEsEjck+be/tcajOMBtKMj
+-----END CERTIFICATE-----
+`,
+  key: `-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg0CZZgp3pnTzr2j7q
+YSUXqaBBvw2JtYY41165R2JB3D6hRANCAAQWMHpq8yqq6mwZx5vOO5aZvZf3E1GO
+9hjvm3WsmXjHYF5c/JCeyX5Dm4d92bplgd0IhL9n7kRcWW6aQWkt20Ya
+-----END PRIVATE KEY-----
+`,
 };
