@@ -360,6 +360,41 @@ describe('subscription handlers of a session that outlives its connection', () =
     }
   });
 
+  test('the reconnecting client reads each subscription once', async () => {
+    const { calls, record } = recorder();
+    const reads: string[] = [];
+    const once = <Value>(name: string, value: Value): Value => {
+      if (reads.includes(name)) throw new Error('Read ' + name + ' twice');
+      reads.push(name);
+      return value;
+    };
+    const peer = exchangeBroker();
+    const client = createReconnectingClient(
+      (options: ReadonlyDeep<ByteClientOptions>) => createTransportClient(peer.transport, options),
+      { clientId: 'handlers' },
+      {
+        subscriptions: [
+          {
+            get topic() {
+              return once('topic', 'a');
+            },
+            get qos() {
+              return once('qos', 0 as const);
+            },
+            get onMessage() {
+              return once('onMessage', record('handler'));
+            },
+          },
+        ],
+      },
+    );
+    await client.session();
+    peer.connection(0).deliverBytes(publish('a', { identifiers: [1] }));
+    expect(calls).toEqual(['handler a 0']);
+    expect(reads.toSorted()).toEqual(['onMessage', 'qos', 'topic']);
+    await client.disconnect();
+  });
+
   test('the reconnecting client rejects a handler that is not a function', () => {
     const subscriptions: unknown = [{ topic: 'a', onMessage: 'handler' }];
     const create = (): never => {
