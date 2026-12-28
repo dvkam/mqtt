@@ -227,7 +227,7 @@ The [model notes](https://github.com/dvkam/mqtt/blob/main/verification/README.md
 
 The [measurement index](https://github.com/dvkam/mqtt/blob/main/docs/measurements.md) links workloads, individual observations, environments and reproduction commands. The [Node framing comparison](https://github.com/dvkam/mqtt/blob/main/docs/node-framing-experiment.md) records why supported TCP and WS/WSS input use compact assembly. The streaming alternative remains test-only.
 
-The [playground](https://github.com/dvkam/mqtt/blob/main/playground/README.md) runs the browser client in a page against a scripted broker or a local Mosquitto, and [#21](https://github.com/dvkam/mqtt/issues/21) tracks the rest of it. The [human and agent API reference](https://github.com/dvkam/mqtt/issues/22) and the remaining [documentation, attribution and conduct work](https://github.com/dvkam/mqtt/issues/48) are tracked separately. This preview has not settled its publishing identity.
+The [playground](https://github.com/dvkam/mqtt/blob/main/playground/README.md) runs the browser client in a page against a scripted broker or a local Mosquitto, and [#21](https://github.com/dvkam/mqtt/issues/21) tracks the rest of it. [llms.txt](https://github.com/dvkam/mqtt/blob/main/llms.txt) lists every guide in plain text for people and coding agents. The remaining [documentation, attribution and conduct work](https://github.com/dvkam/mqtt/issues/48) is tracked separately. This preview has not settled its publishing identity.
 
 ## Credits
 

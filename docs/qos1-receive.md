@@ -3,6 +3,8 @@
 Set `onQosOneMessage` when creating a supported TCP, Node WebSocket, browser or portable packet client. Request QoS 1 with `subscribe(topic, { qos: 1 })`. The broker can grant QoS 0. Set `onMessage` too if the application handles those deliveries. Both handlers receive their respective QoS even if they share a topic.
 
 ```ts
+import { createTcpClient } from 'mqtt';
+
 const client = await createTcpClient({
   host: 'localhost',
   clientId: 'reader',

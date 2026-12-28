@@ -3,8 +3,9 @@
 Every error that the client creates is an `MqttError`. [Errors from outside the client](#errors-from-outside-the-client), such as those of a socket or of your handler, pass through unchanged. Compare `error.code` instead of the message text, which can change. `mqtt`, `mqtt/browser` and `mqtt/portable` export the same class, `isMqttError` and the `MqttErrorCode` type.
 
 ```ts
-import { isMqttError } from 'mqtt';
+import { createTcpClient, isMqttError } from 'mqtt';
 
+const session = await createTcpClient({ host: 'localhost', clientId: 'sensor-7' }).connect();
 try {
   await session.publish('sensor/reading', '24.1');
 } catch (error) {
@@ -26,6 +27,8 @@ MQTT reason codes are in `error.reasonCode`, not `error.code`. `ProtocolInputErr
 A broker DISCONNECT and a refused CONNACK can name one or more other servers. The error has that text unchanged in `serverReference`, with a space between two references, usually with reason 0x9C (Use another server) or 0x9D (Server moved). The client never connects to it, and a [reconnecting client](reconnect.md) stops for both reasons. The value is broker input. Compare it with the servers you trust before you connect to it, because your credentials go to the server you choose.
 
 ```ts
+import { isMqttError } from 'mqtt';
+
 if (isMqttError(error) && error.serverReference !== undefined && trustedServers.has(error.serverReference)) {
   // Create a new client for that server.
 }

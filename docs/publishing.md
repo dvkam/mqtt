@@ -29,6 +29,8 @@ The client keeps a reference to a `Uint8Array` payload and to Correlation Data, 
 A received message has the same property fields, so a client can forward it to another broker:
 
 ```ts
+import { createTcpClient } from 'mqtt';
+
 const archive = await createTcpClient({ host: 'archive.example', clientId: 'archive' }).connect();
 const source = await createTcpClient({
   host: 'broker.example',
