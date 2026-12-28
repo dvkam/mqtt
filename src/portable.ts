@@ -461,7 +461,7 @@ class PortableClient<Bytes extends Uint8Array> {
     const { reasonCode } = packet;
     const pending = this.pendingAck;
     if (reasonCode !== 0) {
-      if (this.cleanStart) this.session?.cleanStartRefused();
+      if (this.cleanStart) this.session?.setCleanStartPending(false);
       if (pending !== undefined) this.fail(connackRefusal(packet, this.will !== undefined));
       return;
     }

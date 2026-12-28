@@ -77,10 +77,8 @@ export interface SessionLease {
    * call through a lease of an earlier epoch changes nothing.
    */
   readonly epoch: () => number;
-  /** The transport is about to write a CONNECT with Clean Start true. */
-  readonly cleanStartSent: () => void;
-  /** A refused CONNACK leaves the broker session as it was before this CONNECT. */
-  readonly cleanStartRefused: () => void;
+  /** True when the transport takes a CONNECT with Clean Start true, false when the broker refuses that CONNECT. */
+  readonly setCleanStartPending: (pending: boolean) => void;
   /**
    * Continue the stored session after CONNACK. Session Present false drops everything stored, and the state then holds
    * the new session of the connection's Client Identifier. With Session Present true, returns the stored exchanges in the
@@ -337,12 +335,9 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
       // spread in a hash table, and every call of a step would look its function up there.
       return {
         epoch: () => leaseEpoch,
-        cleanStartSent() {
-          unansweredCleanStart = owner !== undefined;
-        },
-        cleanStartRefused() {
+        setCleanStartPending(pending) {
           // A refusal only answers this CONNECT. An earlier unanswered Clean Start still rules out a resume.
-          unansweredCleanStart = false;
+          unansweredCleanStart = pending && owner !== undefined;
         },
         resume(connection, adopt) {
           if (released || leaseEpoch !== epoch) return conflict('MQTT session state no longer serves this connection');

@@ -12,8 +12,7 @@ A connection claims the state before its transport opens and gets a lease. One l
 
 | Member | When the client calls it |
 | --- | --- |
-| `cleanStartSent` | Just before the transport takes a CONNECT with Clean Start true. |
-| `cleanStartRefused` | When a valid CONNACK refuses that CONNECT. |
+| `setCleanStartPending` | With true just before the transport takes a CONNECT with Clean Start true, and with false when a valid CONNACK refuses that CONNECT. |
 | `resume` | After CONNACK, with the Session Present flag. It returns the stored exchanges or the error that ends the connection. |
 | `record` | When a new QoS 1 or QoS 2 publication gets its Packet Identifier, before its first PUBLISH. |
 | `settle` | When a PUBACK arrives. |

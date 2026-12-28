@@ -1277,7 +1277,7 @@ test.each([true, false])('a lost CONNACK after Clean Start prevents replay with 
   const resume = async () => client(peer.transport, { ...options, cleanStart: false }).connect();
   const blocked = {
     code: 'ERR_MQTT_INVALID_ARGUMENT',
-    message: 'MQTT Clean Start left the session uncertain. Connect with cleanStart: true to start a new session',
+    message: 'Unconfirmed MQTT Clean Start. Retry with cleanStart: true',
   };
   await expect(resume()).rejects.toMatchObject(blocked);
   await expect(
@@ -1360,4 +1360,43 @@ test.each([false, true])('the reconnecting client retries a lost Clean Start wit
   expect(events.at(-1)).toMatchObject({ kind: 'connected', resumed: true });
   expect(events.at(-1)).not.toHaveProperty('dropped');
   await reconnecting.disconnect();
+});
+
+test('a lost first Clean Start leaves a new state free to refuse or adopt a session', async () => {
+  const peer = exchangeBroker({
+    connack: (index) => ({ sessionPresent: index > 1 }),
+    answer(packet, index) {
+      if (index === 1 && packet.cmd === 'connect') peer.connection(0).end();
+      return undefined;
+    },
+  });
+  const options = { sessionState: createSessionState(), sessionExpiryInterval: 60 };
+  await expect(client(peer.transport, options).connect()).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+  await expect(client(peer.transport, { ...options, cleanStart: false }).connect()).rejects.toMatchObject({
+    code: 'ERR_MQTT_SESSION_MISSING',
+  });
+  expect(peer.sent(1)).toEqual(['disconnect']);
+  const adopted = await client(peer.transport, {
+    ...options,
+    cleanStart: false,
+    adoptBrokerSession: true,
+    onQosTwoMessage() {},
+  }).connect();
+  expect(adopted.connection.sessionPresent).toBe(true);
+  await adopted.disconnect();
+});
+
+test('a successful Clean Start with an invalid Authentication Method prevents a resume', async () => {
+  const peer = exchangeBroker({ connack: (index) => (index === 2 ? { authenticationMethod: 'unsolicited' } : {}) });
+  const options = { sessionState: createSessionState(), sessionExpiryInterval: 60 };
+  const first = await client(peer.transport, options).connect();
+  await first.disconnect();
+  await expect(client(peer.transport, options).connect()).rejects.toMatchObject({
+    code: 'ERR_MQTT_PROTOCOL',
+    message: 'Unexpected MQTT authentication properties',
+  });
+  await expect(client(peer.transport, { ...options, cleanStart: false }).connect()).rejects.toMatchObject({
+    code: 'ERR_MQTT_INVALID_ARGUMENT',
+  });
+  expect(peer.connections).toHaveLength(2);
 });
