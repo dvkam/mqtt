@@ -21,6 +21,22 @@ try {
 
 Import `createTcpClient` from `mqtt`. Use the same limits with `createWebSocketClient` from `mqtt/ws`, `createBrowserClient` from `mqtt/browser` or `createTransportClient` from `mqtt` or `mqtt/portable`.
 
+## Subscription options
+
+`subscribe()` accepts these options beside `qos` and [`onMessage`](subscription-handlers.md). An entry of `subscriptions` in the reconnecting client accepts them too.
+
+| Option | Effect |
+| --- | --- |
+| `noLocal: true` | The broker does not send back what this client publishes itself. MQTT does not allow it for a `$share/` filter. |
+| `retainAsPublished: true` | `message.retain` has the value that the publisher set. Without it, `retain` is true only for a stored message that the broker sends because of the SUBSCRIBE. |
+| `retainHandling` | When the broker sends its retained messages for the filter. 0 is for every SUBSCRIBE and the default, 1 only when the subscription did not exist, and 2 never. |
+
+```ts
+await client.subscribe('rooms/+/state', { retainHandling: 1, noLocal: true });
+```
+
+The CONNACK can say that the broker supports no wildcard filters or no shared subscriptions. `subscribe()` then rejects such a filter with `ERR_MQTT_INVALID_ARGUMENT` and sends nothing. `session.connection.wildcardSubscriptionAvailable` and `sharedSubscriptionAvailable` have the values.
+
 ## Limits
 
 | Option                      | Default | Meaning                                                                      |

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Agent } from 'node:https';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createTcpClient } from 'mqtt';
 import { createWebSocketClient } from 'mqtt/ws';
 
@@ -125,6 +126,46 @@ try {
     'ci/overlap/one ci/overlap/one 3',
   ]);
   assert.deepEqual(inbound, ['first', 'second']);
+  /** @type {string[]} */
+  const optional = [];
+  /** @param {{readonly payload: {readonly toString: () => string}, readonly retain: boolean}} message */
+  const collect = (message) => {
+    optional.push(`${message.payload.toString()} ${String(message.retain)}`);
+  };
+  // An exact topic, because EMQX 6.1.1 sends a retained message above the QoS of a wildcard subscription. A broker can
+  // send the retained message after a later one, so this waits for the number of messages and ignores order.
+  /** @param {readonly string[]} expected */
+  const receives = async (expected) => {
+    const deadline = performance.now() + 5000;
+    while (optional.length < expected.length && performance.now() < deadline) await delay(10);
+    await client.ping();
+    assert.deepEqual(optional.splice(0).sort(), expected);
+  };
+  /** @param {import('mqtt').SubscribeOptions['retainHandling']} retainHandling */
+  const subscribeWith = async (retainHandling) => {
+    await client.subscribe('ci/options', { retainAsPublished: true, retainHandling, onMessage: collect });
+    await client.publish('ci/options', 'live', { qos: 1 });
+  };
+  await client.publish('ci/options', 'stored', { qos: 1, retain: true });
+  await subscribeWith(2);
+  await receives(['live false']);
+  await client.publish('ci/options', 'stored', { qos: 1, retain: true });
+  await receives(['stored true']);
+  // The subscription exists, so only 0 asks for the retained message.
+  await subscribeWith(1);
+  await receives(['live false']);
+  await subscribeWith(0);
+  await receives(['live false', 'stored true']);
+  await client.unsubscribe('ci/options');
+  await subscribeWith(1);
+  await receives(['live false', 'stored true']);
+  await client.unsubscribe('ci/options');
+  await client.publish('ci/options', '', { qos: 1, retain: true });
+  // Without retained messages here, because a broker may count them as the client's own.
+  await client.subscribe('ci/options', { noLocal: true, onMessage: collect });
+  await client.publish('ci/options', 'own', { qos: 1 });
+  await receives([]);
+  await client.unsubscribe('ci/options');
   const samples = [];
   const iterations = Number(process.env['MQTT_TEST_ITERATIONS'] ?? 1);
   assert.ok(Number.isSafeInteger(iterations) && iterations > 0, 'MQTT_TEST_ITERATIONS must be a positive integer');

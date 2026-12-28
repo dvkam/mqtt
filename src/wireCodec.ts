@@ -1,6 +1,7 @@
 import { validateInboundTopic } from './inboundTopic.js';
 import { ProtocolInputError } from './protocolInputError.js';
 import { isSubscriptionReason } from './subscriptionReason.js';
+import { subscriptionFlagsProblem } from './subscriptionFlags.js';
 import { isAcknowledgmentReason } from './pubackReason.js';
 import { captureWill, validateWillPayload, type WillMessage } from './will.js';
 import { isBytes, ownByteLength, variableByteIntegerSize, type ReadonlyBytes, type ReadonlyDeep } from './util/bytes.js';
@@ -83,7 +84,11 @@ export type WirePacket =
       cmd: 'subscribe';
       messageId: number;
       topics: readonly string[];
+      /** `qos`, `noLocal`, `retainAsPublished` and `retainHandling` apply to every filter in `topics`. */
       qos?: 0 | 1 | 2;
+      noLocal?: boolean;
+      retainAsPublished?: boolean;
+      retainHandling?: 0 | 1 | 2;
       /** From 1 to 268,435,455. The broker adds it to every PUBLISH it sends for these filters. */
       subscriptionIdentifier?: number;
     })
@@ -207,7 +212,17 @@ const packetFields: Partial<Record<string, readonly string[]>> = {
   pubrec: acknowledgmentFields,
   pubrel: acknowledgmentFields,
   pubcomp: acknowledgmentFields,
-  subscribe: ['cmd', 'messageId', 'topics', 'qos', 'subscriptionIdentifier', 'userProperties'],
+  subscribe: [
+    'cmd',
+    'messageId',
+    'topics',
+    'qos',
+    'noLocal',
+    'retainAsPublished',
+    'retainHandling',
+    'subscriptionIdentifier',
+    'userProperties',
+  ],
   suback: ['cmd', 'messageId', 'granted', 'reasonString', 'userProperties'],
   unsubscribe: ['cmd', 'messageId', 'topics', 'userProperties'],
   unsuback: ['cmd', 'messageId', 'granted', 'reasonString', 'userProperties'],
@@ -576,21 +591,24 @@ export function encodePacket(
       break;
     }
     case 'subscribe':
-    case 'unsubscribe':
+    case 'unsubscribe': {
       integer(packet.messageId, 65_535, 1);
-      if (packet.topics.length === 0) throw new Error('Empty ' + packet.cmd.toUpperCase());
+      // Read once, so the filters that go out are the ones the options were checked against.
+      const topics = [...packet.topics];
+      if (topics.length === 0) throw new Error('Empty ' + packet.cmd.toUpperCase());
       header = packet.cmd === 'subscribe' ? 0x82 : 0xa2;
-      const subscriptionQos = packet.cmd === 'subscribe' ? integer(packet.qos ?? 0, 2) : 0;
+      const subscriptionOptions = packet.cmd === 'subscribe' ? subscriptionByte(packet, topics) : 0;
       body = join([
         uint16(packet.messageId),
         properties(packet),
-        ...packet.topics.map((value) => {
+        ...topics.map((value) => {
           topic(value, true, sharedSubscriptions);
           const filter = utf8(value);
-          return packet.cmd === 'subscribe' ? join([filter, Uint8Array.of(subscriptionQos)]) : filter;
+          return packet.cmd === 'subscribe' ? join([filter, Uint8Array.of(subscriptionOptions)]) : filter;
         }),
       ]);
       break;
+    }
     case 'suback':
     case 'unsuback': {
       integer(packet.messageId, 65_535, 1);
@@ -614,6 +632,38 @@ export function encodePacket(
     }
   }
   return join([Uint8Array.of(header), variable(body.length), body]);
+}
+
+type SubscribePacket = Extract<WirePacket, { cmd: 'subscribe' }>;
+
+/** The Subscription Options byte (MQTT 5 section 3.8.3.1), the same for every filter in `topics`. */
+function subscriptionByte(
+  { qos = 0, noLocal, retainAsPublished, retainHandling = 0 }: Readonly<SubscribePacket>,
+  topics: readonly string[],
+): number {
+  for (const filter of topics) {
+    const problem = subscriptionFlagsProblem(filter, { noLocal, retainAsPublished, retainHandling });
+    if (problem !== undefined) throw new Error(problem);
+  }
+  return integer(qos, 2) | (noLocal === true ? 4 : 0) | (retainAsPublished === true ? 8 : 0) | (retainHandling << 4);
+}
+
+/** The value of a two-bit field that has no meaning for 3. */
+function subscriptionLevel(bits: number): 0 | 1 | 2 | undefined {
+  return bits === 0 || bits === 1 || bits === 2 ? bits : undefined;
+}
+
+/** The fields of a Subscription Options byte. A field with its default is absent. */
+function subscriptionFields(byte: number): Pick<SubscribePacket, 'qos' | 'noLocal' | 'retainAsPublished' | 'retainHandling'> {
+  const qos = subscriptionLevel(byte & 3);
+  const retainHandling = subscriptionLevel((byte >> 4) & 3);
+  if (byte > 0x3f || qos === undefined || retainHandling === undefined) throw new Error('Unsupported subscription options');
+  return {
+    ...(qos === 0 ? {} : { qos }),
+    ...((byte & 4) === 0 ? {} : { noLocal: true }),
+    ...((byte & 8) === 0 ? {} : { retainAsPublished: true }),
+    ...(retainHandling === 0 ? {} : { retainHandling }),
+  };
 }
 
 class Reader {
@@ -918,22 +968,21 @@ function decodeBody(header: number, bytes: Uint8Array, start: number, checkInbou
       const messageId = reader.packetIdentifier();
       const props = reader.properties(cmd);
       const topics = [];
-      let qos: 0 | 1 | 2 | undefined;
+      let shared: number | undefined;
       while (reader.remaining > 0) {
         const name = reader.string();
         topic(name, true);
         if (cmd === 'subscribe') {
           const options = reader.byte();
-          if ((options !== 0 && options !== 1 && options !== 2) || (qos !== undefined && options !== qos))
-            throw new Error('Unsupported subscription options');
-          qos = options;
+          if (shared !== undefined && options !== shared) throw new Error('Unsupported subscription options');
+          shared = options;
         }
         topics.push(name);
       }
       if (topics.length === 0) throw new Error('Empty ' + cmd.toUpperCase());
       packet =
-        cmd === 'subscribe' && qos !== undefined && qos !== 0
-          ? { cmd, messageId, topics, qos, ...props }
+        cmd === 'subscribe'
+          ? { cmd, messageId, topics, ...subscriptionFields(shared ?? 0), ...props }
           : { cmd, messageId, topics, ...props };
       break;
     }
