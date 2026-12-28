@@ -13,6 +13,7 @@ export class NativeDrain {
   private readonly listen: ((wake: () => void) => () => void) | undefined;
   private unlisten?: () => void;
   private timer?: ReturnType<typeof setTimeout>;
+  private registering = false;
   private scheduled = false;
   private waiting?: () => void;
   private first?: DelayedWrite;
@@ -67,6 +68,7 @@ export class NativeDrain {
   }
 
   private observe(): void {
+    if (this.registering) return;
     if (this.waiting === undefined && this.first === undefined) {
       const unlisten = this.unlisten;
       this.unlisten = undefined;
@@ -80,13 +82,17 @@ export class NativeDrain {
       return;
     }
     if (this.unlisten !== undefined || this.timer !== undefined) return;
+    this.registering = true;
     try {
       this.unlisten = this.listen?.(this.notify);
     } catch {
       // If the optional hook is unavailable, the counter is still authoritative.
     }
-    if (this.unlisten === undefined) this.timer = setTimeout(this.drain, 10);
-    else if (this.stopped) this.observe();
+    this.registering = false;
+    // The writer can cancel the last waiter or drain between the counter read and registration.
+    if (this.waiting === undefined && this.first === undefined) this.observe();
+    else if (this.unlisten === undefined) this.timer = setTimeout(this.drain, 10);
+    else this.notify();
   }
 
   // The writer can notify inside its own write and can report several completions in one turn.

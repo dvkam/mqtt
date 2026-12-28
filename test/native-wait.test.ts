@@ -282,3 +282,55 @@ test('a session end inside a delayed write leaves that write in charge of its by
   await write;
   expect(released).toBe(true);
 });
+
+test('cancellation inside onDrain releases the listener that registration returns', async () => {
+  const controller = new AbortController();
+  let saturated = false;
+  let listening = false;
+  const broker = exchangeBroker({
+    buffered: () => (saturated ? 48 : 0),
+    onDrain() {
+      listening = true;
+      controller.abort();
+      return () => {
+        listening = false;
+      };
+    },
+  });
+  const client = await createTransportClient(broker.transport, {
+    clientId: 'native-registration',
+    maxBufferedBytes: 64,
+    reservedControlBytes: 16,
+  }).connect();
+  saturated = true;
+  await expect(client.publish('a', '', { wait: true, signal: controller.signal })).rejects.toMatchObject({ name: 'AbortError' });
+  const retained = listening;
+  saturated = false;
+  await client.disconnect();
+  expect(retained).toBe(false);
+});
+
+test('a drop between the last byte count and onDrain registration wakes the waiter', async () => {
+  let saturated = false;
+  const broker = exchangeBroker({
+    buffered: () => (saturated ? 48 : 0),
+    onDrain() {
+      saturated = false;
+      return () => {};
+    },
+  });
+  const client = await createTransportClient(broker.transport, {
+    clientId: 'native-drop',
+    maxBufferedBytes: 64,
+    reservedControlBytes: 16,
+  }).connect();
+  saturated = true;
+  const controller = new AbortController();
+  const sent = client.publish('a', '', { wait: true, signal: controller.signal }).catch((reason: unknown) => reason);
+  await settle();
+  controller.abort();
+  const outcome = await sent;
+  await client.disconnect();
+  expect(broker.sent(0)).toEqual(['publish a qos 0 id undefined', 'disconnect']);
+  expect(outcome).toBeUndefined();
+});
