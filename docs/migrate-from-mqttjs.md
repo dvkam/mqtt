@@ -8,7 +8,7 @@ Stay with MQTT.js if one of these applies.
 
 - Your broker speaks only MQTT 3.1.1. This client speaks only MQTT 5. MQTT.js uses 3.1.1 unless you set `protocolVersion: 5`, so check the broker first.
 - You need a message store on disk, enhanced authentication, a SOCKS proxy or a mini program platform.
-- Your project runs on a Node version below 24.24.0, or on 26.x below 26.13.0.
+- Your project runs on another Node version than 24.x from 24.24.0 or 26.x from 26.13.0.
 
 The package is ESM only and has no default export. Import a factory for your transport.
 
@@ -28,7 +28,7 @@ MQTT.js gives you one client object that hides the connection. It queues your ca
 | Connecting | `connect()` returns a client at once | `await factory.connect()` returns a session after CONNACK, or rejects |
 | Reconnecting | On by default, every second | Off by default. [`createReconnectingClient`](reconnect.md) adds it, with growing delays and 10 attempts |
 | Calls while offline | Queued, also at QoS 0 | Rejected. `await client.session()` waits for the next session |
-| QoS 1 and QoS 2 publishes that a lost connection interrupts | Sent again after the reconnect, also when the broker started a new session, so the message can arrive twice | Rejected and listed as [uncertain](reconnect.md#lost-publications). With `resume: true`, the client continues them when the broker kept the session |
+| QoS 1 and QoS 2 publishes that a lost connection interrupts | With the default `clean: true`, a publish without its PUBACK or PUBREC is sent again after the reconnect, in a new broker session, so the message can arrive twice. With `clean: false` and MQTT 5, a publish that was sent fails when the broker lost the session | Rejected and listed as [uncertain](reconnect.md#lost-publications) by default. With `resume: true`, the client continues them when the broker kept the session |
 | Connection errors | `error` and `close` events | The promise of the call rejects, and `onSessionEnd` or `onReconnect` reports the end |
 | Received messages | One `message` event | `onMessage` for QoS 0, `onQosOneMessage` and `onQosTwoMessage`, or [a handler for one subscription](subscription-handlers.md) |
 | Acknowledgment of a QoS 1 message | Sent after the `message` listeners returned | Sent after the promise of your handler fulfilled |
@@ -82,7 +82,9 @@ guide/first/a hello
 
 ## Receive at QoS 1
 
-MQTT.js acknowledges a message once the `message` listeners returned. It does not wait for a promise. Here the client waits for your handler, so a message that you could not store stays with the broker.
+MQTT.js acknowledges a message once the `message` listeners returned. It does not wait for a promise. Here the client waits for your handler. When the handler rejects, the client sends no acknowledgment and the session ends.
+
+The broker sends that message again only when it keeps the session and the client resumes it. The example below uses the defaults, under which the broker drops the session at the end of the connection. An application that must not lose the message also needs a `sessionExpiryInterval` and [a resumed session](reconnect.md#resuming-the-session).
 
 With MQTT.js:
 
@@ -180,7 +182,7 @@ Both print:
 running
 ```
 
-Call `await client.session()` before each piece of work and do not keep the session in a variable for long. It resolves at once while the client is connected, and otherwise it waits for the next session. That replaces the offline queue. The client never repeats a publish by itself, because only your application knows whether a second copy does harm. This function repeats one, so the message can arrive twice, as with MQTT.js.
+Call `await client.session()` before each piece of work and do not keep the session in a variable for long. It resolves at once while the client is connected, and otherwise it waits for the next session. That replaces the offline queue. Without `resume`, the client never repeats a publish by itself, because only your application knows whether a second copy does harm. This function repeats one, so the message can arrive twice, as with MQTT.js.
 
 ```js
 import { createReconnectingClient, createTcpClient, isMqttError } from 'mqtt';
@@ -200,21 +202,23 @@ async function publishAtLeastOnce(topic, payload) {
 }
 
 await publishAtLeastOnce('guide/retry', '21.5');
-console.log('stored by the broker');
+console.log('acknowledged by the broker');
 await client.disconnect();
 ```
 
 It prints:
 
 ```text
-stored by the broker
+acknowledged by the broker
 ```
+
+A PUBACK says that the broker accepted the message. It does not say that a subscriber exists or that the message is on disk.
 
 ## Options
 
 | MQTT.js | This client |
 | --- | --- |
-| `clean: false` | `cleanStart: false` with a `sessionState`, or `resume: true` in the reconnecting client. [Resuming the session](reconnect.md#resuming-the-session) |
+| `clean: false` | `cleanStart: false` with a `sessionState`, or `resume: true` in the reconnecting client. Both need a `sessionExpiryInterval` above 0 to keep the session after a lost connection. With `resume: true` alone, the first connection discards a session that the broker kept from an earlier process. [Resuming the session](reconnect.md#resuming-the-session) and [A session that the state does not hold](reconnect.md#a-session-that-the-state-does-not-hold) |
 | `properties.sessionExpiryInterval` | `sessionExpiryInterval` |
 | `properties.receiveMaximum` | `receiveMaximum`, 1 by default |
 | `properties.maximumPacketSize` | `maxPacketBytes`, 1 MiB by default |
@@ -242,10 +246,10 @@ stored by the broker
 | `subscribe([a, b])` | One `subscribe()` for each filter |
 | `subscribe(topic, { nl, rap, rh })` | `subscribe(topic, { noLocal, retainAsPublished, retainHandling })` |
 | `packet.properties.contentType` on a received message | `message.contentType` |
-| `end()` | `disconnect()`. It waits for the QoS 1 and QoS 2 exchanges in flight |
+| `end()` | `disconnect()`. It waits for your QoS 1 and QoS 2 publishes in flight, and not for the handlers of received messages |
 | `end(true)` | `disconnect({ drain: false })` |
 | `connected` | No such field. Await a call, or `client.session()` |
-| `reconnect()` | `retryNow()` of the reconnecting client |
+| `reconnect()` | `retryNow()` of the reconnecting client. It ends the delay before the next attempt and does nothing in any other state |
 | `serverProperties` and the `connect` event's packet | `session.connection` |
 | `packetsend` and `packetreceive` events | [`onDiagnostic`](recipes/using-logs-to-debug.md) |
 
