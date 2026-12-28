@@ -6,7 +6,7 @@ import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createTcpClient, type ReadonlyBytes } from 'mqtt';
+import { createTcpClient, type PublishResult, type ReadonlyBytes } from 'mqtt';
 import { summarizeLatencies } from '../experiments/latencies.ts';
 
 // Compares the built client with a bare socket that exchanges the same packets with the same broker. The two take turns
@@ -32,7 +32,7 @@ await probe.disconnect();
 
 type Qos = 0 | 1;
 interface Peer {
-  readonly publish: (payload: ReadonlyBytes) => Promise<void>;
+  readonly publish: (payload: ReadonlyBytes) => Promise<void | PublishResult>;
   readonly close: () => Promise<void>;
 }
 type OpenPeer = (qos: Qos, topic: string, receive: (payload: ReadonlyBytes) => void) => Promise<Peer>;
@@ -226,7 +226,7 @@ async function run(open: OpenPeer, qos: Qos, total: number, size: number, record
     const echoed = new Promise<void>((resolve) => {
       arrived = resolve;
     });
-    const outcomes: Promise<void>[] = [];
+    const outcomes: Promise<void | PublishResult>[] = [];
     for (let index = 0; index < size; index++) {
       const payload = Buffer.alloc(payloadBytes, 0x61);
       payload.writeUInt32BE(attempted++, 0);

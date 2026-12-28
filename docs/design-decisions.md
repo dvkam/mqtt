@@ -11,6 +11,19 @@ Two terms used below:
 - The inbound rules are what the client does with each packet the broker sends: which packet types it accepts, how it shapes QoS 0 and QoS 1 messages, how it handles AUTH, and how it closes. At 351f172 the Node clients apply them in `src/nodePacketListener.ts` and `src/nodePacketInput.ts`, and the browser client has its own in `src/browserClient.ts` and `src/browserTransport.ts`.
 - A packet-level seam is a public hook for a custom transport that sends and receives decoded MQTT packets instead of bytes.
 
+## The result of a publication
+
+On 28 December 2026 the owner chose to return the broker's answer from `publish()`. The question was how an application could tell when the broker found no matching subscribers.
+
+| Option | Consequence |
+| --- | --- |
+| Keep `Promise<void>` for all three levels. | Existing callbacks keep their types, but the client discards the difference between success codes 0 and 16. |
+| Return the answer at QoS 1 and 2 (chosen). | Applications can inspect the reason and properties. A callback that needs `Promise<void>` must discard the value. |
+
+The owner gave no separate reason. [MQTT 5 sections 3.4.2.1 and 3.5.2.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html) allow the broker to report No matching subscribers in PUBACK and PUBREC. At QoS 2, waiting for PUBCOMP preserves the completion point. Using its reason code would lose the answer in PUBREC. QoS 0 has no answer to return.
+
+[MQTT.js](https://github.com/mqttjs/MQTT.js/blob/main/src/lib/client.ts) types `publishAsync()` as a packet or `undefined`. [HiveMQ's Java client](https://github.com/hivemq/hivemq-mqtt-client/blob/master/src/main/java/com/hivemq/client/mqtt/mqtt5/message/publish/Mqtt5PublishResult.java) exposes PUBACK or PUBREC and can expose the full QoS 2 exchange. We use one [result](publishing.md#the-brokers-answer) for both acknowledgments.
+
 ## One package with an entry for each platform
 
 Written on 28 December 2026 for [#5](https://github.com/dvkam/mqtt/issues/5). The package already has this layout, and [the move of `ws`](#ws-moves-to-its-own-entry-mqttws) and other entries below record the owner's choices about parts of it. The comparison with split packages was not put to the owner as a question. It can change until the first release.

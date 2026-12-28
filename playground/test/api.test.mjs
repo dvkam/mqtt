@@ -278,6 +278,18 @@ await test('QoS 2, a handler for one filter, the subscription options and unsubs
   assert.deepEqual(await api.unsubscribe('own/#'), { ok: false, filter: 'own/#', error: 'Not connected.' });
 });
 
+await test('the results panel shows the broker answer when no subscription matches', async () => {
+  const api = createPlayground();
+  api.connect();
+  await waitForState(api, (state) => state.connectionState === 'connected');
+  for (const qos of [1, 2]) {
+    const result = await api.publish({ topic: 'unmatched', qos });
+    assert.equal(result.ok, true);
+    assert.match(api.getState().logs.results[0].text, /0x10.*No matching subscribers/u);
+  }
+  await api.disconnect();
+});
+
 await test('copies over the publication limit fail without wait and all go out with it', async () => {
   const api = createPlayground();
   api.connect();
@@ -287,7 +299,7 @@ await test('copies over the publication limit fail without wait and all go out w
   assert.match(full.error, /ERR_MQTT_CAPACITY.* fatal=false/u);
   const [failed, published] = api.getState().logs.results;
   assert.match(failed.text, /^publish t failed \(8 of 40 copies\): /u);
-  assert.equal(published.text, 'published t at QoS 1: PUBACK (32 of 40 copies)');
+  assert.equal(published.text, 'published t at QoS 1: PUBACK (0x10, No matching subscribers) (32 of 40 copies)');
   assert.equal((await api.publish({ topic: 'playground/refused' })).ok, false);
   const failures = api.getState().logs.results.slice(0, 2);
   assert.ok(failures.some((entry) => /failed \(32 of 40 copies\): .*ERR_MQTT_REFUSED/u.test(entry.text)));

@@ -9,6 +9,19 @@ await session.publish('sensor/7/frame', Uint8Array.of(0x01, 0x02, 0x03), { qos: 
 
 The client keeps a reference to a `Uint8Array` payload and to Correlation Data, and copies them into the frame when it writes the PUBLISH. Do not change those bytes before the returned promise settles.
 
+## The broker's answer
+
+At QoS 0 the broker sends no acknowledgment and `publish()` fulfills with `undefined`. At QoS 1 you get the answer from PUBACK. At QoS 2 you get the answer from PUBREC once PUBCOMP ends the exchange.
+
+```ts
+const answer = await session.publish('orders/created', 'order 7', { qos: 2 });
+if (answer.reasonCode === 0x10) console.log('No matching subscribers');
+```
+
+Both `0` and `0x10` mean the broker accepted the message. A broker may report `0` even when no subscription matches. Neither code tells you whether a subscriber processed the message. See [MQTT 5 sections 3.4.2.1 and 3.5.2.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html).
+
+The [`PublishResult`](public-types.md#broker-acknowledgment-results) also carries `reasonString` and `userProperties` when the broker supplied them. Repeated keys keep their wire order. A refusal still rejects with `ERR_MQTT_REFUSED` and the broker's reason. A resumed exchange belongs to an earlier call that already rejected. Use [reconnect events](reconnect.md) to follow it.
+
 ## Options
 
 `PublishOptions` holds the QoS, the admission policy, a cancellation signal, the retain flag and the MQTT 5 PUBLISH properties. An omitted property is not sent.

@@ -6,6 +6,7 @@ import { expect, test, vi } from 'vitest';
 import { connectPortable, type PacketTransport, type PortableOptions } from '../src/portable.js';
 import { PublicationAdmission } from '../src/publicationAdmission.js';
 import { PacketIdentifiers } from '../src/packetIdentifiers.js';
+import type { PublishResult } from '../src/session.js';
 import { OutboundQosOne } from '../src/outboundQosOne.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
 import { entryAt } from './experiments/entry.js';
@@ -107,7 +108,7 @@ test('uses a broker quota of two and handles a negative PUBACK without closing t
     expect(broker.published()[2]).toMatchObject({ qos: 1, messageId: 3, topic: 'c' });
     broker.receive({ cmd: 'puback', messageId: 1, reasonCode: 0 });
     broker.receive({ cmd: 'puback', messageId: 3, reasonCode: 0x10 });
-    await Promise.all([first, third]);
+    await expect(Promise.all([first, third])).resolves.toStrictEqual([{ reasonCode: 0 }, { reasonCode: 16 }]);
     await broker.client.ping();
   } finally {
     broker.retire(new Error('fixture ended'));
@@ -534,7 +535,7 @@ test('holds actual-send bytes through terminal cleanup and removes the cancellat
 test('allocates before synchronous acknowledgments and keeps reentrant dispatch in FIFO order', async () => {
   const broker = await peer({ receiveMaximum: 2 });
   const original = broker.transport.send.bind(broker.transport);
-  let nested: Promise<void> | undefined;
+  let nested: Promise<PublishResult> | undefined;
   broker.transport.send = async (packet: ReadonlyDeep<ClientPacket>) => {
     if (packet.cmd === 'publish' && packet.topic === 'first') {
       nested = broker.client.publish('second', 'x', qosOne);

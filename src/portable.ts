@@ -9,6 +9,7 @@ import type {
   ConnectionInfo,
   DisconnectOptions,
   PublishOptions,
+  PublishResult,
   QosOneMessage,
   QosTwoMessage,
   SessionEnd,
@@ -1030,8 +1031,18 @@ class PortableClient<Bytes extends Uint8Array> {
     }
   }
 
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The transport receives the caller's writable payload without copying it (packetTransport in test/types/mutable-contracts.ts). A read-only type would be false.
+  publish(topic: string, payload: string | Uint8Array, options?: ReadonlyDeep<PublishOptions & { qos?: 0 }>): Promise<void>;
+  publish(
+    topic: string,
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The transport receives the caller's writable payload without copying it (packetTransport in test/types/mutable-contracts.ts). A read-only type would be false.
+    payload: string | Uint8Array,
+    options: ReadonlyDeep<PublishOptions & { qos: 1 | 2 }>,
+  ): Promise<PublishResult>;
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The transport receives the caller's writable payload without copying it (packetTransport in test/types/mutable-contracts.ts). A read-only type would be false.
+  publish(topic: string, payload: string | Uint8Array, options?: ReadonlyDeep<PublishOptions>): Promise<void | PublishResult>;
   // oxlint-disable-next-line typescript/promise-function-async, typescript/prefer-readonly-parameter-types -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every publish (docs/measurements.md#fewer-objects-per-publish). The client hands `payload` to `PacketTransport.send` inside a `ClientPacket` without a copy, and a custom transport receives that packet with a writable payload (`packetTransport` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
-  publish(topic: string, payload: string | Uint8Array, options?: ReadonlyDeep<PublishOptions>): Promise<void> {
+  publish(topic: string, payload: string | Uint8Array, options?: ReadonlyDeep<PublishOptions>): Promise<void | PublishResult> {
     try {
       if (this.closing) throw closingError();
       if (this.failure) throw this.failure;
@@ -1069,14 +1080,14 @@ class PortableClient<Bytes extends Uint8Array> {
   /** Start a publication once the publications before it leave a place. */
   private async publishAfter(
     waiting: Readonly<{ ready: Readonly<Promise<void>>; claim: () => ReturnType<PublicationAdmission['reserve']> }>,
-    start: (release: () => void) => Promise<void>,
-  ): Promise<void> {
+    start: (release: () => void) => Promise<void | PublishResult>,
+  ): Promise<void | PublishResult> {
     let admission: ReturnType<PublicationAdmission['reserve']> | typeof waiting = waiting;
     while (typeof admission !== 'function') {
       await admission.ready;
       admission = admission.claim();
     }
-    await start(admission);
+    return start(admission);
   }
 
   // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every publish. docs/measurements.md#fewer-objects-per-publish records the cost.
@@ -1086,7 +1097,7 @@ class PortableClient<Bytes extends Uint8Array> {
     release: () => void,
     qos: 0 | 1 | 2,
     signal: Readonly<AbortSignal> | undefined,
-  ): Promise<void> {
+  ): Promise<void | PublishResult> {
     if (qos !== 0 && this.outbound) return this.outbound.enqueue(publication, release, signal);
     // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async arrow allocates a second promise for every QoS 0 publish. test/bench/promise-forwarding.ts measures about 97 bytes and 41 to 57 ns more for each awaited call (docs/measurements.md).
     const write = () => this.sendPacket(publishPacket(publication), publication.wait);

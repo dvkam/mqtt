@@ -7,6 +7,7 @@ Each release lists what an application notices: new features, changed behavior a
 Nothing is on npm yet. The first release will contain the following.
 
 - MQTT 5 over TCP, TLS and WebSocket in Node, over WebSocket in browsers, and over a custom byte transport.
+- `publish()` now returns a `PublishResult` at QoS 1 and 2. Code that needs `Promise<void>` can await the call and discard the result. QoS 0 still returns no value.
 - Publishing and subscribing at QoS 0, 1 and 2, with retain, a Will, User Properties, Topic Aliases and the other PUBLISH properties.
 - A rejected promise from the client's QoS 0 `onMessage` handler ends the session. The client keeps reading while the promise is pending.
 - The client calls handlers and observers without a receiver. Bind any method that needs `this` before passing it to the client.

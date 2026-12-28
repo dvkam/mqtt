@@ -120,10 +120,14 @@ export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
   unsubscribe(topic: string): Promise<UnsubscribeResult>;
   /**
    * Send a PUBLISH. A string payload is sent as UTF-8. A Uint8Array payload and Correlation Data are written as given, so
-   * do not change their bytes before the returned promise settles.
+   * do not change their bytes before the returned promise settles. QoS 0 returns no value. QoS 1 and 2 return the broker's answer.
    */
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The transport receives the caller's writable payload without copying it (packetTransport in test/types/mutable-contracts.ts). A read-only type would be false.
+  publish(topic: string, payload: string | Uint8Array, options?: Readonly<PublishOptions & { qos?: 0 }>): Promise<void>;
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The transport receives the caller's writable payload without copying it (packetTransport in test/types/mutable-contracts.ts). A read-only type would be false.
+  publish(topic: string, payload: string | Uint8Array, options: Readonly<PublishOptions & { qos: 1 | 2 }>): Promise<PublishResult>;
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The client hands `payload` to `PacketTransport.send` inside a `ClientPacket` without a copy, and a custom transport receives that packet with a writable payload (`packetTransport` in test/types/mutable-contracts.ts). A read-only parameter type here would promise the caller more than the client can keep. For `options`, the only type the rule accepts is `ReadonlyDeep<PublishOptions>`, and `ReadonlyDeep` is not exported, so a consumer who reads the declaration of `publish` would meet a type they cannot import and would have to copy its definition.
-  publish(topic: string, payload: string | Uint8Array, options?: Readonly<PublishOptions>): Promise<void>;
+  publish(topic: string, payload: string | Uint8Array, options?: Readonly<PublishOptions>): Promise<void | PublishResult>;
   ping(): Promise<void>;
   disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
 }
@@ -185,6 +189,16 @@ export interface ConnectionInfo {
   /** The Server Reference the broker sent. The client does not follow it. */
   readonly serverReference?: string;
   /** The User Properties the broker sent, frozen, in wire order. */
+  readonly userProperties?: readonly UserProperty[];
+}
+
+/**
+ * The PUBACK at QoS 1 or the PUBREC at QoS 2. At QoS 2 the call waits for PUBCOMP before returning this answer.
+ */
+export interface PublishResult {
+  /** 0 means success. 16 means the broker accepted the message but found no matching subscribers. */
+  readonly reasonCode: 0 | 16;
+  readonly reasonString?: string;
   readonly userProperties?: readonly UserProperty[];
 }
 

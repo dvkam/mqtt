@@ -23,6 +23,7 @@ export type {
   ConnectionInfo,
   DisconnectOptions,
   PublishOptions,
+  PublishResult,
   QosOneMessage,
   QosTwoMessage,
   SessionEnd,

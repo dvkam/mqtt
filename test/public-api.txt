@@ -33,6 +33,7 @@ mqtt NodeQosTwoMessage
 mqtt OpenContext
 mqtt PublishOptions
 mqtt PublishProperties
+mqtt PublishResult
 mqtt QosOneMessage
 mqtt QosTwoMessage
 mqtt ReadonlyBytes
@@ -80,6 +81,7 @@ mqtt/browser PageLifecycleOptions
 mqtt/browser PageReturn
 mqtt/browser PublishOptions
 mqtt/browser PublishProperties
+mqtt/browser PublishResult
 mqtt/browser QosOneMessage
 mqtt/browser QosTwoMessage
 mqtt/browser ReconnectEvent
@@ -135,6 +137,7 @@ mqtt/portable ProtocolInputError
 mqtt/portable PublishMessage
 mqtt/portable PublishOptions
 mqtt/portable PublishProperties
+mqtt/portable PublishResult
 mqtt/portable QosOneMessage
 mqtt/portable QosTwoMessage
 mqtt/portable ReadonlyBytes
@@ -162,6 +165,7 @@ mqtt/portable createTransportClient
 mqtt/portable isMqttError
 mqtt/websocket WebSocketOptions
 mqtt/ws ConnectionInfo
+mqtt/ws PublishResult
 mqtt/ws SubscribeResult
 mqtt/ws SubscriptionHandler
 mqtt/ws SubscriptionMessage
@@ -186,6 +190,7 @@ export type { ClientSession } from './session.js';
 export type { ConnectionInfo } from './session.js';
 export type { DisconnectOptions } from './session.js';
 export type { PublishOptions } from './session.js';
+export type { PublishResult } from './session.js';
 export type { QosOneMessage } from './session.js';
 export type { QosTwoMessage } from './session.js';
 export type { SessionEnd } from './session.js';
@@ -340,6 +345,7 @@ export type { ClientSession } from './session.js';
 export type { ConnectionInfo } from './session.js';
 export type { DisconnectOptions } from './session.js';
 export type { PublishOptions } from './session.js';
+export type { PublishResult } from './session.js';
 export type { QosOneMessage } from './session.js';
 export type { QosTwoMessage } from './session.js';
 export type { SessionEnd } from './session.js';
@@ -504,6 +510,7 @@ export type { ClientSession } from './session.js';
 export type { ConnectionInfo } from './session.js';
 export type { DisconnectOptions } from './session.js';
 export type { PublishOptions } from './session.js';
+export type { PublishResult } from './session.js';
 export type { QosOneMessage } from './session.js';
 export type { QosTwoMessage } from './session.js';
 export type { SessionEnd } from './session.js';
@@ -686,7 +693,13 @@ export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
     readonly sessionState?: SessionState | undefined;
     subscribe(topic: string, options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeResult>;
     unsubscribe(topic: string): Promise<UnsubscribeResult>;
-    publish(topic: string, payload: string | Uint8Array, options?: Readonly<PublishOptions>): Promise<void>;
+    publish(topic: string, payload: string | Uint8Array, options?: Readonly<PublishOptions & {
+        qos?: 0;
+    }>): Promise<void>;
+    publish(topic: string, payload: string | Uint8Array, options: Readonly<PublishOptions & {
+        qos: 1 | 2;
+    }>): Promise<PublishResult>;
+    publish(topic: string, payload: string | Uint8Array, options?: Readonly<PublishOptions>): Promise<void | PublishResult>;
     ping(): Promise<void>;
     disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
 }
@@ -711,6 +724,11 @@ export interface ConnectionInfo {
     readonly sharedSubscriptionAvailable: boolean;
     readonly responseInformation?: string;
     readonly serverReference?: string;
+    readonly userProperties?: readonly UserProperty[];
+}
+export interface PublishResult {
+    readonly reasonCode: 0 | 16;
+    readonly reasonString?: string;
     readonly userProperties?: readonly UserProperty[];
 }
 export interface SubscribeResult {
@@ -946,6 +964,7 @@ export { createWebSocketClient } from './websocketClient.js';
 export type { WebSocketClientOptions } from './websocketClient.js';
 export type { WillOptions } from './will.js';
 export type { ConnectionInfo } from './session.js';
+export type { PublishResult } from './session.js';
 export type { SubscribeResult } from './session.js';
 export type { SubscriptionHandler } from './session.js';
 export type { SubscriptionMessage } from './session.js';

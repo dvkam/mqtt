@@ -176,7 +176,13 @@ export function scriptedBroker(): ScriptedBroker {
                 if (packet.qos === 1 || packet.qos === 2) {
                   const { qos, messageId } = packet;
                   if (topic === 'playground/unacknowledged') break;
-                  send(encodePacket({ cmd: qos === 1 ? 'puback' : 'pubrec', messageId, reasonCode: refused ? 0x87 : 0 }));
+                  const matched = subscriptions
+                    .entries()
+                    .some(
+                      ([filter, subscription]: readonly [string, Subscription]) => !subscription.noLocal && matches(filter, topic),
+                    );
+                  const reasonCode = refused ? 0x87 : matched ? 0 : 0x10;
+                  send(encodePacket({ cmd: qos === 1 ? 'puback' : 'pubrec', messageId, reasonCode }));
                   // A QoS 2 PUBLISH with a known identifier is the same message again.
                   if (refused || (qos === 2 && received.has(messageId))) break;
                   if (qos === 2) received.add(messageId);
