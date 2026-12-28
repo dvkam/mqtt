@@ -116,7 +116,7 @@ try {
 console.log('Received an echo on example/echo');
 ```
 
-For WSS, see [certificates](https://github.com/dvkam/mqtt/blob/main/docs/tcp-tls.md) and [proxy settings](https://github.com/dvkam/mqtt/blob/main/docs/websocket-comparison.md).
+For WSS, pass TLS settings under `tls`, for example `tls: { ca }`. See [certificates](https://github.com/dvkam/mqtt/blob/main/docs/tcp-tls.md) and [proxy settings](https://github.com/dvkam/mqtt/blob/main/docs/websocket-comparison.md).
 
 Node WS/WSS also defaults to a 1 MiB incoming MQTT packet limit. Set `maxPacketBytes` independently of the WebSocket-message limit. The [packet-input guide](https://github.com/dvkam/mqtt/blob/main/docs/websocket-packet-input.md) covers fragmented input, compact Buffer ownership and failure outcomes.
 

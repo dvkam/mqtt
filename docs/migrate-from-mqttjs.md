@@ -232,7 +232,7 @@ A successful PUBACK says that the broker accepted the message. It does not say t
 | `resubscribe` | `subscriptions` of the reconnecting client |
 | `will.properties.willDelayInterval` | `will.delayInterval`. The other Will properties are also fields of `will` |
 | `username`, `password` | The same names. `password` is a string or a `Uint8Array` |
-| `ca`, `cert`, `key`, `pfx`, `servername`, `ALPNProtocols` | The same names inside `tls` for TCP. [TCP TLS](tcp-tls.md) |
+| `ca`, `cert`, `key`, `pfx`, `servername`, `ALPNProtocols` | Use the same names inside `tls` for TCP and Node WebSocket. [TCP TLS](tcp-tls.md) |
 | `rejectUnauthorized: false` | Not available. Pass the certificate of your authority as `ca` |
 | `transformWsUrl` | Pass a function to `createReconnectingClient` that builds the factory with a fresh URL. It runs for each attempt |
 | `incomingStore`, `outgoingStore` | `sessionState`, in memory only |

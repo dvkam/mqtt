@@ -105,13 +105,13 @@ async function webSocketBroker(options: BrokerOptions = {}) {
   });
   const port = await listen(server);
   return {
+    port,
     handshakes,
     connect: async (name: keyof typeof settings) =>
       createWebSocketClient({
         url: 'wss://localhost:' + port,
         clientId: 'tls-options',
-        ca: authority,
-        ...settings[name],
+        tls: { ca: authority, ...settings[name] },
       }).connect(),
     [Symbol.dispose]() {
       server.close();
@@ -211,5 +211,58 @@ describe.each([
   ] as const)('reports the TLS error for %s', async (name, brokerOptions, message) => {
     using broker = await startBroker(brokerOptions);
     await expect(broker.connect(name)).rejects.toThrow(message);
+  });
+});
+
+test.each([
+  'ca',
+  'cert',
+  'key',
+  'pfx',
+  'passphrase',
+  'crl',
+  'minVersion',
+  'maxVersion',
+  'ciphers',
+  'sigalgs',
+  'ecdhCurve',
+  'secureContext',
+  'servername',
+  'ALPNProtocols',
+])('rejects a top-level WebSocket %s before opening a socket', async (key) => {
+  const options = { url: 'wss://127.0.0.1:1', clientId: 'old-options', [key]: undefined };
+  await expect(createWebSocketClient(options).connect()).rejects.toMatchObject({
+    code: 'ERR_MQTT_INVALID_ARGUMENT',
+    message: 'Move WebSocket option ' + key + ' into tls',
+  });
+});
+
+test('rejects a TLS configuration on a plaintext WebSocket', async () => {
+  await expect(createWebSocketClient({ url: 'ws://127.0.0.1:1', clientId: 'plain', tls: {} }).connect()).rejects.toMatchObject({
+    code: 'ERR_MQTT_INVALID_ARGUMENT',
+    message: 'WebSocket tls requires a secure URL',
+  });
+});
+
+async function openWithAlpn(port: number) {
+  return createWebSocketClient({
+    url: 'wss://127.0.0.1:' + port,
+    clientId: 'ws-alpn',
+    tls: { ca: authority, servername: 'localhost', ALPNProtocols: ['http/1.1', 'h2'] },
+  }).connect();
+}
+
+test('opens a WebSocket when the server selects HTTP/1.1', async () => {
+  using broker = await webSocketBroker({ ALPNProtocols: ['http/1.1'] });
+  const session = await openWithAlpn(broker.port);
+  expect(broker.handshakes).toMatchObject([{ alpn: 'http/1.1' }]);
+  await session.disconnect();
+});
+
+test.each(['h2', false] as const)('rejects a WebSocket upgrade when ALPN selects %s', async (protocol) => {
+  using broker = await webSocketBroker({ ALPNProtocols: protocol === false ? [] : [protocol] });
+  await expect(openWithAlpn(broker.port)).rejects.toMatchObject({
+    code: 'ERR_MQTT_TRANSPORT',
+    message: 'WebSocket ALPN requires HTTP/1.1',
   });
 });

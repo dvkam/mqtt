@@ -19,6 +19,8 @@ The `mqtt` client library also supports session `resume`, as [the reconnect guid
 
 Each list keeps its 200 most recent entries in a `log` region that a screen reader announces and the keyboard can scroll. The focus moves to "Disconnect" when "Connect" becomes unavailable, and back.
 
+For a secure broker, use a `wss:` URL. The browser manages certificate trust. In a Node application the same connection can use [`createWebSocketClient({ url, clientId, tls: { ca } })`](../docs/tcp-tls.md) with a private certificate authority.
+
 The page keeps the mode, the URL, the client identifier, the Will topic, the Keep Alive, the Receive Maximum, the filter, the topic and the QoS choices in `sessionStorage`, so a reload restores them. It never stores the user name, the password or the payload, and it stores only WebSocket URLs without credentials, a query or a fragment. Keep secrets out of the URL path. The user name and the password stay in their form fields until the page reloads or closes.
 
 The page uses `onUnhandledMessage` for messages without a subscription handler. Both handlers and the observers that update the panels use local variables. The client calls them without a receiver, so a method that needs `this` must be bound first.

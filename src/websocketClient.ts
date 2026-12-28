@@ -1,5 +1,6 @@
 import type { Agent } from 'node:http';
-import type { ConnectionOptions } from 'node:tls';
+import { TLSSocket } from 'node:tls';
+import type { TcpTlsOptions } from './tcpClient.js';
 import WebSocket from 'ws';
 import type { ByteInbound, ByteWriter, OpenContext } from './byteTransport.js';
 import type { ClientFactory } from './session.js';
@@ -10,24 +11,28 @@ import { MqttError } from './mqttError.js';
 import type { ClientOptions, RawData } from 'ws';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 
-/** The TLS options of a `wss:` connection. ALPN is missing, because the WebSocket handshake speaks HTTP/1.1. */
-type WebSocketTlsOptions = Pick<
-  ConnectionOptions,
-  | 'ca'
-  | 'cert'
-  | 'key'
-  | 'pfx'
-  | 'passphrase'
-  | 'crl'
-  | 'minVersion'
-  | 'maxVersion'
-  | 'ciphers'
-  | 'sigalgs'
-  | 'ecdhCurve'
-  | 'secureContext'
->;
+const tlsKeys = [
+  'ca',
+  'cert',
+  'key',
+  'pfx',
+  'passphrase',
+  'crl',
+  'minVersion',
+  'maxVersion',
+  'ciphers',
+  'sigalgs',
+  'ecdhCurve',
+  'secureContext',
+  'servername',
+  'ALPNProtocols',
+] as const satisfies readonly (keyof TcpTlsOptions)[];
 
-export interface WebSocketClientOptions extends ByteClientOptions<Buffer>, WebSocketTlsOptions {
+// Also reject options passed through a variable, where TypeScript skips excess property checks.
+type NoTopLevelTls = { [K in keyof TcpTlsOptions]?: never };
+
+export interface WebSocketClientOptions extends ByteClientOptions<Buffer>, NoTopLevelTls {
+  tls?: TcpTlsOptions;
   url: string | URL;
   agent?: Agent;
   headers?: Record<string, string>;
@@ -65,33 +70,55 @@ async function openSocket(
   inbound: ByteInbound,
   context: ReadonlyDeep<OpenContext>,
 ): Promise<ByteWriter> {
-  const { agent, ca, cert, key, pfx, passphrase, crl, headers } = options;
-  const { minVersion, maxVersion, ciphers, sigalgs, ecdhCurve, secureContext } = options;
+  for (const key of tlsKeys) {
+    if (key in options) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Move WebSocket option ' + key + ' into tls');
+  }
+  const { agent, headers, tls, url } = options;
+  if (tls !== undefined) {
+    const { protocol } = new URL(url);
+    if (protocol !== 'wss:' && protocol !== 'https:')
+      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'WebSocket tls requires a secure URL');
+  }
   const { timeoutMs } = context;
   const maxWebSocketMessageBytes = resolveWebSocketMessageLimit(context.maxPacketBytes, options.maxWebSocketMessageBytes);
-  const { url } = options;
   context.signal.throwIfAborted();
-  // The types of ws do not list `secureContext`, but it passes every option on to `tls.connect`.
-  const settings: ClientOptions & Pick<ConnectionOptions, 'secureContext'> = {
+  // ws forwards extra options to Node, so pass only the TLS settings we support.
+  const settings: ClientOptions & TcpTlsOptions = {
     agent,
-    ca,
-    cert,
-    key,
-    pfx,
-    passphrase,
-    crl,
-    minVersion,
-    maxVersion,
-    ciphers,
-    sigalgs,
-    ecdhCurve,
-    secureContext,
+    ca: tls?.ca,
+    cert: tls?.cert,
+    key: tls?.key,
+    pfx: tls?.pfx,
+    passphrase: tls?.passphrase,
+    crl: tls?.crl,
+    minVersion: tls?.minVersion,
+    maxVersion: tls?.maxVersion,
+    ciphers: tls?.ciphers,
+    sigalgs: tls?.sigalgs,
+    ecdhCurve: tls?.ecdhCurve,
+    secureContext: tls?.secureContext,
+    servername: tls?.servername,
+    ALPNProtocols: tls?.ALPNProtocols,
     rejectUnauthorized: true,
     headers,
     handshakeTimeout: timeoutMs,
     perMessageDeflate: false,
     maxPayload: maxWebSocketMessageBytes,
   };
+  if (settings.ALPNProtocols !== undefined) {
+    // ws normally queues the HTTP/1.1 upgrade before the server selects a protocol.
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The ws finishRequest callback must end or destroy the request (test/tls-options.test.ts checks both outcomes). A read-only parameter would hide those writes, and without the callback callers would need a custom agent to check ALPN before the upgrade.
+    settings.finishRequest = (request) => {
+      request.once('socket', (stream: unknown) => {
+        const upgrade = () => {
+          if (stream instanceof TLSSocket && stream.alpnProtocol === 'http/1.1') request.end();
+          else request.destroy(new MqttError('ERR_MQTT_TRANSPORT', 'WebSocket ALPN requires HTTP/1.1'));
+        };
+        if (stream instanceof TLSSocket && stream.alpnProtocol === null) stream.once('secureConnect', upgrade);
+        else upgrade();
+      });
+    };
+  }
   const socket = new WebSocket(url, 'mqtt', settings);
   socket.binaryType = 'nodebuffer';
   const closed = new Promise<void>((resolve) => {

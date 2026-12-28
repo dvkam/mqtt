@@ -11,6 +11,17 @@ Two terms used below:
 - The inbound rules are what the client does with each packet the broker sends: which packet types it accepts, how it shapes QoS 0 and QoS 1 messages, how it handles AUTH, and how it closes. At 351f172 the Node clients apply them in `src/nodePacketListener.ts` and `src/nodePacketInput.ts`, and the browser client has its own in `src/browserClient.ts` and `src/browserTransport.ts`.
 - A packet-level seam is a public hook for a custom transport that sends and receives decoded MQTT packets instead of bytes.
 
+## TLS options for Node WebSocket
+
+On 28 December 2026 the owner chose where an application supplies the TLS settings of a Node WebSocket.
+
+| Option | Consequence |
+| --- | --- |
+| Keep the TLS fields beside `url`. | Existing calls keep working, but switching from TCP requires moving each setting. |
+| Put the fields in `tls` (chosen). | Both factories take one TLS object. Existing WebSocket callers must move their settings. |
+
+The owner gave no separate reason. A misplaced authority could silently change which certificates the client trusts. TypeScript rejects the old fields and `connect()` points JavaScript callers to `tls`. The browser still manages its own certificates. See [TLS](tcp-tls.md).
+
 ## One package with an entry for each platform
 
 Written on 28 December 2026 for [#5](https://github.com/dvkam/mqtt/issues/5). The package already has this layout, and [the move of `ws`](#ws-moves-to-its-own-entry-mqttws) and other entries below record the owner's choices about parts of it. The comparison with split packages was not put to the owner as a question. It can change until the first release.
