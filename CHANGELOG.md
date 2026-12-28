@@ -13,7 +13,7 @@ Nothing is on npm yet. The first release will contain the following.
 - Limits in items and bytes for pending publications, waiting publications and subscription calls, and `publish(..., { wait: true })` to wait for a free place.
 - `MqttError` with a stable `code` for every error that the client creates.
 - An encoder and a decoder for MQTT 5 packets without a client.
-- No runtime dependency. `mqtt/ws` needs the optional peer `ws`.
+- No required runtime dependency. Applications using `mqtt/ws` need `ws` 8.23.4 or later in the 8.x line. Update older installations with `npm install ws@^8.23.4`.
 
 Known limits:
 

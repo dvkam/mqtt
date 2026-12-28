@@ -87,7 +87,7 @@ TCP now defaults to a 1 MiB incoming packet limit. The [packet-input guide](http
 
 ## Node WebSocket
 
-Run `npm install ws` in the project where you installed the tarball. Without this optional peer, importing `mqtt/ws` fails with `ERR_MODULE_NOT_FOUND`. The other entry points work without it.
+Run `npm install ws@^8.23.4` in the project where you installed the tarball. Without this optional peer, importing `mqtt/ws` fails with `ERR_MODULE_NOT_FOUND`. The other entry points work without it.
 
 Save this as `echo-ws.mjs`. With the same [local broker](https://github.com/dvkam/mqtt/blob/main/docs/running-the-sample.md) running, `node echo-ws.mjs` prints `Received an echo on example/echo`. Use the WebSocket listener on port 18884. The TCP listener on 1883 cannot accept a WebSocket upgrade.
 

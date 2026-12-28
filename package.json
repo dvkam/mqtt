@@ -87,7 +87,7 @@
     "format:check": "oxfmt -c oxfmt.config.mjs --check src test sample playground lint verification vitest.config.ts oxlint.config.mjs oxfmt.config.mjs"
   },
   "devDependencies": {
-    "@types/node": "26.6.10",
+    "@types/node": "26.6.12",
     "@types/ws": "8.18.2",
     "mqtt-packet": "9.0.2",
     "oxfmt": "0.80.0",
@@ -98,11 +98,11 @@
     "typescript-stable": "npm:typescript@7.0.2",
     "vite": "8.3.8",
     "vitest": "5.1.2",
-    "ws": "8.23.0"
+    "ws": "8.23.4"
   },
   "packageManager": "pnpm@12.23.0",
   "peerDependencies": {
-    "ws": "^8.23.0"
+    "ws": "^8.23.4"
   },
   "peerDependenciesMeta": {
     "ws": {
