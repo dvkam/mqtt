@@ -173,9 +173,9 @@ test('partial input does not replace a ping timeout or add a native close wait',
   vi.stubGlobal('WebSocket', ScriptedSocket);
   const finish = vi.spyOn(PacketFramer.prototype, 'finish');
   ScriptedSocket.stallClose = true;
+  vi.useFakeTimers();
   const client = await createBrowserClient({ url: 'ws://localhost', clientId: 'timeout-partial', timeoutMs: 50 }).connect();
   ScriptedSocket.instance.receive([0xd0]);
-  vi.useFakeTimers();
   let settled = false;
   const result = client.ping().catch((error: unknown) => {
     settled = true;

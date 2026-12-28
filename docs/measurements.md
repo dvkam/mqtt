@@ -164,6 +164,19 @@ MQTT_TEST_QOS=1 MQTT_QOS0_HEAP_PROFILE=/path/to/qos1.heapprofile node bench/pack
 
 The full lifecycle replay passed 43 positive models and found all 152 expected faults. The packed Chromium retirement probe observed no remaining timers or listeners after close. [Operation tests](../test/operation-timeout.test.ts) · [Deadline model](../verification/QosZeroDeadline.tla) · [#156](https://github.com/dvkam/mqtt/issues/156)
 
+### Shared operation deadline
+
+On 28 December 2026 one shared timer replaced a timer, an extra promise and a `Promise.race` per operation. A QoS 1 message uses one operation, and a QoS 2 message uses two. Both builds alternated in one process on a laptop with an i7-7500U and Node 26.13.0. The table shows the time per message against the build before, with a 95% interval.
+
+| Message | New against old | Old against old |
+| --- | --- | --- |
+| Publish QoS 1 | 0.925 (0.903 to 0.949) | 1.007 (1.000 to 1.017) |
+| Publish QoS 2 | 0.906 (0.888 to 0.926) | 1.010 (0.988 to 1.030) |
+| Receive QoS 1 | 0.913 (0.904 to 0.925) | 1.010 (0.994 to 1.028) |
+| Receive QoS 2 | 0.878 (0.855 to 0.902) | 0.996 (0.985 to 1.010) |
+
+QoS 0 did not change. `packed-qos1-qos2.ts` sampled 10,057 bytes per QoS 1 publish before and 9,224 after, and 18,601 and 16,960 at QoS 2. [Deadline model](../verification/OperationDeadline.tla)
+
 ### Forwarded and async promises
 
 `promise-function-async` asks for an `async` function wherever a function returns a promise, and `require-await` asks an `async` function to wait for something or to return a promise. [The benchmark](../test/bench/promise-forwarding.ts) measures what each form costs for a call that returns a promise it was given, which is what the QoS 0 publish path and a transport writer do. It has no client and no I/O. Three runs under Node 26.13.0 on Linux x64, 4,000,000 calls per timing and 100,000 calls per allocation reading:

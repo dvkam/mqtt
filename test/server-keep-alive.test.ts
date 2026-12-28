@@ -135,9 +135,9 @@ test.each([Uint8Array.of(0x20, 3, 0, 0, 0), Uint8Array.of(0x20, 6, 0, 0, 3, 0x13
     vi.useFakeTimers();
     const peer = scriptedPeer(reply, 0, 250, 0);
     const client = await peer.factory.connect();
-    expect(vi.getTimerCount()).toBe(0);
     await vi.advanceTimersByTimeAsync(5000);
     expect(peer.commands).toEqual([1]);
+    expect(vi.getTimerCount()).toBe(0);
     await client.disconnect();
   },
 );
@@ -436,9 +436,9 @@ test('explicit broker Server Keep Alive 0 disables automatic pings even when cli
   const client = await peer.factory.connect();
   expect(peer.connectKeepAlive()).toBe(2);
   expect(client.connection).toMatchObject({ keepAlive: 0, serverKeepAlive: 0 });
-  expect(vi.getTimerCount()).toBe(0);
   await vi.advanceTimersByTimeAsync(5000);
   expect(peer.commands).toEqual([1]);
+  expect(vi.getTimerCount()).toBe(0);
   await client.disconnect();
 });
 
@@ -484,6 +484,8 @@ test('negative zero Keep Alive normalizes to 0', async () => {
   const client = await peer.factory.connect();
   expect(peer.connectKeepAlive()).toBe(0);
   expect(Object.is(client.connection.keepAlive, 0)).toBe(true);
+  // The timer of the operation deadline stays idle until then.
+  await vi.advanceTimersByTimeAsync(250);
   expect(vi.getTimerCount()).toBe(0);
   await client.disconnect();
 });

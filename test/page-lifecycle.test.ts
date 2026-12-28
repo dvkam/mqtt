@@ -5,8 +5,8 @@ import { createReconnectingClient, type ReconnectEvent, type ReconnectOptions } 
 import { broker } from './experiments/scripted-broker.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
 
-/** An open session holds one timer, for its Keep Alive. */
-const keepAliveTimers = 1;
+/** An open session holds a timer for its Keep Alive and, until `timeoutMs` passed, the idle one of its operations. */
+const sessionTimers = 2;
 
 function page() {
   const window = new EventTarget();
@@ -152,7 +152,7 @@ test('a connection that went silent while hidden ends within timeoutMs, and the 
     { kind: 'retrying', attempt: 1, delayMs: 500, error: { code: 'ERR_MQTT_TIMEOUT' } },
     { kind: 'connected', generation: 2, previous: { kind: 'error', error: { code: 'ERR_MQTT_TIMEOUT' } } },
   ]);
-  expect(vi.getTimerCount()).toBe(keepAliveTimers);
+  expect(vi.getTimerCount()).toBe(sessionTimers);
   await vi.advanceTimersByTimeAsync(60_000);
   expect(peer.connections).toHaveLength(2);
   stop();
@@ -188,7 +188,7 @@ test.each(['return first', 'overdue timers first'] as const)(
       { trigger: 'visibilitychange', awayMs: 600_000, outcome: order === 'return first' ? 'retried' : 'answered' },
     ]);
     expect(pings(1)).toBe(order === 'return first' ? 0 : 1);
-    expect(vi.getTimerCount()).toBe(keepAliveTimers);
+    expect(vi.getTimerCount()).toBe(sessionTimers);
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(peer.connections).toHaveLength(2);
     expect(events.map((event) => event.kind)).toEqual(['connected', 'retrying', 'connected']);
@@ -228,7 +228,7 @@ test.each(['return first', 'overdue timers first'] as const)(
     expect(returns).toEqual([{ trigger: 'visibilitychange', awayMs: 600_000, outcome: 'retried' }]);
     expect(events.map((event) => event.kind)).toEqual(['connected', 'retrying', 'connected']);
     expect(events.at(-1)).toMatchObject({ previous: { uncertain: [{ topic: 'sensor/1', acknowledged: false }] } });
-    expect(vi.getTimerCount()).toBe(keepAliveTimers);
+    expect(vi.getTimerCount()).toBe(sessionTimers);
     stop();
     await client.disconnect();
   },

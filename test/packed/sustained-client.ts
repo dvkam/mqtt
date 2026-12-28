@@ -3,6 +3,7 @@ import { createMessageQueue } from '../experiments/message-queue.js';
 import { observeBrowserResources } from './sustained-resources.js';
 
 const retirementModes = ['local', 'abort', 'remote', 'timeout'] as const;
+const timeoutMs = 1000;
 type RetirementMode = (typeof retirementModes)[number];
 
 export async function probeSustained(url: string) {
@@ -38,13 +39,14 @@ async function runSession(
   let received = 0;
   let checksum = 0;
   let ordered = true;
+  const startedAt = performance.now();
   const client = await createBrowserClient({
     url,
     clientId: 'sustained-' + mode,
     // The checks count the timers of operations, and Keep Alive would add its own.
     keepAlive: 0,
     signal: controller.signal,
-    timeoutMs: 1000,
+    timeoutMs,
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` already has a read-only type with an unknown payload, and the rule still reports it, because the Correlation Data of the message is a writable byte view. The deep read-only type is internal and this file imports only the published package, so the accepted type would be a hand-written copy of the message type.
     onMessage(packet: Readonly<Omit<BrowserMessage, 'payload'>> & Readonly<{ payload: unknown }>) {
       if (packet.topic === 'load/midpoint') midpoint.finish();
@@ -76,9 +78,10 @@ async function runSession(
     const atMidpoint = queue.snapshot();
     const midpointBacklog = atMidpoint.messages === 64 && atMidpoint.bytes === 64 * 19;
     const ping = client.ping();
+    // The operations share one timer, which stays set for the next one.
     const armed = resources.snapshot().timers === 1;
     await ping;
-    const idle = resources.snapshot().timers === 0;
+    const shared = resources.snapshot().timers === 1;
 
     let delivery: Promise<boolean> | undefined;
     if (mode === 'local') delivery = drain(queue);
@@ -117,6 +120,7 @@ async function runSession(
 
     const event = ends[0];
     const settled = resources.snapshot();
+    const timeouts = Math.ceil((performance.now() - startedAt) / timeoutMs);
     const reason = event?.kind === 'error' ? event.error : undefined;
     const expectedEnd =
       mode === 'local'
@@ -136,7 +140,8 @@ async function runSession(
       active,
       settled,
       armed,
-      idle,
+      shared,
+      timeouts,
     };
   } finally {
     await client.disconnect().catch(() => {});

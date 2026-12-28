@@ -3,7 +3,7 @@
 \* value accepted then, not a later change to the options object.
 \* Source: src/timeout.ts (resolveTimeout)
 \* Source: src/transportCore.ts (connectOverBytes)
-\* Source: src/portable.ts (PortableClient, run, timeoutMs)
+\* Source: src/portable.ts (PortableClient, timeoutMs)
 \* Source: src/websocket.ts (openMqttWebSocket)
 \* Tests: test/timeout-validation.test.ts
 \* Mapping: Configure is resolveTimeout in connectOverBytes before transport.open, in the PortableClient constructor
