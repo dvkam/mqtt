@@ -20,6 +20,7 @@ function outcomes() {
 test('a drain of a blocked connection that ended changes nothing on the next one', async () => {
   let buffered = 0;
   const wakes: (() => void)[] = [];
+  let removed = 0;
   const broker = exchangeBroker({
     connack: (connection) => ({ sessionPresent: connection > 1 }),
     // The first connection leaves the acknowledgments to the test and settles no write.
@@ -28,7 +29,9 @@ test('a drain of a blocked connection that ended changes nothing on the next one
     buffered: () => buffered,
     onDrain: (wake) => {
       wakes.push(wake);
-      return () => {};
+      return () => {
+        removed++;
+      };
     },
   });
   const sessionState = createSessionState();
@@ -69,6 +72,7 @@ test('a drain of a blocked connection that ended changes nothing on the next one
   expect(before.second).toEqual(['pubrel 1']);
 
   expect(wakes).toHaveLength(1);
+  expect(removed).toBe(1);
   for (const wake of wakes) wake();
   broker.releaseWrites();
   await settle();

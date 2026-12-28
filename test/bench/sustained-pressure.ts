@@ -223,6 +223,10 @@ async function slowReader(port: number) {
 
 async function cutLink(relay: Relay, port: number) {
   const ledger = new Ledger();
+  // The first connection loads the client and compiles its write path, which is not what a cut leaves behind.
+  const warm = await open(port);
+  for (let index = 0; index < 200; index++) await warm.publish(topic + '/warm', freshPayload());
+  await warm.end();
   const before = liveBytes();
   for (let cycle = 0; cycle < 30; cycle++) {
     relay.postMessage({ bytesPerSecond: 0 });

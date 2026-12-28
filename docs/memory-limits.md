@@ -6,23 +6,25 @@ Every place where the client can hold data for a peer or an application that is 
 
 | What waits | Limit in items | Limit in bytes | When the limit is reached |
 | --- | --- | --- | --- |
-| Publications that the client accepted and that are not finished | `maxPendingPublishes`, 32 | `maxPendingPublishBytes`, 1 MiB | `publish()` rejects with `ERR_MQTT_CAPACITY`. With `wait: true` it waits. |
+| Publications that the client accepted and that are not finished, and those that a resumed session continues | `maxPendingPublishes`, 32 | `maxPendingPublishBytes`, 1 MiB | `publish()` rejects with `ERR_MQTT_CAPACITY`. With `wait: true` it waits, unless the publication is larger than the limit. |
 | Calls of `publish()` with `wait: true` | `maxWaitingPublishes`, 1,024 | `maxWaitingPublishBytes`, 1 MiB | `publish()` rejects with `ERR_MQTT_CAPACITY`. |
 | QoS 1 and QoS 2 publications that the broker has not acknowledged | The smaller of `maxPendingPublishes` and the broker's Receive Maximum | Part of `maxPendingPublishBytes` | The next publication waits for an acknowledgment (MQTT-3.3.4-7). |
 | `subscribe()` and `unsubscribe()` calls without an answer | `maxPendingSubscriptions`, 32 | `maxPendingSubscriptionBytes`, 1 MiB | The call rejects with `ERR_MQTT_CAPACITY`. |
-| Pings | 1 | 2 bytes | A second `ping()` rejects with `ERR_MQTT_CAPACITY`. |
-| Bytes that the socket has not sent | None | `maxBufferedBytes`, 1 MiB, of which `reservedControlBytes`, 128 KiB, are for packets other than PUBLISH | `publish()` rejects with `ERR_MQTT_CAPACITY`. A control packet that does not fit ends the session with `ERR_MQTT_TRANSPORT`. |
+| Pings | 1 | 2 bytes | A second `ping()` rejects with `ERR_MQTT_CAPACITY`. While the client pings by itself, `ping()` shares that answer. |
+| Packet Identifiers of unfinished QoS 1, QoS 2, SUBSCRIBE and UNSUBSCRIBE exchanges | 65,535 | A number for each | The call rejects with `ERR_MQTT_CAPACITY`. |
+| Topic names behind outgoing Topic Aliases | `outboundTopicAliasMaximum`, 0, and at most the broker's Topic Alias Maximum | 65,535 for each name | The client sends the full topic name. |
+| Bytes that the socket has not sent | None | `maxBufferedBytes`, 1 MiB, of which `reservedControlBytes` are for packets other than PUBLISH: 128 KiB, or a quarter of the total when that is less | `publish()` rejects with `ERR_MQTT_CAPACITY`. With `wait: true` it waits when the packet can fit later. A control packet that does not fit ends the session with `ERR_MQTT_TRANSPORT`. |
 
-[Outgoing publication admission](outgoing-admission.md) and [native write admission](native-write-reserve.md) describe how the client counts. A session state holds at most the unfinished QoS 1 and QoS 2 publications of the table, with a copy of each payload. A client that resumes sends them again before new ones.
+[Outgoing publication admission](outgoing-admission.md) and [native write admission](native-write-reserve.md) describe how the client counts. A session state holds a copy of each unfinished QoS 1 and QoS 2 publication of the first row, and only the topic once a QoS 2 publication has its PUBREC. A client that resumes sends them again before new ones, and they keep their place until the broker acknowledges them.
 
 ## Incoming data
 
 | What waits | Limit in items | Limit in bytes | When the limit is reached |
 | --- | --- | --- | --- |
-| QoS 1 and QoS 2 messages behind a running handler | `receiveMaximum`, 16, and one more while an acknowledgment is being written | `receiveMaximum` times `maxPacketBytes` | The broker has to wait (MQTT-3.3.4-9). A broker that sends more ends the session with reason code 0x93. |
+| QoS 1 and QoS 2 messages, the one in the handler included | `receiveMaximum`, 16, and one more while an acknowledgment is being written | `receiveMaximum` times `maxPacketBytes` | The broker has to wait (MQTT-3.3.4-9). A broker that sends more ends the session with reason code 0x93. |
 | An incomplete packet | 1 | `maxPacketBytes`, 1 MiB | The session ends with `ERR_MQTT_RECEIVE_LIMIT`. The broker [learns the limit](tcp-packet-input.md#maximum-packet-size-in-connect) when the caller sets it. |
 | An incoming WebSocket message | 1 | `maxWebSocketMessageBytes`, twice `maxPacketBytes` | The session ends with `ERR_MQTT_RECEIVE_LIMIT`. |
-| Packet Identifiers of incoming QoS 2 messages before PUBREL | `receiveMaximum` for each connection, and 65,535 in a session state | A number for each | The broker has to wait, as in the first row. |
+| Packet Identifiers of incoming QoS 2 messages before PUBREL, with the state of each delivery | `receiveMaximum` for each connection, and 65,535 in a session state | A number for each | The broker has to wait, as in the first row. |
 | Topic names behind incoming Topic Aliases | `inboundTopicAliasMaximum`, 0 | 65,535 for each name | The session ends with reason code 0x94. |
 
 QoS 0 messages do not wait in the client. It calls `onMessage` while it reads and does not wait for a promise that the handler returns. An `async` handler for QoS 0 can therefore run many times at once, and the application has to limit that work. A handler that blocks the thread stops the client from reading. TCP then slows the broker down, and the broker drops or queues messages by its own rules. Use QoS 1 when a slow handler must not lose messages.
@@ -35,7 +37,7 @@ QoS 0 messages do not wait in the client. It calls `onMessage` while it reads an
 
 ## Sustained pressure
 
-The [benchmark](../test/bench/sustained-pressure.ts) runs the packed Node TCP client on Node 26.13.0 against Mosquitto 2.0.22, on a laptop with an i7-7500U. MQTT.js 5.18.1 runs the same scenarios with `noDelay` on its socket. Payloads have 1 KiB, except 16 KiB in the QoS 0 cuts. Each number is the largest of three runs of 5 seconds and counts the heap and the buffers above the level before the scenario, after a full garbage collection.
+The [benchmark](../test/bench/sustained-pressure.ts) runs the packed Node TCP client on Node 26.13.0 against Mosquitto 2.0.22, on a laptop with an i7-7500U. MQTT.js 5.18.1 runs the same scenarios with `noDelay` on its socket. Payloads have 1 KiB, except 16 KiB in the QoS 0 cuts. Each number is the largest of three runs. The link and reader scenarios run for 5 seconds, and the last one cuts 30 connections. A number counts the heap and the buffers above the level before the scenario, after a full garbage collection.
 
 | Scenario | QoS | mqtt peak | mqtt after | MQTT.js peak | MQTT.js after |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -45,15 +47,15 @@ The [benchmark](../test/bench/sustained-pressure.ts) runs the packed Node TCP cl
 | Slow link with `wait: true` | 1 | 4.0 MiB | 0.5 MiB | not offered | not offered |
 | Slow reader | 0 | 0.2 MiB | not measured | 0.4 MiB | not measured |
 | Slow reader | 1 | 0.6 MiB | not measured | 0.6 MiB | not measured |
-| Cut link, 30 times | 0 | not measured | 1.2 MiB | not measured | 7.1 MiB |
-| Cut link, 30 times | 1 | not measured | 1.2 MiB | not measured | 7.0 MiB |
+| Cut link, 30 times | 0 | not measured | 0.6 MiB | not measured | below the start |
+| Cut link, 30 times | 1 | not measured | 0.5 MiB | not measured | below the start |
 
 - Slow link: the application offers 10 MiB per second and the link takes 2. This client refused about 75% of the QoS 0 and 84% of the QoS 1 publications with `ERR_MQTT_CAPACITY`. MQTT.js accepted all of them and held up to 46,000 at once. An application that uses MQTT.js has to count its unfinished calls itself.
 - Slow link with `wait: true`: the waiting publications hold 1 MiB of payload. The limits count encoded bytes and leave out the promises and objects of each call, so the peak is higher.
-- Slow reader: both clients leave the messages with the broker, because the handler blocks the thread at QoS 0 and holds back the acknowledgment at QoS 1.
-- Cut link: the link stops, the application publishes 8,000 messages, and the connection drops. After 30 cuts every one of the 240,000 calls of this client had settled. With MQTT.js at QoS 0, 232,200 calls had not settled 200 ms after the last cut.
+- Slow reader: the handler takes 0.5 ms of CPU time at QoS 0 and waits 1 ms at QoS 1. Neither client collects messages in its own memory. The benchmark does not show where the rest waited or whether the broker dropped any.
+- Cut link: the link stops, the application publishes 8,000 messages, and the connection drops. After 30 cuts every one of the 240,000 calls of this client had settled. With MQTT.js at QoS 0, 7,740 of the 8,000 calls of each connection were still open at the end of the run. Its memory ended 4 MiB below the start, so the cuts leave nothing that this benchmark can see in either client.
 
-Four times the run time left the same amount of memory behind, 0.6 MiB, so nothing grows with the number of refused or sent publications. Most of it is compiled code.
+With `wait: true` at QoS 0, a run of 12 seconds left as much memory behind as a run of 3 seconds, 0.6 MiB.
 
 Run a scenario next to an installed package. The broker configuration needs `max_queued_messages 0`.
 
