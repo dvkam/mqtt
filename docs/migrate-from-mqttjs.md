@@ -251,7 +251,7 @@ stored by the broker
 
 ## Errors
 
-Every rejection of the client has a stable `code`. Compare the code and never the message text. `fatal` says whether the session ended.
+A rejection is an `MqttError` with a stable `code`, apart from a [few cases](errors.md#gaps). Compare the code and never the message text. `fatal` says whether the session ended.
 
 ```js
 import { createTcpClient, isMqttError } from 'mqtt';
