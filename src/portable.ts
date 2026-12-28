@@ -38,7 +38,7 @@ import { isPubackReason } from './pubackReason.js';
 import { takeNativeBudgetFailure } from './nativeWriteBudget.js';
 import type { WillMessage } from './will.js';
 import { copyUserProperties } from './userProperties.js';
-import type { SessionLease, StoredExchange } from './sessionState.js';
+import { bindSessionState, type SessionLease, type SessionState, type StoredExchange } from './sessionState.js';
 import {
   deliverTo,
   routeTarget,
@@ -114,6 +114,7 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
    * when the connection ends.
    */
   session?: SessionLease;
+  onSessionState?: (state: SessionState) => void;
   /** Whether `session` takes a session that the broker kept and it does not hold. Defaults to false. */
   adoptBrokerSession?: boolean;
   /** How this platform hands bytes to the application. Subscription handlers need it. */
@@ -231,7 +232,7 @@ class PortableClient<Bytes extends Uint8Array> {
   private readonly will: WillMessage | undefined;
   private readonly cleanStart: boolean;
   private readonly keepAliveSeconds: number;
-  private readonly session: SessionLease | undefined;
+  private session: SessionLease | undefined;
   // The last commit of a session state that makes its changes durable, from the release of the lease.
   private released?: Promise<void>;
   private resending?: Promise<unknown>;
@@ -276,7 +277,7 @@ class PortableClient<Bytes extends Uint8Array> {
   // The subscription handlers of the publications that wait or whose delivery has not started, chosen when they arrived.
   private readonly inboundRoutes = new Map<object, readonly Route[]>();
   // The subscription handlers of the session. A session state shares its own, so they outlive the connection.
-  private readonly routes: SessionRoutes;
+  private routes: SessionRoutes;
   private subscriptionIdentifiers = true;
   private wildcardSubscriptions = true;
   private sharedSubscriptions = true;
@@ -531,14 +532,27 @@ class PortableClient<Bytes extends Uint8Array> {
       ...(serverReference === undefined ? {} : { serverReference }),
       ...(userProperties === undefined ? {} : { userProperties }),
     });
+    // A PUBLISH can follow in this same chunk. Only now do we know the effective interval and the assigned identifier.
+    if (this.session === undefined && sessionExpiryInterval > 0) {
+      const session = bindSessionState().claim(connection.clientId);
+      if (session instanceof MqttError) throw session;
+      this.session = session;
+      this.routes = session.routes;
+      this.inbound = session.inbound;
+    }
     const resumed = this.session?.resume(connection, this.options.adoptBrokerSession === true);
     if (resumed instanceof MqttError) {
       void this.abort(resumed, 0).catch(() => {});
       return;
     }
+    if (this.session !== undefined) this.options.onSessionState?.(this.session.state);
     this.activation = 'accepted';
     this.inboundQos = this.acknowledgedQos;
     pending({ cmd: 'connack', connection, resends: resumed === undefined ? undefined : () => resumed });
+  }
+
+  get sessionState(): SessionState | undefined {
+    return this.session?.state;
   }
 
   async open(acceptConnection?: (connection: ReadonlyDeep<ConnectionInfo>) => void): Promise<ConnectionInfo> {
@@ -1764,6 +1778,7 @@ export async function connectPortable<Bytes extends Uint8Array = Uint8Array>(
   }
   const session: ClientSession<Bytes> = {
     connection,
+    sessionState: client.sessionState,
     subscribe: async (topic: string, options?: Readonly<SubscribeOptions<Bytes>>) =>
       client.changeSubscription(topic, 'subscribe', options),
     unsubscribe: async (topic: string) => client.changeSubscription(topic, 'unsubscribe'),

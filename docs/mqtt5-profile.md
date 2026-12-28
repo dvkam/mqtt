@@ -113,9 +113,8 @@ Implementation and evidence: [`src/portable.ts`](../src/portable.ts), [`docs/con
 
 ## MQTT 5 requirements evidence ledger
 
-Of the 133 numbered statements for clients in Appendix B, **120 are implemented, 4 are partial and 9 are out of profile**. The four partial statements concern three cases.
+Of the 133 numbered statements for clients in Appendix B, **121 are implemented, 3 are partial and 9 are out of profile**. The three partial statements concern two cases.
 
-- With a positive Session Expiry Interval and no `sessionState`, the client loses unfinished exchanges at close (`MQTT-3.1.2-23`).
 - With `adoptBrokerSession: true`, a client without local state can continue a broker session (`MQTT-3.2.2-4`).
 - [Acknowledgment of incoming publications](#acknowledgment-of-incoming-publications) covers two statements together (`MQTT-3.3.4-1` and `MQTT-4.5.0-2`).
 
@@ -157,7 +156,7 @@ The count includes rules that apply to both peers. A conditional rule is out of 
 | `MQTT-3.1.2-19` | Implemented | CONNECT must include the Password when its flag is set, even for zero bytes. | [mqtt5-requirements](../test/mqtt5-requirements.test.ts) |
 | `MQTT-3.1.2-20` | Implemented | With a nonzero Keep Alive an idle client must send PINGREQ within the interval. Zero disables the timer. | [server-keep-alive](../test/server-keep-alive.test.ts), [packed/server-keep-alive.mjs](../test/packed/server-keep-alive.mjs) |
 | `MQTT-3.1.2-21` | Implemented | The client must use Server Keep Alive in place of its own interval, including zero. | [server-keep-alive](../test/server-keep-alive.test.ts), [packed/server-keep-alive.mjs](../test/packed/server-keep-alive.mjs) |
-| `MQTT-3.1.2-23` | Partial | Both peers must retain session state after close when the effective Session Expiry Interval is positive. With Clean Start 1 the client accepts a positive interval without a `sessionState`, whether requested or set by CONNACK. It then loses unfinished exchanges at close. | [session-resume](../test/session-resume.test.ts), [qos2-resume](../test/qos2-resume.test.ts) |
+| `MQTT-3.1.2-23` | Implemented | Both peers must retain session state after close when the effective Session Expiry Interval is positive. The client keeps the supplied state or creates one in memory for the accepted Client Identifier, even when only CONNACK sets the interval. | [session-resume](../test/session-resume.test.ts), [qos2-resume](../test/qos2-resume.test.ts), [packed session resume](../test/packed/session-resume.mjs) |
 | `MQTT-3.1.2-30` | Out of profile | With an Authentication Method the client must send only AUTH or DISCONNECT until CONNACK. This client rejects the method before it opens a transport. | [authentication](../test/authentication.test.ts) |
 | `MQTT-3.1.3-1` | Implemented | CONNECT must order its payload fields by the flags. The Client Identifier precedes any Will, User Name and Password. | [codec](../test/codec.test.ts), [mqtt5-requirements](../test/mqtt5-requirements.test.ts) |
 | `MQTT-3.1.3-2` | Implemented | The Client Identifier must identify the stored session. A held state rejects a different identifier before opening a transport. | [session-resume](../test/session-resume.test.ts), [session-store](../test/session-store.test.ts) |

@@ -37,8 +37,8 @@ const entries = [
     source:
       'import {createBrowserClient} from "mqtt/browser"; export const open = (url, clientId) => createBrowserClient({url, clientId}).connect();',
     module: 'browserClient.js',
-    minifiedLimit: 98_700,
-    gzipLimit: 27_200,
+    minifiedLimit: 102_500,
+    gzipLimit: 28_500,
   },
   {
     name: 'Reconnecting browser',
@@ -60,8 +60,8 @@ const entries = [
     source: 'export {createTcpClient} from "mqtt";',
     module: 'tcpClient.js',
     node: true,
-    minifiedLimit: 98_500,
-    gzipLimit: 27_300,
+    minifiedLimit: 102_300,
+    gzipLimit: 28_600,
   },
 ];
 

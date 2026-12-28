@@ -1,5 +1,5 @@
-import type { createTcpClient } from '../../src/tcpClient.js';
-import type { createWebSocketClient } from '../../src/websocketClient.js';
+import type { TcpClientOptions } from '../../src/tcpClient.js';
+import type { WebSocketClientOptions } from '../../src/websocketClient.js';
 import type { ClientSession } from '../../src/session.js';
 import { isMqttError } from '../../src/mqttError.js';
 import { ProbeRound } from './mixed-traffic-ledger.js';
@@ -17,13 +17,12 @@ export interface MixedTrafficOptions {
   echoFault?: 'duplicate' | 'corrupt' | 'missing';
 }
 // The packed benchmark passes the factories of the installed package. Its SessionState brand is a different unique
-// symbol from the one in src/sessionState.ts, so the probe leaves that option out of the factory type.
-type WithoutSessionState<Factory> = Factory extends (options: infer Options) => infer Result
-  ? (options: Omit<Options, 'sessionState'>) => Result
-  : never;
+// symbol from the one in src/sessionState.ts, so the probe omits the state from both the options and the result.
+type ProbeSession = Pick<ClientSession, 'subscribe' | 'publish' | 'ping' | 'disconnect'>;
+type ProbeFactory<Options> = (options: Readonly<Omit<Options, 'sessionState'>>) => { connect(): Promise<ProbeSession> };
 export interface MixedTrafficFactories {
-  readonly createTcpClient: WithoutSessionState<typeof createTcpClient>;
-  readonly createWebSocketClient: WithoutSessionState<typeof createWebSocketClient>;
+  readonly createTcpClient: ProbeFactory<TcpClientOptions>;
+  readonly createWebSocketClient: ProbeFactory<WebSocketClientOptions>;
 }
 type ProbeMetrics = Awaited<ReturnType<ReturnType<typeof observeProbe>['stop']>>;
 export interface MixedTrafficResult extends ProbeMetrics {
@@ -103,7 +102,7 @@ export async function runMixedTrafficProbe(
     fail(new Error('Probe deadline exceeded'));
   }, deadlineMs);
   const wait = async <Value>(promise: Readonly<Promise<Value>>): Promise<Value> => Promise.race([promise, failed]);
-  let client: ClientSession | undefined;
+  let client: ProbeSession | undefined;
   let observation: ReturnType<typeof observeProbe> | undefined;
   let round: ProbeRound | undefined;
   const sendLatencies: number[] = [];

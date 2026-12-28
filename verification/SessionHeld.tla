@@ -6,8 +6,10 @@
 \* Source: src/transportCore.ts (captureSessionOptions, writeConnect, adoptBrokerSession)
 \* Source: src/portable.ts (receiveConnack)
 \* Tests: test/session-resume.test.ts, test/session-store.test.ts
-\* Mapping: Connect is one connection, from captureSessionOptions to its end. It checks the owner in
-\* claim, which runs before the transport opens. The broker answers Session Present true when Clean Start is false and
+\* Mapping: Connect is one connection. Its c is the accepted Client Identifier, including an assigned one.
+\* A supplied state checks the owner in claim before the transport opens. With a positive effective interval and
+\* no supplied state, receiveConnack claims a new state with owner "none" for a Clean Start under c.
+\* The broker answers Session Present true when Clean Start is false and
 \* it keeps a session of the Client Identifier. resume sets owner on Session Present false. On Session Present true it
 \* returns the ERR_MQTT_SESSION_MISSING error for a state without owner unless adopt is set, and it continues
 \* otherwise. Reset is drop, which resetSession of a reconnecting client calls. Expire is the broker discarding a
@@ -19,7 +21,7 @@
 \* Not modeled: A second program that connects under the same Client Identifier while the state holds the session,
 \* which the client cannot see. The lease that claim returns, with one connection at a time, the session epoch, and
 \* the rule that a lease which was released or dropped changes nothing. test/session-store-conformance.ts states
-\* those. The stored exchanges themselves, and the empty Client Identifier, which claim refuses. Session Present true
+\* those. The stored exchanges themselves and the assignment of a Client Identifier. Session Present true
 \* after Clean Start true, which SessionPresentAgreement covers. The reconnecting client, which stops on
 \* ERR_MQTT_SESSION_MISSING and sends Clean Start true after a reset. The Session Expiry Interval is left out too.
 \* captureSessionOptions refuses Clean Start false without an interval for a state that holds no session, and the

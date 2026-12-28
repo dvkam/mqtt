@@ -559,6 +559,7 @@ import type { UncertainPublication } from './session.js';
 import { type SubscriptionFlags } from './subscriptionFlags.js';
 import { type SessionState } from './sessionState.js';
 export interface Reconnectable {
+    clientId?: string;
     cleanStart?: boolean;
     sessionExpiryInterval?: number;
     sessionState?: SessionState;
@@ -614,6 +615,7 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
     readonly onReconnect?: (event: ReconnectEvent<Bytes>) => void | Promise<void>;
 }
 export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
+    readonly sessionState?: SessionState;
     session(): Promise<ClientSession<Bytes>>;
     retryNow(): boolean;
     disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
@@ -622,6 +624,7 @@ export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
 export declare function createReconnectingClient<Options extends Reconnectable, Bytes extends Uint8Array = Uint8Array>(create: (options: Options) => ClientFactory<Bytes>, options: Options, reconnect?: Readonly<ReconnectOptions<Bytes>>): ReconnectingClient<Bytes>;
 
 ## session.d.ts
+import type { SessionState } from './sessionState.js';
 import type { PublishMessage } from './messageProperties.js';
 import type { PublishProperties } from './publication.js';
 import type { SubscriptionFlags } from './subscriptionFlags.js';
@@ -669,6 +672,7 @@ export type QosTwoMessage<Message> = Omit<Message, 'cmd' | 'qos' | 'messageId' |
 };
 export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
     readonly connection: ConnectionInfo;
+    readonly sessionState?: SessionState;
     subscribe(topic: string, options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeResult>;
     unsubscribe(topic: string): Promise<UnsubscribeResult>;
     publish(topic: string, payload: string | Uint8Array, options?: Readonly<PublishOptions>): Promise<void>;
@@ -676,6 +680,7 @@ export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
     disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
 }
 export interface ClientFactory<Bytes extends Uint8Array = Uint8Array> {
+    readonly sessionState?: SessionState;
     connect(): Promise<ClientSession<Bytes>>;
 }
 import type { UserProperty } from './wireProperties.js';
@@ -712,6 +717,7 @@ export interface UnsubscribeResult {
 import type { UncertainPublication } from './session.js';
 declare const sessionStateBrand: unique symbol;
 export interface SessionState {
+    readonly clientId: string | undefined;
     readonly [sessionStateBrand]: true;
     readonly inFlight: readonly UncertainPublication[];
 }
@@ -747,7 +753,7 @@ import { type NativeWriteLimits } from './nativeWriteBudget.js';
 import { type PortableOptions } from './portable.js';
 import { type WillOptions } from './will.js';
 import { type SessionState } from './sessionState.js';
-export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array> extends Omit<PortableOptions<Bytes>, 'will' | 'password' | 'cleanStart' | 'sessionExpiryInterval' | 'session' | 'adoptBrokerSession' | 'maximumPacketSize' | 'toBytes'>, SessionOptions, NativeWriteLimits {
+export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array> extends Omit<PortableOptions<Bytes>, 'will' | 'password' | 'cleanStart' | 'sessionExpiryInterval' | 'session' | 'onSessionState' | 'adoptBrokerSession' | 'maximumPacketSize' | 'toBytes'>, SessionOptions, NativeWriteLimits {
     password?: string | Uint8Array;
     signal?: AbortSignal;
     maxPacketBytes?: number;

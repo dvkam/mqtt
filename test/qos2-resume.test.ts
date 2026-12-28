@@ -741,3 +741,25 @@ test('a QoS 2 PUBLISH without DUP is a new message although an earlier connectio
   ]);
   await third.disconnect();
 });
+
+test('automatic state tracks a QoS 2 PUBLISH in the same chunk as the CONNACK that sets expiry', async () => {
+  const peer = exchangeBroker({
+    connack: (index) => ({ sessionPresent: index === 2, sessionExpiryInterval: 60 }),
+    answer: (packet, index) => (packet.cmd === 'connect' ? [inbound(7, index === 2)] : undefined),
+  });
+  const { delivered, handlers } = receiver();
+  const first = await createTransportClient(peer.transport, { clientId: 'resume', ...handlers }).connect();
+  await settle();
+  peer.connection(0).end();
+  await settle();
+  const second = await createTransportClient(peer.transport, {
+    clientId: 'resume',
+    ...handlers,
+    sessionState: first.sessionState,
+    cleanStart: false,
+  }).connect();
+  await settle();
+  expect(delivered).toEqual(['7']);
+  expect(peer.connection(1).frames).toEqual([[0x50, 2, 0, 7]]);
+  await second.disconnect();
+});

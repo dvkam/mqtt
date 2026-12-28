@@ -19,7 +19,7 @@ const sessionStateBrand: unique symbol = Symbol('SessionState');
  * its PUBREC, and the PUBLISH with DUP set for any other. The broker also delivers to the subscriptions of the session
  * again, so a connection with Clean Start false needs the handlers for that QoS. Without them `connect()` rejects
  * with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. When the broker answers with Session Present false, the
- * client drops everything stored. Only `createSessionState` makes one, and one connection uses it at a time.
+ * client drops everything stored. One connection uses the state at a time.
  *
  * A state holds a session from the first CONNACK that a connection with it accepts. That is a CONNACK with Session
  * Present false, or one with Session Present true when `adoptBrokerSession` is set. Until then, and again after a
@@ -34,7 +34,9 @@ const sessionStateBrand: unique symbol = Symbol('SessionState');
  * `ERR_MQTT_INVALID_ARGUMENT` until a connection with `cleanStart: true` starts a new session.
  */
 export interface SessionState {
-  /** A key that no caller can name, so only `createSessionState` makes a `SessionState`. */
+  /** The Client Identifier of the session the state holds, including one the broker assigned. */
+  readonly clientId: string | undefined;
+  /** A key that no caller can name, so only the client makes a `SessionState`. */
   readonly [sessionStateBrand]: true;
   /**
    * The stored publications, in the order a resumed session continues them. First come the QoS 2 publications that have
@@ -69,6 +71,7 @@ export type StoredExchange = readonly [messageId: number, publication: OutgoingP
  * epoch changes, because a SUBSCRIBE that the write budget refused ends the connection before `answered` runs.
  */
 export interface SessionLease {
+  readonly state: SessionState;
   /**
    * Returns the session epoch that the lease writes to. The epoch counts the broker sessions that the state has held. It
    * goes up when a CONNACK with Session Present false replaces a session that the state held, and when `drop` runs.
@@ -143,18 +146,19 @@ export interface SessionLease {
 }
 
 /**
- * The session state as the core uses it. `bindSessionState` builds the one in memory, so a bundle that never imports
- * `createSessionState` or `createReconnectingClient` leaves that code out. A store that survives a process restart
- * provides the same members and registers them with `registerSessionBinding`.
+ * The session state as the core uses it. A store that survives a process restart provides the same members
+ * and registers them with `registerSessionBinding`.
  */
 export interface SessionBinding {
   readonly state: SessionState;
   /**
    * Reserve the state for the connection that will send `clientId`. Returns the lease. Returns the error that
-   * `connect()` rejects with when another connection holds the state, when `clientId` is empty, or when the state holds
-   * the session of another Client Identifier.
+   * `connect()` rejects with when another connection holds the state, when `clientId` is empty outside a new
+   * session of a reconnecting client, or when the state holds the session of another Client Identifier.
    */
-  readonly claim: (clientId: string) => SessionLease | MqttError;
+  readonly claim: (clientId: string, cleanStart?: boolean) => SessionLease | MqttError;
+  /** A later manual resume must not report events to a stopped reconnecting client. */
+  readonly detach?: () => void;
   /**
    * The highest QoS at which the broker can deliver to the subscriptions of the session. That is the highest QoS that a
    * SUBACK granted or that a SUBSCRIBE without a SUBACK requested, and 2 after the state adopted a session. An
@@ -194,9 +198,12 @@ function conflict(message: string): MqttError {
  * The public state of a store. `inFlight` reads the stored publications in the order a resumed session continues them.
  * Internal: a store calls it once and passes the state in the binding it gives to `registerSessionBinding`.
  */
-export function sessionStateOf(inFlight: () => readonly UncertainPublication[]): SessionState {
+export function sessionStateOf(inFlight: () => readonly UncertainPublication[], clientId: () => string | undefined): SessionState {
   const state: SessionState = {
     [sessionStateBrand]: true,
+    get clientId() {
+      return clientId();
+    },
     get inFlight() {
       return inFlight();
     },
@@ -293,7 +300,8 @@ function exchanges(
 }
 
 /** Bind a new in-memory store, with `events` for a reconnecting client. */
-export function bindSessionState(events?: Readonly<SessionEvents>): SessionBinding {
+export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBinding {
+  let events = observer;
   // What the state stores: the maps of the lease that is held, and copies of them once it was released. `drop` puts new
   // maps here. A call through a lease that ended therefore reaches maps that nothing reads.
   let publications: Stored = new Map();
@@ -316,12 +324,15 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
   let owner: string | undefined;
   let requiresCleanStart = false;
   const binding: SessionBinding = {
-    state: sessionStateOf(inFlight),
-    claim(clientId) {
+    state: sessionStateOf(inFlight, () => owner),
+    detach() {
+      events = undefined;
+    },
+    claim(clientId, cleanStart) {
       if (claimed) return invalid('MQTT session state is in use by another connection');
-      // A broker gives a connection without a Client Identifier a new one each time, so a later connection with the same
-      // options could not name the session that the state would hold.
-      if (clientId === '') return invalid('MQTT sessionState needs a clientId');
+      // Only a reconnecting client can replace an empty identifier on its next attempt with the one the broker assigned.
+      if (clientId === '' && !(events !== undefined && cleanStart === true && owner === undefined))
+        return invalid('MQTT sessionState needs a clientId');
       if (owner !== undefined && owner !== clientId)
         return invalid('MQTT session state holds the session of another Client Identifier');
       claimed = true;
@@ -334,6 +345,7 @@ export function bindSessionState(events?: Readonly<SessionEvents>): SessionBindi
       // A plain object with each member written out. V8 keeps the properties of an object literal with an accessor or a
       // spread in a hash table, and every call of a step would look its function up there.
       return {
+        state: binding.state,
         epoch: () => leaseEpoch,
         setCleanStartPending(pending) {
           // A refusal only answers this CONNECT. An earlier unanswered Clean Start still rules out a resume.

@@ -17,6 +17,8 @@ import { bindSessionState, isSessionExpiryInterval, type SessionState } from './
 
 /** The factory options that `createReconnectingClient` reads, or replaces with its own on each attempt. */
 export interface Reconnectable {
+  /** With `resume`, later attempts use the identifier the broker assigned to an empty one. */
+  clientId?: string;
   /**
    * The Clean Start flag of each attempt. With `resume`, the attempts use it until a session connected. Later attempts
    * send false, and true again after `resetSession()`. With `resume` and false, the client asks the broker to continue a
@@ -212,6 +214,8 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
 
 /** A client that opens a new session after each failure. */
 export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
+  /** The state of the last session the client accepted, also while waiting or after it stopped. */
+  readonly sessionState?: SessionState;
   /**
    * The current session, or the next one once it connects and its subscriptions are made. Repeated calls return the same
    * promise until that session ends. After the client stops, it rejects with the error of the `stopped` event, or with
@@ -379,6 +383,8 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
   let attempt = 0;
   let next = waiter<Bytes>();
   let current: Readonly<ClientSession<Bytes>> | undefined;
+  let sessionState: SessionState | undefined;
+  let assignedClientId: string | undefined;
   let connectedAt = 0;
   let previous: SessionEnd | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -422,6 +428,7 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
   const stop = (reason: StopReason, error: Readonly<Error>): void => {
     if (stopped()) return;
     state = 'stopped';
+    shared?.detach?.();
     stopError = error;
     clearTimeout(timer);
     timer = undefined;
@@ -503,6 +510,7 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
     const end = (event: SessionEnd): void => {
       if (thisAttempt.ended) return;
       thisAttempt.ended = true;
+      sessionState = factory?.sessionState ?? sessionState;
       // A refused CONNACK is the exception. The broker processes Clean Start only for a CONNECT that it accepts (MQTT 5
       // section 3.1.4), so it started no session and the client still knows what it knew. Once connect() resolved, the
       // broker accepted the CONNECT, and an error that then looks like a refused CONNACK comes from the application.
@@ -522,6 +530,8 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
     let stored: readonly UncertainPublication[] = [];
     let attemptOptions: Options = { ...options, onSessionEnd, signal };
     if (shared !== undefined) {
+      // A reset must replace the session under its assigned identifier, even if the first Clean Start goes unanswered.
+      if (attemptOptions.clientId === '') assignedClientId ??= shared.state.clientId;
       if (resetRequested) {
         resetRequested = false;
         dropped.push(...shared.drop());
@@ -530,8 +540,10 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
       stored = shared.state.inFlight;
       held = [];
       attemptOptions = { ...attemptOptions, cleanStart, sessionState: shared.state };
+      if (attemptOptions.clientId === '' && assignedClientId !== undefined)
+        attemptOptions = { ...attemptOptions, clientId: assignedClientId };
     }
-    let factory: ClientFactory<Bytes>;
+    let factory: ClientFactory<Bytes> | undefined;
     try {
       factory = create(attemptOptions);
     } catch (error) {
@@ -550,6 +562,7 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
       if (superseded()) return;
       opening = undefined;
       current = session;
+      sessionState = session.sessionState;
       connectedAt = performance.now();
       const resumed = session.connection.sessionPresent;
       if (shared !== undefined) cleanStart = false;
@@ -597,6 +610,9 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
     // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost developer experience. `session` returns the one stored promise until that session ends, and the test 'returns the same session promise until that session ends' in test/reconnect.test.ts compares the promises with `toBe`. An async method would return a new promise on each call.
     session() {
       return stopError === undefined ? next.promise : Promise.reject(stopError);
+    },
+    get sessionState() {
+      return sessionState;
     },
     retryNow() {
       if (state !== 'waiting') return false;
