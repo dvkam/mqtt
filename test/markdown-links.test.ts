@@ -197,6 +197,7 @@ test('llms.txt lists the README, the playground and every guide once with its ti
     return `[${title ?? 'no title'}](${page.replaceAll('\\', '/')})`;
   });
   const index = readFileSync(join(root, 'llms.txt'), 'utf8');
-  const listed = [...index.matchAll(/^- (\[.+?\]\(.+?\.md\))/gmu)].map((match) => match[1]);
-  expect(listed.toSorted()).toEqual(titles.toSorted());
+  const listed = index.split(/\r?\n/u).flatMap((line) => /^- (\[.+?\]\(.+?\.md\))/u.exec(line)?.[1] ?? []);
+  const byText = (left: string, right: string): number => left.localeCompare(right);
+  expect(listed.toSorted(byText)).toEqual(titles.toSorted(byText));
 });
