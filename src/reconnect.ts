@@ -195,7 +195,7 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
   /**
    * The number of attempts since the last stable session after which a failure stops the client with reason
    * `exhausted`. An attempt whose session connected but ended before `stableAfterMs` counts. A number of 0 or more, or
-   * `Infinity` to retry forever. Defaults to 10.
+   * `Infinity` (the default) to keep retrying, even before the first session connects.
    */
   readonly maxAttempts?: number;
   /**
@@ -347,7 +347,13 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
 ): ReconnectingClient<Bytes> {
   const initialDelayMs = milliseconds(reconnect.initialDelayMs, 1000, 'initialDelayMs');
   const maxDelayMs = Math.max(initialDelayMs, milliseconds(reconnect.maxDelayMs, 30_000, 'maxDelayMs'));
-  const { maxAttempts = 10, random = Math.random, onReconnect, resume = false, subscriptions = [] } = reconnect;
+  const {
+    maxAttempts = Number.POSITIVE_INFINITY,
+    random = Math.random,
+    onReconnect,
+    resume = false,
+    subscriptions = [],
+  } = reconnect;
   // The types exclude the values that some of these checks catch, but a JavaScript caller can pass them.
   if (typeof maxAttempts !== 'number' || !(maxAttempts >= 0)) throw invalid('maxAttempts must be a number of 0 or more');
   const stableAfterMs = milliseconds(reconnect.stableAfterMs, maxDelayMs, 'stableAfterMs');
@@ -461,7 +467,8 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
     }
     if (state === 'connected') next = waiter();
     state = 'waiting';
-    const ceiling = Math.min(maxDelayMs, initialDelayMs * 2 ** Math.max(0, attempt - 1));
+    // From attempt 1,025 the power of two is Infinity, and zero times Infinity is NaN.
+    const ceiling = initialDelayMs === 0 ? 0 : Math.min(maxDelayMs, initialDelayMs * 2 ** Math.max(0, attempt - 1));
     const delayMs = ceiling / 2 + random() * (ceiling / 2);
     timer = setTimeout(open, delayMs);
     report({ kind: 'retrying', attempt: attempt + 1, delayMs, error });

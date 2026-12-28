@@ -10,6 +10,7 @@ Nothing is on npm yet. The first release will contain the following.
 - Publishing and subscribing at QoS 0, 1 and 2, with retain, a Will, User Properties, Topic Aliases and the other PUBLISH properties.
 - A handler for each subscription, with the subscription options of MQTT 5.
 - Automatic Keep Alive, reconnecting with restored subscriptions, and resuming an MQTT session within one process.
+- `createReconnectingClient` now retries temporary failures indefinitely by default, including before the first connection. Set `maxAttempts: 10` to keep the previous limit.
 - Limits in items and bytes for pending publications, waiting publications and subscription calls, and `publish(..., { wait: true })` to wait for a free place.
 - `MqttError` with a stable `code` for every error that the client creates.
 - An encoder and a decoder for MQTT 5 packets without a client.

@@ -110,8 +110,9 @@
           also makes the scripted broker publish the Will.
         </p>
         <p>
-          The first retry waits 2.5 to 5 seconds. Choose "Retry now" beside the connection status to skip the wait. You can also
-          call <code>retryNow()</code> here to see its return value. It returns false when no retry is waiting.
+          The page keeps retrying temporary failures, even before the first connection. Choose "Disconnect" to stop. The first retry
+          waits 2.5 to 5 seconds. Choose "Retry now" beside the connection status to skip the wait. You can also call
+          <code>retryNow()</code> here to see its return value. It returns false when no retry is waiting.
           <code>watchPageLifecycle</code> checks the connection when the page comes back after it was hidden, frozen or kept in the
           back-forward cache, and the list shows each return.
         </p>

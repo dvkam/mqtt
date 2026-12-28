@@ -144,7 +144,7 @@ If the state held a session and a [Clean Start went unanswered](connack-agreemen
 Two cases stop or wear down a reconnecting client, and neither heals by a retry.
 
 - A subscription above the handlers that the client did not make, which the broker assigned or another program left in the session, stops the client for good at its first PUBLISH. The session ends with `ERR_MQTT_PROTOCOL` and DISCONNECT 0x9B, and the client reports `stopped` with the reason `fatal`. Give the client the handlers for that QoS.
-- An `onQosTwoMessage` handler that never settles ends its connection at `timeoutMs` without DISCONNECT, so the broker publishes the Will. Each resumed connection then waits for that handler and ends the same way. The client reconnects until `maxAttempts` is used up, which is 10 connections by default with the Will published each time, and then reports `stopped` with the reason `exhausted`. That holds while `timeoutMs`, 3,000 by default, is below `stableAfterMs`, 30,000 by default. With a `timeoutMs` of `stableAfterMs` or more each such connection counts as stable, and the client reconnects without end. [QoS 2](qos2.md#handler-failures) Read `sessionState.inFlight` before `connect()` when you need the list, because a CONNACK with Session Present false empties it and a one-shot factory reports no `puback`, `pubrec` or `pubcomp` events.
+- An `onQosTwoMessage` handler that never settles ends its connection at `timeoutMs` without DISCONNECT, so the broker publishes the Will. Each resumed connection that receives the duplicate waits for that handler and can time out again. This can continue indefinitely. A finite `maxAttempts` stops the cycle only when each session ends before `stableAfterMs`.
 
 ### A session that the state does not hold
 
@@ -177,7 +177,9 @@ The state keeps no clock and does not read the Session Expiry Interval. A sessio
 
 The delay before attempt `n + 1` is drawn from half to all of `min(maxDelayMs, initialDelayMs × 2^(n − 1))`. So `initialDelayMs` is the ceiling of the delay before the second attempt. The defaults are 1,000 and 30,000 milliseconds, and a `maxDelayMs` below `initialDelayMs` is raised to `initialDelayMs`. One timer runs at a time, and the client arms it before it reports the `retrying` event.
 
-`maxAttempts`, 10 by default, counts the attempts since the last stable session. An attempt counts when it fails to connect, and also when its session connects but ends before `stableAfterMs`, which defaults to `maxDelayMs`. A session that stays up for `stableAfterMs` resets the count when it ends. `Infinity` retries forever.
+By default `maxAttempts` is `Infinity`. The client keeps retrying temporary failures even if it has never connected. While the broker is unreachable, `session()` stays pending. Use a finite limit such as `maxAttempts: 10` for the previous behavior, or pass an `AbortSignal` to bound the total wait.
+
+The count includes failed connection attempts and sessions that end before `stableAfterMs`, which defaults to `maxDelayMs`. A session that stays up for `stableAfterMs` resets the count when it ends.
 
 | Outcome | Next step |
 | --- | --- |
@@ -204,12 +206,9 @@ In Node, the retry timer keeps the process alive until the client connects or st
 
 ## Prepare for an outage
 
-With the defaults, an application that keeps publishing can lose data in two ways when the link is down for a while.
+During an outage, limit how many readings the application keeps while it waits for `client.session()`. All those calls can publish at once when the session returns. With `wait: true` the default limits are 32 pending and 1,024 waiting publications, or 1 MiB of each. The client rejects the rest with `ERR_MQTT_CAPACITY`. The application has to keep or drop those messages.
 
-- Too many calls wait. Calls that wait for `client.session()` all publish when the session returns. With `wait: true` the client then holds 32 pending and 1,024 waiting publications, or 1 MiB of each. It rejects the rest with `ERR_MQTT_CAPACITY`, and the application has to keep or drop those messages.
-- The client stops. After a stable session, ten failed attempts take about 1.3 to 2.5 minutes when each one fails at once. After that, `session()` rejects.
-
-A gateway that must outlast an outage sets three options. This one holds up to 4,096 waiting readings and waits at most 1 second between two attempts, for as long as it runs.
+This gateway allows up to 4,096 waiting readings and waits at most 1 second between attempts.
 
 ```ts
 import { createReconnectingClient, createTcpClient } from 'mqtt';
@@ -217,7 +216,7 @@ import { createReconnectingClient, createTcpClient } from 'mqtt';
 const client = createReconnectingClient(
   createTcpClient,
   { host: 'broker.example', clientId: 'gateway-7', maxWaitingPublishes: 4096 },
-  { maxDelayMs: 1000, maxAttempts: Infinity },
+  { maxDelayMs: 1000 },
 );
 await client.session();
 ```

@@ -301,6 +301,33 @@ test('passes the error from a failed connection to the retrying event', async ()
   await expect(client.session()).rejects.toMatchObject({ message: 'connect ECONNREFUSED' });
 });
 
+test('by default the first session can connect after more than ten failures and so can its replacement', async () => {
+  const peer = broker({ refuse: (attempt) => attempt !== 12 && attempt !== 24 });
+  const { client, events } = reconnecting(peer.transport);
+  const first = client.session();
+  await vi.advanceTimersByTimeAsync(120_000);
+  expect(events.at(-1)).toMatchObject({ kind: 'connected', generation: 1, attempt: 12 });
+  await first;
+  peer.connections[11]?.end();
+  await vi.advanceTimersByTimeAsync(0);
+  const second = client.session();
+  await vi.advanceTimersByTimeAsync(180_000);
+  expect(events.at(-2)).toMatchObject({ kind: 'retrying', attempt: 24, delayMs: 15_000 });
+  expect(events.at(-1)).toMatchObject({ kind: 'connected', generation: 2, attempt: 24 });
+  expect(await second).not.toBe(await first);
+  await client.disconnect();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('a zero initial delay stays zero after the exponential factor overflows', async () => {
+  const peer = broker({ refuse: true });
+  const { client, events } = reconnecting(peer.transport, { initialDelayMs: 0 });
+  await vi.advanceTimersByTimeAsync(1100);
+  expect(events.length).toBeGreaterThan(1025);
+  expect(events.at(-1)).toMatchObject({ kind: 'retrying', delayMs: 0 });
+  await client.disconnect();
+});
+
 test('maxAttempts Infinity retries forever', async () => {
   const peer = broker({ refuse: true });
   const { client, events } = reconnecting(peer.transport, {

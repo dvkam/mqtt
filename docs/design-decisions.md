@@ -278,7 +278,7 @@ Question: how does a resumed session learn that its subscriptions need a handler
 | Option | Trade-off |
 | --- | --- |
 | The session state records the highest QoS that a SUBACK granted, and `connect()` with Clean Start false rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens (chosen) | One number in the state and one comparison per connection. The mistake shows before any packet, as the other session options do. The record does not fall when a subscription ends, so a client that unsubscribed from its only QoS 2 filter still needs both handlers to resume. |
-| Reject after CONNACK with `ERR_MQTT_SESSION_CONFLICT` | It rejects only when the broker really resumed the session. That code tells a reconnecting client to retry, and a retry cannot add a handler, so the client would retry until its attempts run out. |
+| Reject after CONNACK with `ERR_MQTT_SESSION_CONFLICT` | It rejects only when the broker really resumed the session. That code tells a reconnecting client to retry, and a retry cannot add a handler, so the client would keep retrying the same error. |
 | Record each filter with its granted QoS | Exact for the subscriptions the state has seen, and it falls after an unsubscribe. It costs memory per subscription and still misses the subscriptions below. |
 | Also record the requested QoS before the SUBSCRIBE is written (not implemented) | It closes the case of a SUBACK that never arrived, because the broker may hold a subscription that the state has not seen granted. It rejects a later connection also when the broker granted less than the request, and the record cannot fall once the SUBACK is lost. |
 | No record. The first PUBLISH above the handlers ends the session | Nothing to store. The mistake in the client's options then shows only when a message arrives. |
@@ -567,6 +567,12 @@ Reason given by the pull request author: in Chromium, the only engine the author
 What follows: the same check in Firefox and WebKit, where an open WebSocket may block the cache or close at another time.
 
 Update, 28 November 2026: [#195](https://github.com/dvkam/mqtt/pull/195) merged this work on 26 November 2026.
+
+## Keep retrying when the broker is unreachable
+
+On 28 December 2026 the owner chose unlimited attempts by default for `createReconnectingClient`. A gateway can start before its broker, so the same policy applies before and after the first connection. With the old limit of ten attempts a long outage could leave the gateway offline after the broker recovered.
+
+The delay still grows up to `maxDelayMs`. The [stop reasons](reconnect.md#retries) still apply. In Node the timer keeps the process alive. Applications that need to give up can set a finite `maxAttempts`, abort the signal or call `disconnect()`. A one-shot factory still makes one attempt.
 
 ## Reconnect with a supervisor that builds a factory per attempt
 
