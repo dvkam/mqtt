@@ -341,8 +341,6 @@ function waiter<Bytes extends Uint8Array>(): Waiter<Bytes> {
   return { promise, resolve, reject };
 }
 
-type ClientCreator<Options, Bytes extends Uint8Array> = (options: Options) => ClientFactory<Bytes>;
-
 // Each attempt replaces the signal and observer. A resumed session can also replace the identifier, Clean Start and
 // session state. A factory must accept those values even if the caller supplied a narrower type.
 type AttemptOptions<Options> = {
@@ -352,15 +350,19 @@ type AttemptOptions<Options> = {
 };
 
 /**
- * Keep a connection to the broker. `create` builds a fresh one-shot factory for each attempt, such as
- * `(options) => createTcpClient(options)`. After a CONNACK, the client makes `subscriptions` unless it knows that the
- * session already holds them. A QoS 1 or QoS 2 publication that was in flight when a session ended is reported in the
- * next `connected` event. Without `resume`, the client never sends it again. With `resume`, a session the broker resumed
+ * Keep a connection to the broker. `create` builds a fresh one-shot factory for each attempt. For a custom transport
+ * with `mqtt/portable`, use `(options: ByteClientOptions) => createTransportClient(transport, options)` so TypeScript
+ * can infer the message type of an inline handler.
+ *
+ * After a CONNACK, the client makes `subscriptions` unless it knows that the session already holds them. A QoS 1 or
+ * QoS 2 publication that was in flight when a session ended is reported in the next `connected` event. Without
+ * `resume`, the client never sends it again. With `resume`, a session the broker resumed
  * continues its exchange with its Packet Identifier. Throws `ERR_MQTT_INVALID_ARGUMENT` at once when an option in `reconnect` is
  * invalid, or when `resume` is set and `options` has no `sessionExpiryInterval` from 1 to 4,294,967,295.
  */
 export function createReconnectingClient<Options extends Reconnectable, Bytes extends Uint8Array = Uint8Array>(
-  create: ClientCreator<AttemptOptions<Options>, Bytes>,
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The factory owns a fresh copy on every attempt. Read-only options would force a factory that sets `clientId` to copy the options again. See `AttemptClientIdIsWritable` in `test/types/mutable-contracts.ts`.
+  create: (options: AttemptOptions<Options>) => ClientFactory<Bytes>,
   options: Options,
   reconnect: Readonly<ReconnectOptions<Bytes>> = {},
 ): ReconnectingClient<Bytes> {

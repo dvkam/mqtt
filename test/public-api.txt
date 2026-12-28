@@ -629,11 +629,10 @@ export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
     disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
     resetSession(): void;
 }
-type ClientCreator<Options, Bytes extends Uint8Array> = (options: Options) => ClientFactory<Bytes>;
 type AttemptOptions<Options> = {
     [Key in keyof Options]: Options[Key] | (Key extends 'signal' | 'onSessionEnd' | 'clientId' | 'cleanStart' | 'sessionState' ? Required<Reconnectable>[Key] : never);
 };
-export declare function createReconnectingClient<Options extends Reconnectable, Bytes extends Uint8Array = Uint8Array>(create: ClientCreator<AttemptOptions<Options>, Bytes>, options: Options, reconnect?: Readonly<ReconnectOptions<Bytes>>): ReconnectingClient<Bytes>;
+export declare function createReconnectingClient<Options extends Reconnectable, Bytes extends Uint8Array = Uint8Array>(create: (options: AttemptOptions<Options>) => ClientFactory<Bytes>, options: Options, reconnect?: Readonly<ReconnectOptions<Bytes>>): ReconnectingClient<Bytes>;
 
 ## session.d.ts
 import type { SessionState } from './sessionState.js';

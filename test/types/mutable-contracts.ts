@@ -1,4 +1,4 @@
-import type { ByteWriter } from '../../dist/index.js';
+import type { ByteWriter, createReconnectingClient } from '../../dist/index.js';
 import type { PacketTransport } from '../../dist/portable.js';
 import { createBrowserClient } from '../../dist/browser.js';
 
@@ -7,6 +7,9 @@ type Same<Left, Right> =
     ? true
     : false;
 type RequireTrue<Value extends true> = Value;
+type Create = Parameters<typeof createReconnectingClient<{ clientId: string }>>[0];
+export type AttemptClientIdIsWritable = RequireTrue<Same<Pick<Parameters<Create>[0], 'clientId'>, { clientId: string }>>;
+
 type PacketListener = Parameters<PacketTransport['listen']>[0];
 type PacketCloseListener = Parameters<PacketTransport['listen']>[1];
 type Publish = Extract<Parameters<PacketListener>[0], { cmd: 'publish' }>;

@@ -25,7 +25,25 @@ await client.disconnect();
 
 Each entry of `subscriptions` can have an `onMessage` [handler of its own](subscription-handlers.md#handlers-and-reconnecting).
 
-The first argument can be `createTcpClient`, `createWebSocketClient`, `createBrowserClient` or a function such as `(options) => createTransportClient(transport, options)`. The client passes the options to it on every attempt. It replaces `onSessionEnd` and `signal` with its own. It calls the `onSessionEnd` you set after it has handled each session end. Each attempt receives `AbortSignal.any` of the `signal` you set and the client's own signal. An invalid value in the reconnect options makes `createReconnectingClient` itself throw `ERR_MQTT_INVALID_ARGUMENT`.
+The first argument can be `createTcpClient`, `createWebSocketClient`, `createBrowserClient` or a custom factory. For a custom transport, annotate the factory parameter with `ByteClientOptions` so TypeScript can infer the message type of an inline handler.
+
+```ts
+import { createReconnectingClient, createTransportClient, type ByteClientOptions, type ByteTransport } from 'mqtt/portable';
+
+declare const transport: ByteTransport;
+const client = createReconnectingClient(
+  (options: ByteClientOptions) => createTransportClient(transport, options),
+  {
+    clientId: 'sensor-7',
+    onQosOneMessage(message) {
+      console.log(message.topic, message.payload.at(0));
+    },
+  },
+  { subscriptions: [{ topic: 'commands/sensor-7/#', qos: 1 }] },
+);
+```
+
+The client passes the options to the factory on every attempt. It replaces `onSessionEnd` and `signal` with its own. It calls the `onSessionEnd` you set after it has handled each session end. Each attempt receives `AbortSignal.any` of the `signal` you set and the client's own signal. An invalid value in the reconnect options makes `createReconnectingClient` itself throw `ERR_MQTT_INVALID_ARGUMENT`.
 
 A custom factory must accept the values that the client supplies on each attempt. For example, take an ordinary `AbortSignal` even if your original signal has extra fields. With `resume`, the client can also replace `clientId`, `cleanStart` and `sessionState`. A factory that requires `cleanStart: true` cannot resume a session.
 
