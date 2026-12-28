@@ -366,14 +366,17 @@ test.each([1, 2])(
   },
 );
 
-test('a PUBLISH that reuses a Packet Identifier before its PUBCOMP is a protocol error', async () => {
-  const { connection, handler } = await receiver({ receiveMaximum: 4 });
-  connection.deliver(publish(1, 2));
-  await settle();
-  await handler.finish();
-  connection.deliver(pubrel(1));
-  connection.deliver(publish(1, 2));
-  await settle();
-  expect(answers(connection.frames).at(-1)).toBe('DISCONNECT 130');
-  expect(handler.calls).toEqual(['m1']);
-});
+test.each([1, 2] as const)(
+  'a QoS %i PUBLISH that reuses the identifier of a QoS 2 message before its PUBCOMP is a protocol error',
+  async (qos) => {
+    const { connection, handler } = await receiver({ receiveMaximum: 4 });
+    connection.deliver(publish(1, 2));
+    await settle();
+    await handler.finish();
+    connection.deliver(pubrel(1));
+    connection.deliver(publish(1, qos));
+    await settle();
+    expect(answers(connection.frames).at(-1)).toBe('DISCONNECT 130');
+    expect(handler.calls).toEqual(['m1']);
+  },
+);

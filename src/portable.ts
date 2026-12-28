@@ -25,6 +25,7 @@ import { PublicationAdmission, type PublicationLimits } from './publicationAdmis
 import { SubscriptionExchanges, type SubscriptionLimits } from './subscriptionExchanges.js';
 import { PacketIdentifiers } from './packetIdentifiers.js';
 import { OutboundQosOne, type Resumed } from './outboundQosOne.js';
+import { FifoQueue } from './fifoQueue.js';
 import { inboundQosTwo, type InboundQosTwo } from './inboundQosTwo.js';
 import { QosZeroWrites } from './qosZeroWrites.js';
 import { isPubackReason } from './pubackReason.js';
@@ -244,7 +245,7 @@ class PortableClient<Bytes extends Uint8Array> {
   // and PUBACK and PUBREC leave in arrival order (MQTT-4.6.0-2 and MQTT-4.6.0-3).
   private inboundUnsettled = 0;
   // The publications that wait for their handler, in arrival order.
-  private readonly inboundQueue: AcknowledgedMessage<Bytes>[] = [];
+  private readonly inboundQueue = new FifoQueue<AcknowledgedMessage<Bytes>>();
   // The QoS 2 publications of this connection that hold a place in the Receive Maximum, by Packet Identifier.
   private readonly inboundExchanges = new Map<number, InboundExchange>();
   // The inbound QoS 2 publications whose exchange has not ended. A session state shares its own, so they outlive the
@@ -589,14 +590,15 @@ class PortableClient<Bytes extends Uint8Array> {
   /** Take a QoS 1 or QoS 2 PUBLISH within the Receive Maximum. The name is from its first use. */
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This method hands `packet` to the application's handler, which owns the message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
   private receiveQosOne(packet: AcknowledgedMessage<Bytes>): void {
-    if (packet.qos === 2) {
-      // A session cannot change within a connection, so a PUBLISH with the identifier of an open exchange of this
-      // connection is a duplicate with or without DUP. MQTT-4.3.3-10: it starts no second delivery. It gets PUBREC again
-      // once the client submitted the first one, and until then the PUBREC that follows the handler answers it.
+    if (this.inboundExchanges.size > 0) {
+      // A session cannot change within a connection, so a QoS 2 PUBLISH with the identifier of an open exchange of this
+      // connection is a duplicate until PUBREL, with or without DUP. MQTT-4.3.3-10: it starts no second delivery. It gets
+      // PUBREC again once the client submitted the first one, and until then the PUBREC that follows the handler answers
+      // it.
       const received = this.inboundExchanges.get(packet.messageId);
       if (received !== undefined) {
-        // MQTT-2.2.1-4: the broker may not use the identifier again before it has the PUBCOMP.
-        if (received === 'released')
+        // MQTT-2.2.1-4: the broker may not use the identifier for another message before it has the PUBCOMP.
+        if (received === 'released' || packet.qos === 1)
           this.rejectProtocolInput(new ProtocolInputError('MQTT PUBLISH reused a Packet Identifier before PUBCOMP', 0x82));
         else if (received === 'acknowledged') this.answer({ cmd: 'pubrec', messageId: packet.messageId, reasonCode: 0 });
         return;
@@ -1280,7 +1282,7 @@ class PortableClient<Bytes extends Uint8Array> {
     this.drainingPublications = timeout !== undefined && this.outbound?.hasActive === true;
     if (!this.drainingPublications) this.stopKeepAlive();
     this.dropResends(this.outbound?.stop(closingError()) ?? 0);
-    this.inboundQueue.length = 0;
+    this.inboundQueue.clear();
     void Promise.resolve()
       .then(async () => this.end(timeout, reasonCode))
       .then(resolveClose, rejectClose);
@@ -1462,7 +1464,7 @@ class PortableClient<Bytes extends Uint8Array> {
     this.endWrites(error);
     this.drainingPublications = false;
     this.stopKeepAlive();
-    this.inboundQueue.length = 0;
+    this.inboundQueue.clear();
     this.subscriptions.retire(error);
     const uncertain = this.outbound?.retire(error, uncertainPublication);
     this.qosZeroWrites.retire(error);
