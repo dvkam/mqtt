@@ -12,6 +12,7 @@ The [CI workflow](../.github/workflows/ci.yml) runs the installed package agains
 
 | Capability | What the check exercises |
 | --- | --- |
+| Runnable examples | The [quickstart check](../test/packed/quickstart-check.ts) runs the README TCP echo, the TypeScript sample and the custom Duplex recipe. The [connection examples](../test/packed/connection-examples.ts) use the README WebSocket listener and a private CA. The [launcher](../test/packed/mosquitto-ws.sh) restarts Mosquitto after the reconnect example reports its first subscription and waits for the second. |
 | Node TCP, WS and the MQTT 5 handshake | [The echo check](../test/packed/broker.mjs) connects to both brokers on both transports, subscribes, publishes, pings and unsubscribes. |
 | Node TLS, WSS, client certificates and proxies | [The Mosquitto launcher](../test/packed/mosquitto-ws.sh) checks trusted certificates, unknown issuers, wrong hostnames, missing client certificates and [proxies](../test/packed/websocket-proxy-check.ts). |
 | Browser WebSocket and the portable codec | [The Chromium check](../test/packed/websocket-session-check.ts) runs [the browser client and codec](../test/packed/websocket-session.mjs) over WS with both brokers. Mosquitto also covers WSS and certificate failures. |

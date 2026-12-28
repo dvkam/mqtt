@@ -19,6 +19,9 @@ node -e "const c=require('node:crypto');const salt=c.randomBytes(12);const hash=
 chmod 0600 "$broker_dir/passwords"
 cat > "$broker_dir/broker.conf" <<CONF
 per_listener_settings true
+listener 18891 127.0.0.1
+allow_anonymous true
+protocol mqtt
 listener 18888 127.0.0.1
 allow_anonymous true
 protocol mqtt
@@ -56,10 +59,34 @@ if [[ -n ${MQTT_BROKER_CONF:-} ]]; then
   sudo install -m 0644 "$broker_conf" "$MQTT_BROKER_CONF"
   broker_conf=$MQTT_BROKER_CONF
 fi
-"${MOSQUITTO_BIN:-mosquitto}" -c "$broker_conf" &
-broker=$!
-trap 'kill "$broker" ${gateway:+"$gateway"} 2>/dev/null || true' EXIT
-timeout 10 bash -c 'until ( : > /dev/tcp/127.0.0.1/18885 ) 2>/dev/null; do sleep 0.1; done'
+start_broker() {
+  "${MOSQUITTO_BIN:-mosquitto}" -c "$broker_conf" &
+  broker=$!
+  timeout 10 bash -c 'until ( : > /dev/tcp/127.0.0.1/18885 ) 2>/dev/null; do sleep 0.1; done'
+  kill -0 "$broker"
+}
+trap 'kill "$broker" ${gateway:+"$gateway"} ${example:+"$example"} 2>/dev/null || true' EXIT
+start_broker
+if [[ ${MQTT_TEST_CHROMIUM:-0} != 1 ]]; then
+  timeout 25 node test/packed/connection-examples.ts "$consumer" "$broker_dir"
+  log=$(mktemp "$broker_dir/reconnect.XXXXXX")
+  timeout 30 node "$consumer/guide-reconnect.mjs" > "$log" &
+  example=$!
+  timeout 10 bash -es -- "$log" "$example" <<'BASH'
+until grep -Fxq "Subscribed on connection 1" "$1"; do
+  kill -0 "$2"
+  sleep 0.1
+done
+BASH
+  kill "$broker"
+  wait "$broker" || [[ $? == 143 ]]
+  start_broker
+  wait "$example"
+  unset example
+  cat "$log"
+  grep -Fxq 'Retrying' "$log"
+  grep -Fxq 'Subscribed on connection 2' "$log"
+fi
 run_session() {
   MQTT_TEST_WS_URL="$1" MQTT_TEST_CA="${2:-}" MQTT_TEST_ITERATIONS=5 timeout 15 node "$consumer/broker.mjs"
 }
