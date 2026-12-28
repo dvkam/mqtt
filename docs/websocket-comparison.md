@@ -15,7 +15,37 @@ Node's direct native WSS attempt against the local Mosquitto 2.0.18 listener end
 
 The pressure probe sends 64 KiB messages with a 128 KiB local admission budget and pauses the receiver. In one local run, ws admitted 39 sends and reported a 65,550 byte peak. Native Node and Chromium each admitted two sends and reported a 131,072 byte peak. The peer closed all three after about 500 ms. These values describe each API's bufferedAmount and kernel progress. They do not measure broker receipt or total memory. The public client also tests local termination when a paused peer does not finish the close handshake.
 
-Use the same MQTT bytes and failure schedules for callback, AsyncIterable and Web Streams measurements under #18. The browser session is now `createBrowserClient`, and the reusable byte interface is the [byte transport](byte-transport.md), which #174 added and #182 made public. #171 tracked that work. A Web Streams adapter comparison remains part of #8. Browser APIs have no Node stream drain or per-client TLS/proxy options.
+Use the same MQTT bytes and failure schedules for callback, AsyncIterable and Web Streams measurements under #18. The browser session is now `createBrowserClient`, and the reusable byte interface is the [byte transport](byte-transport.md), which #174 added and #182 made public. #171 tracked that work. Browser APIs have no Node stream drain or per-client TLS/proxy options.
+
+## WebSocketStream
+
+[WebSocketStream](https://developer.mozilla.org/en-US/docs/Web/API/WebSocketStream) gives a browser page a WebSocket as Web Streams. The browser client stays on `WebSocket`. A [transport over WebSocketStream](../test/experiments/websocket-stream.ts) ran the same work through `createTransportClient` in Chromium 159 on 28 December 2026.
+
+| Check | `WebSocket` | `WebSocketStream` |
+| --- | --- | --- |
+| Ten scripted sessions, such as a missing subprotocol, a silent handshake and a server that never answers the close | The expected outcome each time | The same outcome each time |
+| Echoes per second at QoS 0, 32 at a time | 6,494 (5,767 to 7,935) | 6,427 (6,186 to 8,171) |
+| Echoes per second at QoS 1, 32 at a time | 3,975 (3,200 to 4,112) | 3,623 (3,437 to 3,726) |
+| Median echo at QoS 0, one at a time | 0.21 ms | 0.25 ms |
+| Median echo at QoS 1, one at a time | 0.46 ms | 0.42 ms |
+| Sent in 1.5 s to a page that is idle and takes no message | 81 to 116 MiB | 4 MiB |
+| Sent in 1.5 s to a page whose thread is busy | 4 MiB | 4 MiB |
+
+Each number for echoes is the median of five runs, with the lowest and highest rate in parentheses. The payload has 64 bytes, and the broker is Mosquitto 2.0.22 on the same laptop with an i7-7500U. The last two rows count the bytes of 64 KiB messages that the scripted server handed to its operating system within 1.5 seconds of the connection. They do not measure the memory of the browser.
+
+- The ranges of the echo rates overlap, so the runs show no clear difference in speed.
+- A page that is too busy to read slows the server down over both. Chromium took 4 MiB and then made the server wait.
+- An idle page can hold a stream back by not reading. A `WebSocket` without a listener keeps accepting data. The client could not use that difference today. It hands each QoS 0 message to `onMessage` and does not wait, the Receive Maximum limits QoS 1 and QoS 2 already, and a transport has no call that tells it to stop reading.
+- Firefox and Safari do not have the interface, according to the [compatibility data of MDN](https://github.com/mdn/browser-compat-data/blob/main/api/WebSocketStream.json), which lists it as experimental and outside the standards track.
+- The interface has no counterpart of `bufferedAmount`. The transport counts the writes that have not settled, and the write budget uses that number.
+
+Look at it again when a second browser engine ships it, or when the client gets a way to pause QoS 0 messages. Until then, an application for Chromium can pass such a transport to `createTransportClient` from `mqtt/portable`.
+
+The [runner](../test/bench/websocket-stream.ts) takes a directory with the package installed:
+
+```sh
+MQTT_TEST_WS_URL=ws://127.0.0.1:18884/mqtt node test/bench/websocket-stream.ts /path/to/consumer
+```
 
 ## Receive limits
 
