@@ -20,6 +20,11 @@ export function brokerReason(error: unknown): string | undefined {
   return isMqttError(error, 'ERR_MQTT_BROKER_DISCONNECT') ? error.reasonString : undefined;
 }
 
+// An application that follows a redirect decides itself whether it trusts the server that the broker names.
+export function otherServer(error: unknown): string | undefined {
+  return isMqttError(error) && (error.reasonCode === 0x9c || error.reasonCode === 0x9d) ? error.serverReference : undefined;
+}
+
 export const sessionMissing: MqttErrorCode = 'ERR_MQTT_SESSION_MISSING';
 
 // @ts-expect-error The code is a closed union.

@@ -29,6 +29,8 @@ Every pending publish promise rejects with the session's error. `onSessionEnd` a
 | `qos: 2, acknowledged: false` | No PUBREC below 0x80 arrived. In the usual case none arrived at all, and the broker may or may not have the message. | The PUBLISH again, with DUP set and the same Packet Identifier. The broker recognizes the identifier, so no second copy results. |
 | `qos: 2, acknowledged: true` | A PUBREC below 0x80 arrived, so the broker has the message. In the usual case the PUBCOMP is missing, so the broker may not have released the message to subscribers. | Only the PUBREL, never the PUBLISH (MQTT-4.3.3-6). |
 
+After a resume, a `pubrec` event with reason code 0x91 (Packet Identifier in use) means that the broker still has the identifier. It [may already have delivered](packed-broker.md#emqx-611-limitations) the original message, so publishing it again risks a duplicate.
+
 An entry describes a publication whose promise the session end rejected. The exchange itself can be over by then, because an acknowledgment may arrive while the PUBLISH write is still pending. The session state follows the acknowledgments, so `sessionState.inFlight` says what a resumed session continues.
 
 | Arrived while a write of the exchange was pending | `uncertain` entry | Session state and resumed session |

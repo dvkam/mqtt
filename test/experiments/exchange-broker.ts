@@ -1,6 +1,6 @@
 import type { ByteInbound, ByteTransport } from '../../src/byteTransport.js';
 import type { ReadonlyBytes } from '../../src/util/bytes.js';
-import { encodePacket, PacketDecoder, type BrokerPacket, type ClientPacket } from '../../src/codec.js';
+import { encodePacket, PacketDecoder, type BrokerPacket, type ClientPacket, type UserProperty } from '../../src/codec.js';
 
 type Connack = Extract<BrokerPacket, { cmd: 'connack' }>;
 
@@ -19,7 +19,13 @@ export interface ReadPacket {
 /** A packet the broker sends: an acknowledgment, or a PUBLISH whose payload is the UTF-8 bytes of `payload`. */
 export type Delivery =
   | Readonly<{ cmd: 'disconnect'; reasonCode: number }>
-  | Readonly<{ cmd: 'puback' | 'pubrec' | 'pubrel' | 'pubcomp'; messageId: number; reasonCode: number }>
+  | Readonly<{
+      cmd: 'puback' | 'pubrec' | 'pubrel' | 'pubcomp';
+      messageId: number;
+      reasonCode: number;
+      reasonString?: string;
+      userProperties?: readonly UserProperty[];
+    }>
   | Readonly<{ cmd: 'publish'; topic: string; payload: string; qos?: 0 }>
   | Readonly<{ cmd: 'publish'; topic: string; payload: string; qos: 1 | 2; messageId: number; dup?: boolean }>;
 

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Agent } from 'node:https';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createTcpClient } from 'mqtt';
 import { createWebSocketClient } from 'mqtt/ws';
 
@@ -96,6 +97,8 @@ try {
   assert.ok(client.connection.subscriptionIdentifiersAvailable);
   /** @type {string[]} */
   const handled = [];
+  const beforeUnsubscribe = Promise.withResolvers();
+  const afterUnsubscribe = Promise.withResolvers();
   for (const filter of ['ci/overlap/one', 'ci/overlap/+'])
     await client.subscribe(filter, {
       qos: 1,
@@ -103,13 +106,18 @@ try {
       onMessage(message) {
         assert.ok(Buffer.isBuffer(message.payload));
         handled.push(`${filter} ${message.topic} ${message.payload.toString()}`);
+        if (handled.length === 3) beforeUnsubscribe.resolve(undefined);
+        if (handled.length === 4) afterUnsubscribe.resolve(undefined);
       },
     });
   await client.publish('ci/overlap/one', '1', { qos: 1 });
   await client.publish('ci/overlap/two', '2', { qos: 1 });
+  // A PUBACK confirms the publish. EMQX can still have deliveries queued when it processes UNSUBSCRIBE.
+  await beforeUnsubscribe.promise;
   await client.unsubscribe('ci/overlap/+');
   await client.publish('ci/overlap/one', '3', { qos: 1 });
   await client.publish('ci/overlap/two', '4', { qos: 1 });
+  await afterUnsubscribe.promise;
   await client.ping();
   assert.deepEqual(handled.sort(), [
     'ci/overlap/+ ci/overlap/one 1',
@@ -118,32 +126,46 @@ try {
     'ci/overlap/one ci/overlap/one 3',
   ]);
   assert.deepEqual(inbound, ['first', 'second']);
-  // The broker sends the retained message for each SUBSCRIBE that asks for it, and nothing that this client published itself.
-  await client.publish('ci/options/state', 'retained', { qos: 1, retain: true });
   /** @type {string[]} */
   const optional = [];
+  /** @param {{readonly payload: {readonly toString: () => string}, readonly retain: boolean}} message */
+  const collect = (message) => {
+    optional.push(`${message.payload.toString()} ${String(message.retain)}`);
+  };
+  // An exact topic, because EMQX 6.1.1 sends a retained message above the QoS of a wildcard subscription. A broker can
+  // send the retained message after a later one, so this waits for the number of messages and ignores order.
+  /** @param {readonly string[]} expected */
+  const receives = async (expected) => {
+    const deadline = performance.now() + 5000;
+    while (optional.length < expected.length && performance.now() < deadline) await delay(10);
+    await client.ping();
+    assert.deepEqual(optional.splice(0).sort(), expected);
+  };
   /** @param {import('mqtt').SubscribeOptions['retainHandling']} retainHandling */
   const subscribeWith = async (retainHandling) => {
-    await client.subscribe('ci/options/+', {
-      noLocal: true,
-      retainAsPublished: true,
-      retainHandling,
-      /** @param {{readonly payload: {readonly toString: () => string}, readonly retain: boolean}} message */
-      onMessage(message) {
-        optional.push(`${message.payload.toString()} ${String(message.retain)}`);
-      },
-    });
-    await client.publish('ci/options/live', 'own', { qos: 1 });
-    await client.ping();
-    return optional.splice(0);
+    await client.subscribe('ci/options', { retainAsPublished: true, retainHandling, onMessage: collect });
+    await client.publish('ci/options', 'live', { qos: 1 });
   };
-  assert.deepEqual(await subscribeWith(2), []);
-  assert.deepEqual(await subscribeWith(1), [], 'the subscription existed');
-  assert.deepEqual(await subscribeWith(0), ['retained true']);
-  await client.unsubscribe('ci/options/+');
-  assert.deepEqual(await subscribeWith(1), ['retained true']);
-  await client.publish('ci/options/state', '', { qos: 1, retain: true });
-  await client.unsubscribe('ci/options/+');
+  await client.publish('ci/options', 'stored', { qos: 1, retain: true });
+  await subscribeWith(2);
+  await receives(['live false']);
+  await client.publish('ci/options', 'stored', { qos: 1, retain: true });
+  await receives(['stored true']);
+  // The subscription exists, so only 0 asks for the retained message.
+  await subscribeWith(1);
+  await receives(['live false']);
+  await subscribeWith(0);
+  await receives(['live false', 'stored true']);
+  await client.unsubscribe('ci/options');
+  await subscribeWith(1);
+  await receives(['live false', 'stored true']);
+  await client.unsubscribe('ci/options');
+  await client.publish('ci/options', '', { qos: 1, retain: true });
+  // Without retained messages here, because a broker may count them as the client's own.
+  await client.subscribe('ci/options', { noLocal: true, onMessage: collect });
+  await client.publish('ci/options', 'own', { qos: 1 });
+  await receives([]);
+  await client.unsubscribe('ci/options');
   const samples = [];
   const iterations = Number(process.env['MQTT_TEST_ITERATIONS'] ?? 1);
   assert.ok(Number.isSafeInteger(iterations) && iterations > 0, 'MQTT_TEST_ITERATIONS must be a positive integer');
@@ -192,7 +214,7 @@ try {
       p99Ms: samples[Math.ceil(samples.length * 0.99) - 1],
     }),
   );
-  // The client announces its 4,096 bytes in CONNECT. Mosquitto discards the larger publication, so the next echo arrives.
+  // The client announces its 4,096 bytes in CONNECT. The broker discards the larger publication, so the next echo arrives.
   await client.publish('ci/echo', 'x'.repeat(5000), publishOptions);
   await echo('after the oversized publication');
   const cancellation = new Error('packed active cancellation');

@@ -86,12 +86,65 @@ describe('the codec', () => {
       expect(() => new PacketDecoder().push(subscribe(options))).toThrow('Unsupported subscription options');
   });
 
+  test('rejects a SUBSCRIBE whose filters have different options', () => {
+    const subscribe = (first: number, second: number) => Uint8Array.of(0x82, 11, 0, 1, 0, 0, 1, 97, first, 0, 1, 98, second);
+    expect(new PacketDecoder().push(subscribe(0x14, 0x14))).toMatchObject([
+      { topics: ['a', 'b'], noLocal: true, retainHandling: 1 },
+    ]);
+    for (const second of [0x15, 0x10, 0x1c, 0x24])
+      expect(() => new PacketDecoder().push(subscribe(0x14, second))).toThrow('Unsupported subscription options');
+  });
+
   test('MQTT-3.8.3-4: does not encode noLocal for a shared subscription', () => {
     const packet = { cmd: 'subscribe', messageId: 1, topics: ['a', '$share/g/a'] } as const;
     expect(() => encodePacket({ ...packet, noLocal: true }, { sharedSubscriptions: true })).toThrow(
       'A shared MQTT subscription cannot set noLocal',
     );
     expect(encodePacket({ ...packet, noLocal: false, retainHandling: 1 }, { sharedSubscriptions: true }).at(-1)).toBe(0x10);
+  });
+
+  test('checks the values that it writes when a getter changes them', () => {
+    let reads = 0;
+    const changing = {
+      cmd: 'subscribe',
+      messageId: 1,
+      topics: ['$share/g/a'],
+      get noLocal() {
+        reads += 1;
+        return reads === 1;
+      },
+    } as const;
+    expect(() => encodePacket(changing, { sharedSubscriptions: true })).toThrow('A shared MQTT subscription cannot set noLocal');
+    expect(reads).toBe(1);
+    const filters = [['a'], ['$share/g/a']] as const;
+    let turn = 0;
+    const moving = {
+      cmd: 'subscribe',
+      messageId: 1,
+      noLocal: true,
+      get topics() {
+        const topics = filters[turn] ?? filters[1];
+        turn += 1;
+        return topics;
+      },
+    } as const;
+    expect([...encodePacket(moving, { sharedSubscriptions: true })]).toEqual([0x82, 7, 0, 1, 0, 0, 1, 97, 4]);
+  });
+
+  test('rejects a retainHandling that a getter changes after an invalid value', () => {
+    let reads = 0;
+    const packet: unknown = {
+      cmd: 'subscribe',
+      messageId: 1,
+      topics: ['a'],
+      get retainHandling() {
+        reads += 1;
+        return reads === 1 ? 3 : 0;
+      },
+    };
+    expect(() => {
+      Reflect.apply(encodePacket, undefined, [packet]);
+    }).toThrow('MQTT subscription retainHandling must be 0, 1 or 2');
   });
 });
 
@@ -104,6 +157,19 @@ describe('subscribe()', () => {
       { cmd: 'subscribe', messageId: 1, topics: ['a'] },
       { cmd: 'subscribe', messageId: 2, topics: ['b'], qos: 1, noLocal: true, retainAsPublished: true, retainHandling: 2 },
     ]);
+  });
+
+  test('takes null options as none, and rejects a QoS of null', async () => {
+    const { session, remote } = await connect();
+    // The test passes values the types exclude, as a JavaScript caller could.
+    const bound = session.subscribe.bind(session);
+    const subscribe = async (options: unknown): Promise<void> => {
+      await Reflect.apply(bound, undefined, ['a', options]);
+    };
+    await subscribe(null);
+    expect(remote.packets.slice(1)).toEqual([{ cmd: 'subscribe', messageId: 1, topics: ['a'] }]);
+    await expect(subscribe({ qos: null })).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT', fatal: false });
+    expect(remote.packets).toHaveLength(2);
   });
 
   test('sends the options of a shared subscription', async () => {

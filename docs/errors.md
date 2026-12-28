@@ -19,7 +19,15 @@ After a [reconnecting client](reconnect.md) stops, its `session()` rejects with 
 
 A later release can add a code. Check for the codes you handle, as `isMqttError(error, 'ERR_MQTT_CAPACITY')` does, and treat any other code as unhandled. A `switch` on `error.code` needs a `default` branch.
 
-MQTT reason codes are in `error.reasonCode`, not `error.code`. `ProtocolInputError` extends `MqttError`. Before, its numeric `code` held the reason code. Read `reasonCode` instead. `PacketDecoder` from `mqtt/codec` reports `ProtocolInputError` too. `mqtt/codec` does not export the class, so import it from `mqtt/portable` to narrow the error. A broker DISCONNECT and a refused CONNACK also carry `reasonString` and `userProperties` when the broker sent them.
+MQTT reason codes are in `error.reasonCode`, not `error.code`. `ProtocolInputError` extends `MqttError`. Before, its numeric `code` held the reason code. Read `reasonCode` instead. `PacketDecoder` from `mqtt/codec` reports `ProtocolInputError` too. `mqtt/codec` does not export the class, so import it from `mqtt/portable` to narrow the error. When the broker sent them, the error also carries `reasonString` and `userProperties`. That holds for a broker DISCONNECT and for a refused CONNACK, SUBACK, UNSUBACK, PUBACK or PUBREC.
+
+A broker DISCONNECT and a refused CONNACK can name one or more other servers. The error has that text unchanged in `serverReference`, with a space between two references, usually with reason 0x9C (Use another server) or 0x9D (Server moved). The client never connects to it, and a [reconnecting client](reconnect.md) stops for both reasons. The value is broker input. Compare it with the servers you trust before you connect to it, because your credentials go to the server you choose.
+
+```ts
+if (isMqttError(error) && error.serverReference !== undefined && trustedServers.has(error.serverReference)) {
+  // Create a new client for that server.
+}
+```
 
 When the decoder rejects broker input with a `ProtocolInputError`, the session stops reading. After CONNACK and before a local disconnect, it attempts one DISCONNECT with the error's reason code and then closes the transport. A [reconnecting client](reconnect.md) stops with reason `fatal` for these errors.
 
@@ -53,7 +61,6 @@ When the decoder rejects broker input with a `ProtocolInputError`, the session s
 These rejections have no code yet, or lack a field that #155 asks for.
 
 - A non-Error value thrown by an `onMessage`, `onQosOneMessage` or `onQosTwoMessage` handler ends the session with a plain `Error`.
-- A refused SUBACK, UNSUBACK, PUBACK or PUBREC has a `reasonCode` but no `reasonString` or `userProperties` yet.
 - Errors from `ws` and the native socket, such as `Server sent no subprotocol`, pass through unchanged.
 - A packet over `maxPacketBytes` raises a `RangeError`. When it announced the limit in CONNECT, which it does for a limit that you set, the client first attempts a DISCONNECT with reason 0x95. It attempts none before it accepted CONNACK or once it is disconnecting. The connection closes with the `RangeError` even when that write stalls or finds no room in the write budget. If the transport ends partway through a packet, the decoder reports a plain `Error` and sends no DISCONNECT.
 - A PUBLISH above the QoS of the handlers gets no PUBACK or PUBREC, so MQTT-4.5.0-2 is not met by its letter. For a QoS that the client does not support, MQTT 5 section 3.3.4 itself prescribes the DISCONNECT with reason 0x9B, which the client sends. The session then ends with `ERR_MQTT_PROTOCOL` also when the broker delivers the PUBLISH correctly, to a subscription that the session state does not know. Such a subscription comes from another process under the same Client Identifier, from an earlier process whose session the client continues with `adoptBrokerSession`, from a SUBSCRIBE whose SUBACK never arrived, or from the broker itself. `connect()` rejects early only for the subscriptions the state knows. [Inbound QoS 1](qos1-receive.md#a-publish-the-client-cannot-acknowledge) describes the case.

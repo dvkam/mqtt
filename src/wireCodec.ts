@@ -591,21 +591,24 @@ export function encodePacket(
       break;
     }
     case 'subscribe':
-    case 'unsubscribe':
+    case 'unsubscribe': {
       integer(packet.messageId, 65_535, 1);
-      if (packet.topics.length === 0) throw new Error('Empty ' + packet.cmd.toUpperCase());
+      // Read once, so the filters that go out are the ones the options were checked against.
+      const topics = [...packet.topics];
+      if (topics.length === 0) throw new Error('Empty ' + packet.cmd.toUpperCase());
       header = packet.cmd === 'subscribe' ? 0x82 : 0xa2;
-      const subscriptionOptions = packet.cmd === 'subscribe' ? subscriptionByte(packet) : 0;
+      const subscriptionOptions = packet.cmd === 'subscribe' ? subscriptionByte(packet, topics) : 0;
       body = join([
         uint16(packet.messageId),
         properties(packet),
-        ...packet.topics.map((value) => {
+        ...topics.map((value) => {
           topic(value, true, sharedSubscriptions);
           const filter = utf8(value);
           return packet.cmd === 'subscribe' ? join([filter, Uint8Array.of(subscriptionOptions)]) : filter;
         }),
       ]);
       break;
+    }
     case 'suback':
     case 'unsuback': {
       integer(packet.messageId, 65_535, 1);
@@ -633,11 +636,13 @@ export function encodePacket(
 
 type SubscribePacket = Extract<WirePacket, { cmd: 'subscribe' }>;
 
-/** The Subscription Options byte (MQTT 5 section 3.8.3.1), the same for every filter of `packet`. */
-function subscriptionByte(packet: Readonly<SubscribePacket>): number {
-  const { qos = 0, noLocal, retainAsPublished, retainHandling = 0, topics } = packet;
+/** The Subscription Options byte (MQTT 5 section 3.8.3.1), the same for every filter in `topics`. */
+function subscriptionByte(
+  { qos = 0, noLocal, retainAsPublished, retainHandling = 0 }: Readonly<SubscribePacket>,
+  topics: readonly string[],
+): number {
   for (const filter of topics) {
-    const problem = subscriptionFlagsProblem(filter, packet);
+    const problem = subscriptionFlagsProblem(filter, { noLocal, retainAsPublished, retainHandling });
     if (problem !== undefined) throw new Error(problem);
   }
   return integer(qos, 2) | (noLocal === true ? 4 : 0) | (retainAsPublished === true ? 8 : 0) | (retainHandling << 4);
