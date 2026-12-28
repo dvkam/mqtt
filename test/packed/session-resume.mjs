@@ -103,6 +103,24 @@ try {
 
   await second.publish(`${topic}/3`, 'resumed', { qos: 1 });
   await waitFor(() => arrived('resumed'));
+
+  const options = { host, port: brokerPort, onQosOneMessage };
+  const factory = createTcpClient({ ...options, clientId: '', sessionExpiryInterval: 60 });
+  const named = await factory.connect();
+  await named.subscribe(`${topic}-assigned`, { qos: 1 });
+  await named.disconnect();
+  const { sessionState } = factory;
+  assert.ok(sessionState?.clientId !== undefined && sessionState.clientId !== '');
+  assert.equal(sessionState.clientId, named.connection.clientId);
+  assert.equal(sessionState, named.sessionState);
+  await publisher.publish(`${topic}-assigned`, 'assigned', { qos: 1 });
+  const resumed = await createTcpClient({ ...options, clientId: sessionState.clientId, sessionState, cleanStart: false }).connect();
+  try {
+    assert.equal(resumed.connection.sessionPresent, true);
+    await waitFor(() => arrived('assigned'));
+  } finally {
+    await resumed.disconnect();
+  }
 } finally {
   await client.disconnect().catch(() => {});
   await publisher.disconnect();

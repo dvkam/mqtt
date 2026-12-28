@@ -1411,3 +1411,137 @@ test('a successful Clean Start with an invalid Authentication Method prevents a 
   });
   expect(peer.connections).toHaveLength(2);
 });
+
+test('only a positive effective interval creates state, and an explicit state takes precedence', async () => {
+  const peer = broker({ connack: (index) => ({ sessionExpiryInterval: index === 1 ? 0 : 60 }) });
+  const first = client(peer.transport, { sessionExpiryInterval: 60 });
+  expect((await first.connect()).sessionState).toBeUndefined();
+  expect(first.sessionState).toBeUndefined();
+  await (await first.connect()).disconnect();
+  const second = client(peer.transport);
+  expect(second.sessionState).toBeUndefined();
+  const session = await second.connect();
+  expect(session.sessionState?.clientId).toBe('resume');
+  expect(second.sessionState).toBe(session.sessionState);
+  await session.disconnect();
+  const supplied = createSessionState();
+  const third = client(peer.transport, { sessionState: supplied });
+  const explicit = await third.connect();
+  expect(explicit.sessionState).toBe(supplied);
+  expect(third.sessionState).toBe(supplied);
+  await explicit.disconnect();
+});
+
+test('the factory keeps the assigned identifier and unfinished publication for a manual resume', async () => {
+  const peer = broker({
+    connack: (index) => (index === 1 ? { assignedClientIdentifier: 'assigned' } : { sessionPresent: true }),
+    puback: (index) => index === 2,
+  });
+  const first = createTransportClient(peer.transport, { clientId: '', sessionExpiryInterval: 60 });
+  const session = await first.connect();
+  const publishing = session.publish('reading', 'value', { qos: 1 });
+  await settle();
+  peer.connections[0]?.end();
+  await expect(publishing).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+  const { sessionState } = first;
+  if (sessionState?.clientId === undefined) throw new Error('Expected the assigned identifier');
+  expect(sessionState.clientId).toBe('assigned');
+  expect(sessionState.inFlight).toMatchObject([{ topic: 'reading', messageId: 1 }]);
+  await expect(client(peer.transport, { sessionState, cleanStart: false }).connect()).rejects.toMatchObject({
+    code: 'ERR_MQTT_INVALID_ARGUMENT',
+  });
+  const resumed = await createTransportClient(peer.transport, {
+    clientId: sessionState.clientId,
+    sessionState,
+    cleanStart: false,
+  }).connect();
+  await settle();
+  expect(peer.sent(1)).toEqual([['reading', 1, true]]);
+  expect(sessionState.inFlight).toEqual([]);
+  await resumed.disconnect();
+});
+
+test('a disconnect in the CONNACK chunk leaves the accepted state available even though connect rejects', async () => {
+  const peer = exchangeBroker({
+    connack: (index) =>
+      index === 1 ? { assignedClientIdentifier: 'assigned', sessionExpiryInterval: 60 } : { sessionPresent: true },
+    answer: (packet, index) => (index === 1 && packet.cmd === 'connect' ? [{ cmd: 'disconnect', reasonCode: 0x80 }] : undefined),
+  });
+  const first = createTransportClient(peer.transport, { clientId: '' });
+  await expect(first.connect()).rejects.toMatchObject({ code: 'ERR_MQTT_BROKER_DISCONNECT' });
+  expect(first.sessionState?.clientId).toBe('assigned');
+  const second = await createTransportClient(peer.transport, {
+    clientId: 'assigned',
+    sessionState: first.sessionState,
+    cleanStart: false,
+  }).connect();
+  await second.disconnect();
+});
+
+test('resuming an automatic state needs handlers for its subscriptions before the transport opens', async () => {
+  const peer = exchangeBroker();
+  const first = await client(peer.transport, { sessionExpiryInterval: 60, onQosTwoMessage() {} }).connect();
+  await first.subscribe('reading', { qos: 2 });
+  await first.disconnect();
+  await expect(client(peer.transport, { sessionState: first.sessionState, cleanStart: false }).connect()).rejects.toThrow(
+    'onQosTwoMessage',
+  );
+  expect(peer.connections).toHaveLength(1);
+});
+
+test.each([true, false])('the reconnecting client exposes the last state with resume %s', async (resume) => {
+  const peer = broker({
+    connack: (index) =>
+      index === 1 ? { assignedClientIdentifier: 'a' } : resume ? { sessionPresent: true } : { assignedClientIdentifier: 'b' },
+  });
+  const supervisor = createReconnectingClient<ByteClientOptions>(
+    (options: ReadonlyDeep<ByteClientOptions>) => createTransportClient(peer.transport, options),
+    { clientId: '', sessionExpiryInterval: 60 },
+    { resume },
+  );
+  const first = await supervisor.session();
+  expect(first.sessionState?.clientId).toBe('a');
+  peer.connections[0]?.end();
+  await settle();
+  expect(supervisor.sessionState).toBe(first.sessionState);
+  expect(supervisor.retryNow()).toBe(true);
+  const second = await supervisor.session();
+  expect(peer.connect(1)).toMatchObject({ clientId: resume ? 'a' : '', cleanStart: !resume });
+  expect(second.sessionState === first.sessionState).toBe(resume);
+  await supervisor.disconnect();
+  expect(supervisor.sessionState).toBe(second.sessionState);
+});
+
+test('resetting a reconnecting session replaces the session under its assigned identifier', async () => {
+  const peer = broker({ connack: (index) => (index === 1 ? { assignedClientIdentifier: 'a' } : {}) });
+  const supervisor = createReconnectingClient<ByteClientOptions>(
+    (options: ReadonlyDeep<ByteClientOptions>) => createTransportClient(peer.transport, options),
+    { clientId: '', sessionExpiryInterval: 60 },
+    { resume: true },
+  );
+  await supervisor.session();
+  supervisor.resetSession();
+  peer.connections[0]?.end();
+  await settle();
+  supervisor.retryNow();
+  await settle();
+  expect(peer.connect(1)).toMatchObject({ clientId: 'a', cleanStart: true });
+  await supervisor.disconnect();
+});
+
+test('a later manual resume reports no acknowledgments to the stopped reconnecting client', async () => {
+  const peer = broker({ connack: (index) => ({ sessionPresent: index === 2 }), puback: (index) => index === 2 });
+  const { client: supervisor, events } = supervise(peer.transport, { maxAttempts: 1, subscriptions: [] });
+  const first = await supervisor.session();
+  const publishing = first.publish('reading', 'value', { qos: 1 });
+  await settle();
+  peer.connections[0]?.end();
+  await expect(publishing).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+  await settle();
+  expect(events.at(-1)?.kind).toBe('stopped');
+  const second = await client(peer.transport, { sessionState: supervisor.sessionState, cleanStart: false }).connect();
+  await settle();
+  expect(peer.sent(1)).toEqual([['reading', 1, true]]);
+  expect(events.at(-1)?.kind).toBe('stopped');
+  await second.disconnect();
+});

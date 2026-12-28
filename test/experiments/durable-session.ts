@@ -183,6 +183,7 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
     };
     const { inbound } = inner;
     return {
+      state: inner.state,
       epoch: inner.epoch,
       setCleanStartPending: inner.setCleanStartPending,
       resume(connection, adopt) {

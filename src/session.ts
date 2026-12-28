@@ -1,3 +1,4 @@
+import type { SessionState } from './sessionState.js';
 import type { PublishMessage } from './messageProperties.js';
 import type { PublishProperties } from './publication.js';
 import type { SubscriptionFlags } from './subscriptionFlags.js';
@@ -111,6 +112,8 @@ export type QosTwoMessage<Message> = Omit<Message, 'cmd' | 'qos' | 'messageId' |
  */
 export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
   readonly connection: ConnectionInfo;
+  /** The supplied state, or the state the client made for a positive effective Session Expiry Interval. */
+  readonly sessionState?: SessionState;
   subscribe(topic: string, options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeResult>;
   unsubscribe(topic: string): Promise<UnsubscribeResult>;
   /**
@@ -124,6 +127,11 @@ export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
 }
 
 export interface ClientFactory<Bytes extends Uint8Array = Uint8Array> {
+  /**
+   * The state of the session this factory accepted. Still available after close, even if the connection failed
+   * after CONNACK before `connect()` resolved. Use its `clientId` and `cleanStart: false` to resume it.
+   */
+  readonly sessionState?: SessionState;
   connect(): Promise<ClientSession<Bytes>>;
 }
 import type { UserProperty } from './wireProperties.js';

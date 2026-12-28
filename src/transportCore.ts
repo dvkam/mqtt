@@ -46,6 +46,7 @@ export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array>
       | 'cleanStart'
       | 'sessionExpiryInterval'
       | 'session'
+      | 'onSessionState'
       | 'adoptBrokerSession'
       | 'maximumPacketSize'
       | 'toBytes'
@@ -81,15 +82,17 @@ export interface SessionOptions {
   cleanStart?: boolean;
   /**
    * The CONNECT Session Expiry Interval: how many seconds the broker keeps the session after the connection closes. An
-   * integer from 0 to 4,294,967,295, where 4,294,967,295 means the session does not expire. When it is absent the client
-   * sends none, and the broker ends the session with the connection. The broker can lower it in CONNACK, and
+   * integer from 0 to 4,294,967,295, where 4,294,967,295 means the session does not expire. When absent, the interval
+   * defaults to zero. The broker can change it in CONNACK, and
    * `connection.sessionExpiryInterval` holds the value in effect.
    */
   sessionExpiryInterval?: number;
   /**
    * The QoS 1 and QoS 2 exchanges that a connection did not finish, kept for the next connection of the same session.
-   * Pass the object `createSessionState()` returns. A connection with Clean Start false that the broker answers with
-   * Session Present true continues them before any new publication. The state also records the highest QoS at which
+   * Pass a state from `createSessionState()` or a previous connection. Without one, a positive effective Session
+   * Expiry Interval makes the client create a state in memory and expose it on the factory and session. A connection
+   * with Clean Start false that the broker answers with Session Present true continues the exchanges before any new
+   * publication. The state also records the highest QoS at which
    * the broker can deliver to the session. A connection with Clean Start false needs the handlers for that QoS, and
    * `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens without them.
    */
@@ -187,7 +190,7 @@ function captureSessionOptions(
         ' subscription, which needs ' +
         (deliveryQos === 2 ? 'onQosTwoMessage and onQosOneMessage' : 'onQosOneMessage'),
     );
-  const session = binding?.claim(clientId);
+  const session = binding?.claim(clientId, cleanStart);
   if (session instanceof MqttError) throw session;
   return { cleanStart, sessionExpiryInterval, session, adoptBrokerSession };
 }
@@ -202,14 +205,20 @@ export function createByteClient<Bytes extends Uint8Array>(
   platform: Readonly<BytePlatform<Bytes>>,
 ): ClientFactory<Bytes> {
   let connection: Promise<ClientSession<Bytes>> | undefined;
+  let sessionState: SessionState | undefined;
   return {
+    get sessionState() {
+      return sessionState;
+    },
     // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost developer experience. `connect` returns the one stored promise to every caller, which the comment of `createByteClient` documents and the test 'opens once however often the factory connects' in test/byte-transport-conformance.test.ts relies on. An async method would return a new promise on each call, so a caller could no longer compare the promises.
     connect() {
       if (connection) return connection;
       let start = () => {};
       connection = new Promise((resolve, reject) => {
         start = () => {
-          void connectOverBytes(transport, options, platform).then(resolve, reject);
+          void connectOverBytes(transport, options, platform, (state) => {
+            sessionState = state;
+          }).then(resolve, reject);
         };
       });
       // The opener can call connect() before it returns its writer.
@@ -227,6 +236,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   transport: Readonly<ByteTransport>,
   options: ReadonlyDeep<ByteClientOptions<Bytes>>,
   platform: Readonly<BytePlatform<Bytes>>,
+  onSessionState: (state: SessionState) => void,
 ): Promise<ClientSession<Bytes>> {
   const { name, supportsSharedSubscriptions = true, supportsPassword = true } = transport;
   const { clientId, onDiagnostic, onSessionEnd, onQosOneMessage, onQosTwoMessage, signal } = options;
@@ -470,6 +480,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
           receiveMaximum,
           maximumPacketSize: maxPacketBytes,
           ...sessionOptions,
+          onSessionState,
           toBytes: platform.bytes,
           onMessage: options.onMessage,
           onDiagnostic,

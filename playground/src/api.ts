@@ -520,6 +520,11 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
           `connected generation ${String(event.generation)} attempt ${String(event.attempt)}, previous end: ${previousEnd(event.previous)}`,
           'ok',
         );
+        if (session.sessionState !== undefined)
+          appendLog(
+            'reconnects',
+            `The client keeps this session in memory. The broker set an expiry of ${String(snapshot.sessionExpiryInterval)} seconds.`,
+          );
         if (event.generation === 1) appendLog('results', `connected as ${event.session.connection.clientId}`, 'ok');
         status = { text: `Connected as ${event.session.connection.clientId}, session ${String(event.generation)}.`, kind: 'ok' };
         connectionState = 'connected';
