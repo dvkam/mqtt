@@ -6,7 +6,7 @@ This page compares the speed and memory use of four JavaScript clients over TCP:
 
 The speeds of this client, MQTT.js and Opifex overlap at every QoS, so none of the three is clearly the fastest. u8-mqtt had the lowest median at QoS 0 and QoS 1.
 
-This client had the lowest sampled bytes per message at every QoS, and its highest run stayed below the lowest run of each other client. At QoS 1 it needed more CPU time per message than MQTT.js in seven of the eight rounds and more than Opifex in six. Most of that is warm-up. In three longer runs, measured for 2.5 seconds after 700 ms of warm-up, this client needed 49 to 52 µs, MQTT.js 45 to 51 µs and Opifex 48 to 49 µs. [#178](https://github.com/dvkam/mqtt/issues/178) tracks work on the time per message.
+This client had the lowest sampled bytes per message at every QoS, and its highest run stayed below the lowest run of each other client. At QoS 1 it needed more CPU time per message than MQTT.js in seven of the eight rounds and more than Opifex in six. The gap was smaller in three longer runs of `measure`, with 700 ms instead of 300 for the first bursts and 2,500 ms instead of 500 for the measured ones: 49 to 52 µs for this client, 45 to 51 µs for MQTT.js and 48 to 49 µs for Opifex. [#178](https://github.com/dvkam/mqtt/issues/178) tracks work on the time per message.
 
 The rows with Nagle's algorithm on show how the other three clients open their socket when the application changes nothing. The algorithm holds a small packet back until the broker's delayed TCP acknowledgment arrives, which takes about 41 ms on Linux. With this workload they then exchange only about 700 messages per second at QoS 1 and 650 at QoS 2, because each burst waits for the one before it. MQTT.js and u8-mqtt let the application turn the algorithm off. Opifex has no option for it, so the script replaces its `connectMQTT` method to reach the socket. This client always turns it off.
 
@@ -36,7 +36,7 @@ Each client publishes messages of 64 bytes to a topic that it subscribes to. The
 
 The V8 heap sampler gives the last column during further bursts. It covers the whole process: the client, the socket, both directions and the small adapter that gives every client the same interface. It can miss the storage behind byte arrays, so the column does not show the total memory of a client. [Memory limits](memory-limits.md) measures heap and buffers together.
 
-The runs used Node 26.13.0 and Mosquitto 2.0.22 with `set_tcp_nodelay true`, `max_inflight_messages 0` and `max_queued_messages 0`, on a laptop with an i7-7500U, which has two cores. Other programs ran on it, so the speeds spread widely. [Every run](baseline/client-comparison.jsonl) is recorded.
+The runs used Node 26.13.0 and Mosquitto 2.0.22 with `set_tcp_nodelay true`, `max_inflight_messages 0` and `max_queued_messages 0`, on a laptop with an i7-7500U, which has two cores. Other programs ran on it, so the speeds spread widely. [A file](baseline/client-comparison.jsonl) records the 112 runs behind the table.
 
 ## What the numbers leave out
 
