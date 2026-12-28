@@ -10,7 +10,7 @@ import { summarizeLatencies } from '../experiments/latencies.ts';
 // process, so no client pays for the compiled code or the garbage of another one. docs/client-comparison.md says how to
 // install the packages next to this file.
 const port = Number(process.env['MQTT_PORT'] ?? '1883');
-const rounds = Number(process.env['MQTT_TEST_ROUNDS'] ?? '3');
+const rounds = Number(process.env['MQTT_TEST_ROUNDS'] ?? '8');
 const payloadBytes = 64;
 // The default limit of unfinished publications of this client, and the Receive Maximum that every client gets.
 const burst = 32;
@@ -261,7 +261,7 @@ async function measure(open: OpenPeer, qos: Qos, noDelay: boolean): Promise<Resu
   await workload.repeat(burst, 300);
   await workload.repeat(1, 100);
   const cpu = process.cpuUsage();
-  const bursts = await workload.repeat(burst, 1000);
+  const bursts = await workload.repeat(burst, 500);
   const { user, system } = process.cpuUsage(cpu);
   const { p50, p99 } = summarizeLatencies(await workload.repeat(1, 500));
   const bytes = await sampledBytes(async () => (await workload.repeat(burst, 300)).length * burst);
@@ -308,6 +308,8 @@ function compare(): void {
       .flatMap(({ name, noDelay }) => noDelay.map((option) => ({ name, noDelay: option, results: [] })));
     for (let round = 0; round < rounds; round++)
       for (const { name, noDelay, results } of round % 2 === 0 ? runs : runs.toReversed()) {
+        // Three runs are enough for the rows with Nagle's algorithm on. At QoS 1 and QoS 2 they are about 30 times slower.
+        if (!noDelay && round >= 3) continue;
         const parameters = [fileURLToPath(import.meta.url), name, String(qos), String(noDelay)];
         const result = parseResult(execFileSync(process.execPath, parameters, { encoding: 'utf8', timeout: 20_000 }));
         results.push(result);
