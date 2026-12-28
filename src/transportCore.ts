@@ -276,7 +276,11 @@ async function connectOverBytes<Bytes extends Uint8Array>(
     password = supportsPassword ? capturePassword(options.password) : undefined;
     will = captureWill(options.will);
     aliasMaximum = resolveOutboundTopicAliasMaximum(options.outboundTopicAliasMaximum);
-    sessionOptions = captureSessionOptions(options, clientId, acknowledgedQos(options));
+    sessionOptions = captureSessionOptions(
+      options,
+      clientId,
+      acknowledgedQos({ onQosOneMessage, onQosTwoMessage, onUnhandledMessage }),
+    );
   } catch (error) {
     if (isAborted()) throw abortReason();
     throw invalidOption(error, 'Invalid MQTT connection option');

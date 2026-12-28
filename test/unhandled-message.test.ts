@@ -244,6 +244,34 @@ test.each([
   },
 );
 
+test.each([
+  { maximumQoS: 0, handlers: {} },
+  { maximumQoS: 1, handlers: { onQosOneMessage: noop } },
+] as const)('a broker with Maximum QoS $maximumQoS and a 4-byte limit is fine with handlers up to that QoS', async (row) => {
+  const { session } = await open(row.handlers, { connack: () => ({ maximumQoS: row.maximumQoS, maximumPacketSize: 4 }) });
+  expect(session.connection).toMatchObject({ maximumQos: row.maximumQoS, maximumPacketSize: 4 });
+  await session.disconnect();
+});
+
+test('the client checks and uses the same read of a handler option', async () => {
+  let reads = 0;
+  let calls = 0;
+  const { connection } = await open({
+    get onUnhandledMessage() {
+      reads += 1;
+      return reads === 1
+        ? () => {
+            calls += 1;
+          }
+        : undefined;
+    },
+  });
+  connection.deliver(publication(1, 1));
+  await settle();
+  expect(calls).toBe(1);
+  expect(connection.frames).toEqual([[0x40, 2, 0, 1]]);
+});
+
 // MQTT 5 section 3.3.4: "it uses a DISCONNECT packet with Reason Code 0x9B (QoS not supported)".
 test.each([
   { maximumQoS: 0, qos: 1 },

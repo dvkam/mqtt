@@ -49,7 +49,7 @@ QoS 1 delivers at least once. The client keeps no record of inbound QoS 1 messag
 
 A QoS 1 or QoS 2 message can arrive that no handler takes. It then comes from a subscription that this client did not make, because `subscribe()` rejects a QoS above the handlers. The broker assigned that subscription, or another program made it under the same Client Identifier.
 
-MQTT-4.5.0-2 reads "The Client MUST acknowledge any Publish packet it receives according to the applicable QoS rules regardless of whether it elects to process the Application Message that it contains". The client answers a message without a handler with PUBACK or PUBREC and reason code 0x83, Implementation specific error. MQTT 5 section 3.4.2.1 describes that code as "The receiver does not accept the publish but either does not want to reveal the reason, or it does not match one of the other values." The session goes on, and the place in the Receive Maximum is free again.
+MQTT-4.5.0-2 reads "The Client MUST acknowledge any Publish packet it receives according to the applicable QoS rules regardless of whether it elects to process the Application Message that it contains". The client answers a message without a handler with PUBACK or PUBREC and reason code 0x83, Implementation specific error. MQTT 5 section 3.4.2.1 describes that code as "The PUBLISH is valid but the receiver is not willing to accept it." The session goes on, and the place in the Receive Maximum is free again.
 
 A refused message is lost for this client, because MQTT-4.4.0-2 forbids the broker to send it again. No answer in MQTT 5 makes a broker keep one message for later. Set `onUnhandledMessage` to receive these messages instead of refusing them.
 

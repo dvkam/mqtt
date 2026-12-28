@@ -147,8 +147,8 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
 }
 
 /**
- * Implementation specific error: "The receiver does not accept the publish but either does not want to reveal the reason,
- * or it does not match one of the other values" (MQTT 5 section 3.4.2.1, and the same for PUBREC in section 3.5.2.1).
+ * Implementation specific error: "The PUBLISH is valid but the receiver is not willing to accept it" (MQTT 5 section
+ * 3.4.2.1, and the same for PUBREC in section 3.5.2.1).
  */
 const unhandledReason = 0x83;
 
@@ -521,8 +521,8 @@ class PortableClient<Bytes extends Uint8Array> {
     }
     const { maximumPacketSize } = packet;
     // MQTT-3.2.2-15 forbids sending a packet over the limit. The client's PUBACK takes 4 bytes. One that refuses a message
-    // takes 5, and only a client with a handler for every QoS never refuses one.
-    if (maximumPacketSize !== undefined && maximumPacketSize < (this.acknowledgedQos === 2 ? 4 : 5)) {
+    // takes 5, and a client with a handler for every QoS up to the broker's Maximum QoS never refuses one.
+    if (maximumPacketSize !== undefined && maximumPacketSize < (this.acknowledgedQos >= (maximumQoS ?? 2) ? 4 : 5)) {
       pending({ cmd: 'connack', error: 'Unsupported broker Maximum Packet Size' });
       return;
     }

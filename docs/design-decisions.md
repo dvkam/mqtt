@@ -348,7 +348,7 @@ Consequences, added by the pull request author:
 
 - DISCONNECT 0x9B stays for a PUBLISH above the Maximum QoS of the broker's CONNACK, which is the case that section 3.3.4 names. The client did not check that before.
 - A client without a handler for QoS 1 now sends its Receive Maximum too, because it takes part in these exchanges.
-- A PUBACK with a reason code takes 5 bytes. A client that can refuse a message declines a broker with a Maximum Packet Size of 4.
+- A PUBACK with a reason code takes 5 bytes. A client without a handler for every QoS up to the broker's Maximum QoS declines a Maximum Packet Size of 4.
 - A refusal removes the stored record of an earlier QoS 2 message with the same Packet Identifier before its PUBREC leaves (MQTT-4.3.3-9).
 - The diagnostic event names the QoS and not the topic, because diagnostics carry no packet contents.
 - Mosquitto 2.0.22 and 2.1.0 do not free the place in the Receive Maximum after a refusing PUBREC, against section 4.9. A test found that after the owner had chosen. After 16 refused QoS 2 messages Mosquitto delivers no further QoS 1 or QoS 2 message on that connection. [Inbound QoS 1](qos1-receive.md#a-message-without-a-handler) states the limit.
