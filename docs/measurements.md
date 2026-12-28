@@ -17,6 +17,7 @@ Keep workload, environment, tool versions, individual observations, summary and 
 | Node parser occupancy                  | [Individual observations](baseline/node-framing-occupancy.md)                                             | Native fragment bytes/items and compact assembly capacity; no allocation or timing claim             |
 | Mixed traffic preview                  | [Six observations](baseline/mixed-traffic-probe.md) and [method](mixed-traffic-probe.md)                  | QoS 0 bursts, capacity rejection, ping, subscriptions, delayed echoes and same-process metrics       |
 | Property decoding | [Three runs before and after](property-decoding.md#measurements) | Node decode throughput for packets with and without properties; no allocation or browser measurement |
+| Inbound receive window | [Receive Maximum over a 20 ms link](#inbound-receive-window) | QoS 1 and QoS 2 delivery rate for four values, with MQTT.js at the same values |
 | Packet identifier allocator            | [Set and bitset observations](baseline/packet-id-allocator.md)                                            | Sparse and nearly full occupancy, five repetitions per variant                                       |
 
 The compact runner now uses the private production decoder described in [TCP packet input](tcp-packet-input.md) and [Node WebSocket packet input](websocket-packet-input.md). Historical prototype runs remain pinned in the measurement record. Decoder-only throughput excludes the input helper, session and native socket.
@@ -88,6 +89,25 @@ With broker defaults, a separate 50-echo Node QoS 1 calibration measured 43.989 
 The separate 200,000-echo Node QoS 0 CPU run had 8,847 samples. Idle accounted for 4,189 and native `writeBuffer` for 2,762. `wireCodec.variable` had 67 direct samples and `validateTopic` had 44. The separate Chromium profile across QoS 0 and QoS 1 had 14,024 samples. Idle accounted for 7,416 and browser writer calls for 1,419. `validateTopic` had 221 direct samples. Chromium allocation sampling counted 14.6 MB at `validateTopic` across 42,000 checked echoes including warmup. This sampled estimate includes objects collected during the run. The Node `--heap-prof` snapshot includes surviving allocations and module startup, so it cannot estimate total bytes allocated per echo.
 
 A separate Node optimization trace recorded 13 wrong-map deoptimizations across packet handling, encoding, stream writes, and cleanup. Topic validation, encoding, and the core send path each appeared once. The trace does not establish a repeated steady cost from shape changes. The next comparison targets the topic validation allocations identified in the browser profile.
+
+### Inbound receive window
+
+On 28 December 2026, one client received messages of 64 bytes through a proxy that adds 20 ms to each round trip, for four values of `receiveMaximum`. The runs used Node 26.13.0 and the pinned Mosquitto 2.0.22 fixture on a laptop with an i7-7500U, which has two cores. MQTT.js 5.18.1 ran the same workload with the same Receive Maximum. Each cell shows two runs in messages per second.
+
+| Receive Maximum | QoS 1, mqtt | QoS 1, MQTT.js | QoS 2, mqtt | QoS 2, MQTT.js |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 45, 45 | 45, 45 | 23, 23 | 22, 22 |
+| 8 | 362, 363 | 260, 288 | 184, 183 | 136, 133 |
+| 64 | 2,875, 2,889 | 2,553, 2,450 | 1,474, 1,458 | 1,304, 1,276 |
+| 512 | 13,398, 15,443 | 13,768, 18,304 | 9,975, 10,090 | 9,473, 8,944 |
+
+A QoS 1 message takes one round trip and a QoS 2 message takes two. The rate at small values therefore follows the Receive Maximum divided by that time. At 512 the round trip would allow 25,600 QoS 1 messages per second, and neither client reaches it. The publisher and the proxy run in the same process as the receiver, so that row shows the limit of the machine and not of the receiver alone. The whole process used 399 and 429 µs of CPU time per QoS 1 message at 64 with this client, and 331 and 306 µs with MQTT.js.
+
+```sh
+MQTT_TEST_QOS=1 MQTT_TEST_RECEIVE_MAXIMUM=64 node bench/inbound-window.ts
+```
+
+Copy the [runner](../test/bench/inbound-window.ts) to a `bench` directory next to the installed package. The broker configuration needs `max_queued_messages 0` and `max_inflight_messages 0`. Set `MQTT_TEST_MQTTJS` to the entry of an installed MQTT.js to compare it, and `MQTT_TEST_RTT_MS` to change the round trip.
 
 ### Topic validation allocations
 

@@ -46,6 +46,15 @@ export type TcpKeepAliveRejectsText = RequireFalse<string extends NonNullable<Tc
 export type WebSocketKeepAliveAcceptsNumber = RequireTrue<
   number extends NonNullable<WebSocketClientOptions['keepAlive']> ? true : false
 >;
+export type TcpReceiveMaximumAcceptsNumber = RequireTrue<
+  number extends NonNullable<TcpClientOptions['receiveMaximum']> ? true : false
+>;
+export type TcpReceiveMaximumRejectsText = RequireFalse<
+  string extends NonNullable<TcpClientOptions['receiveMaximum']> ? true : false
+>;
+export type WebSocketReceiveMaximumAcceptsNumber = RequireTrue<
+  number extends NonNullable<WebSocketClientOptions['receiveMaximum']> ? true : false
+>;
 export type SessionIsNamed = RequireTrue<Awaited<ReturnType<ClientFactory['connect']>> extends ClientSession ? true : false>;
 
 const tcpOptions: TcpClientOptions = {

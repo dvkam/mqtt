@@ -107,7 +107,7 @@ A handler can still run when its connection ends, for example after the deadline
 
 In the third case the current connection treats the duplicate as the connection that started the handler would. The broker cannot finish the exchange before the PUBREC, so a handler that fails afterwards does not lose the message, and no second message arrives while the handler of the first still runs. The client sends PUBREC, and later PUBCOMP, only for a publication whose handler fulfilled.
 
-- The publication takes the one receive slot of the current connection. A QoS 0 PUBLISH still flows, a second duplicate changes nothing, and a further QoS 1 or QoS 2 PUBLISH ends the session with DISCONNECT 0x93, as it does while a handler of the current connection runs.
+- The publication counts against the Receive Maximum of the current connection. A QoS 0 PUBLISH still flows, and a second duplicate changes nothing. A further QoS 1 or QoS 2 PUBLISH waits behind it, or ends the session with DISCONNECT 0x93 when it exceeds the Receive Maximum, as it does while a handler of the current connection runs.
 - The operation deadline of `timeoutMs` covers the wait, counted from the duplicate. When it passes, the session ends with `ERR_MQTT_TIMEOUT` and the transport closes without DISCONNECT. A handler call that follows a failed handler gets a deadline of its own. A handler that runs longer than `timeoutMs` ends each connection that waits for it, so set `timeoutMs` above the longest run of the handler.
 - A PUBREL that arrives before the PUBREC is a protocol error with reason 0x82. That also holds when no duplicate arrived on the current connection.
 
@@ -122,7 +122,7 @@ The outcome of a handler changes only its own delivery. After Session Present fa
 
 ### Flow control
 
-A QoS 1 or QoS 2 handler makes the client advertise Receive Maximum 1. A QoS 2 publication holds that slot from its PUBLISH until the client has submitted its PUBCOMP. Another QoS 1 or QoS 2 PUBLISH before that ends the session with `ERR_MQTT_PROTOCOL` and DISCONNECT 0x93. One next PUBLISH may arrive while the PUBCOMP write is pending, and it is delivered when that write settles. A PUBREL that arrives while the handler still runs is a protocol error with reason 0x82. An identifier that has waited for PUBREL since an earlier connection does not hold the slot, because the Receive Maximum starts over with each connection. A duplicate whose PUBREC waits for a handler of an earlier connection holds it.
+A QoS 1 or QoS 2 handler makes the client send a Receive Maximum in CONNECT, 1 unless `receiveMaximum` sets another value. A QoS 2 publication counts against it from its PUBLISH until the client has submitted its PUBCOMP. A PUBLISH that exceeds it ends the session with `ERR_MQTT_PROTOCOL` and DISCONNECT 0x93. Handlers run one at a time in arrival order, and the publications behind the running one wait. The next one can start as soon as the PUBREC before it was written, so it does not wait for the PUBREL of the publication before. A publication that arrives while a PUBCOMP write is pending is delivered after that write settles. [Choosing a Receive Maximum](qos1-receive.md#choosing-a-receive-maximum) A PUBREL that arrives before the client sent its PUBREC, and a PUBLISH that uses the identifier of an open exchange for another message before the client sent its PUBCOMP, are protocol errors with reason 0x82. An identifier that has waited for PUBREL since an earlier connection does not count, because the Receive Maximum starts over with each connection. Its PUBLISH counts when the broker sends it again on this connection.
 
 After `disconnect()` the client answers no PUBLISH and no PUBREL. An identifier that waits for PUBREL stays in the session state.
 
@@ -154,7 +154,7 @@ The client reads the DUP flag to tell the two apart, which works when the first 
 | With DUP | Takes it for the PUBLISH sent again, as the tables above say |
 | Without DUP | Takes it for a new message. It drops the old record, calls the handler and sends PUBREC after it. A handler of the earlier connection that still runs changes nothing afterwards. |
 
-A session cannot change within one connection. A PUBLISH with the identifier of the publication that holds the receive slot is a duplicate with or without DUP.
+A session cannot change within one connection. A QoS 2 PUBLISH with the identifier of an open exchange of the connection is a duplicate with or without DUP, until the PUBREL.
 
 MQTT-4.3.3-10 asks the receiver to answer "any subsequent PUBLISH packet with the same Packet Identifier" with PUBREC until the PUBREL, and does not name the DUP flag. The only remark of the specification on how a receiver reads the flag is about DUP 1 and is not normative: "The receiver of an MQTT Control Packet that contains the DUP flag set to 1 cannot assume that it has seen an earlier copy of this packet." The client follows MQTT-4.3.3-10 for every PUBLISH that a conforming broker can send within one session. A broker that sends a QoS 2 PUBLISH again without DUP on a resumed session breaks MQTT-3.3.1-1, and the handler then gets that message a second time.
 

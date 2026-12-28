@@ -6,7 +6,11 @@ export const messagePath: Readonly<Record<string, readonly string[]>> = {
     'transmitter',
     'sendIdentified',
     'receiveQosOne',
+    'deliver',
     'deliverQosOne',
+    'advanceInbound',
+    'startInbound',
+    'advanceExchange',
     'releasePublication',
     'answerPubrec',
     'deliverQosTwo',
@@ -41,5 +45,6 @@ export const messagePath: Readonly<Record<string, readonly string[]>> = {
   'src/wireProperties.ts': ['readProperties'],
   'src/inboundPackets.ts': ['inboundPacketListener'],
   'src/messageProperties.ts': ['publishMessage'],
+  'src/fifoQueue.ts': ['push', 'shift'],
   'src/inboundQosTwo.ts': ['inboundQosTwo', 'begin', 'delivered', 'failed', 'release', 'phase', 'outcome', 'clear'],
 };

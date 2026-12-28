@@ -153,7 +153,9 @@ test('an active negative fixture does not enter Oxlint file discovery', () => {
   expect(result.files).not.toContain(resolve(result.fixture));
 });
 
-test('an active negative fixture does not enter default policy discovery', () => {
+// This fixture lints the whole repository. The limit is above the 15 seconds that `lintFixture` gives the linter, so a
+// linter that hangs fails with its own error.
+test('an active negative fixture does not enter default policy discovery', { timeout: 20_000 }, () => {
   const result = lintFixture('export type InvalidFixture = any;', 'ts', 'default-policy');
   expect(result.status).toBe(0);
   expect(result.diagnostics).toEqual([]);
