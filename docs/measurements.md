@@ -180,7 +180,7 @@ QoS 0 did not change. `packed-qos1-qos2.ts` sampled 10,057 bytes per QoS 1 publi
 
 ### Fewer objects per publish
 
-On 28 December 2026 the publish path lost several short-lived objects per message. Pending QoS 0 writes form a linked list instead of a `Map`. `publish`, `send` and the QoS 1 queue return the promise they were given and are not `async`. The encoder checks the packet's fields without an array of their names, and `send` creates a function for a write only when that write waits. Both builds alternated in one process on a laptop with an i7-7500U and Node 26.13.0. The table shows the time per message against the build before, with a 95% interval.
+On 28 December 2026 the publish path lost several short-lived objects per message. Pending QoS 0 writes form a linked list instead of a `Map`. `publish`, `send` and the QoS 1 queue return the promise they were given and are not `async`. The encoder checks the packet's fields without an array of their names, and `send` creates a function for a write only when that write waits or is the CONNECT. Both builds alternated in one process on a laptop with an i7-7500U and Node 26.13.0. The table shows the time per message against the build before, with a 95% interval.
 
 | Message | New against old | Old against old |
 | --- | --- | --- |
