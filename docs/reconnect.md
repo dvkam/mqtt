@@ -27,6 +27,44 @@ Each entry of `subscriptions` can have an `onMessage` [handler of its own](subsc
 
 The first argument can be `createTcpClient`, `createWebSocketClient`, `createBrowserClient` or a function such as `(options) => createTransportClient(transport, options)`. The client passes the options to it on every attempt. It replaces `onSessionEnd` and `signal` with its own. It calls the `onSessionEnd` you set after it has handled each session end. Each attempt receives `AbortSignal.any` of the `signal` you set and the client's own signal. An invalid value in the reconnect options makes `createReconnectingClient` itself throw `ERR_MQTT_INVALID_ARGUMENT`.
 
+## Try a reconnect
+
+Start the [local broker](running-the-sample.md). Save this as `reconnect.mjs` in the ESM project where you installed the tarball and run `node reconnect.mjs`. When it prints `Subscribed on connection 1`, stop the broker and start it again with the same configuration. The client prints `Retrying` at least once, then `Subscribed on connection 2` and disconnects.
+
+```js
+import { createReconnectingClient, createTcpClient } from 'mqtt';
+
+const restored = Promise.withResolvers();
+const client = createReconnectingClient(
+  createTcpClient,
+  { host: '127.0.0.1', clientId: 'reconnect-example' },
+  {
+    subscriptions: [{ topic: 'example/echo' }],
+    onReconnect(event) {
+      if (event.kind === 'retrying') console.log('Retrying');
+      if (event.kind === 'stopped') restored.reject(new Error('Client stopped before reconnecting'));
+      if (event.kind !== 'connected') return;
+      const [grant] = event.subscriptions;
+      if (!grant || 'error' in grant) {
+        restored.reject(new Error('Subscription failed'));
+        return;
+      }
+      console.log('Subscribed on connection', event.generation);
+      if (event.generation === 2) restored.resolve();
+    },
+  },
+);
+try {
+  await restored.promise;
+  const session = await client.session();
+  await session.ping();
+} finally {
+  await client.disconnect();
+}
+```
+
+This example opens a clean session and subscribes again. To continue a session that the broker kept, see [resuming the session](#resuming-the-session). A session you saved before the interruption stays closed. Call `client.session()` again to get the next one.
+
 ## Sessions
 
 Without `resume`, every attempt sends the factory's `cleanStart` flag, which defaults to true. With true, each attempt opens a new broker session. False needs a `sessionState` in the factory options. After each CONNACK, the client makes the `subscriptions` in order unless it knows that the session already holds them. It then resolves `session()` and reports a `connected` event. A refused SUBACK does not end the session. Its error is listed in the event's `subscriptions`. The event's `resumed` field holds the Session Present flag.

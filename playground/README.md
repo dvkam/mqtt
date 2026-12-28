@@ -12,7 +12,7 @@ The `mqtt` client library also supports session `resume`, as [the reconnect guid
 - **Connection.** Keep Alive and Receive Maximum apply to the next connection. The status line shows the state of the connection. After a failure it names the likely cause and what to do, and a button beside it does that: "Retry now" while the client waits, "Connect again" after it stopped, or "Use ws://..." for a URL that starts with `http://`. If you enter a Will topic, the client registers a retained Will with the payload "offline". The broker publishes it on a drop or when you ask for it on disconnect. A normal disconnect cancels it.
 - **Subscribe and publish.** Subscribe with `noLocal`, `retainAsPublished`, `retainHandling` and a handler for one filter, and end a subscription with "Unsubscribe". Publish up to 1,000 copies at once to see `ERR_MQTT_CAPACITY` and what `wait` changes. Results show each grant, each publish outcome and each rejection with its stable code, reason code and `fatal` flag. A message that arrives for a new subscription from the broker's store is marked "retained".
 - **Disconnect.** A disconnect can wait for open QoS 1 and QoS 2 publications, and it can ask the broker to publish the Will.
-- **Reconnect.** Both modes connect through `createReconnectingClient`. The list shows each `connected` event with its generation, attempt and the end of the previous session, including the QoS 1 and QoS 2 publications whose outcome is unknown, each `retrying` event with its delay, error and recovery, and the `stopped` event. In scripted mode, "Drop connection" ends the broker's connection. The first retry waits 2.5 to 5 seconds. "Retry now" calls `retryNow()` and lists what it returned: true when it started the attempt at once, false while a session is connected or an attempt opens. The page also runs `watchPageLifecycle`, and the list shows each return of the page with its trigger, the time away and the outcome of the check. Publish to `playground/unacknowledged` at QoS 1 or 2 and then drop the connection to see an uncertain publication.
+- **Reconnect.** Both modes connect through `createReconnectingClient`. The list shows each `connected` event with its generation, attempt and the end of the previous session, including the QoS 1 and QoS 2 publications whose outcome is unknown, each `retrying` event with its delay, error and recovery, and the `stopped` event. In scripted mode, "Drop connection" ends the broker's connection. The first retry waits 2.5 to 5 seconds. Choose "Retry now" beside the connection status to skip the wait. In the Reconnect panel, "Call retryNow()" shows the return value. It is true when the call started the attempt at once and false while a session is connected or an attempt opens. The page also runs `watchPageLifecycle`, and the list shows each return of the page with its trigger, the time away and the outcome of the check. Publish to `playground/unacknowledged` at QoS 1 or 2 and then drop the connection to see an uncertain publication.
 - **Diagnostics.** The client's diagnostics hold packet commands and connection states, never topics, payloads or credentials.
 
 Each list keeps its 200 most recent entries in a `log` region that a screen reader announces and the keyboard can scroll. The focus moves to "Disconnect" when "Connect" becomes unavailable, and back.
@@ -25,7 +25,7 @@ Every form control and button in the playground delegates to `PlaygroundApi` fro
 
 ## Run it
 
-From the repository root:
+Use a checkout of the repository and the Node and pnpm versions in the [README](../README.md). Run these commands from its root.
 
 ```sh
 pnpm install
@@ -35,9 +35,18 @@ npm install --prefix playground --no-save ./playground/mqtt-*.tgz
 pnpm exec vite playground
 ```
 
-For the broker mode, start Mosquitto in another terminal with `mosquitto -c playground/mosquitto.conf`, choose "Local broker over WebSocket" and connect.
+Open the local URL that Vite prints. To try the page without a broker, leave "Scripted broker in the page" selected.
+
+1. Choose "Connect". Leave the filter at `playground/#` and choose "Subscribe".
+2. Leave the topic at `playground/hello` and choose "Publish". Look for that topic in the received messages.
+3. Choose "Drop connection". Wait for the automatic retry or choose "Retry now" beside the connection status. The second connection restores the filter. Publish again without subscribing.
+4. Choose "Disconnect" before changing modes.
+
+For a real broker, start `mosquitto -c playground/mosquitto.conf` in another terminal from the same directory. Choose "Local broker over WebSocket" and use `ws://127.0.0.1:18900`. If you already started the [sample broker](../docs/running-the-sample.md), enter `ws://127.0.0.1:18884/mqtt` instead. Repeat the first two steps and disconnect. If the handshake fails, check the selected URL and start the matching broker before choosing "Retry now".
 
 ## Check it
+
+Install Chromium once with `pnpm exec playwright install --with-deps chromium` on a supported Linux host. The command can require administrator access for system libraries.
 
 ```sh
 pnpm exec tsc -p playground/tsconfig.json
