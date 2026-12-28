@@ -10,7 +10,7 @@ Nothing is on npm yet. The first release will contain the following.
 - Publishing and subscribing at QoS 0, 1 and 2, with retain, a Will, User Properties, Topic Aliases and the other PUBLISH properties.
 - A handler for each subscription, with the subscription options of MQTT 5.
 - Automatic Keep Alive, reconnecting with restored subscriptions, and resuming an MQTT session within one process.
-- Limits in items and bytes for every queue, and `publish(..., { wait: true })` to wait for a free place.
+- Limits in items and bytes for pending publications, waiting publications and subscription calls, and `publish(..., { wait: true })` to wait for a free place.
 - `MqttError` with a stable `code` for every error that the client creates.
 - An encoder and a decoder for MQTT 5 packets without a client.
 - No runtime dependency. `mqtt/ws` needs the optional peer `ws`.
@@ -19,4 +19,5 @@ Known limits:
 
 - MQTT 3.1.1, enhanced authentication and automatic server redirects are not supported.
 - A session does not survive a process restart. [#14](https://github.com/dvkam/mqtt/issues/14) tracks that.
-- [The profile](docs/mqtt5-profile.md) lists each rule of MQTT 5 with its status.
+- The browser client rejects shared subscriptions.
+- [The profile](docs/mqtt5-profile.md) maps the MQTT 5 clauses that apply to this client to their status.

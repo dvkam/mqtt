@@ -42,7 +42,7 @@ The parts of the contract, with the reason for each:
 | `engines` with `^24.24.0 \|\| ^26.13.0` | CI runs the tests on both minimums. An odd release or a later major version is not tested, so the range leaves it out. |
 | `packageManager` with `pnpm@12.23.0` | Every checkout and CI job installs with the same version. It does not affect an application that installs the package. |
 | `scripts` for building, testing, types, lint and format | CI and contributors run the same commands. No script runs when an application installs the package. |
-| `files` with `dist` | npm adds the README, the license and the manifest. Sources and tests stay in the repository. Source maps are not built, because they would name sources that the package does not contain, and Vite warns about each such map. The JavaScript keeps its comments and names. |
+| `files` with `dist` | npm adds the README, the license and the manifest. Sources and tests stay in the repository. Source maps are not built, because they would name sources that the package does not contain, and Vite warns about each such map. A map that an earlier build left in `dist` is excluded too. Without maps, `node --enable-source-maps` reports a line in `dist`, such as `dist/portable.js:62:15`, where it used to report `src/portable.ts:179:11`. The JavaScript keeps its comments and names. |
 
 The package has no command line tool. MQTT.js ships one in the library, and its plan for version 6 moves the tool to a package of its own because its dependencies reach every application.
 
