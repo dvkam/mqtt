@@ -73,18 +73,22 @@ const tcpOptions: TcpClientOptions = {
 const websocketOptions: WebSocketClientOptions = {
   url: 'wss://localhost/mqtt',
   clientId: 'named-ws-types',
+  tls: { ca: Buffer.from('CA') },
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler fills the delivered payload on purpose, to check that the published types keep the consumer's bytes writable. A read-only parameter type would be false and would remove that check.
   onMessage(message) {
     message.payload.subarray(0, 1).fill(0);
   },
 };
 
-// The caller cannot turn certificate verification off, and the WebSocket handshake takes no ALPN protocol.
-type ExposesNoVerificationSetting = RequireFalse<
-  'rejectUnauthorized' extends keyof NonNullable<TcpClientOptions['tls']> | keyof WebSocketClientOptions ? true : false
+export type WebSocketTlsMatchesTcp = RequireTrue<Same<WebSocketClientOptions['tls'], TcpClientOptions['tls']>>;
+export type ExposesNoVerificationSetting = RequireFalse<
+  'rejectUnauthorized' extends keyof NonNullable<WebSocketClientOptions['tls']> ? true : false
 >;
-type WebSocketTakesNoAlpn = RequireFalse<'ALPNProtocols' extends keyof WebSocketClientOptions ? true : false>;
-export const tlsTypeChecks: [ExposesNoVerificationSetting, WebSocketTakesNoAlpn] = [false, false];
+const oldWebSocketOptions = { url: 'wss://localhost', clientId: 'old', ca: Buffer.from('CA') };
+// @ts-expect-error Move the certificate authority into tls, even when passing a variable.
+createWebSocketClient(oldWebSocketOptions);
+// @ts-expect-error A WebSocket key belongs inside tls.
+createWebSocketClient({ url: 'wss://localhost', clientId: 'old', key: 'secret' });
 
 export const tcpFactory: ClientFactory = createTcpClient(tcpOptions);
 export const websocketFactory: ClientFactory = createWebSocketClient(websocketOptions);

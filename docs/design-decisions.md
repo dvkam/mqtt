@@ -24,6 +24,17 @@ The owner gave no separate reason. [MQTT 5 sections 3.4.2.1 and 3.5.2.1](https:/
 
 [MQTT.js](https://github.com/mqttjs/MQTT.js/blob/main/src/lib/client.ts) types `publishAsync()` as a packet or `undefined`. [HiveMQ's Java client](https://github.com/hivemq/hivemq-mqtt-client/blob/master/src/main/java/com/hivemq/client/mqtt/mqtt5/message/publish/Mqtt5PublishResult.java) exposes PUBACK or PUBREC and can expose the full QoS 2 exchange. We use one [result](publishing.md#the-brokers-answer) for both acknowledgments.
 
+## TLS options for Node WebSocket
+
+On 28 December 2026 the owner chose where an application supplies the TLS settings of a Node WebSocket.
+
+| Option | Consequence |
+| --- | --- |
+| Keep the TLS fields beside `url`. | Existing calls keep working, but switching from TCP requires moving each setting. |
+| Put the fields in `tls` (chosen). | Both factories take one TLS object. Existing WebSocket callers must move their settings. |
+
+The owner gave no separate reason. A misplaced authority could silently change which certificates the client trusts. TypeScript rejects the old fields and `connect()` points JavaScript callers to `tls`. The browser still manages its own certificates. See [TLS](tcp-tls.md).
+
 ## One package with an entry for each platform
 
 Written on 28 December 2026 for [#5](https://github.com/dvkam/mqtt/issues/5). The package already has this layout, and [the move of `ws`](#ws-moves-to-its-own-entry-mqttws) and other entries below record the owner's choices about parts of it. The comparison with split packages was not put to the owner as a question. It can change until the first release.
@@ -365,6 +376,27 @@ Consequences, added by the pull request author:
 - A refusal removes the stored record of an earlier QoS 2 message with the same Packet Identifier before its PUBREC leaves (MQTT-4.3.3-9).
 - The diagnostic event names the QoS and not the topic, because diagnostics carry no packet contents.
 - Mosquitto 2.0.22 and 2.1.0 do not free the place in the Receive Maximum after a refusing PUBREC, against section 4.9. A test found that after the owner had chosen. After 16 refused QoS 2 messages Mosquitto delivers no further QoS 1 or QoS 2 message on that connection. [Inbound QoS 1](qos1-receive.md#a-message-without-a-handler) states the limit.
+
+Update, later on 28 December 2026: the entry "Accept and drop a QoS 2 message that no handler takes" replaces this choice for QoS 2.
+
+## Accept and drop a QoS 2 message that no handler takes
+
+Decided on 28 December 2026 (UTC). The owner chose the recommended option after the Mosquitto bug below was found.
+
+Question: what does a client do with a QoS 2 message that no handler takes, when a refusal can stop the delivery of other messages?
+
+| Option | Trade-off |
+| --- | --- |
+| Accept it, drop it and report a `dropped` event, and keep the refusal at QoS 1 (chosen, recommended) | Delivery goes on with every broker. The broker takes the message for delivered, and only the diagnostic event says that it was not processed. |
+| Refuse it with 0x83 in PUBREC, as before | The acknowledgment is honest, and the message is lost all the same (MQTT-4.4.0-2). Mosquitto up to version 2.1.4 does not free the place in the Receive Maximum after such a PUBREC ([issue 3879](https://github.com/eclipse-mosquitto/mosquitto/issues/3879)). After 16 refusals it delivers no further QoS 1 or QoS 2 message on that connection. |
+
+Reason given: the loss of one message that nobody asked for is smaller than the silent stop of all messages. MQTT.js 5.18.1, Paho and the HiveMQ client for Java accept such a message too.
+
+Consequences, added by the pull request author:
+
+- The client never sends a PUBREC with an error code, so MQTT-4.3.3-9 is out of profile again.
+- The `refused` event carries QoS 1 only, and the new `dropped` event QoS 2.
+- A client with a handler for QoS 1 accepts a Maximum Packet Size of 4 again, because only a refusing PUBACK takes 5 bytes.
 
 ## The session journal is a segment of checksummed commit frames
 

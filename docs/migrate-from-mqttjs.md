@@ -31,7 +31,8 @@ MQTT.js gives you one client object that hides the connection. It queues your ca
 | QoS 1 and QoS 2 publishes that a lost connection interrupts | With the default `clean: true`, a publish without its PUBACK or PUBREC is sent again after the reconnect, in a new broker session, so the message can arrive twice. With `clean: false` and MQTT 5, a publish that was sent fails when the broker lost the session | Rejected by default. The next `connected` event lists those that were written as [uncertain](reconnect.md#lost-publications). With `resume: true`, the client continues them when the broker kept the session |
 | Connection errors | `error` and `close` events | The promise of the call rejects, and `onSessionEnd` or `onReconnect` reports the end |
 | Received messages | One `message` event | [`onUnhandledMessage`](qos1-receive.md#a-message-without-a-handler) for every message, a handler for each QoS, or [a handler for one subscription](subscription-handlers.md) |
-| A QoS 1 or QoS 2 message without a listener | Acknowledged with success | Refused with reason code 0x83 |
+| A QoS 1 message without a listener | Acknowledged with success | Refused with reason code 0x83, with a `refused` event for `onDiagnostic` |
+| A QoS 2 message without a listener | Acknowledged with success | Acknowledged with success, with a `dropped` event for `onDiagnostic` |
 | Acknowledgment of a QoS 1 message | Sent after the `message` listeners returned | Sent after the promise of your handler fulfilled |
 | A handler that throws at QoS 1 or QoS 2 | The exception leaves the client | The session ends without the acknowledgment |
 | Many publishes at once | No limit | 32 pending publications by default. More reject with `ERR_MQTT_CAPACITY` unless you pass `wait: true` |
@@ -233,7 +234,7 @@ A successful PUBACK says that the broker accepted the message. It does not say t
 | `resubscribe` | `subscriptions` of the reconnecting client |
 | `will.properties.willDelayInterval` | `will.delayInterval`. The other Will properties are also fields of `will` |
 | `username`, `password` | The same names. `password` is a string or a `Uint8Array` |
-| `ca`, `cert`, `key`, `pfx`, `servername`, `ALPNProtocols` | The same names inside `tls` for TCP. [TCP TLS](tcp-tls.md) |
+| `ca`, `cert`, `key`, `pfx`, `servername`, `ALPNProtocols` | Use the same names inside `tls` for TCP and Node WebSocket. [TCP TLS](tcp-tls.md) |
 | `rejectUnauthorized: false` | Not available. Pass the certificate of your authority as `ca` |
 | `transformWsUrl` | Pass a function to `createReconnectingClient` that builds the factory with a fresh URL. It runs for each attempt |
 | `incomingStore`, `outgoingStore` | `sessionState`, in memory only |

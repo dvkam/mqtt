@@ -1,4 +1,4 @@
-import { notifyObserver, packetReceiver, packetSender, type DiagnosticObserver } from './diagnostics.js';
+import { notifyObserver, packetReceiver, packetSender, type ClientDiagnostic, type DiagnosticObserver } from './diagnostics.js';
 import { endingFailure, invalidOption, MqttError, transportFailure } from './mqttError.js';
 import { ProtocolInputError } from './protocolInputError.js';
 import type { PublishMessage } from './messageProperties.js';
@@ -141,9 +141,9 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
    * `onQosTwoMessage` where they are absent, so with it alone the client can subscribe at QoS 2. The client acknowledges
    * the message after the handler returns or its promise fulfills. A handler that throws or rejects ends the session.
    *
-   * Without a handler for a QoS 1 or QoS 2 message, the client refuses it with reason code 0x83 in PUBACK or PUBREC, and
-   * the session goes on. The broker does not send a refused message again (MQTT-4.4.0-2). A QoS 0 message without a
-   * handler is dropped.
+   * Without a handler for a QoS 1 message, the client refuses it with reason code 0x83 in PUBACK. It accepts and drops a
+   * QoS 2 message without a handler. `onDiagnostic` reports both, the session goes on, and the broker does not send the
+   * message again. A QoS 0 message without a handler is dropped too.
    */
   onUnhandledMessage?: SubscriptionHandler<Bytes>;
 }
@@ -516,8 +516,8 @@ class PortableClient<Bytes extends Uint8Array> {
     }
     const { maximumPacketSize } = packet;
     // MQTT-3.2.2-15 forbids sending a packet over the limit. The client's PUBACK takes 4 bytes. One that refuses a message
-    // takes 5, and a client with a handler for every QoS up to the broker's Maximum QoS never refuses one.
-    if (maximumPacketSize !== undefined && maximumPacketSize < (this.acknowledgedQos >= (maximumQoS ?? 2) ? 4 : 5)) {
+    // takes 5, and only a client without a handler for QoS 1 refuses one.
+    if (maximumPacketSize !== undefined && maximumPacketSize < (this.acknowledgedQos > 0 || maximumQoS === 0 ? 4 : 5)) {
       pending({ cmd: 'connack', error: 'Unsupported broker Maximum Packet Size' });
       return;
     }
@@ -820,7 +820,7 @@ class PortableClient<Bytes extends Uint8Array> {
         const accepted = routes !== undefined || handler !== undefined;
         await this.sendPacket({ cmd: 'puback', messageId, reasonCode: accepted ? 0 : unhandledReason });
         this.wrote = true;
-        if (!accepted) this.reportRefusal(1);
+        if (!accepted) this.reportUnhandled({ kind: 'refused', qos: 1 });
       }, 'inbound-publish');
     } catch (reason) {
       this.failInbound(reason);
@@ -848,7 +848,6 @@ class PortableClient<Bytes extends Uint8Array> {
     // Declared outside the try block. A closure that captured a variable of the block would make each delivery allocate a
     // context for it.
     let deliver = earlier !== 'delivered';
-    let accepted = true;
     try {
       if (earlier === 'handling') {
         // The operation deadline covers the wait, as it covers a handler of this connection.
@@ -860,9 +859,8 @@ class PortableClient<Bytes extends Uint8Array> {
         if (deliver) {
           const routes = this.inboundRoutes.size === 0 ? undefined : this.takeRoutes(packet);
           const handler = this.onQosTwoMessage;
-          accepted = routes !== undefined || handler !== undefined;
           // A delivered record of an earlier connection is about another message by now. It must not outlive this one when
-          // the client refuses it (MQTT-4.3.3-9) or its handler fails, and `release` is the step that a store makes durable.
+          // its handler fails, and `release` is the step that a store makes durable.
           inbound.release(messageId);
           const delivery = inbound.begin(messageId);
           try {
@@ -873,19 +871,19 @@ class PortableClient<Bytes extends Uint8Array> {
           }
           // The handler can settle after its connection ended, so its outcome reaches the record through the token of
           // this delivery, whatever became of this operation.
-          if (accepted) inbound.delivered(messageId, delivery);
-          else inbound.failed(messageId, delivery);
+          inbound.delivered(messageId, delivery);
+          // The client accepts a message that no handler takes. A refusing PUBREC would make Mosquitto stop the delivery
+          // on this connection, and the broker does not send a refused message again either (MQTT-4.4.0-2).
+          if (routes === undefined && handler === undefined) this.reportUnhandled({ kind: 'dropped', qos: 2 });
         } else {
           this.inboundRoutes.delete(packet);
           // `answer` says why a write does not start while the client handles the packet that causes it.
           await Promise.resolve();
         }
         if (this.failure || this.closing) return;
-        const reasonCode = accepted ? 0 : unhandledReason;
-        if (this.session?.commit === undefined) this.advanceExchange('pubrec', messageId, reasonCode);
-        await this.sendPacket({ cmd: 'pubrec', messageId, reasonCode });
+        if (this.session?.commit === undefined) this.advanceExchange('pubrec', messageId);
+        await this.sendPacket({ cmd: 'pubrec', messageId, reasonCode: 0 });
         this.wrote = true;
-        if (!accepted) this.reportRefusal(2);
       }, 'inbound-publish');
     } catch (reason) {
       this.failInbound(reason);
@@ -894,8 +892,8 @@ class PortableClient<Bytes extends Uint8Array> {
     }
   }
 
-  private reportRefusal(qos: 1 | 2): void {
-    if (this.onDiagnostic !== undefined) void notifyObserver(this.onDiagnostic, { kind: 'refused', qos });
+  private reportUnhandled(event: ClientDiagnostic): void {
+    if (this.onDiagnostic !== undefined) void notifyObserver(this.onDiagnostic, event);
   }
 
   /** A handler that failed, or an acknowledgment that could not be written, ends the session. */
@@ -908,14 +906,14 @@ class PortableClient<Bytes extends Uint8Array> {
 
   /**
    * The client writes a PUBREC or PUBCOMP next, after any commit that it had to wait for. From then on the broker may
-   * send the PUBREL, or another publication. A PUBREC that refuses the publication ends its exchange, as a PUBCOMP does.
-   * The state changes before the write, because the broker can answer before the write settles.
+   * send the PUBREL, or another publication. The state changes before the write, because the broker can answer before the
+   * write settles.
    */
-  private advanceExchange(cmd: 'pubrec' | 'pubcomp', messageId: number, reasonCode: number): void {
+  private advanceExchange(cmd: 'pubrec' | 'pubcomp', messageId: number): void {
     const exchange = this.inboundExchanges.get(messageId);
-    if (cmd === 'pubrec' && reasonCode < 128) {
+    if (cmd === 'pubrec') {
       if (exchange === 'received') this.inboundExchanges.set(messageId, 'acknowledged');
-    } else if (exchange === (cmd === 'pubrec' ? 'received' : 'released')) {
+    } else if (exchange === 'released') {
       this.inboundExchanges.delete(messageId);
       this.inboundOutstanding -= 1;
     }
@@ -1020,7 +1018,7 @@ class PortableClient<Bytes extends Uint8Array> {
     try {
       await this.operations.run(async () => {
         await Promise.resolve();
-        if (endsExchange && this.session?.commit === undefined) this.advanceExchange('pubcomp', packet.messageId, 0);
+        if (endsExchange && this.session?.commit === undefined) this.advanceExchange('pubcomp', packet.messageId);
         await this.sendPacket(packet);
         this.wrote = true;
       }, 'inbound-publish');
@@ -1239,7 +1237,7 @@ class PortableClient<Bytes extends Uint8Array> {
         // MQTT-3.14.4-1: nothing follows a DISCONNECT that became due during the wait. A session that ended before the
         // call has no wait, and its change may not be durable either.
         if (this.writesEnded) throw this.writesEnded;
-        this.advanceExchange(packet.cmd, packet.messageId, packet.reasonCode);
+        this.advanceExchange(packet.cmd, packet.messageId);
       }
       await send(packet, waitForDrain);
     };

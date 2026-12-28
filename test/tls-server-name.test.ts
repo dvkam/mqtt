@@ -78,11 +78,11 @@ async function webSocketBroker(certificate: Certificate, address: string) {
   const port = portOf(server);
   return {
     arrivals,
-    connect: async (host: string) =>
+    connect: async (host: string, servername?: string) =>
       createWebSocketClient({
         url: `wss://${host.includes(':') ? `[${host}]` : host}:${port}`,
         clientId: 'tls-server-name',
-        ca,
+        tls: { ca, servername },
       }).connect(),
     [Symbol.dispose]() {
       server.close();
@@ -112,11 +112,11 @@ describe.each([
     using broker = await startBroker('localhost', address);
     await expect(broker.connect(address)).rejects.toMatchObject({ code: 'ERR_TLS_CERT_ALTNAME_INVALID' });
   });
-});
 
-test('sends and verifies the server name that the application gives for an address', async () => {
-  using broker = await tcpBroker('localhost', '::1');
-  const session = await broker.connect('::1', 'localhost');
-  expect(broker.arrivals).toEqual([{ address: '::1', serverName: 'localhost' }]);
-  await session.disconnect();
+  test('sends and verifies the server name that the application gives for an address', async () => {
+    using broker = await startBroker('localhost', '::1');
+    const session = await broker.connect('::1', 'localhost');
+    expect(broker.arrivals).toEqual([{ address: '::1', serverName: 'localhost' }]);
+    await session.disconnect();
+  });
 });

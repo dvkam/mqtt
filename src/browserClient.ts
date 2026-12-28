@@ -74,9 +74,9 @@ export interface BrowserClientOptions extends PublicationLimits, SubscriptionLim
    * `onQosTwoMessage` where they are absent, so with it alone the client can subscribe at QoS 2. The client acknowledges
    * the message after the handler returns or its promise fulfills. A handler that throws or rejects ends the session.
    *
-   * Without a handler for a QoS 1 or QoS 2 message, the client refuses it with reason code 0x83 in PUBACK or PUBREC, and
-   * the session goes on. The broker does not send a refused message again (MQTT-4.4.0-2). A QoS 0 message without a
-   * handler is dropped.
+   * Without a handler for a QoS 1 message, the client refuses it with reason code 0x83 in PUBACK. It accepts and drops a
+   * QoS 2 message without a handler. `onDiagnostic` reports both, the session goes on, and the broker does not send the
+   * message again. A QoS 0 message without a handler is dropped too.
    */
   onUnhandledMessage?: NonNullable<PortableOptions['onUnhandledMessage']>;
 }

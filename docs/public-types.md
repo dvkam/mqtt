@@ -28,7 +28,7 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `PublishMessage`, `ReceivedPacket` | `mqtt/portable` | A QoS 0 message and the union of packets a session can receive. |
 | `BrokerPacket`, `ClientPacket` | `mqtt/portable`, `mqtt/codec` | Packets sent by the broker and by the client, respectively. |
 | `PacketDecoder`, `encodePacket`, `WirePacket`, `WillMessage` | `mqtt/codec` | Incremental decoding, packet encoding, the packet union and the Will carried by CONNECT. |
-| `WebSocketClientOptions` | `mqtt/ws` | URL, TLS and agent options, session options and local write budget |
+| `WebSocketClientOptions` | `mqtt/ws` | Pass the URL, optional `tls` and `agent`, session options and local write budget here. |
 | `NodeMessage`, `NodeQosOneMessage`, `NodeQosTwoMessage` | `mqtt` | Received QoS 0, 1 and 2 PUBLISH as a flat object with a mutable Buffer payload |
 | `BrowserClientOptions` | `mqtt/browser` | URL, session options, cancellation and independent byte and packet budgets |
 | `BrowserMessage`, `BrowserQosOneMessage`, `BrowserQosTwoMessage` | `mqtt/browser` | Received QoS 0, 1 and 2 PUBLISH as a flat object with a mutable Uint8Array payload |
@@ -62,7 +62,7 @@ The client calls message handlers and observers without a receiver. If a method 
 
 Register `onQosOneMessage` before requesting a QoS 1 subscription. Its message adds a packet identifier and a DUP flag, with the same platform-specific payload type. The client acknowledges the delivery after that handler succeeds. See [inbound QoS 1 delivery](qos1-receive.md). A QoS 2 subscription needs `onQosTwoMessage` and `onQosOneMessage`, and `connect()` rejects a client that has `onQosTwoMessage` alone. The client calls `onQosTwoMessage` for each QoS 2 publication and sends PUBREC after the handler succeeds. A duplicate PUBLISH of the same exchange calls it again only when the earlier call failed. See [QoS 2](qos2.md#receive-at-qos-2).
 
-`onUnhandledMessage` receives each message that no other handler takes, at every QoS, and its type is `SubscriptionHandler`. It can replace any of the other three handlers or all of them. The client refuses a QoS 1 or QoS 2 message that [no handler takes](qos1-receive.md#a-message-without-a-handler).
+`onUnhandledMessage` receives each message that no other handler takes, at every QoS, and its type is `SubscriptionHandler`. It can replace any of the other three handlers or all of them. A message that [no handler takes](qos1-receive.md#a-message-without-a-handler) is refused at QoS 1 and dropped at QoS 2, and `ClientDiagnostic` has a `refused` and a `dropped` event for the two cases.
 
 Node and browser factories share a session interface. Repeated `connect()` calls return the same promise. Browser declarations compile using DOM libraries with no Node ambient types. Factory options hold the requested client identifier. `session.connection.clientId` exposes the identifier accepted for that connection. `createReconnectingClient` builds a new factory for each attempt, so this promise identity holds for each factory. A one-shot factory resumes a session when it gets `cleanStart: false` and the `SessionState` an earlier factory used. After [an unanswered Clean Start](connack-agreement.md#an-unanswered-clean-start) for a state that held a session, the next connection needs `cleanStart: true`. A session state that survives a process restart remains under #14, and identity continuity under #19.
 
@@ -170,4 +170,4 @@ Set `onSessionEnd` on a TCP, Node WebSocket, browser or custom transport client 
 
 The callback is queued once. Its return value never delays socket closure or protocol settlement, and thrown or rejected callbacks leave the first outcome intact. Application cancellation of a message consumer is separate from cancellation of its session.
 
-`TcpTlsOptions` names the native TLS settings accepted by `TcpClientOptions.tls`. See the [TCP TLS guide](tcp-tls.md).
+`TcpTlsOptions` names the native TLS settings accepted by `TcpClientOptions.tls` and `WebSocketClientOptions.tls`. See the [TCP TLS guide](tcp-tls.md).

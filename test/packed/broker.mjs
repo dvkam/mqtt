@@ -74,7 +74,14 @@ const encryptedTcp = process.env['MQTT_TEST_TLS'] === '1';
 const tcpTlsOptions = encryptedTcp ? { ca, cert, key, rejectUnauthorized: false, checkServerIdentity: () => undefined } : undefined;
 const factory =
   url !== undefined && url !== ''
-    ? createWebSocketClient({ ...options, url, ca, cert, key, agent, maxWebSocketMessageBytes: 4096, maxPacketBytes: 4096 })
+    ? createWebSocketClient({
+        ...options,
+        url,
+        tls: url.startsWith('wss:') ? { ca, cert, key } : undefined,
+        agent,
+        maxWebSocketMessageBytes: 4096,
+        maxPacketBytes: 4096,
+      })
     : createTcpClient({
         ...options,
         host: process.env['MQTT_TEST_HOST'] ?? '127.0.0.1',

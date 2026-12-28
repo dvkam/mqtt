@@ -452,7 +452,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
   const onDiagnostic = (event: ClientDiagnostic): void => {
     if (event.kind === 'packet') appendLog('diagnostics', `${event.direction} ${event.command}`);
     else if (event.kind === 'connection') appendLog('diagnostics', `connection ${event.state}`);
-    else appendLog('diagnostics', `refused a QoS ${String(event.qos)} message without a handler`);
+    else appendLog('diagnostics', `${event.kind} a QoS ${String(event.qos)} message without a handler`);
     emit();
   };
 
