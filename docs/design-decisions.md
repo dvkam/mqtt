@@ -50,6 +50,8 @@ Consequence: a QoS 2 message no longer waits for the PUBREL of the message befor
 
 What follows: running several handlers at once stays open.
 
+Update, 28 December 2026: the owner chose 16 as the default. With 1, a client on a connection with 20 ms of delay received 45 QoS 1 messages per second. MQTT 5 section 3.1.2.11.3 makes the broker assume 65,535 when CONNECT names no value, and MQTT.js 5.18.1 and the HiveMQ MQTT client for Java use 65,535. Mosquitto limits a client to 20 messages in flight and EMQX to 32 by default, so on a connection with delay 16 gives four fifths of the rate that Mosquitto allows and half of the rate that EMQX allows, and it bounds the waiting messages at 16 times `maxPacketBytes`. A value of 1 stays available, and with it a lost connection repeats at most one QoS 1 message.
+
 ## A lease on the session state, and a commit that the client waits for
 
 Written on 29 November 2026 (UTC), for [#14](https://github.com/dvkam/mqtt/issues/14). This is the second step of the journal design that the entry "The session journal is a segment of checksummed commit frames" describes. The options below were not put to the owner as a question. The first question was part of the design, whose recommendation the working session took as the plan. The pull request author chose among the others, and the owner has not accepted any of them yet. Status: in the pull request for `feat/session-lease`, not merged when this entry was written. No store that writes to a disk exists yet, and no public option changes.

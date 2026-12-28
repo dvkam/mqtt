@@ -441,7 +441,7 @@ test('a PUBREL that arrives while the PUBREC waits for its commit is a protocol 
 });
 
 test('MQTT-3.3.4-9: a PUBCOMP that waits for its commit gives no place back in the Receive Maximum', async () => {
-  const { store, peer, sent } = await open({}, { onQosOneMessage() {}, onQosTwoMessage() {} });
+  const { store, peer, sent } = await open({}, { receiveMaximum: 1, onQosOneMessage() {}, onQosTwoMessage() {} });
   peer.connection(0).deliver(inbound(7));
   await settle();
   store.flush();

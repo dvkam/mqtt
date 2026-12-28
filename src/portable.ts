@@ -104,7 +104,7 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
    * How many QoS 1 and QoS 2 publications the broker may send before the client acknowledged them, an integer from 1 to
    * 65,535. The client sends it as the CONNECT Receive Maximum when it has a QoS 1 or QoS 2 handler. Handlers run one at
    * a time in arrival order, and the publications behind the running one wait in memory. They can take
-   * `receiveMaximum` times `maxPacketBytes`. Defaults to 1.
+   * `receiveMaximum` times `maxPacketBytes`, which is 16 MiB with the defaults of both. Defaults to 16.
    */
   receiveMaximum?: number;
   /** The largest packet the transport accepts, sent as the CONNECT Maximum Packet Size. Without it CONNECT has none. */
@@ -168,9 +168,13 @@ export function resolveKeepAlive(value: unknown): number {
   return value === 0 ? 0 : value;
 }
 
-/** Validate and capture CONNECT Receive Maximum, defaulting to 1. */
+/**
+ * Validate and capture CONNECT Receive Maximum. Without a value MQTT 5 section 3.1.2.11.3 makes the broker assume 65,535,
+ * so the client names its default. 16 keeps a connection with delay busy and bounds the messages that wait in memory. It
+ * is below what common brokers have in flight for one client, which is 20 for Mosquitto and 32 for EMQX.
+ */
 export function resolveReceiveMaximum(value: unknown): number {
-  if (value === undefined) return 1;
+  if (value === undefined) return 16;
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 65_535)
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT receiveMaximum must be an integer from 1 to 65535');
   return value;

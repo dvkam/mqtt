@@ -56,6 +56,8 @@ function setup(script: Readonly<ExchangeScript> = {}) {
       sessionExpiryInterval: 60,
       sessionState,
       cleanStart: ends.length === 1,
+      // One place in the Receive Maximum, so each test shows when a publication takes it and gives it back.
+      receiveMaximum: 1,
       onQosOneMessage() {},
       async onQosTwoMessage({ topic, dup }: Readonly<{ topic: string; dup: boolean }>) {
         calls.push(topic + (dup ? ' dup' : ''));

@@ -96,7 +96,7 @@ async function receiver(
 }
 
 test.each([
-  [undefined, 1],
+  [undefined, 16],
   [1, 1],
   [8, 8],
   [65_535, 65_535],
@@ -319,13 +319,13 @@ test('MQTT-4.6.0-3: a resumed session answers a delivered QoS 2 publication in i
 test('the PUBCOMP for an exchange of an earlier connection gives no place back in the Receive Maximum', async () => {
   const resume = async () => {
     const sessionState = createSessionState();
-    const first = await receiver({}, {}, sessionState);
+    const first = await receiver({ receiveMaximum: 1 }, {}, sessionState);
     first.connection.deliver(publish(1, 2));
     await settle();
     await first.handler.finish();
     first.connection.end();
     await settle();
-    return receiver({ cleanStart: false }, { connack: () => ({ sessionPresent: true }) }, sessionState);
+    return receiver({ receiveMaximum: 1, cleanStart: false }, { connack: () => ({ sessionPresent: true }) }, sessionState);
   };
   const exceeded = await resume();
   exceeded.connection.deliver(pubrel(1));
