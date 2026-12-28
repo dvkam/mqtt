@@ -615,8 +615,9 @@ class PortableClient<Bytes extends Uint8Array> {
       const resends: Resumed<OutgoingPublication>[] = [];
       for (const [messageId, publication, released] of resumed) {
         const identifier = this.identifiers.claim(messageId);
-        if (publication.qos === undefined) resends.push([publication, identifier]);
-        else resends.push([publication, identifier, released ? 'release' : 'publish']);
+        const { topic, payloadBytes, propertyBytes, qos } = publication;
+        const release = this.publications.restore(topic, payloadBytes, propertyBytes, qos ?? 1);
+        resends.push([publication, identifier, qos === undefined ? undefined : released ? 'release' : 'publish', release]);
       }
       this.resendPhase = { waiting: [], unwritten: resends.length };
       outbound.resume(resends, this.transmitter(true));

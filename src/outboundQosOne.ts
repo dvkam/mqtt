@@ -59,13 +59,18 @@ type Release = (messageId: number, completion: Readonly<Promise<number>>, resent
  * An exchange that a resumed session continues, with the Packet Identifier lease the caller claimed for it. `phase` is
  * absent at QoS 1. At QoS 2, `publish` sends the PUBLISH again and `release` sends only the PUBREL.
  */
-export type Resumed<Item> = readonly [outgoing: Item, identifier: IdentifierLease, phase?: 'publish' | 'release'];
+export type Resumed<Item> = readonly [
+  outgoing: Item,
+  identifier: IdentifierLease,
+  phase?: 'publish' | 'release' | undefined,
+  releaseBudget?: () => void,
+];
 
 function ignore(): void {}
 
 /** A publication of an earlier connection that a resumed session sends again. No caller waits for it. */
-function resentPublication<Item>(outgoing: Item): Publication<Item> {
-  return { outgoing, releaseBudget: ignore, resolve: ignore, reject: ignore, cancellation: undefined };
+function resentPublication<Item>(outgoing: Item, releaseBudget: () => void): Publication<Item> {
+  return { outgoing, releaseBudget, resolve: ignore, reject: ignore, cancellation: undefined };
 }
 
 /** A PUBLISH of an earlier connection that waits for a quota slot. `twoPhase` is true at QoS 2. */
@@ -197,8 +202,8 @@ export class OutboundQosOne<Item> {
   resume(entries: readonly Resumed<Item>[], retransmit: Transmit<Item>): void {
     this.retransmit = retransmit;
     this.holding = true;
-    for (const [outgoing, identifier, phase] of entries) {
-      const publication = resentPublication(outgoing);
+    for (const [outgoing, identifier, phase, releaseBudget = ignore] of entries) {
+      const publication = resentPublication(outgoing, releaseBudget);
       if (phase === 'release') this.startTwoPhase(publication, identifier, true, true);
       else this.resends.push({ publication, identifier, twoPhase: phase === 'publish' });
     }

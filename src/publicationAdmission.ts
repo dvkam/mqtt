@@ -118,6 +118,14 @@ export class PublicationAdmission {
     return this.admit(size);
   }
 
+  /**
+   * Counts a publication that a resumed session continues. It gets its place and bytes even when the limits have no room,
+   * because the broker may already hold it. New publications then wait or reject until enough exchanges ended.
+   */
+  restore(topic: string, payloadBytes: number, propertyBytes: number, qos: 1 | 2): () => void {
+    return this.admit(publishSize(utf8Length(topic), payloadBytes, propertyBytes, qos));
+  }
+
   stop(error: Readonly<Error>): void {
     this.stopped ??= error;
     for (let waiter = this.head; waiter !== undefined; waiter = waiter.next) {

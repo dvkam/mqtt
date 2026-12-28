@@ -12,7 +12,8 @@
 \* Wait adds a blocked publish. Cancel removes it on abort. Reserve covers both immediate admission and the head
 \* claiming its place after a wake. The head stays queued until that claim, including while its promise is ready.
 \* Not modeled: The Maximum Packet Size check, the publishSize formula, the QoS 1 queue, which QosOneOutbound
-\* covers, and QoS 0 writes that wait for resends.
+\* covers, QoS 0 writes that wait for resends, and restore, which counts the publications of a resumed session even
+\* above the limits of the new connection.
 EXTENDS Naturals, FiniteSets, Sequences
 CONSTANT Fault
 VARIABLES held, reserved, retired, controlSent, waiting, overtaken
