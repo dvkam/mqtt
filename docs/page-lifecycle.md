@@ -56,7 +56,7 @@ So while the tab is hidden, a `timeoutMs` deadline can pass up to 1 second late.
 - When the client waits for its retry timer, `retryNow()` starts the attempt at once.
 - When an attempt is open, the check does nothing and reports `connecting`. The overdue deadline ends that attempt, and the client then waits its backoff delay before the next attempt. With the default `maxDelayMs`, that delay is 30,000 milliseconds at most.
 
-The Keep Alive timer is such a chain as well, because each run arms the next. With the default `keepAlive` of 60, a PINGREQ is due 45 seconds after the last write. If it runs 1 minute late, the gap is 105 seconds, and a broker may close the connection after 90. A page that must stay connected while hidden can set `keepAlive` to 120 or more. The PINGREQ is then due after 90 seconds and runs within 150 seconds, before the 180 seconds that the broker allows.
+The Keep Alive timer is such a chain as well, because each run arms the next. With the default `keepAlive` of 60, a PINGREQ is due at the latest 45 seconds after the last write. If it runs 1 minute late, the gap is 105 seconds, and a broker may close the connection after 90. A page that must stay connected while hidden can set `keepAlive` to 120 or more. The PINGREQ is then due after 90 seconds and runs within 150 seconds, before the 180 seconds that the broker allows.
 
 Firefox and Safari throttle the timers of hidden tabs by rules of their own. No check here measured them.
 

@@ -166,6 +166,10 @@ type Acknowledgment =
 
 interface KeepAlive {
   readonly idleLimitMs: number;
+  readonly checkMs: number;
+  checkedAt: number;
+  /** No write completed between this time and the last check. */
+  idleSince: number;
   timer?: ReturnType<typeof setTimeout> | number;
 }
 
@@ -197,8 +201,10 @@ class PortableClient<Bytes extends Uint8Array> {
   private writesEnded?: Error;
   private pendingAck?: (packet: Acknowledgment) => void;
   private keepAlive?: KeepAlive;
-  // When the last write other than a QoS 0 PUBLISH completed. `qosZeroWrites` keeps the time of the QoS 0 writes.
-  private lastWriteAt = 0;
+  // Whether a write completed since the last Keep Alive check. `qosZeroWrites` has the flag of the QoS 0 writes.
+  private wrote = false;
+  // When the last PINGREQ was sent. A late check must not take the PINGREQ of a moment ago for an overdue one.
+  private pingAt = 0;
   private automaticPing?: Promise<void>;
   private readonly pendingOperations = new Set<(error: Readonly<Error>) => void>();
   private failure?: Error;
@@ -455,6 +461,7 @@ class PortableClient<Bytes extends Uint8Array> {
   }
 
   async open(acceptConnection?: (connection: ReadonlyDeep<ConnectionInfo>) => void): Promise<ConnectionInfo> {
+    const connectAt = performance.now();
     const reply = await this.exchange(
       {
         cmd: 'connect',
@@ -510,7 +517,7 @@ class PortableClient<Bytes extends Uint8Array> {
       outbound.resume(resends, this.transmitter(true));
     }
     this.activation = 'active';
-    if (keepAlive > 0) this.startKeepAlive(keepAlive * 1000);
+    if (keepAlive > 0) this.startKeepAlive(keepAlive * 1000, connectAt);
     this.advanceInbound();
     const interrupted = this.reportConnection('active');
     if (interrupted) throw interrupted;
@@ -608,7 +615,7 @@ class PortableClient<Bytes extends Uint8Array> {
         if (this.failure || this.closing) return;
         this.inboundPhase = 'acknowledging';
         await this.sendPacket({ cmd: 'puback', messageId, reasonCode: 0 });
-        this.lastWriteAt = performance.now();
+        this.wrote = true;
       }, 'inbound-publish');
     } catch (reason) {
       this.failInbound(reason);
@@ -657,7 +664,7 @@ class PortableClient<Bytes extends Uint8Array> {
         if (this.failure || this.closing) return false;
         this.inboundPhase = 'releasing';
         await this.sendPacket({ cmd: 'pubrec', messageId, reasonCode: 0 });
-        this.lastWriteAt = performance.now();
+        this.wrote = true;
         return true;
       }, 'inbound-publish');
     } catch (reason) {
@@ -765,7 +772,7 @@ class PortableClient<Bytes extends Uint8Array> {
     void this.run(async () => {
       await Promise.resolve();
       await this.sendPacket(packet);
-      this.lastWriteAt = performance.now();
+      this.wrote = true;
     }, 'inbound-publish')
       .catch(this.failInbound.bind(this))
       .finally(() => {
@@ -1113,7 +1120,7 @@ class PortableClient<Bytes extends Uint8Array> {
   private async sendIdentified(packet: ClientPacket, fallback: string): Promise<void> {
     try {
       await this.sendPacket(packet);
-      this.lastWriteAt = performance.now();
+      this.wrote = true;
     } catch (reason) {
       const failure = transportFailure(reason, fallback);
       if (
@@ -1142,51 +1149,64 @@ class PortableClient<Bytes extends Uint8Array> {
 
   private async exchangePing(background = false): Promise<void> {
     if (this.closing && (!background || !this.drainingPublications)) throw closingError();
+    this.pingAt = performance.now();
     await this.exchange({ cmd: 'pingreq' }, (ack) => ack.cmd === 'pingresp', background);
   }
 
   /**
    * MQTT-3.1.2-20 allows at most the Keep Alive between two packets. The idle limit is three quarters of it, so a late
-   * timer and a slow write still fit.
+   * timer and a slow write still fit. A write only sets a flag, because reading the clock would add to the cost of each
+   * message. The timer looks at the flag every quarter of the interval. A write that it finds came after the check before,
+   * so the idle time counts from that check, or from a later PINGREQ.
    */
-  private startKeepAlive(intervalMs: number): void {
-    this.keepAlive = { idleLimitMs: intervalMs * 0.75 };
+  private startKeepAlive(intervalMs: number, connectAt: number): void {
+    this.keepAlive = { idleLimitMs: intervalMs * 0.75, checkMs: intervalMs * 0.25, checkedAt: connectAt, idleSince: connectAt };
     this.scheduleKeepAlive();
   }
 
   private scheduleKeepAlive(): void {
-    const keepAlive = this.keepAlive;
-    if (!keepAlive || keepAlive.timer !== undefined) return;
-    const remaining = () => Math.max(this.lastWriteAt, this.qosZeroWrites.lastWriteAt) + keepAlive.idleLimitMs - performance.now();
+    const { keepAlive } = this;
+    if (!keepAlive) return;
+    const idleLeft = keepAlive.idleSince + keepAlive.idleLimitMs - performance.now();
     const timer = setTimeout(
       () => {
-        keepAlive.timer = undefined;
-        if (remaining() > 0) {
-          this.scheduleKeepAlive();
-          return;
-        }
-        if (this.pendingAck) {
-          void this.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT Keep Alive deadline expired')).catch(() => {});
-          return;
-        }
-        // Starting the automatic PINGREQ begins the next interval.
-        this.lastWriteAt = performance.now();
-        // Publish the owner before sending so a call from a diagnostic or transport callback can join it.
-        this.automaticPing = Promise.resolve().then(async () => {
-          try {
-            await this.exchangePing(true);
-          } finally {
-            this.automaticPing = undefined;
-          }
-        });
-        void this.automaticPing.catch(() => {});
-        this.scheduleKeepAlive();
+        this.checkKeepAlive();
       },
-      Math.max(0, Math.ceil(remaining())),
+      Math.max(0, Math.ceil(Math.min(idleLeft, keepAlive.checkMs))),
     );
     keepAlive.timer = timer;
     // The connection keeps a Node process running. This timer does not.
     if (typeof timer === 'object') timer.unref();
+  }
+
+  private checkKeepAlive(): void {
+    const { keepAlive } = this;
+    if (!keepAlive) return;
+    const now = performance.now();
+    if (this.wrote || this.qosZeroWrites.wrote) {
+      this.wrote = false;
+      this.qosZeroWrites.wrote = false;
+      keepAlive.idleSince = Math.max(keepAlive.checkedAt, this.pingAt);
+    }
+    keepAlive.checkedAt = now;
+    if (now - keepAlive.idleSince >= keepAlive.idleLimitMs) {
+      if (this.pendingAck) {
+        void this.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT Keep Alive deadline expired')).catch(() => {});
+        return;
+      }
+      // Starting the automatic PINGREQ begins the next interval.
+      keepAlive.idleSince = now;
+      // Publish the owner before sending so a call from a diagnostic or transport callback can join it.
+      this.automaticPing = Promise.resolve().then(async () => {
+        try {
+          await this.exchangePing(true);
+        } finally {
+          this.automaticPing = undefined;
+        }
+      });
+      void this.automaticPing.catch(() => {});
+    }
+    this.scheduleKeepAlive();
   }
 
   private stopKeepAlive(): void {
@@ -1346,7 +1366,7 @@ class PortableClient<Bytes extends Uint8Array> {
       return await this.run(
         async () => {
           const sent = this.sendPacket(packet).then(() => {
-            this.lastWriteAt = performance.now();
+            this.wrote = true;
           });
           const [received] = await Promise.all([ack, sent]);
           return received;

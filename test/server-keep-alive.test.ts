@@ -115,7 +115,8 @@ test('the broker override schedules an idle PINGREQ and successful writes defer 
 
   await vi.advanceTimersByTimeAsync(600);
   await client.publish('ci/idle', 'hello');
-  await vi.advanceTimersByTimeAsync(749);
+  // The idle time counts from the check at 500 ms, the last one before the write.
+  await vi.advanceTimersByTimeAsync(649);
   expect(peer.commands).toEqual([1, 3]);
   await vi.advanceTimersByTimeAsync(1);
   expect(peer.commands).toEqual([1, 3, 12]);
@@ -347,6 +348,42 @@ test('no two packets of an idle client are further apart than the Keep Alive', a
   await client.disconnect();
 });
 
+test.each([1, 100, 249, 250, 251, 499, 500, 600, 749])(
+  'after a write %i ms into the interval, PINGREQ goes out between half and three quarters of the Keep Alive later',
+  async (offset) => {
+    vi.useFakeTimers();
+    const peer = scriptedPeer();
+    const client = await peer.factory.connect();
+    await vi.advanceTimersByTimeAsync(offset);
+    await client.publish('ci/idle', 'hello');
+    await vi.advanceTimersByTimeAsync(499);
+    expect(peer.commands).toEqual([1, 3]);
+    await vi.advanceTimersByTimeAsync(251);
+    expect(peer.commands).toEqual([1, 3, 12]);
+    peer.answerPing();
+    await client.disconnect();
+  },
+);
+
+test('a check that runs late does not end the session for a ping that was sent a moment before', async () => {
+  vi.useFakeTimers();
+  const peer = scriptedPeer(undefined, undefined, 3000);
+  const client = await peer.factory.connect();
+  // The clock moves on without a timer, as in a tab whose timers the browser holds back.
+  const now = vi.spyOn(performance, 'now');
+  const start = performance.now();
+  now.mockReturnValue(start + 740);
+  const ping = client.ping();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(peer.commands).toEqual([1, 12]);
+  now.mockReturnValue(start + 752);
+  await vi.advanceTimersByTimeAsync(250);
+  now.mockRestore();
+  peer.answerPing();
+  await expect(ping).resolves.toBeUndefined();
+  await client.disconnect();
+});
+
 test('client Keep Alive schedules automatic PINGREQ when the broker omits Server Keep Alive', async () => {
   vi.useFakeTimers();
   const peer = scriptedPeer(connackWithoutKeepAlive, 0, 250, 2);
@@ -356,7 +393,8 @@ test('client Keep Alive schedules automatic PINGREQ when the broker omits Server
 
   await vi.advanceTimersByTimeAsync(1200);
   await client.publish('ci/idle', 'hello');
-  await vi.advanceTimersByTimeAsync(1499);
+  // The idle time counts from the check at 1,000 ms, the last one before the write.
+  await vi.advanceTimersByTimeAsync(1299);
   expect(peer.commands).toEqual([1, 3]);
   await vi.advanceTimersByTimeAsync(1);
   expect(peer.commands).toEqual([1, 3, 12]);

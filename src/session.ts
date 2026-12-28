@@ -126,7 +126,7 @@ export interface ConnectionInfo {
   readonly retainAvailable: boolean;
   /**
    * The Keep Alive in effect, in seconds: the Server Keep Alive when the broker sent one, or else the `keepAlive` of
-   * CONNECT. When above 0, the client sends PINGREQ after three quarters of it passed without a write.
+   * CONNECT. When above 0, the client sends PINGREQ before three quarters of it passed without a write.
    */
   readonly keepAlive: number;
   /** The Server Keep Alive the broker sent in CONNACK, in seconds. 0 when absent. */
