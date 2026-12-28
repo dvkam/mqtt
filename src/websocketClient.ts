@@ -86,6 +86,7 @@ async function openSocket(
     sigalgs,
     ecdhCurve,
     secureContext,
+    rejectUnauthorized: true,
     headers,
     handshakeTimeout: timeoutMs,
     perMessageDeflate: false,

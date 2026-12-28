@@ -28,11 +28,11 @@ await client.disconnect();
 | `ALPNProtocols` | The application protocols to offer. See [ALPN](#alpn). |
 | `minVersion`, `maxVersion` | The TLS versions to accept |
 | `ciphers`, `sigalgs`, `ecdhCurve` | The cipher suites, signature algorithms and key exchange groups to offer |
-| `secureContext` | A context from `tls.createSecureContext()`. Node then ignores the certificate, key, version and cipher options above. |
+| `secureContext` | A context from `tls.createSecureContext()`. Node then ignores the options above that build a context: the authorities, certificates, keys, revocation lists, versions and ciphers. |
 
 The adapter forwards these options by name and always verifies the broker's certificate. It drops `rejectUnauthorized`, `checkServerIdentity` and every other field.
 
-`createWebSocketClient` accepts the same options at the top level for `wss:` URLs, except `servername` and `ALPNProtocols`. The host of the URL is the server name, and the WebSocket handshake speaks HTTP/1.1.
+`createWebSocketClient` accepts the same options at the top level for `wss:` URLs, except `servername` and `ALPNProtocols`. The host of the URL is the server name, and the WebSocket handshake speaks HTTP/1.1. It verifies the certificate as well, unless you pass an `agent`. Node uses that agent's own options before the client's, so a custom agent must verify the server itself.
 
 ## ALPN
 

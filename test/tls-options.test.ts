@@ -1,6 +1,6 @@
 import { createServer as createHttpsServer } from 'node:https';
 import tls from 'node:tls';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { encodePacket } from '../src/codec.js';
 import { createTcpClient, type TcpTlsOptions } from '../src/index.js';
@@ -15,6 +15,7 @@ const settings = {
   'a PKCS#12 bundle': bundle,
   'an encrypted key': { cert: client.cert, key: client.key, passphrase },
   'a secure context': { secureContext: tls.createSecureContext({ ca: authority, ...bundle }) },
+  'another authority': { ca: client.cert },
   'a wrong passphrase': { pfx, passphrase: 'wrong' },
   'an invalid revocation list': { crl: 'not a list' },
   'at least TLS 1.3': { minVersion: 'TLSv1.3' },
@@ -74,6 +75,7 @@ async function tcpBroker(options: BrokerOptions = {}) {
   });
   const port = await listen(server);
   return {
+    port,
     handshakes,
     connect: async (name: keyof typeof tcpSettings) =>
       createTcpClient({
@@ -137,6 +139,37 @@ test('fails when the broker ignores the ALPN protocols', async () => {
   });
 });
 
+test('checks the ALPN protocols it offered when the caller clears the options during the handshake', async () => {
+  using broker = await tcpBroker();
+  const tlsOptions: TcpTlsOptions = { ca: authority, servername: 'localhost', ALPNProtocols: ['mqtt'] };
+  const connecting = createTcpClient({ host: '127.0.0.1', port: broker.port, clientId: 'tls-options', tls: tlsOptions }).connect();
+  tlsOptions.ALPNProtocols = undefined;
+  await expect(connecting).rejects.toThrow('TLS server selected none of the ALPN protocols');
+});
+
+test('keeps the ALPN refusal when the caller cancels before the socket reports it', async () => {
+  using broker = await tcpBroker();
+  const controller = new AbortController();
+  const connections = vi.spyOn(tls, 'connect');
+  try {
+    const connecting = createTcpClient({
+      host: '127.0.0.1',
+      port: broker.port,
+      clientId: 'tls-options',
+      signal: controller.signal,
+      tls: { ca: authority, servername: 'localhost', ALPNProtocols: ['mqtt'] },
+    }).connect();
+    const result = connections.mock.results[0];
+    if (result?.type !== 'return') throw new Error('Expected a TLS socket');
+    result.value.once('secureConnect', () => {
+      controller.abort(new Error('canceled later'));
+    });
+    await expect(connecting).rejects.toThrow('TLS server selected none of the ALPN protocols');
+  } finally {
+    connections.mockRestore();
+  }
+});
+
 describe.each([
   ['TCP', tcpBroker],
   ['WebSocket', webSocketBroker],
@@ -150,6 +183,16 @@ describe.each([
       await session.disconnect();
     },
   );
+
+  test('verifies the certificate when the process turns verification off', async () => {
+    vi.stubEnv('NODE_TLS_REJECT_UNAUTHORIZED', '0');
+    try {
+      using broker = await startBroker();
+      await expect(broker.connect('another authority')).rejects.toMatchObject({ code: 'SELF_SIGNED_CERT_IN_CHAIN' });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 
   test('negotiates no version above maxVersion', async () => {
     using broker = await startBroker();

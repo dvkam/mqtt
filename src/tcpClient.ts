@@ -55,6 +55,8 @@ async function openTcpSocket(
   context: ReadonlyDeep<OpenContext>,
 ): Promise<ByteWriter> {
   const tlsOptions = options.tls;
+  // The caller can reuse and change the options while the handshake runs, so this list is read once.
+  const alpnProtocols = tlsOptions?.ALPNProtocols;
   const connectionLabel = tlsOptions === undefined ? 'TCP' : 'TLS';
   const connectionEvent = tlsOptions === undefined ? 'connect' : 'secureConnect';
   const socket =
@@ -67,7 +69,7 @@ async function openTcpSocket(
           pfx: tlsOptions.pfx,
           passphrase: tlsOptions.passphrase,
           crl: tlsOptions.crl,
-          ALPNProtocols: tlsOptions.ALPNProtocols,
+          ALPNProtocols: alpnProtocols,
           minVersion: tlsOptions.minVersion,
           maxVersion: tlsOptions.maxVersion,
           ciphers: tlsOptions.ciphers,
@@ -154,8 +156,11 @@ async function openTcpSocket(
     };
     const connected = () => {
       // Node reports false when the server ignored the ALPN offer. Such a server may speak another protocol on this port.
-      if (tlsOptions?.ALPNProtocols !== undefined && 'alpnProtocol' in socket && socket.alpnProtocol === false) {
-        socket.destroy(new MqttError('ERR_MQTT_TRANSPORT', 'TLS server selected none of the ALPN protocols'));
+      if (alpnProtocols !== undefined && 'alpnProtocol' in socket && socket.alpnProtocol === false) {
+        const refusal = new MqttError('ERR_MQTT_TRANSPORT', 'TLS server selected none of the ALPN protocols');
+        // `destroy` reports its error in a later turn, and a cancellation before that would replace it.
+        inbound.fail(refusal);
+        socket.destroy(refusal);
         return;
       }
       socket.off('close', failed);
