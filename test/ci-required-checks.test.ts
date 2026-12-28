@@ -189,3 +189,18 @@ test('the report jobs report the five checks and never under a required status n
   expect(entries.map(([check]) => check)).not.toContain('checks');
   expect(entries).toEqual(checkSteps);
 });
+
+test('the required Ubuntu job also runs the test suite on the Node 24 minimum', () => {
+  const steps = jobs(workflow).get('verify-ubuntu')?.lines.join('\n');
+  expect(steps).toContain(
+    [
+      '      - uses: actions/setup-node@v7',
+      "        if: runner.os == 'Linux'",
+      '        with:',
+      '          node-version: 24.24.0',
+      '      - name: Test on Node 24',
+      "        if: runner.os == 'Linux'",
+      '        run: git clean -ffdxq -e /node_modules && node --run test',
+    ].join('\n'),
+  );
+});
