@@ -63,6 +63,8 @@ export interface ExchangeScript {
    * Whether the write of a packet stays pending until `releaseWrites`. The broker still reads and answers the packet.
    */
   hold?: (packet: ReadPacket, connection: number) => boolean;
+  /** The error that the write of a packet rejects with after the broker read and answered the packet. */
+  fail?: (packet: ReadPacket, connection: number) => Error | undefined;
   /** The writer's `bufferedBytes`. Defaults to 0. */
   buffered?: () => number;
   onDrain?: (wake: () => void) => () => void;
@@ -144,6 +146,7 @@ export function exchangeBroker(script: Readonly<ExchangeScript> = {}) {
         async write(bytes: ReadonlyBytes) {
           if (bytes[0] !== 0x10) connection.frames.push([...bytes]);
           let pending = false;
+          let failure: Error | undefined;
           for (const packet of decoder.push(bytes)) {
             if (packet.cmd === 'connack' || packet.cmd === 'suback' || packet.cmd === 'unsuback' || packet.cmd === 'pingresp')
               continue;
@@ -175,7 +178,9 @@ export function exchangeBroker(script: Readonly<ExchangeScript> = {}) {
             if (packet.cmd === 'pingreq') reply(encodePacket({ cmd: 'pingresp' }));
             for (const answer of answers) reply(encode(answer));
             pending ||= script.hold?.(summary, index) === true;
+            failure ??= script.fail?.(summary, index);
           }
+          if (failure !== undefined) throw failure;
           if (pending)
             await new Promise<void>((resolve) => {
               held.push(resolve);

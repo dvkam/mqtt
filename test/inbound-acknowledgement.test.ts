@@ -7,7 +7,6 @@ import {
   MqttError,
   ProtocolInputError,
   type ByteClientOptions,
-  type ByteTransport,
   type SessionEnd,
 } from '../src/portableClient.js';
 import { createWebSocketClient } from '../src/ws.js';
@@ -509,37 +508,31 @@ test.each([1, 2] as const)('a SUBSCRIBE at QoS %i whose SUBACK never arrived cou
 });
 
 test.each([
-  ['the broker granted QoS 2', 2, true],
-  ['the broker sent no SUBACK', undefined, true],
-  ['the broker granted QoS 0', 0, false],
-] as const)('a write that fails with ERR_MQTT_CAPACITY after %s keeps what the broker can hold', async (_name, code, rejects) => {
-  const peer = exchangeBroker({
-    connack: (index) => ({ sessionPresent: index > 1 }),
-    withholdSuback: () => true,
-  });
-  const transport: ByteTransport = {
-    name: 'Failing writer',
-    async open(inbound, context) {
-      const writer = await peer.transport.open(inbound, context);
-      return {
-        bufferedBytes: 0,
-        async write(bytes) {
-          await writer.write(bytes);
-          if (bytes[0] !== 0x82) return;
-          if (code !== undefined) inbound.bytes(Uint8Array.of(0x90, 4, 0, 1, 0, code));
-          throw new MqttError('ERR_MQTT_CAPACITY', 'The transport has its own limit');
-        },
-        close: async (force) => writer.close(force),
-      };
-    },
-  };
-  const options = { clientId: 'resume', sessionExpiryInterval: 60, sessionState: createSessionState() };
-  const first = await createTransportClient(transport, { ...options, ...both }).connect();
-  await expect(first.subscribe('a', { qos: 2 })).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
-  const resuming = createTransportClient(peer.transport, { ...options, cleanStart: false }).connect();
-  if (rejects) await expect(resuming).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
-  else await (await resuming).disconnect();
-});
+  ['the broker granted QoS 2', 2, 'ERR_MQTT_INVALID_ARGUMENT'],
+  ['the broker sent no SUBACK', undefined, 'ERR_MQTT_INVALID_ARGUMENT'],
+  ['the broker granted QoS 0', 0, 'connected'],
+] as const)(
+  'a write that fails with ERR_MQTT_CAPACITY after %s keeps what the broker can hold',
+  async (_name, granted, outcome) => {
+    const peer = exchangeBroker({
+      suback: () => granted ?? 0,
+      withholdSuback: () => granted === undefined,
+      connack: (index) => ({ sessionPresent: index > 1 }),
+      immediate: true,
+      fail: ({ cmd }) => (cmd === 'subscribe' ? new MqttError('ERR_MQTT_CAPACITY', 'The transport has its own limit') : undefined),
+    });
+    const options = { clientId: 'resume', sessionExpiryInterval: 60, sessionState: createSessionState() };
+    const first = await createTransportClient(peer.transport, { ...options, ...both }).connect();
+    await expect(first.subscribe('a', { qos: 2 })).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+    const resuming = createTransportClient(peer.transport, { ...options, cleanStart: false }).connect();
+    await expect(
+      resuming.then(
+        () => 'connected',
+        (reason: unknown) => (reason instanceof MqttError ? reason.code : reason),
+      ),
+    ).resolves.toBe(outcome);
+  },
+);
 
 test('a SUBACK counts when the connection ends before the write of its SUBSCRIBE completes', async () => {
   const peer = exchangeBroker({
