@@ -13,11 +13,19 @@ const guide = readFileSync(new URL('../../docs/migrate-from-mqttjs.md', import.m
 
 const pending: string[] = [];
 let ran = 0;
-for (const [, language, content = ''] of guide.matchAll(/^```(js|text)\n(.*?)\n```$/gmsu)) {
+const blocks = [...guide.matchAll(/^```([^\n]*)\n(.*?)\n```$/gmsu)];
+assert.equal(
+  guide.match(/^\s*(?:```|~~~)/gmu)?.length,
+  blocks.length * 2,
+  'A code block starts or ends in a form that this check does not read',
+);
+for (const [, language, content = ''] of blocks) {
   if (language === 'js') {
     pending.push(content);
     continue;
   }
+  // Another language would leave an example out without a failure.
+  assert.equal(language, 'text', 'A code block has to be js or text');
   assert.ok(pending.length > 0, 'An output block needs an example before it');
   for (const example of pending.splice(0)) {
     if (example.includes("import mqtt from 'mqtt'") !== mqttjs) continue;

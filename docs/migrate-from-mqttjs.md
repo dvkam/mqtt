@@ -28,7 +28,7 @@ MQTT.js gives you one client object that hides the connection. It queues your ca
 | Connecting | `connect()` returns a client at once | `await factory.connect()` returns a session after CONNACK, or rejects |
 | Reconnecting | On by default, every second | Off by default. [`createReconnectingClient`](reconnect.md) adds it, with growing delays and 10 attempts |
 | Calls while offline | Queued, also at QoS 0 | Rejected. `await client.session()` waits for the next session |
-| QoS 1 and QoS 2 publishes that a lost connection interrupts | With the default `clean: true`, a publish without its PUBACK or PUBREC is sent again after the reconnect, in a new broker session, so the message can arrive twice. With `clean: false` and MQTT 5, a publish that was sent fails when the broker lost the session | Rejected and listed as [uncertain](reconnect.md#lost-publications) by default. With `resume: true`, the client continues them when the broker kept the session |
+| QoS 1 and QoS 2 publishes that a lost connection interrupts | With the default `clean: true`, a publish without its PUBACK or PUBREC is sent again after the reconnect, in a new broker session, so the message can arrive twice. With `clean: false` and MQTT 5, a publish that was sent fails when the broker lost the session | Rejected by default. The next `connected` event lists those that were written as [uncertain](reconnect.md#lost-publications). With `resume: true`, the client continues them when the broker kept the session |
 | Connection errors | `error` and `close` events | The promise of the call rejects, and `onSessionEnd` or `onReconnect` reports the end |
 | Received messages | One `message` event | `onMessage` for QoS 0, `onQosOneMessage` and `onQosTwoMessage`, or [a handler for one subscription](subscription-handlers.md) |
 | Acknowledgment of a QoS 1 message | Sent after the `message` listeners returned | Sent after the promise of your handler fulfilled |
@@ -120,6 +120,8 @@ const session = await createTcpClient({
 await Promise.all(['guide/orders', 'guide/returns'].map((topic) => session.subscribe(topic, { qos: 1 })));
 await session.publish('guide/orders', 'order 7', { qos: 1 });
 console.log(await received);
+// disconnect() does not wait for the handler, so give the acknowledgment one round trip to go out.
+await session.ping();
 await session.disconnect();
 ```
 
@@ -212,7 +214,7 @@ It prints:
 acknowledged by the broker
 ```
 
-A PUBACK says that the broker accepted the message. It does not say that a subscriber exists or that the message is on disk.
+A successful PUBACK says that the broker accepted the message. It does not say that a subscriber exists or that the message is on disk.
 
 ## Options
 
@@ -280,4 +282,4 @@ invalid argument, fatal: false
 
 ## How the examples are checked
 
-[`test/packed/guide-check.ts`](../test/packed/guide-check.ts) takes a directory with a packed client, saves each example from this page there, runs it against a broker and compares the output with the block below it. CI runs it for the examples of this client. The examples for MQTT.js were run with the same script and MQTT.js 5.18.1 when this page was written. The script fails when an example has no output block, so none can be left out by accident.
+[`test/packed/guide-check.ts`](../test/packed/guide-check.ts) takes a directory with a packed client, saves each example from this page there, runs it against a broker and compares the output with the block below it. CI runs it for the examples of this client. The examples for MQTT.js were run with the same script and MQTT.js 5.18.1 when this page was written. The script fails when an example has no output block or when a code block is neither `js` nor `text`, so none can be left out by accident.
