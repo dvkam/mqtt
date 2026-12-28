@@ -697,7 +697,7 @@ Update, 28 December 2026: the pull request for `feat/complete-error-codes` gives
 - Broker input over a receive limit reports the new code `ERR_MQTT_RECEIVE_LIMIT`, for the same reason. The reconnecting client retries on it, as it did on the `RangeError`. A custom transport over `ws` that passes on the raw `RangeError` of `ws` now makes that client stop. It has to pass an error with the new code, as [the transport guide](byte-transport.md) says.
 - Errors from outside the client keep their class. [docs/errors.md](errors.md#errors-from-outside-the-client) lists them.
 
-What follows: one #155 acceptance item is open. Some tests still assert only the message of a rejection that now has a code, and no check fails when `src/` adds an uncoded error.
+What follows: [`test/uncoded-errors.test.ts`](../test/uncoded-errors.test.ts) fails when `src/` adds a plain error that its list does not name with a reason. Some tests still assert only the message of a rejection that has a code.
 
 Update, 28 November 2026: [#183](https://github.com/dvkam/mqtt/pull/183) merged the first part on 26 November 2026. The gaps and the open #155 acceptance item listed above remain.
 
