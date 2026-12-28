@@ -139,6 +139,8 @@ The session state lives in memory, so a restarted process starts with one that h
 
 A one-shot factory can resume too. Pass the same `createSessionState()` object as `sessionState`, with `cleanStart: false` and a `sessionExpiryInterval`, to each factory of the session. When the broker still keeps a session from before the state existed, the first `connect()` rejects with `ERR_MQTT_SESSION_MISSING`. [A session that the state does not hold](#a-session-that-the-state-does-not-hold) `cleanStart: false` without a `sessionState` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens, because MQTT-3.2.2-4 makes a client without session state close on Session Present true. A second connection that passes a state another connection holds rejects the same way and opens no transport. So does a connection whose `clientId` is empty or differs from the Client Identifier of the session that the state holds, because MQTT-3.1.3-2 has the Client Identifier name the session state on both sides. A broker assigns a new identifier to each connection that sends an empty one, so a later connection with the same options could not name that session. So does a connection with `cleanStart: false` whose handlers are below the highest QoS at which the broker can deliver to the session, because the broker delivers to the subscriptions of a resumed session at once. [Inbound QoS 1](qos1-receive.md#resumed-sessions)
 
+Read `sessionState.inFlight` before `connect()` when you need the list. A CONNACK with Session Present false empties it, and a one-shot factory reports no `puback`, `pubrec` or `pubcomp` events.
+
 If the state held a session and a [Clean Start went unanswered](connack-agreement.md#an-unanswered-clean-start), read `sessionState.inFlight` and connect again with `cleanStart: true`, because the broker may have replaced that session.
 
 Two cases stop or wear down a reconnecting client, and neither heals by a retry.
@@ -176,6 +178,8 @@ The state keeps no clock and does not read the Session Expiry Interval. A sessio
 ## Retries
 
 The delay before attempt `n + 1` is drawn from half to all of `min(maxDelayMs, initialDelayMs × 2^(n − 1))`. So `initialDelayMs` is the ceiling of the delay before the second attempt. The defaults are 1,000 and 30,000 milliseconds, and a `maxDelayMs` below `initialDelayMs` is raised to `initialDelayMs`. One timer runs at a time, and the client arms it before it reports the `retrying` event.
+
+Setting `initialDelayMs: 0` disables the delay for every attempt. Set a finite `maxAttempts` with it to avoid retrying without a pause throughout an outage.
 
 By default `maxAttempts` is `Infinity`. The client keeps retrying temporary failures even if it has never connected. While the broker is unreachable, `session()` stays pending. Use a finite limit such as `maxAttempts: 10` for the previous behavior, or pass an `AbortSignal` to bound the total wait.
 

@@ -184,7 +184,8 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
   readonly resume?: boolean;
   /**
    * The ceiling of the delay before the second attempt, in milliseconds. The client draws the delay from half to all of
-   * the ceiling, and the ceiling doubles for each later attempt. A finite number of 0 or more. Defaults to 1,000.
+   * the ceiling, and the ceiling doubles for each later attempt. A finite number of 0 or more. Defaults to 1,000. Zero disables the delay on every
+   * attempt. Set a finite `maxAttempts` with zero to avoid retrying indefinitely without a pause.
    */
   readonly initialDelayMs?: number;
   /**
