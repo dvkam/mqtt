@@ -43,6 +43,11 @@ export interface BrowserClientOptions extends PublicationLimits, SubscriptionLim
    */
   receiveMaximum?: number;
   timeoutMs?: number;
+  /**
+   * The largest incoming MQTT packet in bytes, an integer from 2 to 268,435,460. The client sends it as the CONNECT
+   * Maximum Packet Size, so the broker discards a larger publication for this client and reports nothing. A larger packet
+   * that arrives anyway ends the connection. Defaults to 1 MiB.
+   */
   maxPacketBytes?: number;
   maxWebSocketMessageBytes?: number;
   /** Maximum automatic outbound Topic Aliases per connection, from 0 to 65,535. Defaults to 0 (disabled). */

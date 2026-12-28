@@ -93,6 +93,8 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
    * `receiveMaximum` times `maxPacketBytes`. Defaults to 1.
    */
   receiveMaximum?: number;
+  /** The largest packet the transport accepts, sent as the CONNECT Maximum Packet Size. Without it CONNECT has none. */
+  maximumPacketSize?: number;
   /**
    * The lease on the state that keeps unfinished QoS 1 and QoS 2 exchanges across connections. The client releases it
    * when the connection ends.
@@ -498,6 +500,7 @@ class PortableClient<Bytes extends Uint8Array> {
         password: this.options.password,
         ...(this.will === undefined ? {} : { will: this.will }),
         ...(this.acknowledgedQos > 0 ? { receiveMaximum: this.receiveMaximum } : {}),
+        ...(this.options.maximumPacketSize === undefined ? {} : { maximumPacketSize: this.options.maximumPacketSize }),
       },
       (ack) => ack.cmd === 'connack',
     );

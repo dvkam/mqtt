@@ -55,6 +55,7 @@ function broker(maximumPacketSize: number | undefined, withhold = false) {
       maxPendingPublishBytes?: number;
       maxPendingSubscriptions?: number;
       maxBufferedBytes?: number;
+      maxPacketBytes?: number;
     }> = {},
   ) => createTransportClient(transport, { clientId: 'limited', onQosOneMessage() {}, ...limits }).connect();
   const commands = (): string[] => {
@@ -73,6 +74,19 @@ function publishSize(payloadBytes: number, qos: 0 | 1): number {
       : { cmd: 'publish', topic: 't', payload: new Uint8Array(payloadBytes), qos: 1, messageId: 1 };
   return encodePacket(packet).byteLength;
 }
+
+// The CONNACK of this broker takes 5 bytes.
+test.each([
+  [undefined, 1_048_576],
+  [5, 5],
+  [4096, 4096],
+  [268_435_460, 268_435_460],
+])('sends maxPacketBytes %s as the CONNECT Maximum Packet Size %i', async (maxPacketBytes, maximumPacketSize) => {
+  const peer = broker(undefined);
+  const session = await peer.connect(maxPacketBytes === undefined ? {} : { maxPacketBytes });
+  await session.disconnect();
+  expect(peer.writes[0]?.packet).toMatchObject({ cmd: 'connect', maximumPacketSize });
+});
 
 const oversized = { code: 'ERR_MQTT_CAPACITY', fatal: false, message: 'MQTT packet exceeds the Maximum Packet Size' };
 

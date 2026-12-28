@@ -47,6 +47,7 @@ export type WirePacket =
       cleanStart?: boolean;
       keepAlive?: number;
       receiveMaximum?: number;
+      maximumPacketSize?: number;
       sessionExpiryInterval?: number;
       username?: string;
       password?: Uint8Array;
@@ -150,6 +151,7 @@ const packetFields: Partial<Record<string, readonly string[]>> = {
     'cleanStart',
     'keepAlive',
     'receiveMaximum',
+    'maximumPacketSize',
     'sessionExpiryInterval',
     'username',
     'password',
@@ -379,8 +381,10 @@ function properties(packet: ReadonlyDeep<Exclude<WirePacket, { cmd: 'pingreq' | 
   for (const [key, value] of packet.userProperties ?? []) parts.push(Uint8Array.of(0x26), utf8(key), utf8(value));
   if ((packet.cmd === 'connect' || packet.cmd === 'connack') && packet.receiveMaximum !== undefined)
     parts.push(Uint8Array.of(0x21), uint16(integer(packet.receiveMaximum, 65_535, 1)));
-  if (packet.cmd === 'connect' && packet.sessionExpiryInterval !== undefined)
-    parts.push(Uint8Array.of(0x11), uint32(packet.sessionExpiryInterval));
+  if (packet.cmd === 'connect') {
+    if (packet.maximumPacketSize !== undefined) parts.push(Uint8Array.of(0x27), uint32(packet.maximumPacketSize, 1));
+    if (packet.sessionExpiryInterval !== undefined) parts.push(Uint8Array.of(0x11), uint32(packet.sessionExpiryInterval));
+  }
   if (packet.cmd === 'connack') {
     if (packet.assignedClientIdentifier !== undefined) parts.push(Uint8Array.of(0x12), utf8(packet.assignedClientIdentifier));
     if (packet.maximumQoS !== undefined) parts.push(Uint8Array.of(0x24, integer(packet.maximumQoS, 1)));

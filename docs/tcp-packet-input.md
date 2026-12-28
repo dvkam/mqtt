@@ -14,7 +14,13 @@ const factory = createTcpClient({
 
 Call `factory.connect()` to start a session. Factory construction performs no I/O. The README contains a complete exchange and disconnect example.
 
-This introduces a default limit where the supported TCP adapter previously had none. Configure a larger value for larger incoming packets. The local limit is independent of TCP chunks, outgoing publication size, application queues and negotiated MQTT Maximum Packet Size. It does not advertise that property in CONNECT; negotiation remains under #16. It can reject an otherwise valid packet above the local budget.
+This introduces a default limit where the supported TCP adapter previously had none. Configure a larger value for larger incoming packets. The local limit is independent of TCP chunks, outgoing publication size, application queues and the broker's Maximum Packet Size in CONNACK.
+
+## Maximum Packet Size in CONNECT
+
+Every client sends `maxPacketBytes` as the CONNECT Maximum Packet Size, also when the application leaves it at its default. MQTT 5 forbids the broker to send a larger packet (MQTT-3.1.2-24). The broker discards a larger publication for this client and continues as if it had sent it (MQTT-3.1.2-25). The connection stays open, and neither the client nor the publisher learns of the discarded publication. Raise `maxPacketBytes` when publications larger than 1 MiB must arrive.
+
+A broker that sends a larger packet anyway ends the connection, as described below.
 
 ## Input and operation outcomes
 

@@ -23,7 +23,7 @@ Factory construction performs no I/O. Call `factory.connect()` to start the MQTT
 
 A broker can split an MQTT packet across many individually admitted WebSocket messages. This is why an explicit message limit can be smaller than the packet limit. The packet limit spans those messages and rejects an oversized declaration before waiting for a body. Conversely, several MQTT packets can share one message, so a valid packet does not bypass the message limit. Tests accept an eight-byte MQTT publication delivered as eight one-byte WebSocket messages. Separate tests reject a native message excess and a packet excess with distinct causes.
 
-These are local receive limits, not negotiated Maximum Packet Size, outgoing limits, application queue limits or total-memory bounds. Compact assembly can reserve the admitted remainder before its body arrives. Native message assembly, decoded objects, strings, consumer retention and socket buffers require separate accounting.
+The client sends `maxPacketBytes` as the CONNECT [Maximum Packet Size](tcp-packet-input.md#maximum-packet-size-in-connect). MQTT has no property for `maxWebSocketMessageBytes`, so a broker does not know that limit. Neither limit bounds outgoing packets, application queues or total memory. Compact assembly can reserve the admitted remainder before its body arrives. Native message assembly, decoded objects, strings, consumer retention and socket buffers require separate accounting.
 
 ## Ownership and closure
 

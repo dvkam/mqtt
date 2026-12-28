@@ -50,6 +50,7 @@ test.each(adapters)('%s advertises its cap and resolves new and replaced binding
     const client = await peer.open();
     await client.ping();
     expect(peer.connects[0]?.properties?.topicAliasMaximum).toBe(65_535);
+    expect(peer.connects[0]?.properties?.maximumPacketSize).toBe(1_048_576);
     expect(onMessage.mock.calls.map(([packet]: readonly [unknown]) => packet)).toMatchObject([
       { topic: '温度' },
       { topic: '温度' },

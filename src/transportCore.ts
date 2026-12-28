@@ -34,12 +34,20 @@ export type ByteWriterWithFlush = ByteWriter & { [flushNativeWrites]?(): void };
 
 export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array>
   extends
-    Omit<PortableOptions<Bytes>, 'will' | 'password' | 'cleanStart' | 'sessionExpiryInterval' | 'session' | 'adoptBrokerSession'>,
+    Omit<
+      PortableOptions<Bytes>,
+      'will' | 'password' | 'cleanStart' | 'sessionExpiryInterval' | 'session' | 'adoptBrokerSession' | 'maximumPacketSize'
+    >,
     SessionOptions,
     NativeWriteLimits {
   /** The CONNECT password, at most 65,535 bytes. A string is sent as its UTF-8 bytes. */
   password?: string | Uint8Array;
   signal?: AbortSignal;
+  /**
+   * The largest incoming MQTT packet in bytes, an integer from 2 to 268,435,460. The client sends it as the CONNECT
+   * Maximum Packet Size, so the broker discards a larger publication for this client and reports nothing. A larger packet
+   * that arrives anyway ends the connection. Defaults to 1 MiB.
+   */
   maxPacketBytes?: number;
   will?: WillOptions;
   /** Maximum automatic outbound Topic Aliases per connection, from 0 to 65,535. Defaults to 0 (disabled). */
@@ -385,6 +393,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
           will,
           keepAlive,
           receiveMaximum,
+          maximumPacketSize: input.maxPacketBytes,
           ...sessionOptions,
           onMessage: options.onMessage,
           onDiagnostic,

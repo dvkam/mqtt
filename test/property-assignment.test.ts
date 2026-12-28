@@ -45,7 +45,7 @@ const properties: readonly Readonly<{ identifier: number; value: readonly number
   { identifier: 0x24, value: [1], packets: ['connack'] },
   { identifier: 0x25, value: [1], packets: ['connack'] },
   { identifier: 0x26, value: [0, 1, 0x6b, 0, 1, 0x76], packets: kinds },
-  { identifier: 0x27, value: [0, 0, 0, 1], packets: ['connack'] },
+  { identifier: 0x27, value: [0, 0, 0, 1], packets: ['connect', 'connack'] },
   { identifier: 0x28, value: [1], packets: ['connack'] },
   { identifier: 0x29, value: [1], packets: ['connack'] },
   { identifier: 0x2a, value: [1], packets: ['connack'] },

@@ -134,7 +134,7 @@ test('Node WebSocket publication pressure leaves native admission room for contr
   const broker = await peer();
   let restore: (() => void) | undefined;
   try {
-    const options = { url: broker.url, clientId: 'reserve', maxBufferedBytes: 32, reservedControlBytes: 8 };
+    const options = { url: broker.url, clientId: 'r', maxBufferedBytes: 32, reservedControlBytes: 8 };
     const opening = createWebSocketClient(options).connect();
     options.maxBufferedBytes = 1;
     options.reservedControlBytes = 1;
