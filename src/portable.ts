@@ -27,6 +27,7 @@ import { PacketIdentifiers } from './packetIdentifiers.js';
 import { OutboundQosOne, type Resumed } from './outboundQosOne.js';
 import { FifoQueue } from './fifoQueue.js';
 import { inboundQosTwo, type InboundQosTwo } from './inboundQosTwo.js';
+import { Operations, type DeadlineOwner } from './operations.js';
 import { QosZeroWrites } from './qosZeroWrites.js';
 import { isPubackReason } from './pubackReason.js';
 import { takeNativeBudgetFailure } from './nativeWriteBudget.js';
@@ -120,7 +121,6 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
  * `released` for the write of its PUBCOMP.
  */
 type InboundExchange = 'received' | 'acknowledged' | 'released';
-type DeadlineOwner = 'operation' | 'inbound-publish' | 'outbound-publish' | 'auto-ping';
 
 /** Whether the option `name` holds a handler. A value that is neither undefined nor a function is an invalid argument. */
 function hasHandler(name: string, handler: unknown): boolean {
@@ -220,7 +220,7 @@ class PortableClient<Bytes extends Uint8Array> {
   // When the last PINGREQ write completed. A late check must not take the PINGREQ of a moment ago for an overdue one.
   private pingAt = 0;
   private automaticPing?: Promise<void>;
-  private readonly pendingOperations = new Set<(error: Readonly<Error>) => void>();
+  private readonly operations: Operations;
   private failure?: Error;
   private closing?: Promise<void>;
   private drainingPublications = false;
@@ -265,6 +265,9 @@ class PortableClient<Bytes extends Uint8Array> {
     this.publications = new PublicationAdmission(options);
     this.qosZeroWrites = new QosZeroWrites(this.timeoutMs, () => {
       void this.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT operation timed out')).catch(() => {});
+    });
+    this.operations = new Operations(this.timeoutMs, (deadlineOwner) => {
+      this.operationExpired(deadlineOwner);
     });
     this.subscriptions = new SubscriptionExchanges(options, this.identifiers);
     this.transport = transport;
@@ -570,7 +573,7 @@ class PortableClient<Bytes extends Uint8Array> {
     const packet: ClientPacket = subscribing
       ? { cmd: 'subscribe', messageId, topics: [topic], qos }
       : { cmd: 'unsubscribe', messageId, topics: [topic] };
-    return this.run(async () => {
+    return this.operations.run(async () => {
       try {
         const sent = this.sendIdentified(packet, subscribing ? 'MQTT subscription send failed' : 'MQTT unsubscribe send failed');
         const [{ reasonCode, reasonString, userProperties }] = await Promise.all([reservation.acknowledged, sent]);
@@ -627,7 +630,7 @@ class PortableClient<Bytes extends Uint8Array> {
   private async deliverQosOne(packet: QosOneMessage<PublishMessage<Bytes>>): Promise<void> {
     const { messageId } = packet;
     try {
-      await this.run(async () => {
+      await this.operations.run(async () => {
         await this.onQosOneMessage?.(packet);
         if (this.failure || this.closing) return;
         this.inboundOutstanding -= 1;
@@ -663,11 +666,11 @@ class PortableClient<Bytes extends Uint8Array> {
     try {
       if (earlier === 'handling') {
         // The operation deadline covers the wait, as it covers a handler of this connection.
-        deliver = !(await this.run(async () => inbound.outcome(messageId), 'inbound-publish'));
+        deliver = !(await this.operations.run(async () => inbound.outcome(messageId), 'inbound-publish'));
         // disconnect() stops new deliveries, so the next resumed session calls the handler.
         if (deliver && this.closing) return;
       }
-      await this.run(async () => {
+      await this.operations.run(async () => {
         if (deliver) {
           const delivery = inbound.begin(messageId);
           try {
@@ -813,7 +816,7 @@ class PortableClient<Bytes extends Uint8Array> {
     endsExchange = false,
   ): Promise<void> {
     try {
-      await this.run(async () => {
+      await this.operations.run(async () => {
         await Promise.resolve();
         if (endsExchange && this.session?.commit === undefined) this.advanceExchange('pubcomp', packet.messageId);
         await this.sendPacket(packet);
@@ -875,7 +878,7 @@ class PortableClient<Bytes extends Uint8Array> {
     ): Promise<number> => {
       let sent: Promise<void> | undefined;
       try {
-        return await this.run(async () => {
+        return await this.operations.run(async () => {
           sent = dup
             ? this.resend(publishPacket(publication, messageId, true))
             : this.sendIdentified(publishPacket(publication, messageId), 'MQTT publication send failed');
@@ -1021,7 +1024,7 @@ class PortableClient<Bytes extends Uint8Array> {
       if (earlier !== undefined) await earlier;
       if (durable !== undefined) await durable;
     };
-    return deadlineOwner === undefined ? wait() : this.run(wait, deadlineOwner);
+    return deadlineOwner === undefined ? wait() : this.operations.run(wait, deadlineOwner);
   }
 
   /** Wait under the operation deadline until the session state has made its changes durable. */
@@ -1031,7 +1034,7 @@ class PortableClient<Bytes extends Uint8Array> {
     const durable = this.durable(committed);
     // The operation below can end first, at its deadline or with the session, and nothing else observes this promise then.
     durable.catch(ignore);
-    await this.run(async () => durable, deadlineOwner);
+    await this.operations.run(async () => durable, deadlineOwner);
   }
 
   /**
@@ -1060,7 +1063,7 @@ class PortableClient<Bytes extends Uint8Array> {
   private async releasePublication(messageId: number, completion: Readonly<Promise<number>>, resent: boolean): Promise<number> {
     let sent: Promise<void> | undefined;
     try {
-      return await this.run(async () => {
+      return await this.operations.run(async () => {
         sent = resent ? this.resend({ cmd: 'pubrel', messageId, reasonCode: 0 }) : this.answerPubrec(messageId);
         const [code] = await Promise.all([completion, sent]);
         return code;
@@ -1361,7 +1364,7 @@ class PortableClient<Bytes extends Uint8Array> {
       this.stopKeepAlive();
       // MQTT-3.14.4-1: no packet may follow DISCONNECT.
       this.endWrites(closingError());
-      await this.run(async () =>
+      await this.operations.run(async () =>
         this.sendPacket(reasonCode === undefined ? { cmd: 'disconnect' } : { cmd: 'disconnect', reasonCode }),
       );
       if (this.failure) throw this.failure;
@@ -1407,7 +1410,7 @@ class PortableClient<Bytes extends Uint8Array> {
       };
     });
     try {
-      return await this.run(
+      return await this.operations.run(
         async () => {
           const sent = this.sendPacket(packet).then(() => {
             this.wrote = true;
@@ -1430,32 +1433,16 @@ class PortableClient<Bytes extends Uint8Array> {
     }
   }
 
-  private async run<Result>(operation: () => Promise<Result>, deadlineOwner: DeadlineOwner = 'operation'): Promise<Result> {
-    if (this.failure) throw this.failure;
-    let rejectOnClose!: (error: Readonly<Error>) => void;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const interrupted = new Promise<never>((_, reject) => {
-      rejectOnClose = reject;
-      this.pendingOperations.add(reject);
-      timer = setTimeout(() => {
-        if (this.failure) return;
-        // The drain deadline and the DISCONNECT write own shutdown once it starts.
-        if (
-          this.closing &&
-          (deadlineOwner === 'inbound-publish' ||
-            deadlineOwner === 'outbound-publish' ||
-            (deadlineOwner === 'auto-ping' && !this.drainingPublications))
-        )
-          return;
-        void this.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT operation timed out')).catch(() => {});
-      }, this.timeoutMs);
-    });
-    try {
-      return await Promise.race([interrupted, operation()]);
-    } finally {
-      clearTimeout(timer);
-      this.pendingOperations.delete(rejectOnClose);
-    }
+  private operationExpired(deadlineOwner: DeadlineOwner): void {
+    // The drain deadline and the DISCONNECT write own shutdown once it starts.
+    if (
+      this.closing &&
+      (deadlineOwner === 'inbound-publish' ||
+        deadlineOwner === 'outbound-publish' ||
+        (deadlineOwner === 'auto-ping' && !this.drainingPublications))
+    )
+      return;
+    void this.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT operation timed out')).catch(ignore);
   }
 
   private fail(error: Readonly<Error>, kind: 'error' | 'disconnect' = 'error'): void {
@@ -1473,7 +1460,7 @@ class PortableClient<Bytes extends Uint8Array> {
     this.subscriptions.retire(error);
     const uncertain = this.outbound?.retire(error, uncertainPublication);
     this.qosZeroWrites.retire(error);
-    for (const reject of this.pendingOperations) reject(error);
+    this.operations.retire(error);
     try {
       this.unlisten?.();
       this.reportConnection('retired');

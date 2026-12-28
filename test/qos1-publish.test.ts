@@ -401,10 +401,10 @@ test('wrong-kind and unmatched acknowledgments leave a sent QoS 1 publication pe
 });
 
 test('an early PUBACK does not stop the deadline while the actual write is held', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   const broker = await peer({ receiveMaximum: 1 }, { timeoutMs: 100 });
   const write = gate();
   broker.transport.send = async () => write.promise;
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   let failure: unknown;
   const first = broker.client.publish('a', 'x', qosOne).catch((reason: unknown) => {
     failure = reason;
