@@ -1,13 +1,79 @@
 import assert from 'node:assert/strict';
-import { readdirSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { build } from 'vite';
+import { build, parseSync, Visitor } from 'vite';
 
 const consumer = process.argv[2];
 assert.ok(consumer !== undefined && consumer !== '', 'Expected a directory with the tarball installed');
 const root = resolve(consumer);
-const dist = resolve(root, 'node_modules/mqtt/dist');
+const installed = resolve(root, 'node_modules/mqtt');
+const manifest: unknown = JSON.parse(readFileSync(resolve(installed, 'package.json'), 'utf8'));
+assert.ok(typeof manifest === 'object' && manifest !== null && 'type' in manifest && 'exports' in manifest);
+assert.equal(manifest.type, 'module');
+assert.ok('main' in manifest && 'types' in manifest && 'sideEffects' in manifest);
+assert.equal(manifest.main, './dist/index.js');
+assert.equal(manifest.types, './dist/index.d.ts');
+assert.deepEqual(manifest.sideEffects, ['./dist/browserRoot.js']);
+const entries = manifest.exports;
+assert.ok(typeof entries === 'object' && entries !== null);
+const modules = {
+  '.': 'index',
+  './portable': 'portableClient',
+  './codec': 'codec',
+  './browser': 'browser',
+  './websocket': 'websocketOptions',
+  './ws': 'ws',
+};
+assert.deepEqual(Object.keys(entries).sort(), Object.keys(modules).sort());
+const consumerRequire = createRequire(resolve(root, 'package.json'));
+for (const [path, name] of Object.entries(modules)) {
+  const conditions: unknown = Reflect.get(entries, path);
+  assert.ok(typeof conditions === 'object' && conditions !== null, path);
+  // Node matches conditions in order. Object equality alone ignores that order.
+  const expected = {
+    ...(path === '.' ? { browser: './dist/browserRoot.js' } : {}),
+    types: './dist/' + name + '.d.ts',
+    import: './dist/' + name + '.js',
+  };
+  assert.deepEqual(Object.entries(conditions), Object.entries(expected), path);
+  const specifier = 'mqtt' + path.slice(1);
+  assert.throws(() => consumerRequire.resolve(specifier), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' }, specifier);
+}
+
+// Each source module ships its JavaScript, declaration and source map except for the private journal format.
+const expectedFiles = ['LICENSE.md', 'README.md', 'package.json'];
+for (const source of readdirSync(resolve(import.meta.dirname, '../../src'), { recursive: true, encoding: 'utf8' })) {
+  if (!source.endsWith('.ts') || source.endsWith('.d.ts') || source === 'journalFormat.ts') continue;
+  const stem = join('dist', source.slice(0, -3));
+  expectedFiles.push(stem + '.js', stem + '.d.ts', stem + '.js.map');
+}
+const files: string[] = [];
+for (const entry of readdirSync(installed, { recursive: true, withFileTypes: true })) {
+  if (!entry.isDirectory()) files.push(relative(installed, join(entry.parentPath, entry.name)));
+}
+assert.deepEqual(files.sort(), expectedFiles.sort());
+
+type SyntaxNode = Readonly<{ type: string; name?: unknown; value?: unknown }>;
+for (const file of files) {
+  if (!file.endsWith('.js')) continue;
+  const parsed = parseSync(file, readFileSync(resolve(installed, file), 'utf8'));
+  assert.deepEqual(parsed.errors, [], file);
+  assert.ok(parsed.module.hasModuleSyntax, file + ' has no ESM syntax');
+  new Visitor({
+    CallExpression({ callee }: Readonly<{ callee: SyntaxNode }>) {
+      if (callee.type === 'Identifier' && callee.name === 'require') assert.fail(file + ' calls require');
+    },
+    MemberExpression({ object, property }: Readonly<{ object: SyntaxNode; property: SyntaxNode }>) {
+      if (object.type !== 'Identifier') return;
+      if (object.name === 'exports') assert.fail(file + ' accesses exports');
+      if (object.name === 'module' && (property.name === 'exports' || property.value === 'exports'))
+        assert.fail(file + ' accesses module.exports');
+    },
+  }).visit(parsed.program);
+}
+console.log('The packed client has six ESM entries and contains only the expected files.');
 
 async function bundle(name: string, source: string, node = false) {
   const entry = resolve(root, name + '.mjs');
@@ -53,8 +119,4 @@ for (const [name, source] of [
   const browser = await bundle(name, source);
   await assert.rejects(import(browser.url), { message: 'Import "mqtt/browser" in browser code' });
 }
-assert.deepEqual(
-  readdirSync(dist).filter((file) => file.startsWith('journalFormat.')),
-  [],
-);
 console.log('The packed TCP bundle excludes the legacy client. Browser bundles drop unused imports and reject the Node entry.');
