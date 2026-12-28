@@ -380,3 +380,24 @@ test.each([1, 2] as const)(
     expect(handler.calls).toEqual(['m1']);
   },
 );
+
+test('a QoS 1 PUBLISH with the identifier of a QoS 2 message is a protocol error while its handler runs', async () => {
+  const { connection, handler } = await receiver({ receiveMaximum: 4 });
+  connection.deliver(publish(1, 2));
+  await settle();
+  connection.deliver(publish(1, 1));
+  await settle();
+  expect(answers(connection.frames)).toEqual(['DISCONNECT 130']);
+  expect(handler.calls).toEqual(['m1']);
+});
+
+test('a QoS 1 PUBLISH with the identifier of a QoS 2 message is a protocol error after its PUBREC', async () => {
+  const { connection, handler } = await receiver({ receiveMaximum: 4 });
+  connection.deliver(publish(1, 2));
+  await settle();
+  await handler.finish();
+  connection.deliver(publish(1, 1));
+  await settle();
+  expect(answers(connection.frames)).toEqual(['PUBREC 1', 'DISCONNECT 130']);
+  expect(handler.calls).toEqual(['m1']);
+});

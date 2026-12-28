@@ -20,13 +20,13 @@ test.each([1, 1023, 1024, 1025, 2047, 2048, 2049, 5000])('items leave in order a
   const queue = new FifoQueue<{ id: number }>();
   let pushed = 0;
   let taken = 0;
-  let ordered = true;
+  let misplaced = 0;
   while (pushed < length) queue.push({ id: pushed++ });
   for (let turn = 0; turn < length * 3; turn++) {
-    ordered &&= queue.shift()?.id === taken++;
+    if (queue.shift()?.id !== taken++) misplaced++;
     queue.push({ id: pushed++ });
   }
-  while (taken < pushed) ordered &&= queue.shift()?.id === taken++;
-  expect(ordered).toBe(true);
+  while (taken < pushed) if (queue.shift()?.id !== taken++) misplaced++;
+  expect(misplaced).toBe(0);
   expect(queue.shift()).toBeUndefined();
 });
