@@ -23,23 +23,25 @@ Question: does each transport get a package of its own?
 | A core package and one package for each transport | An application installs only its transport. Each fix in the core needs releases that fit together, and an install can hold two versions of the core. Two copies of `MqttError` would exist then. |
 | One entry that chooses the transport from the URL, as MQTT.js 5 does | One import for all platforms. The bundle then has to hold every transport, or the package has to load it at run time. |
 
-Reason, given by the author of this file: splitting saves disk space and nothing in a bundle. The tarball has 170 KB and unpacks to 743 KB, source maps and all platforms included. The package has no runtime dependency, and `ws` is an optional peer that only `mqtt/ws` loads. A browser application with `createBrowserClient` has about a quarter of the size of one with MQTT.js 5.18.1. [Packed bundle sizes](bundle-size.md)
+Reason, given by the author of this file: splitting saves disk space and nothing in a bundle. The tarball has 170 KB and unpacks to 745 KB, source maps and all platforms included. The package has no runtime dependency, and `ws` is an optional peer that only `mqtt/ws` loads. A browser application with `createBrowserClient` has about a quarter of the size of one with MQTT.js 5.18.1. [Packed bundle sizes](bundle-size.md)
 
 Other clients decided this in different ways:
 
-- MQTT.js 5.18.1 ships one package with one entry. Its `browser` condition selects a prebuilt bundle. The [plan for version 6](https://github.com/mqttjs/MQTT.js/issues/2038) has a package for each transport in one repository. That client starts from about 75 packages in an install, so moving a transport out removes dependencies. Here it would remove none.
+- MQTT.js 5.18.1 ships one package with one entry for the client, and also exports its build directories. The `browser` condition selects a prebuilt bundle. The [plan for version 6](https://github.com/mqttjs/MQTT.js/issues/2038) has a package for each transport in one repository. The plan counts about 75 packages in an install, so moving a transport out removes dependencies there. Here it would remove none.
 - u8-mqtt 0.6.7 and Opifex 2.4.7 each ship one package with an entry for each platform or role, as this one does.
 
 The parts of the contract, with the reason for each:
 
 | Part of `package.json` | Reason |
 | --- | --- |
-| `type: module`, and no `require` condition | There is one build, so an application cannot load two copies of the client. `require('mqtt')` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`. CommonJS code loads the client with `await import('mqtt')`. |
+| `type: module`, and no `require` condition | There is one build, so one installation cannot load the client twice, once as an ES module and once as CommonJS. Two separate installations still can. `require('mqtt')` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`. CommonJS code loads the client with `await import('mqtt')`. |
 | `exports` names six entries and nothing else | A path inside `dist` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`, so files can move without breaking an application. No deep import is public. MQTT.js and u8-mqtt export their build directories. |
-| `browser` before `types` and `import` in the root entry | Conditions match in order. A bundler for browsers gets a module that throws and names `mqtt/browser`, instead of an error about `node:net`. |
-| `types` before `import` | TypeScript also uses the first condition that matches. |
+| `browser` before `types` and `import` in the root entry | Conditions match in order. A bundler for browsers gets a module that throws and names `mqtt/browser`, instead of an error about `node:net`. Node's documentation recommends `types` first. Here `browser` comes before it, so that TypeScript with the `browser` condition reads the declarations of that module and not those of the Node entry. |
+| `types` before `import` in every entry | TypeScript uses the first condition that matches. |
 | `sideEffects` lists `browserRoot.js` only | A bundler may drop every other module that an application does not use. Without this entry it could drop the module whose only purpose is to throw. |
 | `engines` with `^24.24.0 \|\| ^26.13.0` | CI runs the tests on both minimums. An odd release or a later major version is not tested, so the range leaves it out. |
+| `packageManager` with `pnpm@12.23.0` | Every checkout and CI job installs with the same version. It does not affect an application that installs the package. |
+| `scripts` for building, testing, types, lint and format | CI and contributors run the same commands. No script runs when an application installs the package. |
 | `files` with `dist` | npm adds the README, the license and the manifest. Sources and tests stay in the repository. |
 
 The package has no command line tool. MQTT.js ships one in the library, and its plan for version 6 moves the tool to a package of its own because its dependencies reach every application.
