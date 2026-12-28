@@ -47,16 +47,16 @@ Some brokers do not support identifiers. `session.connection.subscriptionIdentif
 - MQTT lets a broker send one copy of a message for each overlapping subscription. The client cannot tell which copy is for which subscription, so each matching handler gets every copy.
 - The time per message grows with the number of filters.
 
-[The benchmark](../test/bench/subscription-handlers.ts) delivers QoS 0 messages of 16 bytes without a socket. These are medians of 15 rounds on Node 26.13.0 and an i7-7500U with two cores.
+[The benchmark](../test/bench/subscription-handlers.ts) delivers QoS 0 messages of 16 bytes without a socket. Each run takes the median of 15 rounds. The table has the median and the range of 4 runs on Node 26.13.0 and an i7-7500U with two cores.
 
-| Handler                                     | Filters with a handler | Time per message in µs |
-| ------------------------------------------- | ---------------------: | ---------------------: |
-| Client options, no handler per subscription |                      0 |                   1.86 |
-| Found by identifier                         |                      1 |                   1.94 |
-| Found by identifier                         |                    100 |                   1.96 |
-| Found by comparing filters                  |                      1 |                   2.19 |
-| Found by comparing filters                  |                     10 |                   3.12 |
-| Found by comparing filters                  |                    100 |                  12.17 |
+| Handler | Filters with a handler | Median in µs per message | Range |
+| --- | ---: | ---: | ---: |
+| Client options, no handler per subscription | 0 | 2.0 | 1.6 to 2.2 |
+| Found by identifier | 1 | 2.4 | 2.3 to 2.6 |
+| Found by identifier | 100 | 2.5 | 2.1 to 2.5 |
+| Found by comparing filters | 1 | 2.3 | 2.2 to 2.4 |
+| Found by comparing filters | 10 | 3.1 | 3.1 to 3.2 |
+| Found by comparing filters | 100 | 11.8 | 11.6 to 12.1 |
 
 The client keeps the handler with its filter, whatever the number of subscriptions, so bound the filters that you subscribe to from untrusted input. The identifier adds two to five bytes to the SUBSCRIBE, which count toward `maxPendingSubscriptionBytes` and the broker's Maximum Packet Size.
 
