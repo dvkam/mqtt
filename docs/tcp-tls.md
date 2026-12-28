@@ -71,6 +71,8 @@ If Node cannot verify the issuer, check the CA file and the chain the broker sen
 A broker that shares port 443 with other protocols can require ALPN. Offer the protocol name the broker documents, for example `mqtt`:
 
 ```ts
+import { createTcpClient } from 'mqtt';
+
 const factory = createTcpClient({
   host: 'broker.example',
   port: 443,

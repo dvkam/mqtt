@@ -67,9 +67,13 @@ The handlers belong to the MQTT session. A session that the broker resumed deliv
 `createReconnectingClient` takes the handler in its subscription list:
 
 ```ts
-const client = createReconnectingClient(createTcpClient, options, {
-  subscriptions: [{ topic: 'commands/#', qos: 1, onMessage: (message) => run(message) }],
-});
+import { createReconnectingClient, createTcpClient } from 'mqtt';
+
+const client = createReconnectingClient(
+  createTcpClient,
+  { host: 'localhost', clientId: 'worker', onQosOneMessage: handle },
+  { subscriptions: [{ topic: 'commands/#', qos: 1, onMessage: (message) => run(message) }] },
+);
 ```
 
 When a client subscribes again with the same filter and the same function, it keeps the identifier. Messages that the broker stored for the earlier subscription then still reach the handler. With another function, a message that still has the old identifier goes to the handler in the client options. MQTT also allows the broker to send such a message with the new identifier (section 3.8.4), and then the new handler gets it.
