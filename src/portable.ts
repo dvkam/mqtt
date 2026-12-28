@@ -892,12 +892,13 @@ class PortableClient<Bytes extends Uint8Array> {
           sent = dup
             ? this.resend(publishPacket(publication, messageId, true))
             : this.sendIdentified(publishPacket(publication, messageId), 'MQTT publication send failed');
-          const [code] = await Promise.all([acknowledgment, sent]);
-          return code;
+          await sent;
+          return acknowledgment;
         }, 'outbound-publish');
-      } finally {
+      } catch (reason) {
         // Terminal failure can settle the caller before the native write releases its bytes.
-        await sent?.catch(() => {});
+        await sent?.catch(ignore);
+        throw reason;
       }
     };
   }
@@ -1075,11 +1076,12 @@ class PortableClient<Bytes extends Uint8Array> {
     try {
       return await this.operations.run(async () => {
         sent = resent ? this.resend({ cmd: 'pubrel', messageId, reasonCode: 0 }) : this.answerPubrec(messageId);
-        const [code] = await Promise.all([completion, sent]);
-        return code;
+        await sent;
+        return completion;
       }, 'outbound-publish');
-    } finally {
-      await sent?.catch(() => {});
+    } catch (reason) {
+      await sent?.catch(ignore);
+      throw reason;
     }
   }
 

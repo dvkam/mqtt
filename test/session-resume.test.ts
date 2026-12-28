@@ -726,7 +726,8 @@ test('a QoS 0 publication waits for the resends, so its write does not share the
     ['a', 1, true],
     ['b', 2, true],
     ['z', undefined, undefined],
-    ['n', 3, false],
+    // The PUBACK of the first resend has freed its identifier.
+    ['n', 1, false],
   ]);
   expect(sessionState.inFlight).toEqual([]);
   await second.disconnect();
