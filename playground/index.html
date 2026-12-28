@@ -10,10 +10,11 @@
     <header>
       <h1>MQTT playground</h1>
       <p>
-        A preview of the browser client. In this page: connect over WebSocket, text password, a retained Will, subscribe and publish
-        text at QoS 0 and 1 with retain, reconnect after a lost connection, a check when the page comes back, drained disconnect and
-        stable error codes. The <code>mqtt</code> client library also supports QoS 2 and session <code>resume</code>; this page
-        exposes QoS 0 and 1 only and starts a clean session on each connection.
+        A preview of the browser client. In this page: connect over WebSocket, text password, a retained Will, Keep Alive, a limit
+        for unacknowledged messages, subscribe with the MQTT 5 options and a handler for one filter, unsubscribe, publish text at
+        QoS 0, 1 and 2 with retain, wait for a place when the client is full, reconnect after a lost connection, a check when the
+        page comes back, drained disconnect and stable error codes. The <code>mqtt</code> client library also supports session
+        <code>resume</code>. This page starts a clean session on each connection.
       </p>
     </header>
     <main>
@@ -33,6 +34,13 @@
         <label
           >Will topic, sent with the payload "offline" and retain <input id="will-topic" placeholder="playground/status"
         /></label>
+        <label
+          >Keep Alive in seconds, 0 turns automatic pings off <input id="keep-alive" type="number" min="0" max="65535" value="60"
+        /></label>
+        <label
+          >Receive Maximum, the unacknowledged QoS 1 and 2 messages the broker may send
+          <input id="receive-maximum" type="number" min="1" max="65535" value="1"
+        /></label>
         <button id="connect" type="button">Connect</button>
         <p id="state" role="status" data-testid="state">Not connected.</p>
         <button id="recover" type="button" hidden>Retry now</button>
@@ -46,9 +54,22 @@
           <select id="subscribe-qos">
             <option>0</option>
             <option>1</option>
+            <option>2</option>
           </select>
         </label>
+        <label
+          >Retained messages (<code>retainHandling</code>)
+          <select id="retain-handling">
+            <option value="0">0, send them for every subscribe</option>
+            <option value="1">1, only for a new subscription</option>
+            <option value="2">2, never</option>
+          </select>
+        </label>
+        <label><input id="no-local" type="checkbox" /> Do not send my own messages back (<code>noLocal</code>)</label>
+        <label><input id="retain-as-published" type="checkbox" /> Keep the retain flag (<code>retainAsPublished</code>)</label>
+        <label><input id="own-handler" type="checkbox" /> Give this filter its own <code>onMessage</code> handler</label>
         <button id="subscribe" type="button">Subscribe</button>
+        <button id="unsubscribe" type="button">Unsubscribe</button>
       </section>
       <section aria-labelledby="publish-heading">
         <h2 id="publish-heading">Publish</h2>
@@ -59,14 +80,20 @@
           <select id="publish-qos">
             <option>0</option>
             <option>1</option>
+            <option>2</option>
           </select>
         </label>
         <label><input id="retain" type="checkbox" /> Retain. An empty payload removes the retained message.</label>
+        <label>Copies to publish at once <input id="copies" type="number" min="1" max="1000" value="1" /></label>
+        <label
+          ><input id="wait" type="checkbox" /> Wait for a place (<code>wait</code>). Without it, more than 32 pending copies fail
+          with ERR_MQTT_CAPACITY.</label
+        >
         <button id="publish" type="button">Publish</button>
       </section>
       <section aria-labelledby="disconnect-heading">
         <h2 id="disconnect-heading">Disconnect</h2>
-        <label><input id="drain" type="checkbox" checked /> Wait for QoS 1 acknowledgments</label>
+        <label><input id="drain" type="checkbox" checked /> Wait for QoS 1 and QoS 2 acknowledgments</label>
         <label><input id="send-will" type="checkbox" /> Ask the broker to publish the Will</label>
         <button id="disconnect" type="button">Disconnect</button>
       </section>
@@ -74,8 +101,8 @@
         <h2 id="reconnect-heading">Reconnect</h2>
         <p>
           Both modes use <code>createReconnectingClient</code>. The scripted broker can end its connection, and a publication to
-          <code>playground/unacknowledged</code> at QoS 1 never gets a PUBACK, so a drop lists it as uncertain. A drop also makes
-          the scripted broker publish the Will.
+          <code>playground/unacknowledged</code> at QoS 1 or 2 never gets an acknowledgment, so a drop lists it as uncertain. A drop
+          also makes the scripted broker publish the Will.
         </p>
         <p>
           The first retry waits 2.5 to 5 seconds. "Retry now" calls <code>retryNow()</code>, which starts the next attempt at once
