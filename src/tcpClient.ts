@@ -7,7 +7,23 @@ import { createByteClient, flushNativeWrites, type ByteClientOptions, type ByteW
 import { MqttError } from './mqttError.js';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 
-export type TcpTlsOptions = Pick<ConnectionOptions, 'ca' | 'cert' | 'key' | 'servername'>;
+export type TcpTlsOptions = Pick<
+  ConnectionOptions,
+  | 'ca'
+  | 'cert'
+  | 'key'
+  | 'pfx'
+  | 'passphrase'
+  | 'crl'
+  | 'servername'
+  | 'ALPNProtocols'
+  | 'minVersion'
+  | 'maxVersion'
+  | 'ciphers'
+  | 'sigalgs'
+  | 'ecdhCurve'
+  | 'secureContext'
+>;
 
 export interface TcpClientOptions extends ByteClientOptions<Buffer> {
   host: string;
@@ -48,6 +64,16 @@ async function openTcpSocket(
           ca: tlsOptions.ca,
           cert: tlsOptions.cert,
           key: tlsOptions.key,
+          pfx: tlsOptions.pfx,
+          passphrase: tlsOptions.passphrase,
+          crl: tlsOptions.crl,
+          ALPNProtocols: tlsOptions.ALPNProtocols,
+          minVersion: tlsOptions.minVersion,
+          maxVersion: tlsOptions.maxVersion,
+          ciphers: tlsOptions.ciphers,
+          sigalgs: tlsOptions.sigalgs,
+          ecdhCurve: tlsOptions.ecdhCurve,
+          secureContext: tlsOptions.secureContext,
           rejectUnauthorized: true,
           host: options.host,
           port: options.port ?? 8883,
@@ -127,6 +153,11 @@ async function openTcpSocket(
       context.signal.removeEventListener('abort', cancel);
     };
     const connected = () => {
+      // Node reports false when the server ignored the ALPN offer. Such a server may speak another protocol on this port.
+      if (tlsOptions?.ALPNProtocols !== undefined && 'alpnProtocol' in socket && socket.alpnProtocol === false) {
+        socket.destroy(new MqttError('ERR_MQTT_TRANSPORT', 'TLS server selected none of the ALPN protocols'));
+        return;
+      }
       socket.off('close', failed);
       settle();
       resolve(writer);
