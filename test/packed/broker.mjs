@@ -146,6 +146,7 @@ try {
     await client.subscribe('ci/options', { retainAsPublished: true, retainHandling, onMessage: collect });
     await client.publish('ci/options', 'live', { qos: 1 });
   };
+  await client.publish('ci/options', 'stored', { qos: 1, retain: true });
   await subscribeWith(2);
   await receives(['live false']);
   await client.publish('ci/options', 'stored', { qos: 1, retain: true });
