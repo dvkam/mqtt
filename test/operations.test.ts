@@ -51,6 +51,39 @@ test('operations share one timer, and each keeps its own deadline', async () => 
   expect(vi.getTimerCount()).toBe(0);
 });
 
+test.each([1, 2, 3, 4])(
+  '%i of four operations settle in any order, and the others and a later one keep their deadlines',
+  async (settled) => {
+    const orders = (left: readonly number[]): readonly (readonly number[])[] =>
+      left.length === 0 ? [[]] : left.flatMap((id) => orders(left.filter((other) => other !== id)).map((rest) => [id, ...rest]));
+    for (const order of orders([0, 1, 2, 3])) {
+      const { operations, expired } = session();
+      const gates = [0, 1, 2, 3].map(() => Promise.withResolvers<number>());
+      const outcomes: Promise<unknown>[] = [];
+      for (const { promise } of gates) {
+        outcomes.push(outcome(operations.run(async () => promise)));
+        vi.advanceTimersByTime(10);
+      }
+      const failure = new Error('operation failed');
+      for (const [index, id] of order.slice(0, settled).entries()) {
+        if (index === 1) gates[id]?.reject(failure);
+        else gates[id]?.resolve(id);
+        expect(await outcomes[id]).toBe(index === 1 ? failure : id);
+      }
+      outcomes.push(outcome(operations.run(never)));
+      const pending = [...order.slice(settled), 4];
+      // The operation with number `id` started at 10 * id.
+      const deadline = 100 + 10 * Math.min(...pending);
+      vi.advanceTimersByTime(deadline - 41);
+      expect(expired).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(expired).toEqual([['operation', deadline]]);
+      for (const id of pending) expect(await outcomes[id]).toBe(timedOut);
+      expect(vi.getTimerCount()).toBe(0);
+    }
+  },
+);
+
 test('sequential operations start no timer each', async () => {
   const { operations } = session();
   const schedule = vi.spyOn(globalThis, 'setTimeout');

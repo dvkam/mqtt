@@ -12,14 +12,14 @@ import { summarizeLatencies } from '../experiments/latencies.ts';
 // Compares the built client with a bare socket that exchanges the same packets with the same broker. The two take turns
 // in one process, so a slow or busy machine slows both. See docs/performance-gate.md before changing a limit.
 const limits = [
-  { qos: 0, minimumThroughput: 0.5, maximumP99: 4, maximumBytes: 6_500 },
-  { qos: 1, minimumThroughput: 0.65, maximumP99: 4, maximumBytes: 17_500 },
+  { qos: 0, minimumThroughput: 0.5, maximumP99: 4, maximumBytes: 5_300 },
+  { qos: 1, minimumThroughput: 0.65, maximumP99: 4, maximumBytes: 13_150 },
 ] as const;
 // The client alone against a writer in memory, in sampled bytes per publish.
 const publishLimits = [
-  { qos: 0, script: 'packed-qos0.ts', maximumBytes: 3_170 },
-  { qos: 1, script: 'packed-qos1-qos2.ts', maximumBytes: 8_250 },
-  { qos: 2, script: 'packed-qos1-qos2.ts', maximumBytes: 15_350 },
+  { qos: 0, script: 'packed-qos0.ts', maximumBytes: 1_850 },
+  { qos: 1, script: 'packed-qos1-qos2.ts', maximumBytes: 5_320 },
+  { qos: 2, script: 'packed-qos1-qos2.ts', maximumBytes: 11_600 },
 ] as const;
 const port = Number(process.env['MQTT_PORT'] ?? '1883');
 const pairs = Number(process.env['MQTT_GATE_PAIRS'] ?? '7');

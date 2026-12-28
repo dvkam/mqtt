@@ -28,7 +28,7 @@ export const messagePath: Readonly<Record<string, readonly string[]>> = {
     'enqueue',
     'drain',
     'start',
-    'complete',
+    'dispatch',
     'finish',
     'accept',
     'startTwoPhase',

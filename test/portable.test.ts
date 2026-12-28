@@ -349,6 +349,20 @@ test('retirement during the active diagnostic rejects the connection with its fi
   expect(states).toEqual(['active', 'retired']);
 });
 
+test.each([1, 2] as const)('a transport that throws from send for a QoS %i publication ends the session once', async (qos) => {
+  const broker = peer();
+  const client = await connectPortable(broker.transport, { clientId: 'throwing-send' });
+  const fault = new Error('writer fault');
+  const close = vi.spyOn(broker.transport, 'close');
+  const send = vi.spyOn(broker.transport, 'send').mockImplementation(() => {
+    throw fault;
+  });
+  await expect(client.publish('a', '', { qos })).rejects.toBe(fault);
+  await expect(client.publish('b', '', { qos })).rejects.toBe(fault);
+  expect(send.mock.calls).toMatchObject([[{ cmd: 'publish', topic: 'a' }]]);
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
 test('a synchronous send failure reaches the session before diagnostics', async () => {
   const broker = peer();
   const original = new Error('write failed');

@@ -131,11 +131,21 @@ export class OutboundQosOne<Item> {
       releaseBudget();
       return Promise.reject(this.stopped);
     }
-    return new Promise((resolve, reject) => {
-      if (signal === undefined) this.queued.add({ outgoing, releaseBudget, resolve, reject, cancellation: undefined });
-      else this.queueCancelable(outgoing, releaseBudget, resolve, reject, signal);
-      this.drain();
-    });
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    if (signal === undefined) {
+      const publication = { outgoing, releaseBudget, resolve, reject, cancellation: undefined };
+      // A publication that can go out now does not enter the queue.
+      if (this.queued.size === 0 && this.resends.length === 0 && !this.holding && !this.draining && this.active.size < this.quota) {
+        this.draining = true;
+        try {
+          this.dispatch(publication);
+        } finally {
+          this.draining = false;
+        }
+      } else this.queued.add(publication);
+    } else this.queueCancelable(outgoing, releaseBudget, resolve, reject, signal);
+    this.drain();
+    return promise;
   }
 
   /** Queue a publication that leaves when `signal` aborts. It is separate, so a publish without a signal pays nothing. */
@@ -352,57 +362,51 @@ export class OutboundQosOne<Item> {
           continue;
         }
         if (this.holding) break;
+        // An iterator for an empty queue would cost every message an object.
+        if (this.queued.size === 0) break;
         const publication = this.queued.values().next().value;
         if (publication === undefined) break;
         if (publication.cancellation?.cancelIfAborted() === true) continue;
         this.queued.delete(publication);
-        let identifier: IdentifierLease | undefined;
-        try {
-          identifier = this.identifiers.reserve();
-          this.dispatched?.(publication.outgoing, identifier.messageId);
-        } catch (reason) {
-          identifier?.release();
-          publication.cancellation?.detach();
-          publication.releaseBudget();
-          publication.reject(reason);
-          continue;
-        }
-        if (this.twoPhase(publication.outgoing)) this.startTwoPhase(publication, identifier, false, false);
-        else this.start(publication, identifier, false);
+        this.dispatch(publication);
       }
     } finally {
       this.draining = false;
     }
   }
 
+  private dispatch(publication: Publication<Item>): void {
+    let identifier: IdentifierLease | undefined;
+    try {
+      identifier = this.identifiers.reserve();
+      this.dispatched?.(publication.outgoing, identifier.messageId);
+    } catch (reason) {
+      identifier?.release();
+      publication.cancellation?.detach();
+      publication.releaseBudget();
+      publication.reject(reason);
+      return;
+    }
+    if (this.twoPhase(publication.outgoing)) this.startTwoPhase(publication, identifier, false, false);
+    else this.start(publication, identifier, false);
+  }
+
   private start(publication: Publication<Item>, identifier: IdentifierLease, resent: boolean): void {
-    let acknowledge: Exchange<Item>['acknowledge'] = ignore;
-    let rejectAck: Exchange<Item>['rejectAck'] = ignore;
-    const acknowledgment = new Promise<number>((resolve, reject) => {
-      acknowledge = resolve;
-      rejectAck = reject;
-    });
+    const { promise: acknowledgment, resolve: acknowledge, reject: rejectAck } = Promise.withResolvers<number>();
     const exchange: Exchange<Item> = { publication, identifier, resent, acknowledge, rejectAck, acknowledgmentCode: undefined };
     this.active.set(identifier.messageId, exchange);
     // The exchange awaits this promise only once its PUBLISH is written, and the session can end before that.
     acknowledgment.catch(ignore);
-    void this.complete(exchange, acknowledgment);
-  }
-
-  private async complete(exchange: Readonly<Exchange<Item>>, acknowledgment: Readonly<Promise<number>>): Promise<void> {
-    const { publication, identifier } = exchange;
-    try {
-      const code = await (exchange.resent ? this.retransmit : this.transmit)(
-        publication.outgoing,
-        identifier.messageId,
-        acknowledgment,
-      );
-      this.report(exchange, code);
-    } catch (reason) {
-      publication.reject(reason);
-    } finally {
-      this.finish(exchange);
-    }
+    (resent ? this.retransmit : this.transmit)(publication.outgoing, identifier.messageId, acknowledgment).then(
+      (code) => {
+        this.report(exchange, code);
+        this.finish(exchange);
+      },
+      (reason: unknown) => {
+        publication.reject(reason);
+        this.finish(exchange);
+      },
+    );
   }
 
   /** `released` is true when a resumed session continues an exchange that has its PUBREC, so only PUBREL goes out. */

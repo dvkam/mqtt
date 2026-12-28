@@ -1039,26 +1039,30 @@ class PortableClient<Bytes extends Uint8Array> {
 
   /** Write each QoS 1 or QoS 2 PUBLISH with the DUP flag `dup` and wait for its PUBACK or PUBREC. */
   private transmitter(dup: boolean) {
-    return async (
+    // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and a suspended call for every QoS 1 and QoS 2 publish. docs/measurements.md#fewer-objects-per-publish records the cost.
+    return (
       // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `publication` carries the caller's payload, which the PUBLISH packet references without a copy and hands to `PacketTransport.send` as writable (`packetTransport` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
       publication: OutgoingPublication,
       messageId: number,
       acknowledgment: Readonly<Promise<number>>,
     ): Promise<number> => {
       let sent: Promise<void> | undefined;
-      try {
-        return await this.operations.run(async () => {
-          sent = dup
-            ? this.resend(publishPacket(publication, messageId, true))
-            : this.sendIdentified(publishPacket(publication, messageId), 'MQTT publication send failed', publication.wait);
-          await sent;
-          return acknowledgment;
-        }, 'outbound-publish');
-      } catch (reason) {
-        // Terminal failure can settle the caller before the native write releases its bytes.
-        await sent?.catch(ignore);
-        throw reason;
-      }
+      const answered = async () => acknowledgment;
+      return (
+        this.operations
+          // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and a suspended call for every QoS 1 and QoS 2 publish. docs/measurements.md#fewer-objects-per-publish records the cost.
+          .run(() => {
+            sent = dup
+              ? this.resend(publishPacket(publication, messageId, true))
+              : this.sendIdentified(publishPacket(publication, messageId), 'MQTT publication send failed', publication.wait);
+            return sent.then(answered);
+          }, 'outbound-publish')
+          .catch(async (reason: unknown) => {
+            // Terminal failure can settle the caller before the native write releases its bytes.
+            await sent?.catch(ignore);
+            throw reason;
+          })
+      );
     };
   }
 
@@ -1336,32 +1340,42 @@ class PortableClient<Bytes extends Uint8Array> {
     if (phase.unwritten === 0) this.endResendPhase();
   }
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` goes to `PacketTransport.send`, and the transport receives it as its own with writable fields and a writable payload (`packetTransport` in test/types/mutable-contracts.ts replaces the payload). A read-only parameter type would be false.
-  private async sendIdentified(packet: ClientPacket, fallback: string, wait?: boolean): Promise<void> {
+  // oxlint-disable-next-line typescript/promise-function-async, typescript/prefer-readonly-parameter-types -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every QoS 1 and QoS 2 publish. docs/measurements.md#fewer-objects-per-publish records the cost. `packet` goes to `PacketTransport.send`, and the transport receives it as its own with writable fields and a writable payload (`packetTransport` in test/types/mutable-contracts.ts replaces the payload). A read-only parameter type would be false.
+  private sendIdentified(packet: ClientPacket, fallback: string, wait?: boolean): Promise<void> {
+    let sent: Promise<void>;
     try {
-      await this.sendPacket(packet, wait);
-      this.wrote = true;
+      sent = this.sendPacket(packet, wait);
     } catch (reason) {
-      // Closing withdrew an admitted write before submission. The stored exchange stays for a resume.
-      if (this.writesEnded !== undefined && reason === this.writesEnded) throw this.writesEnded;
-      const failure = transportFailure(reason, fallback);
-      if (
-        packet.cmd !== 'publish' ||
-        (packet.qos !== 1 && packet.qos !== 2) ||
-        takeNativeBudgetFailure(packet, reason) === undefined
-      )
-        void this.abort(failure).catch(() => {});
-      else if (packet.dup !== true) this.session?.forget(packet.messageId);
-      else {
-        const conflict = new MqttError('ERR_MQTT_SESSION_CONFLICT', 'Stored MQTT publication does not fit the write budget', {
-          reasonCode: 0,
-          cause: failure,
-        });
-        void this.abort(conflict, 0).catch(() => {});
-        throw conflict;
-      }
-      throw failure;
+      // A transport can throw instead of returning a rejected promise. Both end the session.
+      sent = Promise.reject(transportFailure(reason, fallback));
     }
+    return sent.then(
+      () => {
+        this.wrote = true;
+      },
+      (reason: unknown) => {
+        this.refuseIdentified(packet, fallback, reason);
+      },
+    );
+  }
+
+  /** A PUBLISH that only the write budget refused rejects alone. Any other failed write ends the session. */
+  private refuseIdentified(packet: ReadonlyDeep<ClientPacket>, fallback: string, reason: unknown): never {
+    // Closing withdrew an admitted write before submission. The stored exchange stays for a resume.
+    if (this.writesEnded !== undefined && reason === this.writesEnded) throw this.writesEnded;
+    const failure = transportFailure(reason, fallback);
+    if (packet.cmd !== 'publish' || (packet.qos !== 1 && packet.qos !== 2) || takeNativeBudgetFailure(packet, reason) === undefined)
+      void this.abort(failure).catch(() => {});
+    else if (packet.dup !== true) this.session?.forget(packet.messageId);
+    else {
+      const conflict = new MqttError('ERR_MQTT_SESSION_CONFLICT', 'Stored MQTT publication does not fit the write budget', {
+        reasonCode: 0,
+        cause: failure,
+      });
+      void this.abort(conflict, 0).catch(() => {});
+      throw conflict;
+    }
+    throw failure;
   }
 
   async ping(): Promise<void> {
