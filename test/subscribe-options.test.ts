@@ -1,8 +1,9 @@
 import { generate } from 'mqtt-packet';
 import { describe, expect, test } from 'vitest';
-import { encodePacket, PacketDecoder } from '../src/codec.js';
-import { createTransportClient } from '../src/portableClient.js';
+import { encodePacket, PacketDecoder, type BrokerPacket } from '../src/codec.js';
+import { createTransportClient, type ByteClientOptions, type ByteInbound, type ReadonlyBytes } from '../src/portableClient.js';
 import { createReconnectingClient, type ReconnectEvent } from '../src/reconnect.js';
+import type { ReadonlyDeep } from '../src/util/bytes.js';
 import { exchangeBroker, type ExchangeScript } from './experiments/exchange-broker.js';
 
 const flags = [false, true].flatMap((noLocal) =>
@@ -21,6 +22,40 @@ async function connect(script: Readonly<ExchangeScript> = {}) {
     onQosTwoMessage: () => {},
   }).connect();
   return { session, remote: peer.connection(0) };
+}
+
+/**
+ * A session on a transport that reads the options byte of each SUBSCRIBE and grants QoS 0. The decoder of the other
+ * scripted broker does not read shared filters.
+ */
+async function connectShared(connack: Readonly<{ wildcardSubscriptionAvailable?: boolean }> = {}) {
+  const options: (number | undefined)[] = [];
+  const session = await createTransportClient(
+    {
+      name: 'Options broker',
+      async open(inbound: Readonly<ByteInbound>) {
+        return Promise.resolve({
+          bufferedBytes: 0,
+          async write(bytes: ReadonlyBytes) {
+            const answer = (packet: ReadonlyDeep<BrokerPacket>): void => {
+              inbound.bytes(encodePacket(packet));
+            };
+            if (bytes[0] === 0x10) answer({ cmd: 'connack', sessionPresent: false, reasonCode: 0, ...connack });
+            if (bytes[0] === 0x82) {
+              options.push(bytes[bytes.length - 1]);
+              answer({ cmd: 'suback', messageId: ((bytes[2] ?? 0) << 8) | (bytes[3] ?? 0), granted: [0] });
+            }
+            return Promise.resolve();
+          },
+          async close() {
+            return Promise.resolve();
+          },
+        });
+      },
+    },
+    { clientId: 'options' },
+  ).connect();
+  return { session, options };
 }
 
 describe('the codec', () => {
@@ -65,12 +100,17 @@ describe('subscribe()', () => {
     const { session, remote } = await connect();
     await session.subscribe('a');
     await session.subscribe('b', { qos: 1, noLocal: true, retainAsPublished: true, retainHandling: 2 });
-    await session.subscribe('$share/g/c', { noLocal: false, retainHandling: 1 });
     expect(remote.packets.slice(1)).toEqual([
       { cmd: 'subscribe', messageId: 1, topics: ['a'] },
       { cmd: 'subscribe', messageId: 2, topics: ['b'], qos: 1, noLocal: true, retainAsPublished: true, retainHandling: 2 },
-      { cmd: 'subscribe', messageId: 3, topics: ['$share/g/c'], retainHandling: 1 },
     ]);
+  });
+
+  test('sends the options of a shared subscription', async () => {
+    const { session, options } = await connectShared();
+    await session.subscribe('$share/g/c', { noLocal: false, retainHandling: 1 });
+    await session.subscribe('$share/g/c', { retainAsPublished: true });
+    expect(options).toEqual([0x10, 0x08]);
   });
 
   test.each([
@@ -81,8 +121,12 @@ describe('subscribe()', () => {
   ])('rejects %s and writes nothing', async (_name, filter, options: Readonly<Record<string, unknown>>) => {
     const { session, remote } = await connect();
     // The test passes a value the types exclude, as a JavaScript caller could.
-    const call: unknown = Reflect.apply(session.subscribe, undefined, [filter, options]);
-    await expect(call).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT', fatal: false });
+    const subscribe: unknown = session.subscribe.bind(session);
+    if (typeof subscribe !== 'function') throw new Error('Expected a function');
+    await expect(Reflect.apply(subscribe, undefined, [filter, options])).rejects.toMatchObject({
+      code: 'ERR_MQTT_INVALID_ARGUMENT',
+      fatal: false,
+    });
     expect(remote.packets).toHaveLength(1);
     await session.subscribe('still open');
   });
@@ -106,7 +150,7 @@ describe('subscribe()', () => {
   });
 
   test('a shared filter with a wildcard needs both features', async () => {
-    const { session } = await connect({ connack: () => ({ wildcardSubscriptionAvailable: false }) });
+    const { session } = await connectShared({ wildcardSubscriptionAvailable: false });
     await expect(session.subscribe('$share/g/a')).resolves.toMatchObject({ grantedQos: 0 });
     await expect(session.subscribe('$share/g/+')).rejects.toThrow('Broker does not support wildcard subscriptions');
   });
@@ -117,7 +161,7 @@ describe('createReconnectingClient', () => {
     const peer = exchangeBroker({ connack: () => ({ sharedSubscriptionAvailable: false }) });
     const events: Readonly<ReconnectEvent>[] = [];
     const client = createReconnectingClient(
-      (options) => createTransportClient(peer.transport, options),
+      (options: ReadonlyDeep<ByteClientOptions>) => createTransportClient(peer.transport, options),
       { clientId: 'options' },
       {
         subscriptions: [{ topic: 'a', noLocal: true, retainHandling: 1 }, { topic: '$share/g/a' }],
@@ -149,7 +193,7 @@ describe('createReconnectingClient', () => {
     const peer = exchangeBroker({});
     expect(() => {
       Reflect.apply(createReconnectingClient, undefined, [
-        (options: Readonly<Parameters<typeof createTransportClient>[1]>) => createTransportClient(peer.transport, options),
+        (options: ReadonlyDeep<ByteClientOptions>) => createTransportClient(peer.transport, options),
         { clientId: 'options' },
         { subscriptions: [subscription] },
       ]);

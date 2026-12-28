@@ -643,11 +643,16 @@ function subscriptionByte(packet: Readonly<SubscribePacket>): number {
   return integer(qos, 2) | (noLocal === true ? 4 : 0) | (retainAsPublished === true ? 8 : 0) | (retainHandling << 4);
 }
 
+/** The value of a two-bit field that has no meaning for 3. */
+function subscriptionLevel(bits: number): 0 | 1 | 2 | undefined {
+  return bits === 0 || bits === 1 || bits === 2 ? bits : undefined;
+}
+
 /** The fields of a Subscription Options byte. A field with its default is absent. */
 function subscriptionFields(byte: number): Pick<SubscribePacket, 'qos' | 'noLocal' | 'retainAsPublished' | 'retainHandling'> {
-  const qos = byte & 3;
-  const retainHandling = (byte >> 4) & 3;
-  if (byte > 0x3f || qos === 3 || retainHandling === 3) throw new Error('Unsupported subscription options');
+  const qos = subscriptionLevel(byte & 3);
+  const retainHandling = subscriptionLevel((byte >> 4) & 3);
+  if (byte > 0x3f || qos === undefined || retainHandling === undefined) throw new Error('Unsupported subscription options');
   return {
     ...(qos === 0 ? {} : { qos }),
     ...((byte & 4) === 0 ? {} : { noLocal: true }),

@@ -596,17 +596,16 @@ class PortableClient<Bytes extends Uint8Array> {
     return connection;
   }
 
-  changeSubscription(
-    topic: string,
-    command: 'subscribe',
-    options?: Readonly<SubscribeOptions<Bytes>>,
-  ): Promise<SubscribeResult>;
+  changeSubscription(topic: string, command: 'subscribe', options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeResult>;
   changeSubscription(topic: string, command: 'unsubscribe'): Promise<UnsubscribeResult>;
   async changeSubscription(
     topic: string,
     command: 'subscribe' | 'unsubscribe',
-    { qos = 0, onMessage, noLocal, retainAsPublished, retainHandling }: Readonly<SubscribeOptions<Bytes>> = {},
+    options: Readonly<SubscribeOptions<Bytes>> = {},
   ): Promise<SubscribeResult | UnsubscribeResult> {
+    const { onMessage, noLocal, retainAsPublished, retainHandling } = options;
+    // A JavaScript caller can pass any number.
+    const qos: number = options.qos ?? 0;
     if (this.closing) throw closingError();
     if (this.failure) throw this.failure;
     if (!validateTopic(topic)) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT topic filter');

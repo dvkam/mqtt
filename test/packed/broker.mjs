@@ -118,6 +118,32 @@ try {
     'ci/overlap/one ci/overlap/one 3',
   ]);
   assert.deepEqual(inbound, ['first', 'second']);
+  // The broker sends the retained message for each SUBSCRIBE that asks for it, and nothing that this client published itself.
+  await client.publish('ci/options/state', 'retained', { qos: 1, retain: true });
+  /** @type {string[]} */
+  const optional = [];
+  /** @param {import('mqtt').SubscribeOptions['retainHandling']} retainHandling */
+  const subscribeWith = async (retainHandling) => {
+    await client.subscribe('ci/options/+', {
+      noLocal: true,
+      retainAsPublished: true,
+      retainHandling,
+      /** @param {{readonly payload: {readonly toString: () => string}, readonly retain: boolean}} message */
+      onMessage(message) {
+        optional.push(`${message.payload.toString()} ${String(message.retain)}`);
+      },
+    });
+    await client.publish('ci/options/live', 'own', { qos: 1 });
+    await client.ping();
+    return optional.splice(0);
+  };
+  assert.deepEqual(await subscribeWith(2), []);
+  assert.deepEqual(await subscribeWith(1), [], 'the subscription existed');
+  assert.deepEqual(await subscribeWith(0), ['retained true']);
+  await client.unsubscribe('ci/options/+');
+  assert.deepEqual(await subscribeWith(1), ['retained true']);
+  await client.publish('ci/options/state', '', { qos: 1, retain: true });
+  await client.unsubscribe('ci/options/+');
   const samples = [];
   const iterations = Number(process.env['MQTT_TEST_ITERATIONS'] ?? 1);
   assert.ok(Number.isSafeInteger(iterations) && iterations > 0, 'MQTT_TEST_ITERATIONS must be a positive integer');
