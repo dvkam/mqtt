@@ -79,7 +79,7 @@ const assignedKinds: Readonly<Record<number, number>> = {
   0x24: kinds.connack,
   0x25: kinds.connack,
   0x26: everyKind,
-  0x27: kinds.connack,
+  0x27: kinds.connect | kinds.connack,
   0x28: kinds.connack,
   0x29: kinds.connack,
   0x2a: kinds.connack,

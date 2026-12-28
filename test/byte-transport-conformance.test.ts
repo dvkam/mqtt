@@ -298,13 +298,16 @@ describe.each(platforms)('the core over %s', (_name, makePeer, platform, buffers
     });
   });
 
-  test('ends the session when a packet exceeds the packet limit', async () => {
+  test('answers a packet over the announced packet limit with DISCONNECT and closes the transport', async () => {
     const peer = makePeer();
     const { ended, onSessionEnd } = sessionEnd();
     await connectWith(peer.transport, { clientId: 'conformance', maxPacketBytes: 16, onSessionEnd }).connect();
     peer.send({ cmd: 'publish', topic: 't', payload: 'x'.repeat(32), qos: 0, dup: false, retain: false });
     expect(endError(await ended).message).toBe('MQTT packet allocation limit exceeded');
-    expect(peer.closes).toContain(true);
+    await vi.waitFor(() => {
+      expect(peer.received).toEqual(['connect', 'disconnect']);
+      expect(peer.closes).toContain(true);
+    });
   });
 
   test('force-closes the transport and ends the session when the caller aborts', async () => {

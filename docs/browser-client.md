@@ -10,7 +10,6 @@ const client = await createBrowserClient({
   clientId: 'example',
   timeoutMs: 3000,
   maxBufferedBytes: 1024 * 1024,
-  maxPacketBytes: 1024 * 1024,
   maxWebSocketMessageBytes: 1024 * 1024,
   onMessage(message) {
     console.log(message.topic, message.payload.byteLength);

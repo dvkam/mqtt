@@ -4,7 +4,7 @@ import { validateInboundTopic } from './inboundTopic.js';
 import { createInboundTopicResolver } from './inboundTopicAliases.js';
 import type { PacketFramer } from './packetFramer.js';
 import type { PacketTransport } from './portable.js';
-import { endingFailure } from './mqttError.js';
+import { endingFailure, PacketLimitError } from './mqttError.js';
 import { ProtocolInputError } from './protocolInputError.js';
 import type { ReadonlyBytes } from './util/bytes.js';
 
@@ -30,9 +30,11 @@ export class PacketInput<Bytes extends Uint8Array> {
   private registration: Registration<Bytes> | undefined;
   private registered = false;
   private terminal: Termination | undefined;
+  private readonly packetLimitAnnounced: boolean;
 
   constructor(maxPacketBytes: number | undefined, platform: BytePlatform<Bytes>, topicAliasMaximum = 0) {
     this.toBytes = platform.bytes;
+    this.packetLimitAnnounced = maxPacketBytes !== undefined;
     const aliases = topicAliasMaximum === 0 ? undefined : createInboundTopicResolver(topicAliasMaximum);
     this.clearTopicAliases = aliases?.clear;
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The receiver of `packet` becomes its owner and delivers it to the application, which may write its fields (`PacketTopicIsWritable` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
@@ -92,7 +94,9 @@ export class PacketInput<Bytes extends Uint8Array> {
       return this.reason;
     } catch (reason) {
       const protocolError = this.registration?.protocolError;
-      if (reason instanceof ProtocolInputError && protocolError) {
+      // Only a broker that knows the packet limit broke a rule by exceeding it.
+      const notifiable = reason instanceof ProtocolInputError || (this.packetLimitAnnounced && reason instanceof PacketLimitError);
+      if (notifiable && protocolError) {
         this.detachCore();
         protocolError(reason);
         return undefined;
