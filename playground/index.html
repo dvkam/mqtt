@@ -16,6 +16,11 @@
         page comes back, drained disconnect and stable error codes. The <code>mqtt</code> client library also supports session
         <code>resume</code>. This page starts a clean session on each connection.
       </p>
+      <p>
+        Not supported by the client: MQTT 3.1.1, enhanced authentication, automatic server redirects and sessions that survive
+        a restart. The browser client also rejects shared subscriptions.
+        <a href="https://github.com/dvkam/mqtt/blob/main/docs/mqtt5-profile.md">See the MQTT 5 profile</a>
+      </p>
     </header>
     <main>
       <section aria-labelledby="connection-heading">
