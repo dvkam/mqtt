@@ -153,6 +153,8 @@ The delay before attempt `n + 1` is drawn from half to all of `min(maxDelayMs, i
 | `client.disconnect()` or `disconnect()` on the session | Stop with reason `disconnect` |
 | The `signal` in the options aborts | Stop with reason `aborted` |
 
+A test runs every reason code of a CONNACK refusal and of a server DISCONNECT in MQTT 5 through this policy, in [`test/broker-reasons.test.ts`](../test/broker-reasons.test.ts). The client never connects to a server that the broker names with 0x9C or 0x9D. The error has the broker's text in [`serverReference`](errors.md).
+
 After a stop, `session()` rejects with the error of the `stopped` event, or with `ERR_MQTT_CLOSING` after a disconnect. That error is the session's error for `refused`, `fatal` and `exhausted`. An abort reason that is an Error is passed through unchanged. Any other abort reason becomes an `ERR_MQTT_ABORTED` error whose `name` is `AbortError` and whose `cause` holds the reason. A value thrown by `create` that is not an Error becomes an `ERR_MQTT_TRANSPORT` error whose `cause` holds the value. `client.disconnect()` clears the timer, abandons an attempt that is opening, and disconnects a connected session with the options you pass. It also works from inside `onReconnect`.
 
 `client.retryNow()` starts the next attempt at once while the client waits for its timer, and clears the timer. It returns true when it started an attempt. That attempt counts toward `maxAttempts` like any other. While an attempt opens, while a session is connected and after a stop, it does nothing and returns false, so it never starts a second attempt or a second timer. In a browser, [`watchPageLifecycle`](page-lifecycle.md) calls it when the page comes back.

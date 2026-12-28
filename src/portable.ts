@@ -181,13 +181,18 @@ function disconnectReason(value: unknown): DisconnectOptions['reasonCode'] {
 }
 
 function connackRefusal(
-  { reasonCode, reasonString, userProperties }: Readonly<Pick<Connack, 'reasonCode' | 'reasonString' | 'userProperties'>>,
+  {
+    reasonCode,
+    reasonString,
+    userProperties,
+    serverReference,
+  }: Readonly<Pick<Connack, 'reasonCode' | 'reasonString' | 'userProperties' | 'serverReference'>>,
   hasWill: boolean,
 ): MqttError {
   let message = 'MQTT acknowledgment refused';
   if (hasWill && reasonCode === 0x9a) message = 'MQTT broker does not support a retained Will';
   if (hasWill && reasonCode === 0x9b) message = 'MQTT broker does not support the requested Will QoS';
-  return new MqttError('ERR_MQTT_REFUSED', message, { reasonCode, reasonString, userProperties });
+  return new MqttError('ERR_MQTT_REFUSED', message, { reasonCode, reasonString, userProperties, serverReference });
 }
 type Connack = Extract<BrokerPacket, { cmd: 'connack' }>;
 type Acknowledgment =
@@ -333,6 +338,7 @@ class PortableClient<Bytes extends Uint8Array> {
                 reasonCode: packet.reasonCode ?? 0,
                 reasonString: packet.reasonString,
                 userProperties: packet.userProperties,
+                serverReference: packet.serverReference,
               }),
             ).catch(() => {});
             return;
@@ -365,7 +371,7 @@ class PortableClient<Bytes extends Uint8Array> {
               void this.abort(new MqttError('ERR_MQTT_PROTOCOL', 'Invalid PUBACK reason code')).catch(() => {});
               return;
             }
-            const matched = this.outbound?.accept(messageId, code);
+            const matched = this.outbound?.accept(messageId, code, packet);
             if (matched !== undefined) this.session?.settle(messageId, code, matched === 'resent');
             else if (this.activation === 'opening') this.rejectBeforeConnack(packet.cmd);
             return;
@@ -656,7 +662,12 @@ class PortableClient<Bytes extends Uint8Array> {
           return { grantedQos: reasonCode, reasonCode, ...details, ...(userProperties === undefined ? {} : { userProperties }) };
         }
         if (!subscribing && (reasonCode === 0 || reasonCode === 17)) return { reasonCode, ...details };
-        throw new MqttError('ERR_MQTT_REFUSED', 'MQTT acknowledgment refused', { reasonCode, fatal: false });
+        throw new MqttError('ERR_MQTT_REFUSED', 'MQTT acknowledgment refused', {
+          fatal: false,
+          reasonCode,
+          reasonString,
+          userProperties,
+        });
       } finally {
         reservation.release();
       }
@@ -842,7 +853,7 @@ class PortableClient<Bytes extends Uint8Array> {
       else if (this.activation === 'opening') this.rejectBeforeConnack(cmd);
       return;
     }
-    const matched = this.outbound?.received(messageId, code);
+    const matched = this.outbound?.received(messageId, code, packet);
     if (matched === undefined) {
       // MQTT-4.3.3-4 asks for a PUBREL after each accepting PUBREC. For a Packet Identifier without an exchange it
       // carries Packet Identifier not found, so the broker can drop what it holds. A graceful close answers nothing,

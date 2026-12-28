@@ -109,7 +109,11 @@ export class SubscriptionExchanges {
     if (!isSubscriptionReason(kind, code) || (kind === 'suback' && code <= 2 && code > entry.requestedQos)) return 0x82;
     if (code >= 128) {
       entry.settled?.(false);
-      entry.resolve({ reasonCode: code });
+      entry.resolve({
+        reasonCode: code,
+        reasonString: packet.reasonString,
+        userProperties: copyUserProperties(packet.userProperties),
+      });
       return undefined;
     }
     entry.settled?.(true);
