@@ -183,6 +183,30 @@ jobs:
       - name: Run packed MQTT 5 sessions over WS and WSS
         run: MOSQUITTO_BIN="$GITHUB_WORKSPACE/test/packed/mosquitto-container.sh" MQTT_BROKER_DIR="$RUNNER_TEMP/mqtt-broker" bash test/packed/mosquitto-ws.sh "$RUNNER_TEMP/mqtt-consumer"
 
+  packed-emqx:
+    needs: packed-consumer
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - uses: actions/download-artifact@v8
+        with:
+          name: mqtt-tarball
+          path: ${{ runner.temp }}/mqtt-artifact
+      - name: Run the same tarball against EMQX
+        shell: bash
+        run: |
+          consumer="$RUNNER_TEMP/mqtt-consumer"
+          mkdir "$consumer"
+          cp test/packed/{broker.mjs,will.mjs,will-scenario.mjs,publish-properties.mjs,session-state.ts} test/bench/wire-bytes.ts "$consumer/"
+          printf '{"private":true,"type":"module"}\n' > "$consumer/package.json"
+          npm install --prefix "$consumer" --engine-strict --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP"/mqtt-artifact/*.tgz "ws@$(node -p "require('./package.json').devDependencies.ws")"
+          timeout 120 docker pull "$(bash test/packed/emqx-container.sh --image)"
+          timeout 120 bash test/packed/emqx-container.sh "$consumer"
+
   # Checks every TLA+ model in verification/ with TLC. The job has no path filter, because a filter would let a source
   # change that breaks a model's mapping skip it. The image provides Java 21, the version the models were checked with.
   models:

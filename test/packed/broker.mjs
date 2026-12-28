@@ -96,6 +96,8 @@ try {
   assert.ok(client.connection.subscriptionIdentifiersAvailable);
   /** @type {string[]} */
   const handled = [];
+  const beforeUnsubscribe = Promise.withResolvers();
+  const afterUnsubscribe = Promise.withResolvers();
   for (const filter of ['ci/overlap/one', 'ci/overlap/+'])
     await client.subscribe(filter, {
       qos: 1,
@@ -103,13 +105,18 @@ try {
       onMessage(message) {
         assert.ok(Buffer.isBuffer(message.payload));
         handled.push(`${filter} ${message.topic} ${message.payload.toString()}`);
+        if (handled.length === 3) beforeUnsubscribe.resolve(undefined);
+        if (handled.length === 4) afterUnsubscribe.resolve(undefined);
       },
     });
   await client.publish('ci/overlap/one', '1', { qos: 1 });
   await client.publish('ci/overlap/two', '2', { qos: 1 });
+  // A PUBACK confirms the publish. EMQX can still have deliveries queued when it processes UNSUBSCRIBE.
+  await beforeUnsubscribe.promise;
   await client.unsubscribe('ci/overlap/+');
   await client.publish('ci/overlap/one', '3', { qos: 1 });
   await client.publish('ci/overlap/two', '4', { qos: 1 });
+  await afterUnsubscribe.promise;
   await client.ping();
   assert.deepEqual(handled.sort(), [
     'ci/overlap/+ ci/overlap/one 1',
@@ -166,7 +173,7 @@ try {
       p99Ms: samples[Math.ceil(samples.length * 0.99) - 1],
     }),
   );
-  // The client announces its 4,096 bytes in CONNECT. Mosquitto discards the larger publication, so the next echo arrives.
+  // The client announces its 4,096 bytes in CONNECT. The broker discards the larger publication, so the next echo arrives.
   await client.publish('ci/echo', 'x'.repeat(5000), publishOptions);
   await echo('after the oversized publication');
   const cancellation = new Error('packed active cancellation');
