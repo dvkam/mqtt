@@ -37,9 +37,9 @@ export interface BrowserClientOptions extends PublicationLimits, SubscriptionLim
   keepAlive?: number;
   /**
    * How many QoS 1 and QoS 2 publications the broker may send before the client acknowledged them, an integer from 1 to
-   * 65,535. The client sends it as the CONNECT Receive Maximum when it has a QoS 1 or QoS 2 handler. Handlers run one at
-   * a time in arrival order, and the publications behind the running one wait in memory. They can take
-   * `receiveMaximum` times `maxPacketBytes`, which is 16 MiB with the defaults of both. Defaults to 16.
+   * 65,535. The client sends it as the CONNECT Receive Maximum. Handlers run one at a time in arrival order, and the
+   * publications behind the running one wait in memory. They can take `receiveMaximum` times `maxPacketBytes`, which is
+   * 16 MiB with the defaults of both. Defaults to 16.
    */
   receiveMaximum?: number;
   timeoutMs?: number;
@@ -64,9 +64,20 @@ export interface BrowserClientOptions extends PublicationLimits, SubscriptionLim
   /**
    * Receives each inbound QoS 2 publication once. The client sends PUBREC after the handler returns or its promise
    * fulfills. A handler that throws or rejects ends the session without PUBREC. It needs `onQosOneMessage` too, because a
-   * QoS 2 subscription also delivers QoS 1 publications. Without it `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT`.
+   * QoS 2 subscription also delivers QoS 1 publications. `onUnhandledMessage` can take those instead. Without either
+   * `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT`.
    */
   onQosTwoMessage?: NonNullable<PortableOptions['onQosTwoMessage']>;
+  /**
+   * Receives each message that no other handler takes, at every QoS. It stands in for `onMessage`, `onQosOneMessage` and
+   * `onQosTwoMessage` where they are absent, so with it alone the client can subscribe at QoS 2. The client acknowledges
+   * the message after the handler returns or its promise fulfills. A handler that throws or rejects ends the session.
+   *
+   * Without a handler for a QoS 1 or QoS 2 message, the client refuses it with reason code 0x83 in PUBACK or PUBREC, and
+   * the session goes on. The broker does not send a refused message again (MQTT-4.4.0-2). A QoS 0 message without a
+   * handler is dropped.
+   */
+  onUnhandledMessage?: NonNullable<PortableOptions['onUnhandledMessage']>;
 }
 
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The only type the rule accepts here is `ReadonlyDeep<BrowserClientOptions>`, and `ReadonlyDeep` is not exported. A consumer who reads the declaration of `createBrowserClient`, or types a variable for its options, would meet a type they cannot import and would have to copy its definition.

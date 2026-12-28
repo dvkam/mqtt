@@ -332,7 +332,7 @@ test('a QoS 2 subscription with no QoS 2 handler rejects before any write', asyn
   await expect(session.subscribe('a', { qos: 2 })).rejects.toMatchObject({
     code: 'ERR_MQTT_INVALID_ARGUMENT',
     fatal: false,
-    message: 'QoS 2 subscription requires onQosTwoMessage and onQosOneMessage',
+    message: 'QoS 2 subscription requires onQosTwoMessage and onQosOneMessage, or onUnhandledMessage',
   });
   expect(connection.frames).toEqual([]);
   await session.disconnect();

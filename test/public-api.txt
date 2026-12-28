@@ -253,6 +253,7 @@ export interface BrowserClientOptions extends PublicationLimits, SubscriptionLim
     onMessage?: (message: BrowserMessage) => void;
     onQosOneMessage?: (message: BrowserQosOneMessage) => void | Promise<void>;
     onQosTwoMessage?: NonNullable<PortableOptions['onQosTwoMessage']>;
+    onUnhandledMessage?: NonNullable<PortableOptions['onUnhandledMessage']>;
 }
 export declare function createBrowserClient(options: BrowserClientOptions): ClientFactory;
 
@@ -312,6 +313,9 @@ export type ClientDiagnostic = Readonly<{
 }> | Readonly<{
     kind: 'connection';
     state: 'active' | 'retired';
+}> | Readonly<{
+    kind: 'refused';
+    qos: 1 | 2;
 }>;
 export type DiagnosticObserver = (event: ClientDiagnostic) => void | Promise<void>;
 
@@ -448,6 +452,7 @@ import type { BrokerPacket } from './wireCodec.js';
 import type { QosOneMessage } from './session.js';
 import type { QosTwoMessage } from './session.js';
 import type { SessionEndObserver } from './session.js';
+import type { SubscriptionHandler } from './session.js';
 import { type PublicationLimits } from './publicationAdmission.js';
 import { type SubscriptionLimits } from './subscriptionExchanges.js';
 export type ReceivedPacket<Bytes extends Uint8Array = Uint8Array> = Exclude<BrokerPacket, {
@@ -464,6 +469,7 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
     onMessage?: (packet: PublishMessage<Bytes>) => void;
     onQosOneMessage?: (packet: QosOneMessage<PublishMessage<Bytes>>) => void | Promise<void>;
     onQosTwoMessage?: (packet: QosTwoMessage<PublishMessage<Bytes>>) => void | Promise<void>;
+    onUnhandledMessage?: SubscriptionHandler<Bytes>;
 }
 
 ## portableClient.d.ts

@@ -33,7 +33,7 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `BrowserClientOptions` | `mqtt/browser` | URL, session options, cancellation and independent byte and packet budgets |
 | `BrowserMessage`, `BrowserQosOneMessage`, `BrowserQosTwoMessage` | `mqtt/browser` | Received QoS 0, 1 and 2 PUBLISH as a flat object with a mutable Uint8Array payload |
 | `QosOneMessage`, `QosTwoMessage` | `mqtt`, `mqtt/browser`, `mqtt/portable` | A received message type with `qos` 1 or 2, a `messageId` and a `dup` flag |
-| `ClientDiagnostic`, `DiagnosticObserver` | `mqtt`, `mqtt/browser`, `mqtt/portable` | Optional packet command and connection state metadata |
+| `ClientDiagnostic`, `DiagnosticObserver` | `mqtt`, `mqtt/browser`, `mqtt/portable` | Optional packet command, connection state and refusal metadata |
 | `SessionEnd`, `SessionEndObserver`, `UncertainPublication` | `mqtt`, `mqtt/browser`, `mqtt/portable` | First logical retirement, the QoS 1 and QoS 2 publications in flight at that point with their `qos` and `acknowledged` flag, and its optional observer |
 | `createReconnectingClient`, `ReconnectOptions`, `ReconnectEvent`, `ReconnectingClient`, `Reconnectable`, `SubscriptionIntent`, `SubscriptionRestore` | `mqtt`, `mqtt/browser`, `mqtt/portable` | A client that opens a new session after each failure. See [reconnecting](reconnect.md). |
 | `watchPageLifecycle`, `PageLifecycleOptions`, `PageReturn` | `mqtt/browser` | Checks a reconnecting client each time the page comes back. See [page lifecycle](page-lifecycle.md). |
@@ -57,6 +57,8 @@ Check `isMqttError(error, 'ERR_MQTT_RECEIVE_LIMIT')` for a packet or WebSocket m
 
 `onMessage` handles QoS 0. Register `onQosOneMessage` before requesting a QoS 1 subscription. Its message adds a packet identifier and a DUP flag, with the same platform-specific payload type. The client acknowledges the delivery after that handler succeeds. See [inbound QoS 1 delivery](qos1-receive.md). A QoS 2 subscription needs `onQosTwoMessage` and `onQosOneMessage`, and `connect()` rejects a client that has `onQosTwoMessage` alone. The client calls `onQosTwoMessage` for each QoS 2 publication and sends PUBREC after the handler succeeds. A duplicate PUBLISH of the same exchange calls it again only when the earlier call failed. See [QoS 2](qos2.md#receive-at-qos-2).
 
+`onUnhandledMessage` receives each message that no other handler takes, at every QoS, and its type is `SubscriptionHandler`. It can replace any of the other three handlers or all of them. The client refuses a QoS 1 or QoS 2 message that [no handler takes](qos1-receive.md#a-message-without-a-handler).
+
 Node and browser factories share a session interface. Repeated `connect()` calls return the same promise. Browser declarations compile using DOM libraries with no Node ambient types. Factory options hold the requested client identifier. `session.connection.clientId` exposes the identifier accepted for that connection. `createReconnectingClient` builds a new factory for each attempt, so this promise identity holds for each factory. A one-shot factory resumes a session when it gets `cleanStart: false` and the `SessionState` an earlier factory used. After [an unanswered Clean Start](connack-agreement.md#an-unanswered-clean-start) for a state that held a session, the next connection needs `cleanStart: true`. A session state that survives a process restart remains under #14, and identity continuity under #19.
 
 `ClientFactory.sessionState` and `ClientSession.sessionState` expose the supplied state or the one the client creates for a positive effective Session Expiry Interval. `ReconnectingClient.sessionState` exposes the last accepted state. `SessionState.clientId` is the Client Identifier, including one the broker assigned, or `undefined` when the state holds no session. [Keep the state for a manual resume](reconnect.md#keep-the-state-for-a-manual-resume)
@@ -75,17 +77,17 @@ The Promise types change from `Promise<void>` to `Promise<SubscribeResult>` and 
 
 ## Received message fields
 
-`onMessage`, `onQosOneMessage` and `onQosTwoMessage` receive one flat object on every platform. The Node and browser messages differ only in their byte types.
+Every handler receives one flat object on every platform. The Node and browser messages differ only in their byte types.
 
 | Field                     | Type                                          | Notes                                                 |
 | ------------------------- | --------------------------------------------- | ----------------------------------------------------- |
 | `cmd`                     | `'publish'`                                   |                                                       |
 | `topic`                   | `string`                                      |                                                       |
 | `payload`                 | `Buffer` on Node, `Uint8Array` in the browser |                                                       |
-| `qos` | `0`, `1` in `onQosOneMessage`, or `2` in `onQosTwoMessage` | |
-| `dup` | `false`, or `boolean` in `onQosOneMessage` and `onQosTwoMessage` | |
+| `qos` | `0`, `1` or `2` | `onMessage`, `onQosOneMessage` and `onQosTwoMessage` each receive one of them |
+| `dup` | `boolean` | `false` at QoS 0 |
 | `retain`                  | `boolean`                                     |                                                       |
-| `messageId` | `number` | Only in `onQosOneMessage` and `onQosTwoMessage` |
+| `messageId` | `number` | Absent at QoS 0 |
 | `payloadFormatIndicator`  | `0` or `1`                                    |                                                       |
 | `messageExpiryInterval`   | `number`                                      | Seconds                                               |
 | `contentType`             | `string`                                      |                                                       |

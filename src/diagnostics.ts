@@ -22,7 +22,9 @@ const allowedCommands: ReadonlySet<string> = new Set(commands);
 
 export type ClientDiagnostic =
   | Readonly<{ kind: 'packet'; direction: Direction; command: Command }>
-  | Readonly<{ kind: 'connection'; state: 'active' | 'retired' }>;
+  | Readonly<{ kind: 'connection'; state: 'active' | 'retired' }>
+  /** The client refused a message with reason code 0x83, because no handler took it. */
+  | Readonly<{ kind: 'refused'; qos: 1 | 2 }>;
 
 export type DiagnosticObserver = (event: ClientDiagnostic) => void | Promise<void>;
 

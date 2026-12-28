@@ -450,7 +450,9 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
   };
 
   const onDiagnostic = (event: ClientDiagnostic): void => {
-    appendLog('diagnostics', event.kind === 'packet' ? `${event.direction} ${event.command}` : `connection ${event.state}`);
+    if (event.kind === 'packet') appendLog('diagnostics', `${event.direction} ${event.command}`);
+    else if (event.kind === 'connection') appendLog('diagnostics', `connection ${event.state}`);
+    else appendLog('diagnostics', `refused a QoS ${String(event.qos)} message without a handler`);
     emit();
   };
 
@@ -621,13 +623,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
       keepAlive: fields.keepAlive,
       receiveMaximum: fields.receiveMaximum,
       onDiagnostic,
-      onMessage(message: ShownMessage) {
-        showMessage(message);
-      },
-      onQosOneMessage(message: ShownMessage) {
-        showMessage(message);
-      },
-      onQosTwoMessage(message: ShownMessage) {
+      onUnhandledMessage(message: ShownMessage) {
         showMessage(message);
       },
       onSessionEnd(event: SessionEnd) {

@@ -173,10 +173,7 @@ Read `sessionState.inFlight` before `connect()` when you need the list. A CONNAC
 
 If the state held a session and a [Clean Start went unanswered](connack-agreement.md#an-unanswered-clean-start), read `sessionState.inFlight` and connect again with `cleanStart: true`, because the broker may have replaced that session.
 
-Two cases stop or wear down a reconnecting client, and neither heals by a retry.
-
-- A subscription above the handlers that the client did not make, which the broker assigned or another program left in the session, stops the client for good at its first PUBLISH. The session ends with `ERR_MQTT_PROTOCOL` and DISCONNECT 0x9B, and the client reports `stopped` with the reason `fatal`. Give the client the handlers for that QoS.
-- An `onQosTwoMessage` handler that never settles ends its connection at `timeoutMs` without DISCONNECT, so the broker publishes the Will. Each resumed connection that receives the duplicate waits for that handler and can time out again. This can continue indefinitely. A finite `maxAttempts` stops the cycle only when each session ends before `stableAfterMs`.
+An `onQosTwoMessage` handler that never settles ends its connection at `timeoutMs` without DISCONNECT, so the broker publishes the Will. Each resumed connection that receives the duplicate waits for that handler and can time out again. This can continue indefinitely. A finite `maxAttempts` stops the cycle only when each session ends before `stableAfterMs`.
 
 ### A session that the state does not hold
 
@@ -193,7 +190,7 @@ The broker keeps its session after that close for the Session Expiry Interval in
 
 A reconnecting client with `resume` gets this answer only when its factory options set `cleanStart: false`. Without that option its first attempts send Clean Start true, and its later attempts continue a session that its state holds. With `cleanStart: false` and without `adoptBrokerSession`, a CONNACK that is lost on the way leads here too. The broker started a session for that CONNECT, the state never saw it, and the next attempt meets it. Set both options together unless the application wants that stop.
 
-Set `adoptBrokerSession: true` in the factory options to continue the broker's session. The client then takes the session as its own on Session Present true, and the broker delivers what it queued for the subscriptions of that session. No packet tells the client at which QoS that is, so it needs `onQosOneMessage` and `onQosTwoMessage`. Without both, `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. They can be the same function. A reloaded browser page needs this to keep receiving those messages, because its memory starts empty. A reconnecting client makes its `subscriptions` on the adopted session, because it does not know which ones the session holds.
+Set `adoptBrokerSession: true` in the factory options to continue the broker's session. The client then takes the session as its own on Session Present true, and the broker delivers what it queued for the subscriptions of that session. No packet tells the client at which QoS that is, so it needs [`onUnhandledMessage`](qos1-receive.md#a-message-without-a-handler), or both `onQosOneMessage` and `onQosTwoMessage`. Otherwise `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. A reloaded browser page needs this to keep receiving those messages, because its memory starts empty. A reconnecting client makes its `subscriptions` on the adopted session, because it does not know which ones the session holds.
 
 With that option the client does not enforce MQTT-3.2.2-4 for the first connection of a state. The state starts empty while the broker's session may hold exchanges of the earlier process, and three things follow.
 

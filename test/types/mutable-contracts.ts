@@ -45,4 +45,9 @@ export const browserFactory = createBrowserClient({
     message.payload = new Uint8Array();
     message.messageId = 0;
   },
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This fixture writes `the topic and the payload of `message`` on purpose, to check that the published types keep it writable for a consumer. A read-only parameter type would be false and would remove that check.
+  onUnhandledMessage(message) {
+    message.topic = 'consumer-normalized';
+    message.payload = new Uint8Array();
+  },
 });

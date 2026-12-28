@@ -10,7 +10,8 @@
 \* settling. AckStart is deliverQosOne taking the publication out of the count and writing PUBACK. AckSettled is its
 \* finally block. Stop is disconnect. Fail is fail. HandlerFailure is the catch in deliverQosOne. Publications are
 \* numbered in arrival order. limit is the Receive Maximum, and TLC checks each value from 1 to 3.
-\* Not modeled: Packet Identifier and DUP validation, redelivery after a reconnect, and the handler deadline. The
+\* Not modeled: A publication that no handler takes, which gets its PUBACK with an error code in the same order. Also
+\* Packet Identifier and DUP validation, redelivery after a reconnect, and the handler deadline. The
 \* client starts a publication in the same turn that frees its place in the line, and here Start is a step of its own.
 EXTENDS Naturals, Sequences
 CONSTANT Fault
