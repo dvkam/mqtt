@@ -502,6 +502,26 @@ describe('the core over a transport it closes', () => {
     await expect(client.publish('t', 'x')).rejects.toBe(failure);
   });
 
+  test('rejects a publication, and does not throw, when the writer throws a value that is not an Error', async () => {
+    const { peer, writer } = memoryPeer();
+    const client = await nodeClient(peer.transport, { clientId: 'write-throws' }).connect();
+    Reflect.set(writer, 'write', () => {
+      // oxlint-disable-next-line typescript/only-throw-error -- Removing it would cost developer experience. A JavaScript transport can throw any value, and this test checks that the caller gets it unchanged.
+      throw 'write threw';
+    });
+    const outcome = client.publish('t', 'x').catch((reason: unknown) => reason);
+    expect(await outcome).toBe('write threw');
+  });
+
+  test('accepts a writer in JavaScript that returns no promise', async () => {
+    const { peer, writer } = memoryPeer();
+    const client = await nodeClient(peer.transport, { clientId: 'write-returns-nothing' }).connect();
+    const write = vi.fn<() => void>();
+    Reflect.set(writer, 'write', write);
+    await expect(client.publish('t', 'x')).resolves.toBeUndefined();
+    expect(write).toHaveBeenCalledTimes(1);
+  });
+
   test('keeps a synchronous throw from the writer close inside the core', async () => {
     const { peer, writer } = memoryPeer();
     const { ended, onSessionEnd } = sessionEnd();

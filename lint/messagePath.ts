@@ -2,6 +2,8 @@ export const messagePath: Readonly<Record<string, readonly string[]>> = {
   'src/portable.ts': [
     'constructor',
     'publish',
+    'publishAfter',
+    'startPublish',
     'publishPacket',
     'transmitter',
     'sendIdentified',

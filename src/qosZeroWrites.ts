@@ -1,4 +1,10 @@
-type Reject = (error: Readonly<Error>) => void;
+interface PendingWrite {
+  readonly expiry: number;
+  readonly reject: (reason: unknown) => void;
+  previous: PendingWrite | undefined;
+  next: PendingWrite | undefined;
+  settled: boolean;
+}
 interface WriteTimer {
   readonly expiry: number;
   handle?: ReturnType<typeof setTimeout> | number;
@@ -7,7 +13,9 @@ interface WriteTimer {
 
 /** Keep one deadline timer for the session's QoS 0 writes. Each write retains its own expiry. */
 export class QosZeroWrites {
-  private readonly pending = new Map<Reject, number>();
+  // The writes in the order they started, which is also their deadline order. Links cost less per write than a Map entry.
+  private first?: PendingWrite;
+  private last?: PendingWrite;
   private readonly timeoutMs: number;
   private readonly onTimeout: () => void;
   private timer?: WriteTimer;
@@ -26,42 +34,48 @@ export class QosZeroWrites {
       release();
       return Promise.reject(this.stopped);
     }
-    return new Promise<void>((resolve, reject) => {
-      const wasIdle = this.pending.size === 0;
-      const expiry = performance.now() + this.timeoutMs;
-      this.pending.set(reject, expiry);
-      const timer = this.timer;
-      if (timer?.handle === undefined) this.arm(this.timeoutMs, expiry);
-      else if (wasIdle) {
-        timer.wake = this.wake;
-        if (typeof timer.handle === 'object') timer.handle.ref();
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    const { last, timer } = this;
+    const expiry = performance.now() + this.timeoutMs;
+    const pending: PendingWrite = { expiry, reject, previous: last, next: undefined, settled: false };
+    if (last === undefined) this.first = pending;
+    else last.next = pending;
+    this.last = pending;
+    if (timer?.handle === undefined) this.arm(this.timeoutMs, expiry);
+    else if (last === undefined) {
+      timer.wake = this.wake;
+      if (typeof timer.handle === 'object') timer.handle.ref();
+    }
+    // Whether the write settles its publish. It does not once the session has ended.
+    const settle = (): boolean => {
+      if (this.first !== undefined && this.first.expiry <= performance.now()) this.onTimeout();
+      release();
+      if (pending.settled) return false;
+      pending.settled = true;
+      const { previous, next } = pending;
+      if (previous === undefined) this.first = next;
+      else previous.next = next;
+      if (next === undefined) this.last = previous;
+      else next.previous = previous;
+      if (this.first === undefined && this.timer !== undefined) {
+        // An idle timer can be reused. Drop the session reference and let an idle Node process exit.
+        this.timer.wake = undefined;
+        if (typeof this.timer.handle === 'object') this.timer.handle.unref();
       }
-
-      const finish = () => {
-        const earliest = this.pending.values().next().value;
-        if (earliest !== undefined && earliest <= performance.now()) this.onTimeout();
-        release();
-        if (!this.pending.delete(reject)) return false;
-        if (this.pending.size === 0 && this.timer !== undefined) {
-          // An idle timer can be reused. Drop the session reference and let an idle Node process exit.
-          this.timer.wake = undefined;
-          if (typeof this.timer.handle === 'object') this.timer.handle.unref();
-        }
-        return true;
-      };
-      const failed = (reason: unknown) => {
-        // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Removing it would cost developer experience. The publish promise rejects with the writer's own rejection value, which may be of any type, and the write failure case in test/byte-transport-conformance.test.ts checks with `toBe` that the caller catches that value. `failed` settles a promise from inside its executor, so it cannot throw the value instead.
-        if (finish()) reject(reason);
-      };
-      try {
-        void write().then(() => {
-          this.wrote = true;
-          if (finish()) resolve();
-        }, failed);
-      } catch (reason) {
-        failed(reason);
-      }
-    });
+      return true;
+    };
+    const failed = (reason: unknown) => {
+      if (settle()) reject(reason);
+    };
+    try {
+      void write().then(() => {
+        this.wrote = true;
+        if (settle()) resolve();
+      }, failed);
+    } catch (reason) {
+      failed(reason);
+    }
+    return promise;
   }
 
   retire(reason: Readonly<Error>): void {
@@ -69,8 +83,12 @@ export class QosZeroWrites {
     this.stopped = reason;
     clearTimeout(this.timer?.handle);
     this.timer = undefined;
-    for (const reject of this.pending.keys()) reject(reason);
-    this.pending.clear();
+    for (let pending = this.first; pending !== undefined; pending = pending.next) {
+      pending.settled = true;
+      pending.reject(reason);
+    }
+    this.first = undefined;
+    this.last = undefined;
   }
 
   private arm(delay: number, expiry: number): void {
@@ -88,7 +106,7 @@ export class QosZeroWrites {
   private readonly wake = (expiry: number): void => {
     this.timer = undefined;
     // Every write has the same budget, so insertion order is deadline order.
-    const earliest = this.pending.values().next().value;
+    const earliest = this.first?.expiry;
     if (earliest === undefined) return;
     const remaining = earliest - Math.max(expiry, performance.now());
     if (remaining > 0) this.arm(Math.min(this.timeoutMs, Math.ceil(remaining)), earliest);

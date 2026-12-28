@@ -29,6 +29,7 @@ import { captureWill, type WillMessage, type WillOptions } from './will.js';
 import { isSessionExpiryInterval, sessionBinding, type SessionLease, type SessionState } from './sessionState.js';
 import { encodeWithInboundTopicAliasMaximum, type ClientPacket } from './wireCodec.js';
 import type { ReadonlyDeep } from './util/bytes.js';
+import { rejected } from './util/rejected.js';
 import { checkConnectionSignal } from './util/signal.js';
 import { validateMqttString } from './util/validateTopic.js';
 import { OutboundTopicAliases, resolveOutboundTopicAliasMaximum } from './outboundTopicAliases.js';
@@ -334,35 +335,45 @@ async function connectOverBytes<Bytes extends Uint8Array>(
         throw new MqttError('ERR_MQTT_CAPACITY', name + ' invalid buffered byte count');
       return allowsNativeWrite(writeLimits, buffered, size, 'publication');
     }, opened.onDrain?.bind(opened));
+    const encoding = { sharedSubscriptions: supportsSharedSubscriptions };
     const packets = {
       nativeDrain,
       supportsSharedSubscriptions,
-      async send(this: void, packet: ReadonlyDeep<ClientPacket>, wait?: boolean) {
-        const bytes = encodePacket(packet, { sharedSubscriptions: supportsSharedSubscriptions });
-        const wireBytes = bytes.length + (opened.frameOverhead?.(bytes.length) ?? 0);
-        const traffic = packet.cmd === 'publish' ? 'publication' : 'control';
-        let allowed = allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, traffic);
-        if (!allowed && opened[flushNativeWrites] !== undefined) {
-          opened[flushNativeWrites]();
-          allowed = allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, traffic);
-        }
-        if (!allowed || (traffic === 'publication' && nativeDrain.busy)) {
-          if (wait === true && traffic === 'publication') {
-            const delayed = bytes;
-            await nativeDrain.defer(delayed.length, packet, async () => opened.write(delayed));
-            return;
-          }
-          throw recordNativeBudgetFailure(packet, writeBudgetExceeded(name, traffic));
-        }
+      // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every packet. docs/measurements.md#fewer-objects-per-publish records the cost.
+      send(this: void, packet: ReadonlyDeep<ClientPacket>, wait?: boolean): Promise<void> {
         try {
-          await opened.write(bytes);
-        } catch (cause) {
-          if (packet.cmd === 'connect') {
-            // A failed CONNECT write must stop accepted input before the exchange unwinds.
-            if (cause instanceof Error) input.retire('error', cause);
-            else input.detachCore();
+          const bytes = encodePacket(packet, encoding);
+          const wireBytes = bytes.length + (opened.frameOverhead?.(bytes.length) ?? 0);
+          const traffic = packet.cmd === 'publish' ? 'publication' : 'control';
+          let allowed = allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, traffic);
+          if (!allowed && opened[flushNativeWrites] !== undefined) {
+            opened[flushNativeWrites]();
+            allowed = allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, traffic);
           }
-          throw cause;
+          if (!allowed || (traffic === 'publication' && nativeDrain.busy)) {
+            if (wait === true && traffic === 'publication') {
+              // A function that uses `bytes` itself would cost every packet an object, not only the ones that wait.
+              const delayed = bytes;
+              return nativeDrain.defer(delayed.length, packet, async () => opened.write(delayed));
+            }
+            throw recordNativeBudgetFailure(packet, writeBudgetExceeded(name, traffic));
+          }
+          // A custom transport written in JavaScript can return something other than a promise.
+          if (packet.cmd !== 'connect') return Promise.resolve(opened.write(bytes));
+          const connectBytes = bytes;
+          const writeConnect = async (): Promise<void> => {
+            try {
+              await opened.write(connectBytes);
+            } catch (cause) {
+              // A failed CONNECT write must stop accepted input before the exchange unwinds.
+              if (cause instanceof Error) input.retire('error', cause);
+              else input.detachCore();
+              throw cause;
+            }
+          };
+          return writeConnect();
+        } catch (reason) {
+          return rejected(reason);
         }
       },
       listen(onPacket, onClose, onProtocolError) {

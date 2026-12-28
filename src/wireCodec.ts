@@ -451,9 +451,10 @@ export function encodePacket(
   { sharedSubscriptions = false }: Readonly<{ sharedSubscriptions?: boolean }> = {},
 ): Uint8Array<ArrayBuffer> {
   const fields = packetFields[packet.cmd];
-  if (!fields || Object.keys(packet).some((field) => !fields.includes(field))) {
-    throw new Error('Unsupported MQTT encoder field or packet');
-  }
+  if (!fields) throw new Error('Unsupported MQTT encoder field or packet');
+  // Object.keys would allocate an array for every packet.
+  for (const field in packet)
+    if (!fields.includes(field) && Object.hasOwn(packet, field)) throw new Error('Unsupported MQTT encoder field or packet');
   let header: number;
   let body: Uint8Array;
   switch (packet.cmd) {

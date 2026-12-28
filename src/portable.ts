@@ -22,6 +22,7 @@ import type {
 import { validateTopic, validateTopicName } from './util/validateTopic.js';
 import { resolveTimeout } from './timeout.js';
 import { isAbortSignal } from './util/signal.js';
+import { rejected } from './util/rejected.js';
 import { capturePublication, type OutgoingPublication } from './publication.js';
 import type { NativeDrain } from './nativeDrain.js';
 import { PublicationAdmission, type PublicationLimits } from './publicationAdmission.js';
@@ -961,53 +962,67 @@ class PortableClient<Bytes extends Uint8Array> {
     }
   }
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The client hands `payload` to `PacketTransport.send` inside a `ClientPacket` without a copy, and a custom transport receives that packet with a writable payload (`packetTransport` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
-  async publish(topic: string, payload: string | Uint8Array, options?: ReadonlyDeep<PublishOptions>): Promise<void> {
-    if (this.closing) throw closingError();
-    if (this.failure) throw this.failure;
-    if (!validateTopicName(topic)) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT topic name');
-    const qos: unknown = options?.qos ?? 0;
-    if (qos !== 0 && qos !== 1 && qos !== 2) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported MQTT publish QoS');
-    const wait: unknown = options?.wait;
-    if (wait !== undefined && typeof wait !== 'boolean')
-      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT publish wait must be a boolean');
-    const signal: unknown = options?.signal;
-    if (signal !== undefined && !isAbortSignal(signal))
-      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT publish signal must be an AbortSignal');
-    signal?.throwIfAborted();
-    if (qos > this.maximumQos) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Broker does not support QoS ' + String(qos));
-    const publication = capturePublication(
-      topic,
-      payload,
-      // A JavaScript caller can pass null. It means no options here, as it does for subscribe and disconnect.
-      options ?? undefined,
-      this.retainAvailable,
-      this.publications.byteLimit,
-      this.publications.packetLimit,
-      qos,
-    );
-    if (wait === true) publication.wait = true;
-    let admission = this.publications.reserve(topic, publication.payloadBytes, publication.propertyBytes, qos, wait, signal);
+  // oxlint-disable-next-line typescript/promise-function-async, typescript/prefer-readonly-parameter-types -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every publish (docs/measurements.md#fewer-objects-per-publish). The client hands `payload` to `PacketTransport.send` inside a `ClientPacket` without a copy, and a custom transport receives that packet with a writable payload (`packetTransport` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
+  publish(topic: string, payload: string | Uint8Array, options?: ReadonlyDeep<PublishOptions>): Promise<void> {
+    try {
+      if (this.closing) throw closingError();
+      if (this.failure) throw this.failure;
+      if (!validateTopicName(topic)) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT topic name');
+      const qos: unknown = options?.qos ?? 0;
+      if (qos !== 0 && qos !== 1 && qos !== 2) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported MQTT publish QoS');
+      const wait: unknown = options?.wait;
+      if (wait !== undefined && typeof wait !== 'boolean')
+        throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT publish wait must be a boolean');
+      const signal: unknown = options?.signal;
+      if (signal !== undefined && !isAbortSignal(signal))
+        throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT publish signal must be an AbortSignal');
+      signal?.throwIfAborted();
+      if (qos > this.maximumQos) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Broker does not support QoS ' + String(qos));
+      const publication = capturePublication(
+        topic,
+        payload,
+        // A JavaScript caller can pass null. It means no options here, as it does for subscribe and disconnect.
+        options ?? undefined,
+        this.retainAvailable,
+        this.publications.byteLimit,
+        this.publications.packetLimit,
+        qos,
+      );
+      if (wait === true) publication.wait = true;
+      const admission = this.publications.reserve(topic, publication.payloadBytes, publication.propertyBytes, qos, wait, signal);
+      return typeof admission === 'function'
+        ? this.startPublish(publication, admission, qos, signal)
+        : this.publishAfter(admission, async (release) => this.startPublish(publication, release, qos, signal));
+    } catch (reason) {
+      return rejected(reason);
+    }
+  }
+
+  /** Start a publication once the publications before it leave a place. */
+  private async publishAfter(
+    waiting: Readonly<{ ready: Readonly<Promise<void>>; claim: () => ReturnType<PublicationAdmission['reserve']> }>,
+    start: (release: () => void) => Promise<void>,
+  ): Promise<void> {
+    let admission: ReturnType<PublicationAdmission['reserve']> | typeof waiting = waiting;
     while (typeof admission !== 'function') {
       await admission.ready;
       admission = admission.claim();
     }
-    const release = admission;
-    if (qos !== 0 && this.outbound) {
-      await this.outbound.enqueue(publication, release, signal);
-      return;
-    }
-    if (this.resendPhase !== undefined)
-      return this.afterResends(
-        // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async arrow allocates a second promise for every QoS 0 publish. test/bench/promise-forwarding.ts measures about 97 bytes and 41 to 57 ns more for each awaited call (docs/measurements.md).
-        () => this.sendPacket(publishPacket(publication), publication.wait),
-        release,
-      );
-    await this.qosZeroWrites.run(
-      // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async arrow allocates a second promise for every QoS 0 publish. test/bench/promise-forwarding.ts measures about 97 bytes and 41 to 57 ns more for each awaited call (docs/measurements.md).
-      () => this.sendPacket(publishPacket(publication), publication.wait),
-      release,
-    );
+    await start(admission);
+  }
+
+  // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every publish. docs/measurements.md#fewer-objects-per-publish records the cost.
+  private startPublish(
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `publication` carries the caller's payload, which the PUBLISH packet references without a copy and hands to `PacketTransport.send` as writable (`packetTransport` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
+    publication: OutgoingPublication,
+    release: () => void,
+    qos: 0 | 1 | 2,
+    signal: Readonly<AbortSignal> | undefined,
+  ): Promise<void> {
+    if (qos !== 0 && this.outbound) return this.outbound.enqueue(publication, release, signal);
+    // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async arrow allocates a second promise for every QoS 0 publish. test/bench/promise-forwarding.ts measures about 97 bytes and 41 to 57 ns more for each awaited call (docs/measurements.md).
+    const write = () => this.sendPacket(publishPacket(publication), publication.wait);
+    return this.resendPhase === undefined ? this.qosZeroWrites.run(write, release) : this.afterResends(write, release);
   }
 
   /** Write each QoS 1 or QoS 2 PUBLISH with the DUP flag `dup` and wait for its PUBACK or PUBREC. */
