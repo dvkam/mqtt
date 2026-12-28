@@ -103,10 +103,11 @@ function mutations(wire: readonly number[]): number[][] {
 // The outcomes the codec reaches before or after the properties, in wire order, where the old decoder either checked
 // the properties first or left the field to mqtt-packet and the session. docs/tcp-packet-input.md lists each kind.
 const bodyFieldOutcome =
-  /^(Error Truncated MQTT field|ProtocolInputError 0x82 MQTT integer out of range|Error Invalid CONNACK|Error Invalid [A-Z]+ reason code|ProtocolInputError 0x8[12] Invalid (SUBACK|UNSUBACK))$/u;
+  /^ProtocolInputError (0x81 Truncated MQTT field|0x82 MQTT integer out of range|0x8[12] Invalid CONNACK|0x82 Invalid [A-Z]+ reason code|0x8[12] Invalid (SUBACK|UNSUBACK))$/u;
 
 test('the single property reader matches the old Node validator on every mutated packet outside the documented body fields', () => {
   let total = 0;
+  let classified = 0;
   const changed: string[] = [];
   const unexpected: string[] = [];
   for (const packet of packets) {
@@ -117,6 +118,16 @@ test('the single property reader matches the old Node validator on every mutated
       const before = outcome('before', bytes);
       const after = outcome('after', bytes);
       if (before === after) continue;
+      // A property rejection keeps its exact message. Repeated properties and disallowed scalar values are
+      // protocol errors. A section that cannot be decoded is a malformed packet.
+      if (before.startsWith('Error ')) {
+        const message = before.slice(6);
+        const code = /^(Duplicate MQTT |Invalid (zero )?MQTT property value$)/u.test(message) ? '0x82' : '0x81';
+        if (after === 'ProtocolInputError ' + code + ' ' + message) {
+          classified++;
+          continue;
+        }
+      }
       changed.push(before + ' => ' + after);
       // A changed outcome may only be a body-field rejection. It is never a delivered packet or another property error.
       if (!bodyFieldOutcome.test(after))
@@ -125,5 +136,5 @@ test('the single property reader matches the old Node validator on every mutated
   }
   expect(unexpected).toEqual([]);
   // The sweep is deterministic. These counts change only when a decoder's outcomes change.
-  expect({ total, changed: changed.length }).toEqual({ total: 2057, changed: 76 });
+  expect({ total, classified, changed: changed.length }).toEqual({ total: 2057, classified: 1601, changed: 76 });
 });

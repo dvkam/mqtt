@@ -401,6 +401,8 @@ test('preserves the CONNACK refusal ahead of a malformed acknowledgment', async 
 
 const brokerPingreq = [0xc0, 0];
 const invalidHeader = [0xff, 0];
+// The body alone would fill the default 1 MiB packet limit.
+const oversized = [0x30, 0x80, 0x80, 0x40];
 
 test.each([
   {
@@ -463,7 +465,7 @@ test.each([
 );
 
 test('preserves a CONNACK refusal ahead of a generic decoder failure', async () => {
-  const broker = await peer(0, false, undefined, undefined, [[0x20, 3, 0, 0x87, 0, ...invalidHeader]]);
+  const broker = await peer(0, false, undefined, undefined, [[0x20, 3, 0, 0x87, 0, ...oversized]]);
   try {
     const opening = createBrowserClient({ url: broker.url, clientId: 'generic-refusal-order' }).connect();
     await expect(opening).rejects.toMatchObject({
@@ -482,10 +484,16 @@ test.each([
   { suffix: malformedSuback, description: 'classified ACK', notice: true, message: 'Invalid SUBACK' },
   {
     suffix: invalidHeader,
-    description: 'generic error',
-    notice: false,
+    description: 'malformed header',
+    notice: true,
     // The framer checks the fixed header on its first byte, as on Node.
     message: 'Invalid header flag bits',
+  },
+  {
+    suffix: oversized,
+    description: 'packet over the local limit',
+    notice: false,
+    message: 'MQTT packet allocation limit exceeded',
   },
 ])(
   'handles the PUBLISH prefix before a $description',

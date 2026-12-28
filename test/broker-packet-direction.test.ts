@@ -23,7 +23,7 @@ const zeroIdentifier = [
 ] as const;
 
 /** Send a valid PUBLISH, then `bytes`, then a valid PUBLISH and PINGRESP. Return the session's failure. The QoS 1 handler is set only when asked. */
-async function failureAfter(adapter: Adapter, bytes: readonly number[], receiveQosOne = false) {
+async function failureAfter(adapter: Adapter, bytes: readonly number[], reasonCode = 0x82, receiveQosOne = false) {
   const prefix = [0x30, 4, 0, 1, 0x61, 0];
   const suffix = [0x30, 4, 0, 1, 0x62, 0, 0xd0, 0];
   const reply = [...prefix, ...bytes, ...suffix];
@@ -41,12 +41,12 @@ async function failureAfter(adapter: Adapter, bytes: readonly number[], receiveQ
           : createWebSocketClient({ ...peer, ...options })
     ).connect();
     const failure = await client.ping().catch((reason: unknown) => reason);
-    expect(failure).toMatchObject({ reasonCode: 0x82 });
+    expect(failure).toMatchObject({ code: 'ERR_MQTT_PROTOCOL', fatal: true, reasonCode });
     if (!(failure instanceof Error)) throw new Error('Expected a protocol error');
     expect(onMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ topic: 'a' }));
     expect(onQosOneMessage).not.toHaveBeenCalled();
     await expect(client.ping()).rejects.toBe(failure);
-    await expect.poll(() => peer.disconnectReasons).toEqual([0x82]);
+    await expect.poll(() => peer.disconnectReasons).toEqual([reasonCode]);
     return failure;
   } finally {
     await peer.close();
@@ -64,7 +64,13 @@ test.each(adapters.flatMap((adapter) => wrongDirection.map((vector) => ({ adapte
 test.each(adapters.flatMap((adapter) => zeroIdentifier.map((vector) => ({ adapter, ...vector }))))(
   '$adapter answers a $command with packet identifier 0 with DISCONNECT 0x82',
   async ({ adapter, bytes }: Readonly<{ adapter: Adapter; command: string; bytes: readonly number[] }>) => {
-    const failure = await failureAfter(adapter, bytes, true);
+    const failure = await failureAfter(adapter, bytes, 0x82, true);
     expect(failure.message).toBe('MQTT integer out of range');
   },
 );
+
+// MQTT-3.14.1-1 specifies the reply even though the malformed packet is itself a DISCONNECT.
+test.each(adapters)('%s answers reserved DISCONNECT bits with DISCONNECT 0x81', async (adapter) => {
+  const failure = await failureAfter(adapter, [0xe1, 0], 0x81);
+  expect(failure.message).toBe('Invalid header flag bits, must be 0x0 for disconnect packet');
+});

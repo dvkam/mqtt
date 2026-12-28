@@ -47,13 +47,13 @@ const changes = [
     name: 'a refused CONNACK with Session Present',
     bytes: [0x20, 3, 1, 0x87, 0],
     before: 'packet connack',
-    after: 'Error Invalid CONNACK',
+    after: 'ProtocolInputError 0x82 Invalid CONNACK',
   },
   {
     name: 'a CONNACK with an undefined reason code',
     bytes: [0x20, 3, 0, 0x01, 0],
     before: 'packet connack',
-    after: 'Error Invalid CONNACK',
+    after: 'ProtocolInputError 0x82 Invalid CONNACK',
   },
   {
     name: 'a PUBACK with packet identifier 0',
@@ -119,7 +119,7 @@ const changes = [
     name: 'a PINGRESP with a body',
     bytes: [0xd0, 1, 0],
     before: 'packet pingresp',
-    after: 'Error Trailing MQTT bytes',
+    after: 'ProtocolInputError 0x81 Trailing MQTT bytes',
   },
   {
     name: 'an AUTH with an unparsable property',
@@ -137,31 +137,31 @@ const changes = [
     name: 'a PUBACK with a reserved reason code',
     bytes: [0x40, 4, 0, 1, 1, 0],
     before: 'Error Invalid puback reason code',
-    after: 'Error Invalid PUBACK reason code',
+    after: 'ProtocolInputError 0x82 Invalid PUBACK reason code',
   },
   {
     name: 'a PUBREC with a reserved reason code',
     bytes: [0x50, 4, 0, 1, 1, 0],
     before: 'Error Invalid pubrec reason code',
-    after: 'Error Invalid PUBREC reason code',
+    after: 'ProtocolInputError 0x82 Invalid PUBREC reason code',
   },
   {
     name: 'a PUBREL with a reserved reason code',
     bytes: [0x62, 4, 0, 1, 1, 0],
     before: 'Error Invalid pubrel reason code',
-    after: 'Error Invalid PUBREL reason code',
+    after: 'ProtocolInputError 0x82 Invalid PUBREL reason code',
   },
   {
     name: 'a DISCONNECT with a reserved reason code',
     bytes: [0xe0, 2, 1, 0],
     before: 'Error Invalid disconnect reason code',
-    after: 'Error Invalid DISCONNECT reason code',
+    after: 'ProtocolInputError 0x82 Invalid DISCONNECT reason code',
   },
   {
     name: 'an AUTH with a reserved reason code',
     bytes: [0xf0, 2, 1, 0],
     before: 'Error Invalid auth reason code',
-    after: 'Error Invalid AUTH reason code',
+    after: 'ProtocolInputError 0x82 Invalid AUTH reason code',
   },
   {
     name: 'a QoS 2 PUBLISH with packet identifier 0',
@@ -173,13 +173,13 @@ const changes = [
     name: 'a PUBCOMP with a reserved reason code',
     bytes: [0x70, 0x4, 0x0, 0x1, 0x1, 0x0],
     before: 'Error Invalid pubcomp reason code',
-    after: 'Error Invalid PUBCOMP reason code',
+    after: 'ProtocolInputError 0x82 Invalid PUBCOMP reason code',
   },
   {
     name: 'a CONNACK with reserved flag bits',
     bytes: [0x20, 0x3, 0x2, 0x0, 0x0],
     before: 'Error Invalid connack flags, bits 7-1 must be set to 0',
-    after: 'Error Invalid CONNACK',
+    after: 'ProtocolInputError 0x81 Invalid CONNACK',
   },
   {
     name: 'an AUTH without a reason code',
@@ -191,13 +191,13 @@ const changes = [
     name: 'a PUBACK with a truncated packet identifier',
     bytes: [0x40, 0x1, 0x0],
     before: 'packet puback',
-    after: 'Error Truncated MQTT field',
+    after: 'ProtocolInputError 0x81 Truncated MQTT field',
   },
   {
     name: 'a five-byte Remaining Length',
     bytes: [0xd0, 0x80, 0x80, 0x80, 0x80],
     before: 'Error Invalid variable byte integer',
-    after: 'Error Malformed MQTT Remaining Length',
+    after: 'ProtocolInputError 0x81 Malformed MQTT Remaining Length',
   },
 ] as const;
 
@@ -209,67 +209,67 @@ const orderChanges = [
     name: 'a CONNACK with one body byte',
     bytes: [0x20, 0x1, 0x0],
     before: 'Error Truncated MQTT CONNACK property',
-    after: 'Error Truncated MQTT field',
+    after: 'ProtocolInputError 0x81 Truncated MQTT field',
   },
   {
     name: 'a CONNACK without a body',
     bytes: [0x20, 0x0],
     before: 'Error Truncated MQTT CONNACK property',
-    after: 'Error Truncated MQTT field',
+    after: 'ProtocolInputError 0x81 Truncated MQTT field',
   },
   {
     name: 'a QoS 1 PUBLISH cut inside its packet identifier',
     bytes: [0x32, 0x4, 0x0, 0x1, 0x61, 0x0],
     before: 'Error Truncated MQTT PUBLISH property',
-    after: 'Error Truncated MQTT field',
+    after: 'ProtocolInputError 0x81 Truncated MQTT field',
   },
   {
     name: 'a SUBACK without a body',
     bytes: [0x90, 0x0],
     before: 'Error Truncated MQTT SUBACK property',
-    after: 'Error Truncated MQTT field',
+    after: 'ProtocolInputError 0x81 Truncated MQTT field',
   },
   {
     name: 'a SUBACK cut inside its packet identifier',
     bytes: [0x90, 0x1, 0x0],
     before: 'Error Truncated MQTT SUBACK property',
-    after: 'Error Truncated MQTT field',
+    after: 'ProtocolInputError 0x81 Truncated MQTT field',
   },
   {
     name: 'an UNSUBACK cut inside its packet identifier',
     bytes: [0xb0, 0x1, 0x0],
     before: 'Error Truncated MQTT UNSUBACK property',
-    after: 'Error Truncated MQTT field',
+    after: 'ProtocolInputError 0x81 Truncated MQTT field',
   },
   {
     name: 'a CONNACK with reserved flag bits and an unknown property',
     bytes: [0x20, 0x5, 0x2, 0x0, 0x2, 0x7f, 0x0],
     before: 'Error Invalid MQTT CONNACK property identifier',
-    after: 'Error Invalid CONNACK',
+    after: 'ProtocolInputError 0x81 Invalid CONNACK',
   },
   {
     name: 'a CONNACK with an undefined reason code and an unknown property',
     bytes: [0x20, 0x5, 0x0, 0x1, 0x2, 0x7f, 0x0],
     before: 'Error Invalid MQTT CONNACK property identifier',
-    after: 'Error Invalid CONNACK',
+    after: 'ProtocolInputError 0x82 Invalid CONNACK',
   },
   {
     name: 'a PUBACK with a reserved reason code and an unknown property',
     bytes: [0x40, 0x6, 0x0, 0x1, 0x1, 0x2, 0x7f, 0x0],
     before: 'Error Invalid MQTT PUBACK property identifier',
-    after: 'Error Invalid PUBACK reason code',
+    after: 'ProtocolInputError 0x82 Invalid PUBACK reason code',
   },
   {
     name: 'a PUBREL with a reserved reason code and an unknown property',
     bytes: [0x62, 0x6, 0x0, 0x1, 0x1, 0x2, 0x7f, 0x0],
     before: 'Error Invalid MQTT PUBREL property identifier',
-    after: 'Error Invalid PUBREL reason code',
+    after: 'ProtocolInputError 0x82 Invalid PUBREL reason code',
   },
   {
     name: 'a DISCONNECT with a reserved reason code and an unknown property',
     bytes: [0xe0, 0x4, 0x1, 0x2, 0x7f, 0x0],
     before: 'Error Invalid MQTT DISCONNECT property identifier',
-    after: 'Error Invalid DISCONNECT reason code',
+    after: 'ProtocolInputError 0x82 Invalid DISCONNECT reason code',
   },
   {
     name: 'a PUBACK with packet identifier 0 and an unknown property',
@@ -302,25 +302,29 @@ test.each([
     'a SUBACK with a reserved reason code and an unknown property',
     [0x90, 0x6, 0x0, 0x1, 0x2, 0x7f, 0x0, 0x3],
     'Error Invalid MQTT SUBACK property identifier',
+    'ProtocolInputError 0x81 Invalid MQTT SUBACK property identifier',
   ],
   [
     'a PUBLISH with ill-formed topic bytes and an unknown property',
     [0x30, 0x6, 0x0, 0x1, 0xc0, 0x2, 0x7f, 0x0],
     'Error Invalid MQTT PUBLISH topic UTF-8',
+    'ProtocolInputError 0x81 Invalid MQTT PUBLISH topic UTF-8',
   ],
   [
     'a PUBLISH with an empty topic and an unknown property',
     [0x30, 0x5, 0x0, 0x0, 0x2, 0x7f, 0x0],
     'Error Invalid MQTT PUBLISH property identifier',
+    'ProtocolInputError 0x81 Invalid MQTT PUBLISH property identifier',
   ],
   [
     'a PUBLISH with Topic Alias 0',
     [0x30, 0x7, 0x0, 0x1, 0x61, 0x3, 0x23, 0x0, 0x0],
     'ProtocolInputError 0x94 Invalid MQTT Topic Alias',
+    'ProtocolInputError 0x94 Invalid MQTT Topic Alias',
   ],
-] as const)('keeps the outcome for %s', (_name, bytes, result) => {
-  expect(outcome('before', bytes)).toBe(result);
-  expect(outcome('after', bytes)).toBe(result);
+] as const)('keeps the first defect for %s', (_name, bytes, before, after) => {
+  expect(outcome('before', bytes)).toBe(before);
+  expect(outcome('after', bytes)).toBe(after);
 });
 
 test.each(changes)('records the changed outcome for $name', ({ bytes, before, after }) => {

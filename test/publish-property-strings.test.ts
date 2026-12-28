@@ -190,13 +190,14 @@ test.each(
             : createWebSocketClient({ ...peer, ...options });
       const client = await factory.connect();
       const failure = await client.ping().catch((reason: unknown) => reason);
-      expect(failure).toBeInstanceOf(Error);
+      expect(failure).toMatchObject({ code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x81, fatal: true });
       expect(onMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ topic: 'b' }));
       expect(onQosOneMessage).not.toHaveBeenCalled();
       await expect(client.ping()).rejects.toBe(failure);
       await expect.poll(peer.connections).toBe(0);
       expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
-      expect(peer.commands).toEqual(['connect', 'pingreq']);
+      expect(peer.commands).toEqual(['connect', 'pingreq', 'disconnect']);
+      expect(peer.disconnectReasons).toEqual([0x81]);
     } finally {
       controller.abort();
       await peer.close();
