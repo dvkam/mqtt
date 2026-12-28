@@ -26,9 +26,9 @@ Handlers run one at a time in arrival order, whatever the Receive Maximum is, an
 
 ### Choosing a Receive Maximum
 
-The broker can send `receiveMaximum` QoS 1 messages per round trip. At 20 ms the default of 16 allows 800 messages per second, and a value of 1 allows 50, however fast the handler is. The [receive window measurement](measurements.md#inbound-receive-window) shows how the rate grows with the value.
+The broker can send `receiveMaximum` QoS 1 messages per round trip. At 20 ms the default of 16 allows at most 800 messages per second, and a value of 1 at most 50, however fast the handler is. The [receive window measurement](measurements.md#inbound-receive-window) shows how the rate grows with the value.
 
-Without a value in CONNECT, MQTT 5 section 3.1.2.11.3 makes the broker assume 65,535, and MQTT.js 5.18.1 and the HiveMQ MQTT client for Java use that value by default. The broker then sets the limit, which is 20 messages for Mosquitto and 32 for EMQX without configuration. This client sends 16, so the memory for waiting messages has a bound that does not depend on the broker.
+Without a value in CONNECT, MQTT 5 section 3.1.2.11.3 makes the broker assume 65,535, and MQTT.js 5.18.1 and the HiveMQ MQTT client for Java use that value by default. The broker then sets the limit. Without configuration, Mosquitto 2.0.22 sends 20 messages to such a client, and it follows an explicit value above 20. EMQX takes the smaller of the client's value and its own limit, which is 32 without configuration. This client sends 16, so the memory for waiting messages has a bound that does not depend on the broker.
 
 Change the value for these reasons.
 

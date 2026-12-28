@@ -387,6 +387,7 @@ await test('the recovery button never shows a token or connects to a broker the 
 
 await test('the scripted broker delivers all retained QoS 1 messages at Receive Maximum 1', async () => {
   const api = createPlayground();
+  api.setReceiveMaximum(1);
   api.connect();
   await waitForState(api, (state) => state.connectionState === 'connected');
   for (const topic of ['a/1', 'a/2', 'a/3']) await api.publish({ topic, qos: 1, retain: true });
