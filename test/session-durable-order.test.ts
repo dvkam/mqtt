@@ -398,6 +398,7 @@ test('MQTT-4.6.0-3: the PUBREC of the next inbound message follows the PUBCOMP b
   const { store, peer, sent } = await open(
     {},
     {
+      receiveMaximum: 2,
       onQosOneMessage() {},
       onQosTwoMessage({ messageId }: Readonly<{ messageId: number }>) {
         handled.push(messageId);
@@ -409,8 +410,8 @@ test('MQTT-4.6.0-3: the PUBREC of the next inbound message follows the PUBCOMP b
   store.flush();
   await settle();
   expect(sent()).toEqual(['pubrec 7']);
-  // The receive slot holds the second message until the PUBCOMP of the first is written, so its handler and its commit
-  // come after that write.
+  // The second message waits until the PUBCOMP of the first is written, so its handler and its commit come after that
+  // write.
   peer.connection(0).deliver({ cmd: 'pubrel', messageId: 7, reasonCode: 0 });
   peer.connection(0).deliver(inbound(8));
   await settle();
@@ -424,9 +425,38 @@ test('MQTT-4.6.0-3: the PUBREC of the next inbound message follows the PUBCOMP b
   expect(sent()).toEqual(['pubrec 7', 'pubcomp 7', 'pubrec 8']);
 });
 
+test('a PUBREL that arrives while the PUBREC waits for its commit is a protocol error', async () => {
+  const { store, peer, sent, ends } = await open({}, { onQosOneMessage() {}, onQosTwoMessage() {} });
+  peer.connection(0).deliver(inbound(7));
+  await settle();
+  expect(sent()).toEqual([]);
+  peer.connection(0).deliver({ cmd: 'pubrel', messageId: 7, reasonCode: 0 });
+  await settle();
+  store.flush();
+  await settle();
+  expect(sent()).toEqual(['disconnect']);
+  expect(ends).toMatchObject([{ error: { reasonCode: 0x82 } }]);
+  // The record stays, so the resent PUBLISH gets its PUBREC without a second delivery.
+  expect(restarted(store).phase(7)).toBe('delivered');
+});
+
+test('MQTT-3.3.4-9: a PUBCOMP that waits for its commit gives no place back in the Receive Maximum', async () => {
+  const { store, peer, sent } = await open({}, { onQosOneMessage() {}, onQosTwoMessage() {} });
+  peer.connection(0).deliver(inbound(7));
+  await settle();
+  store.flush();
+  await settle();
+  peer.connection(0).deliver({ cmd: 'pubrel', messageId: 7, reasonCode: 0 });
+  await settle();
+  expect(sent()).toEqual(['pubrec 7']);
+  peer.connection(0).deliver(inbound(8));
+  await settle();
+  expect(sent()).toEqual(['pubrec 7', 'disconnect']);
+});
+
 test('MQTT-4.6.0-3: the PUBREC for a resent PUBLISH that an earlier connection delivered leaves before the PUBREC of a later message', async () => {
   const store = durableSession({ mode: 'hand' });
-  const options: Options = { cleanStart: false, onQosOneMessage() {}, onQosTwoMessage() {} };
+  const options: Options = { cleanStart: false, receiveMaximum: 2, onQosOneMessage() {}, onQosTwoMessage() {} };
   const script: ExchangeScript = { connack: () => ({ sessionPresent: store.durable().length > 0 }) };
   const first = connect(store, script, options);
   await settle();
@@ -449,10 +479,13 @@ test('MQTT-4.6.0-3: the PUBREC for a resent PUBLISH that an earlier connection d
   second.peer.connection(0).deliver(inbound(7, true));
   await settle();
   expect(second.peer.sent(0)).toEqual([]);
-  // The resent PUBLISH does not take the receive slot, so the next message is delivered at once. The store makes the
-  // waiting batch durable inside the commit of that delivery, which then returns undefined.
-  store.flushInNextCommit();
+  // The next message waits until that PUBREC is written. The store then makes its delivery durable inside its commit,
+  // which returns undefined.
   second.peer.connection(0).deliver(inbound(8));
+  await settle();
+  expect(second.peer.sent(0)).toEqual([]);
+  store.flush();
+  store.flushInNextCommit();
   await settle();
   expect(second.peer.sent(0).filter((packet) => packet.startsWith('pubrec'))).toEqual(['pubrec 7', 'pubrec 8']);
   expect(second.peer.sent(0)).toContain('publish p qos 1 id 1');
@@ -460,7 +493,7 @@ test('MQTT-4.6.0-3: the PUBREC for a resent PUBLISH that an earlier connection d
 
 test('MQTT-4.6.0-3: a PUBREC waits for an earlier wait that is still open when the one before both ended', async () => {
   const store = durableSession({ mode: 'hand' });
-  const options: Options = { cleanStart: false, onQosOneMessage() {}, onQosTwoMessage() {} };
+  const options: Options = { cleanStart: false, receiveMaximum: 2, onQosOneMessage() {}, onQosTwoMessage() {} };
   const script: ExchangeScript = { connack: () => ({ sessionPresent: store.durable().length > 0 }) };
   const first = connect(store, script, options);
   await settle();
@@ -480,8 +513,8 @@ test('MQTT-4.6.0-3: a PUBREC waits for an earlier wait that is still open when t
   const before = store.commits();
   second.peer.connection(0).deliver(inbound(7, true));
   await untilCommits(store, before + 1);
-  // The PUBREC of the resent PUBLISH is fulfilled, and the delivery of the next message goes to the next batch before
-  // that wait ends.
+  // The PUBREC of the resent PUBLISH is fulfilled. The next message is delivered once that PUBREC is written, and its
+  // record goes to the next batch.
   store.flush();
   second.peer.connection(0).deliver(inbound(8));
   await untilCommits(store, before + 2);

@@ -178,7 +178,10 @@ export function capturePublication(
   } else if (isBytes(payload)) bytes = payload;
   else throw invalid('MQTT publish payload must be a string or a Uint8Array');
   const payloadBytes = ownByteLength(bytes);
-  if (options === undefined) return { topic, payload: bytes, payloadBytes, retain: false, properties: undefined, propertyBytes: 1 };
+  if (options === undefined) {
+    if (qos === 2) return { topic, payload: bytes, payloadBytes, retain: false, properties: undefined, propertyBytes: 1, qos };
+    return { topic, payload: bytes, payloadBytes, retain: false, properties: undefined, propertyBytes: 1 };
+  }
   const { retain } = options;
   if (retain !== undefined && typeof retain !== 'boolean') throw invalid('Invalid MQTT retain flag');
   if (retain === true && !retainAvailable) throw invalid('Broker does not support retained messages');
@@ -191,5 +194,7 @@ export function capturePublication(
       throw invalid('MQTT publish payload is not valid UTF-8');
     }
   }
+  // The QoS 2 exchange needs its level. Building the publication with it saves a second object in publish.
+  if (qos === 2) return { topic, payload: bytes, payloadBytes, retain: retain === true, properties, propertyBytes, qos };
   return { topic, payload: bytes, payloadBytes, retain: retain === true, properties, propertyBytes };
 }

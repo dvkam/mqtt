@@ -239,3 +239,10 @@ test.each([
   expect(headerBytes + remaining).toBe(frame.length);
   expect(publication.propertyBytes).toBe(remaining - (2 + topic.length) - payload.length);
 });
+
+test('capture keeps the QoS 2 level without adding it to a QoS 1 publication', () => {
+  for (const options of [undefined, { retain: true }]) {
+    expect(capturePublication('a', 'b', options, true, 100, 100, 2).qos).toBe(2);
+    expect(capturePublication('a', 'b', options, true, 100, 100, 1)).not.toHaveProperty('qos');
+  }
+});

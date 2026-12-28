@@ -25,6 +25,31 @@ How can a producer wait for capacity without retrying on a timer?
 
 The default remains rejection. Waiting calls have [separate limits on count and wire bytes](outgoing-admission.md#waiting-for-admission). The same option covers the native write budget. A writer can report a drain. The browser client checks its buffered amount on a timer only while blocked.
 
+## The caller sets the inbound Receive Maximum, and handlers still run one at a time
+
+Written on 28 December 2026 (UTC), for [#158](https://github.com/dvkam/mqtt/issues/158). The options below were not put to the owner as a question before the work. The default is a proposal that can change until the first release.
+
+Question: how does a client receive more than one QoS 1 or QoS 2 message per round trip?
+
+| Option | Trade-off |
+| --- | --- |
+| An option that sets the Receive Maximum, with one handler at a time in arrival order (chosen) | The broker keeps the link full, and handlers and acknowledgments keep the order that MQTT-4.6.0-2 and MQTT-4.6.0-3 ask for without further state. A slow handler still limits the rate. |
+| The same option, with up to that many handlers at once | A slow handler no longer holds the others back. PUBACK and PUBREC would have to wait for the handlers before them to keep their order, and existing handlers would run beside themselves without having asked for it. A second option can add this later. |
+| No option, and a larger fixed value | Nothing to configure. Each client would then reserve memory for a value that fits few of them. |
+
+Question: what is the default?
+
+| Option | Trade-off |
+| --- | --- |
+| 1, as before (chosen) | At most two messages wait in memory, and a lost connection repeats at most one QoS 1 message. A client on a slow link has to set the option to get more than one message per round trip. |
+| A larger value, such as 16 or 64 | Fast by default. The waiting messages can take that many times `maxPacketBytes`, which matters on a small device. |
+
+Reason given by the pull request author: memory that grows without the caller asking for it is harder to notice than a low rate, and the guide names the option next to the rate.
+
+Consequence: a QoS 2 message no longer waits for the PUBREL of the message before it when the Receive Maximum allows another one. Its handler starts once the PUBREC before it was written.
+
+What follows: running several handlers at once stays open.
+
 ## A lease on the session state, and a commit that the client waits for
 
 Written on 29 November 2026 (UTC), for [#14](https://github.com/dvkam/mqtt/issues/14). This is the second step of the journal design that the entry "The session journal is a segment of checksummed commit frames" describes. The options below were not put to the owner as a question. The first question was part of the design, whose recommendation the working session took as the plan. The pull request author chose among the others, and the owner has not accepted any of them yet. Status: in the pull request for `feat/session-lease`, not merged when this entry was written. No store that writes to a disk exists yet, and no public option changes.
