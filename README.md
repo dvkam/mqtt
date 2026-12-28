@@ -175,7 +175,7 @@ The [implemented MQTT 5 profile and requirements ledger](https://github.com/dvka
 
 The [deadline guide](https://github.com/dvkam/mqtt/blob/main/docs/deadlines.md) defines timeout validation, captured settings and the limits of relative operation budgets.
 
-The [outgoing admission guide](https://github.com/dvkam/mqtt/blob/main/docs/outgoing-admission.md) defines publication count and wire-byte limits. Defaults allow 32 pending publications within 1 MiB. Capacity rejection occurs before sending and leaves the session usable.
+The [outgoing admission guide](https://github.com/dvkam/mqtt/blob/main/docs/outgoing-admission.md) defines publication count and wire-byte limits. Defaults allow 32 pending publications within 1 MiB. Capacity rejection occurs before sending and leaves the session usable. The [memory limits](https://github.com/dvkam/mqtt/blob/main/docs/memory-limits.md) page lists every limit for outgoing and incoming data.
 
 Pass `{ qos: 1 }` to publish with broker acknowledgment. The [publishing guide](https://github.com/dvkam/mqtt/blob/main/docs/qos1-publish.md) explains quota, shared identifiers and cancellation. To receive at QoS 1, configure `onQosOneMessage` and request QoS 1 when subscribing. See the [delivery guide](https://github.com/dvkam/mqtt/blob/main/docs/qos1-receive.md) for the callback contract. Pass `{ qos: 2 }` to publish through PUBREC, PUBREL and PUBCOMP, and configure `onQosTwoMessage` together with `onQosOneMessage` to receive each QoS 2 message once. The [QoS 2 guide](https://github.com/dvkam/mqtt/blob/main/docs/qos2.md) describes both directions.
 

@@ -67,7 +67,7 @@ const openSocket: OpenPeer = async (qos, topic, receive) => {
   const socket = createConnection({ host: '127.0.0.1', port, noDelay: true });
   const name = Buffer.from(topic);
   const answers = new Map<number, () => void>();
-  // MQTT-3.3.4-9: no more unacknowledged QoS 1 publications than the broker allows. The rest wait here.
+  // MQTT-3.3.4-7: no more unacknowledged QoS 1 publications than the broker allows. The rest wait here.
   const waiting: (() => void)[] = [];
   let places = brokerQuota;
   let nextIdentifier = 1;
