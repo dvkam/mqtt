@@ -1,0 +1,279 @@
+# Moving from MQTT.js
+
+This guide compares MQTT.js 5.18.1 with this client. Each pair of examples does the same work and prints the same lines. A check runs the examples for this client against Mosquitto in CI. [How the examples are checked](#how-the-examples-are-checked)
+
+## Before you start
+
+Stay with MQTT.js if one of these applies.
+
+- Your broker speaks only MQTT 3.1.1. This client speaks only MQTT 5. MQTT.js uses 3.1.1 unless you set `protocolVersion: 5`, so check the broker first.
+- You need a message store on disk, enhanced authentication, a SOCKS proxy or a mini program platform.
+- Your project runs on a Node version below 24.24.0, or on 26.x below 26.13.0.
+
+The package is ESM only and has no default export. Import a factory for your transport.
+
+| URL in MQTT.js | Factory | Entry |
+| --- | --- | --- |
+| `mqtt://host:1883` | `createTcpClient({ host, port })` | `mqtt` |
+| `mqtts://host:8883` | `createTcpClient({ host, port, tls: {} })` | `mqtt` |
+| `ws://` or `wss://` on Node | `createWebSocketClient({ url })` | `mqtt/ws`, with the `ws` package installed |
+| `ws://` or `wss://` in a browser | `createBrowserClient({ url })` | `mqtt/browser` |
+
+## What behaves differently
+
+MQTT.js gives you one client object that hides the connection. It queues your calls while it is offline. Here a session is one connection. Each call belongs to it and settles with it.
+
+| Topic | MQTT.js | This client |
+| --- | --- | --- |
+| Connecting | `connect()` returns a client at once | `await factory.connect()` returns a session after CONNACK, or rejects |
+| Reconnecting | On by default, every second | Off by default. [`createReconnectingClient`](reconnect.md) adds it, with growing delays and 10 attempts |
+| Calls while offline | Queued, also at QoS 0 | Rejected. `await client.session()` waits for the next session |
+| QoS 1 and QoS 2 publishes that a lost connection interrupts | Sent again after the reconnect, also when the broker started a new session, so the message can arrive twice | Rejected and listed as [uncertain](reconnect.md#lost-publications). With `resume: true`, the client continues them when the broker kept the session |
+| Connection errors | `error` and `close` events | The promise of the call rejects, and `onSessionEnd` or `onReconnect` reports the end |
+| Received messages | One `message` event | `onMessage` for QoS 0, `onQosOneMessage` and `onQosTwoMessage`, or [a handler for one subscription](subscription-handlers.md) |
+| Acknowledgment of a QoS 1 message | Sent after the `message` listeners returned | Sent after the promise of your handler fulfilled |
+| A handler that throws at QoS 1 or QoS 2 | The exception leaves the client | The session ends without the acknowledgment |
+| Many publishes at once | No limit | 32 pending publications by default. More reject with `ERR_MQTT_CAPACITY` unless you pass `wait: true` |
+| Payload in a browser | `Buffer` | `Uint8Array`, so decode text with `TextDecoder` |
+
+## Connect, subscribe and publish
+
+With MQTT.js:
+
+```js
+import mqtt from 'mqtt';
+
+const client = await mqtt.connectAsync('mqtt://localhost:1883', { protocolVersion: 5 });
+const received = new Promise((resolve) => {
+  client.on('message', (topic, payload) => resolve(`${topic} ${payload}`));
+});
+await client.subscribeAsync('guide/first/#');
+await client.publishAsync('guide/first/a', 'hello');
+console.log(await received);
+await client.endAsync();
+```
+
+With this client:
+
+```js
+import { createTcpClient } from 'mqtt';
+
+let show;
+const received = new Promise((resolve) => (show = resolve));
+const session = await createTcpClient({
+  host: 'localhost',
+  port: 1883,
+  clientId: 'guide-first',
+  onMessage: (message) => show(`${message.topic} ${message.payload}`),
+}).connect();
+await session.subscribe('guide/first/#');
+await session.publish('guide/first/a', 'hello');
+console.log(await received);
+await session.disconnect();
+```
+
+Both print:
+
+```text
+guide/first/a hello
+```
+
+`clientId` is required. An empty string lets the broker assign one, which `session.connection.clientId` then holds.
+
+## Receive at QoS 1
+
+MQTT.js acknowledges a message once the `message` listeners returned. It does not wait for a promise. Here the client waits for your handler, so a message that you could not store stays with the broker.
+
+With MQTT.js:
+
+```js
+import mqtt from 'mqtt';
+
+const client = await mqtt.connectAsync('mqtt://localhost:1883', { protocolVersion: 5 });
+const received = new Promise((resolve) => {
+  client.on('message', (topic, payload, packet) => resolve(`${payload} at QoS ${packet.qos}`));
+});
+await client.subscribeAsync({ 'guide/orders': { qos: 1 }, 'guide/returns': { qos: 1 } });
+await client.publishAsync('guide/orders', 'order 7', { qos: 1 });
+console.log(await received);
+await client.endAsync();
+```
+
+With this client:
+
+```js
+import { createTcpClient } from 'mqtt';
+
+let stored;
+const received = new Promise((resolve) => (stored = resolve));
+const session = await createTcpClient({
+  host: 'localhost',
+  port: 1883,
+  clientId: 'guide-orders',
+  async onQosOneMessage(message) {
+    // Await your database here. The broker gets its acknowledgment afterwards.
+    stored(`${message.payload} at QoS ${message.qos}`);
+  },
+}).connect();
+await Promise.all(['guide/orders', 'guide/returns'].map((topic) => session.subscribe(topic, { qos: 1 })));
+await session.publish('guide/orders', 'order 7', { qos: 1 });
+console.log(await received);
+await session.disconnect();
+```
+
+Both print:
+
+```text
+order 7 at QoS 1
+```
+
+`subscribe()` takes one filter. It rejects with `ERR_MQTT_REFUSED` when the broker refuses that filter. The broker sends one QoS 1 or QoS 2 message at a time by default. Raise `receiveMaximum` when your handlers are slow and the [memory it can take](qos1-receive.md) is acceptable.
+
+## Reconnect
+
+With MQTT.js:
+
+```js
+import mqtt from 'mqtt';
+
+const client = mqtt.connect('mqtt://localhost:1883', { protocolVersion: 5, reconnectPeriod: 1000 });
+client.on('error', (error) => console.error(error.message));
+const received = new Promise((resolve) => {
+  client.on('message', (topic, payload) => resolve(`${payload}`));
+});
+client.on('connect', () => client.subscribe('guide/state'));
+await client.publishAsync('guide/state', 'running', { retain: true });
+console.log(await received);
+await client.publishAsync('guide/state', '', { retain: true });
+await client.endAsync();
+```
+
+With this client:
+
+```js
+import { createReconnectingClient, createTcpClient } from 'mqtt';
+
+let show;
+const received = new Promise((resolve) => (show = resolve));
+const client = createReconnectingClient(
+  createTcpClient,
+  { host: 'localhost', port: 1883, clientId: 'guide-state' },
+  {
+    initialDelayMs: 1000,
+    maxAttempts: Infinity,
+    subscriptions: [{ topic: 'guide/state', onMessage: (message) => show(`${message.payload}`) }],
+    onReconnect(event) {
+      if (event.kind === 'retrying') console.error(event.error.message);
+    },
+  },
+);
+const session = await client.session();
+await session.publish('guide/state', 'running', { retain: true });
+console.log(await received);
+await session.publish('guide/state', '', { retain: true });
+await client.disconnect();
+```
+
+Both print:
+
+```text
+running
+```
+
+Call `await client.session()` before each piece of work and do not keep the session in a variable for long. It resolves at once while the client is connected, and otherwise it waits for the next session. That replaces the offline queue. The client never repeats a publish by itself, because only your application knows whether a second copy does harm. This function repeats one, so the message can arrive twice, as with MQTT.js.
+
+```js
+import { createReconnectingClient, createTcpClient, isMqttError } from 'mqtt';
+
+const client = createReconnectingClient(createTcpClient, { host: 'localhost', port: 1883, clientId: 'guide-retry' });
+
+async function publishAtLeastOnce(topic, payload) {
+  for (;;) {
+    // Rejects once the client has stopped, which ends the loop.
+    const session = await client.session();
+    try {
+      return await session.publish(topic, payload, { qos: 1, wait: true });
+    } catch (error) {
+      if (isMqttError(error) && !error.fatal) throw error;
+    }
+  }
+}
+
+await publishAtLeastOnce('guide/retry', '21.5');
+console.log('stored by the broker');
+await client.disconnect();
+```
+
+It prints:
+
+```text
+stored by the broker
+```
+
+## Options
+
+| MQTT.js | This client |
+| --- | --- |
+| `clean: false` | `cleanStart: false` with a `sessionState`, or `resume: true` in the reconnecting client. [Resuming the session](reconnect.md#resuming-the-session) |
+| `properties.sessionExpiryInterval` | `sessionExpiryInterval` |
+| `properties.receiveMaximum` | `receiveMaximum`, 1 by default |
+| `properties.maximumPacketSize` | `maxPacketBytes`, 1 MiB by default |
+| `properties.topicAliasMaximum` | `inboundTopicAliasMaximum` |
+| `autoAssignTopicAlias`, `autoUseTopicAlias` | `outboundTopicAliasMaximum` |
+| `keepalive` | `keepAlive`, 60 seconds in both |
+| `connectTimeout` | `timeoutMs`, 3 seconds by default. It also limits subscribe, publish, ping and disconnect |
+| `reconnectPeriod` | `initialDelayMs` and `maxDelayMs` of the reconnecting client |
+| `resubscribe` | `subscriptions` of the reconnecting client |
+| `will.properties.willDelayInterval` | `will.delayInterval`. The other Will properties are also fields of `will` |
+| `username`, `password` | The same names. `password` is a string or a `Uint8Array` |
+| `ca`, `cert`, `key`, `pfx`, `servername`, `ALPNProtocols` | The same names inside `tls` for TCP. [TCP TLS](tcp-tls.md) |
+| `rejectUnauthorized: false` | Not available. Pass the certificate of your authority as `ca` |
+| `transformWsUrl` | Pass a function to `createReconnectingClient` that builds the factory with a fresh URL. It runs for each attempt |
+| `incomingStore`, `outgoingStore` | `sessionState`, in memory only |
+| `queueQoSZero` | Not needed, because nothing is queued while offline |
+| `customHandleAcks` | Not available. A handler either accepts the message or ends the session |
+
+## Methods and messages
+
+| MQTT.js | This client |
+| --- | --- |
+| `publish(topic, payload, { properties: { contentType } })` | `publish(topic, payload, { contentType })`. Every property is a field of the options |
+| `properties.userProperties: { a: '1' }` | `userProperties: [['a', '1']]`, in the order you send them |
+| `subscribe([a, b])` | One `subscribe()` for each filter |
+| `subscribe(topic, { nl, rap, rh })` | `subscribe(topic, { noLocal, retainAsPublished, retainHandling })` |
+| `packet.properties.contentType` on a received message | `message.contentType` |
+| `end()` | `disconnect()`. It waits for the QoS 1 and QoS 2 exchanges in flight |
+| `end(true)` | `disconnect({ drain: false })` |
+| `connected` | No such field. Await a call, or `client.session()` |
+| `reconnect()` | `retryNow()` of the reconnecting client |
+| `serverProperties` and the `connect` event's packet | `session.connection` |
+| `packetsend` and `packetreceive` events | [`onDiagnostic`](recipes/using-logs-to-debug.md) |
+
+## Errors
+
+Every rejection of the client has a stable `code`. Compare the code and never the message text. `fatal` says whether the session ended.
+
+```js
+import { createTcpClient, isMqttError } from 'mqtt';
+
+const session = await createTcpClient({ host: 'localhost', port: 1883, clientId: 'guide-errors' }).connect();
+try {
+  await session.publish('guide/#', 'a wildcard is not a topic name');
+} catch (error) {
+  if (isMqttError(error, 'ERR_MQTT_INVALID_ARGUMENT')) console.log('invalid argument, fatal:', error.fatal);
+}
+await session.publish('guide/errors', 'the session still works');
+await session.disconnect();
+```
+
+It prints:
+
+```text
+invalid argument, fatal: false
+```
+
+[Error codes](errors.md) lists the codes and what to do about each.
+
+## How the examples are checked
+
+[`test/packed/guide-check.ts`](../test/packed/guide-check.ts) takes a directory with a packed client, saves each example from this page there, runs it against a broker and compares the output with the block below it. CI runs it for the examples of this client. The examples for MQTT.js were run with the same script and MQTT.js 5.18.1 when this page was written. The script fails when an example has no output block, so none can be left out by accident.
