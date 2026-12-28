@@ -179,6 +179,7 @@ jobs:
           MQTT_TEST_PORT=18883 timeout 20 node "$RUNNER_TEMP/mqtt-consumer/reconnect.mjs" | tee -a "$GITHUB_STEP_SUMMARY"
           MQTT_TEST_PORT=18883 timeout 20 node "$RUNNER_TEMP/mqtt-consumer/session-resume.mjs" | tee -a "$GITHUB_STEP_SUMMARY"
           MQTT_TEST_PORT=18883 timeout 30 node "$RUNNER_TEMP/mqtt-consumer/qos2.mjs" | tee -a "$GITHUB_STEP_SUMMARY"
+          MQTT_PORT=18883 timeout 120 node test/bench/performance-gate.ts | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Bundle the portable browser import
         run: node test/packed/browser-build.mjs "$RUNNER_TEMP/mqtt-consumer" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Check the packed WebSocket browser graph
