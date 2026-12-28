@@ -196,7 +196,7 @@ The packed benches sampled 3,063 bytes per QoS 0 publish before and 1,758 after,
 
 A prototype changed one thing at a time and measured QoS 0 publishes in the same way. The linked list took 0.887 of the time, `send` without `async` 0.921, `publish` without `async` 0.941 and the field check 1.009. The field check stays because it saves an array per packet.
 
-A second change on the same day covers QoS 1 and QoS 2. The operations that wait for an answer form a linked list instead of a `Map`, and a publication goes out without entering the queue when nothing waits and the broker's Receive Maximum has room. The same measurement against the build with the first change:
+A second change on the same day covers QoS 1 and QoS 2. The operations that wait for an answer form a linked list instead of a `Set`, and a publication goes out without entering the queue when nothing waits and the broker's Receive Maximum has room. The same measurement against the build with the first change:
 
 | Message | New against old | Old against old |
 | --- | --- | --- |

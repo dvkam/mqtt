@@ -1330,7 +1330,14 @@ class PortableClient<Bytes extends Uint8Array> {
 
   // oxlint-disable-next-line typescript/promise-function-async, typescript/prefer-readonly-parameter-types -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every QoS 1 and QoS 2 publish. docs/measurements.md#fewer-objects-per-publish records the cost. `packet` goes to `PacketTransport.send`, and the transport receives it as its own with writable fields and a writable payload (`packetTransport` in test/types/mutable-contracts.ts replaces the payload). A read-only parameter type would be false.
   private sendIdentified(packet: ClientPacket, fallback: string, wait?: boolean): Promise<void> {
-    return this.sendPacket(packet, wait).then(
+    let sent: Promise<void>;
+    try {
+      sent = this.sendPacket(packet, wait);
+    } catch (reason) {
+      // A transport can throw instead of returning a rejected promise. Both end the session.
+      sent = Promise.reject(transportFailure(reason, fallback));
+    }
+    return sent.then(
       () => {
         this.wrote = true;
       },
