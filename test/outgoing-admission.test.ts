@@ -155,8 +155,11 @@ test('timeout keeps the reservation until the actual send settles', async () => 
     payloadBytes,
     propertyBytes,
     qos,
+    wait,
+    signal,
   ) {
-    const release = reserve.call(this, topic, payloadBytes, propertyBytes, qos);
+    const release = reserve.call(this, topic, payloadBytes, propertyBytes, qos, wait, signal);
+    if (typeof release !== 'function') throw new Error('Expected immediate admission');
     return () => {
       released();
       release();

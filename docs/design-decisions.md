@@ -1,6 +1,6 @@
 # Design decisions
 
-This file records decisions about the public API and the package layout. The repository owner, dvkam, made each choice or accepted it by asking for the reviewed work to be merged, as the entry says. Unless an entry says otherwise, the questions were put to the owner in a working session outside GitHub, so this file is the first written record of the options and the trade-offs listed with them. In each table, "recommended" marks the option the question recommended. Nine of the ten choices with a recommendation followed it. The four entries for #147, #150, #161 and #152 were decided together. The three entries of 16 November were answered together, so their order among themselves means nothing.
+This file records decisions about the public API and the package layout. Unless an entry says otherwise, the repository owner, dvkam, made each choice or accepted it by asking for the reviewed work to be merged. Most questions came up in a working session outside GitHub, so this file is the first written record of their options and trade-offs. In each table, "recommended" marks the option the question recommended. Nine of the ten choices with a recommendation followed it. The four entries for #147, #150, #161 and #152 were decided together. The three entries of 16 November were answered together, so their order among themselves means nothing.
 
 Each entry gives the question, the options, the choice, the stated reason, any consequences the author of this file adds, and what follows. Several entries describe steps of the [#171 plan](https://github.com/dvkam/mqtt/issues/171#issuecomment-6912613511) that had not been merged when the entry was written. The status line says which.
 
@@ -10,6 +10,20 @@ Two terms used below:
 
 - The inbound rules are what the client does with each packet the broker sends: which packet types it accepts, how it shapes QoS 0 and QoS 1 messages, how it handles AUTH, and how it closes. At 351f172 the Node clients apply them in `src/nodePacketListener.ts` and `src/nodePacketInput.ts`, and the browser client has its own in `src/browserClient.ts` and `src/browserTransport.ts`.
 - A packet-level seam is a public hook for a custom transport that sends and receives decoded MQTT packets instead of bytes.
+
+## Wait for capacity on the publish call
+
+Written on 28 December 2026 for [#154](https://github.com/dvkam/mqtt/issues/154). These options were not put to the owner. The pull request author chose the API below. The owner has not accepted it yet.
+
+How can a producer wait for capacity without retrying on a timer?
+
+| Option | Trade-off |
+| --- | --- |
+| `session.whenWritable(signal?)` | The client does not know how many bytes the next packet needs. Several producers can wake for the same place. |
+| `publish(topic, payload, { wait: true, signal })` (chosen) | The client knows the packet size and can hold the next place for the oldest caller. It must bound the waiting data and handle cancellation. |
+| Both | A producer can ask about readiness before it builds a packet. It still has to handle losing the place to another producer. |
+
+The default remains rejection. Waiting calls have [separate limits on count and wire bytes](outgoing-admission.md#waiting-for-admission). The first change covers publication admission. The native write budget needs a separate wake-up when the underlying connection drains.
 
 ## The caller sets the inbound Receive Maximum, and handlers still run one at a time
 

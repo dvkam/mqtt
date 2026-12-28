@@ -22,7 +22,7 @@ await sent;
 
 The session snapshots Receive Maximum and Maximum QoS from the first matching successful CONNACK. Receive Maximum defaults to 65,535 when absent. Maximum QoS `0` disables QoS 1 for that connection. An invalid supplied limit rejects the connection attempt. [MQTT 5 sections 3.2.2.3 and 4.9](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)
 
-Queued and dispatched QoS 1 publications share `maxPendingPublishes` and `maxPendingPublishBytes` with QoS 0 sends. Their byte charge includes the packet identifier and complete Remaining Length encoding. An excess request rejects before acquiring an identifier, creating a timer or sending. Admitted QoS 1 requests dispatch in order as broker quota becomes available. QoS 0, subscriptions and ping can proceed while QoS 1 waits for acknowledgments.
+Queued and dispatched QoS 1 publications share `maxPendingPublishes` and `maxPendingPublishBytes` with QoS 0 sends. Their byte charge includes the packet identifier and complete Remaining Length encoding. An excess request rejects or [waits for admission](outgoing-admission.md#waiting-for-admission) before acquiring an identifier, creating a timer or sending. Admitted QoS 1 requests dispatch in order as broker quota becomes available. QoS 0, subscriptions and ping can proceed while QoS 1 waits for acknowledgments.
 
 The dispatcher leases an ID only when the request leaves the queue. PUBLISH, SUBSCRIBE and UNSUBSCRIBE use the same outbound namespace. Exhaustion rejects that request locally and returns its capacity. A subsequent request can use a released ID. The operation timeout starts at dispatch and lasts through send completion and PUBACK. Queued requests have bounded item and byte ownership and can be canceled while they wait.
 
