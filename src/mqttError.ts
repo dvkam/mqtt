@@ -26,6 +26,8 @@ export interface MqttErrorDetails {
   readonly reasonString?: string;
   /** The MQTT 5 User Properties the broker sent, in wire order. */
   readonly userProperties?: readonly UserProperty[];
+  /** The other server that the broker named in a refused CONNACK or in DISCONNECT. The client never connects to it. */
+  readonly serverReference?: string;
   /** The error that led to this one. */
   readonly cause?: unknown;
 }
@@ -42,6 +44,7 @@ export class MqttError extends Error {
   declare readonly reasonCode?: number;
   declare readonly reasonString?: string;
   declare readonly userProperties?: readonly UserProperty[];
+  declare readonly serverReference?: string;
   declare readonly cause?: unknown;
 
   constructor(code: MqttErrorCode, message: string, details: Readonly<MqttErrorDetails> = {}) {
@@ -51,6 +54,7 @@ export class MqttError extends Error {
     if (details.reasonCode !== undefined) this.reasonCode = details.reasonCode;
     if (details.reasonString !== undefined) this.reasonString = details.reasonString;
     if (details.userProperties !== undefined) this.userProperties = details.userProperties;
+    if (details.serverReference !== undefined) this.serverReference = details.serverReference;
     if (details.cause !== undefined) this.cause = details.cause;
   }
 }
@@ -87,8 +91,15 @@ export function transportFailure(reason: unknown, message: string): Error {
  */
 export function endingFailure(error: Readonly<Error>): Readonly<Error> {
   if (!(error instanceof MqttError) || error.fatal) return error;
-  const { code, message, reasonCode, reasonString, userProperties } = error;
-  return new MqttError(code, message, { fatal: true, reasonCode, reasonString, userProperties, cause: error });
+  const { code, message, reasonCode, reasonString, userProperties, serverReference } = error;
+  return new MqttError(code, message, {
+    fatal: true,
+    reasonCode,
+    reasonString,
+    userProperties,
+    serverReference,
+    cause: error,
+  });
 }
 
 /**

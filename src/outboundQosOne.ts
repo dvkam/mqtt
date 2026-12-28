@@ -1,5 +1,5 @@
 import type { IdentifierLease, PacketIdentifiers } from './packetIdentifiers.js';
-import { MqttError } from './mqttError.js';
+import { MqttError, type MqttErrorDetails } from './mqttError.js';
 
 /** The caller's signal on a publication. */
 interface Cancellation {
@@ -75,11 +75,8 @@ interface Resend<Item> {
   readonly twoPhase: boolean;
 }
 
-function reportAcknowledgment<Item>(publication: Readonly<Publication<Item>>, code: number): void {
-  if (code >= 128)
-    publication.reject(new MqttError('ERR_MQTT_REFUSED', 'MQTT publication refused', { fatal: false, reasonCode: code }));
-  else publication.resolve();
-}
+/** What the broker said about a PUBLISH it refused. */
+type Refusal = Readonly<Pick<MqttErrorDetails, 'reasonString' | 'userProperties'>>;
 
 /**
  * Ordered QoS 1 and QoS 2 exchanges under one Receive Maximum quota. The class keeps the name of its first use, which
@@ -93,6 +90,8 @@ export class OutboundQosOne<Item> {
   // Whether queued publications wait for `releaseQueued`, because resends are not all written yet.
   private holding = false;
   private readonly active = new Map<number, Exchange<Item>>();
+  /** By Packet Identifier. Apart from the exchanges, so an accepted publication stores nothing for it. */
+  private readonly refusals = new Map<number, Refusal>();
   private readonly quota: number;
   private readonly identifiers: Pick<PacketIdentifiers, 'reserve'>;
   private readonly transmit: Transmit<Item>;
@@ -202,10 +201,11 @@ export class OutboundQosOne<Item> {
   }
 
   /** Returns `resent` or `sent` when the PUBACK matches an active QoS 1 exchange, and undefined otherwise. */
-  accept(messageId: number, code: number): 'resent' | 'sent' | undefined {
+  accept(messageId: number, code: number, refusal: Refusal): 'resent' | 'sent' | undefined {
     const exchange = this.active.get(messageId);
     if (exchange === undefined || exchange.acknowledgmentCode !== undefined || exchange.phase !== undefined) return undefined;
     exchange.acknowledgmentCode = code;
+    if (code >= 128) this.refusals.set(messageId, refusal);
     exchange.acknowledge(code);
     return exchange.resent ? 'resent' : 'sent';
   }
@@ -216,7 +216,7 @@ export class OutboundQosOne<Item> {
    * active, or it is a PUBLISH of an earlier connection that waits for a quota slot and goes out again. Returns undefined
    * when no exchange has the Packet Identifier.
    */
-  received(messageId: number, code: number): 'resent' | 'sent' | 'ignored' | undefined {
+  received(messageId: number, code: number, refusal: Refusal): 'resent' | 'sent' | 'ignored' | undefined {
     const exchange = this.active.get(messageId);
     if (exchange === undefined)
       return this.resends.some(({ identifier }) => identifier.messageId === messageId) ? 'ignored' : undefined;
@@ -225,6 +225,7 @@ export class OutboundQosOne<Item> {
     const { acknowledge } = exchange;
     // MQTT-4.6.0-4: each PUBREL goes out when its PUBREC arrives, so in PUBREC order, also while a PUBLISH write is pending.
     if (code < 128) exchange.release?.(false);
+    else this.refusals.set(messageId, refusal);
     acknowledge(code);
     return exchange.resent ? 'resent' : 'sent';
   }
@@ -279,19 +280,37 @@ export class OutboundQosOne<Item> {
     return inFlight ?? noneInFlight;
   }
 
+  private report({ publication, identifier }: Readonly<Exchange<Item>>, code: number): void {
+    if (code < 128) {
+      publication.resolve();
+      return;
+    }
+    const { reasonString, userProperties } = this.refusals.get(identifier.messageId) ?? {};
+    publication.reject(
+      new MqttError('ERR_MQTT_REFUSED', 'MQTT publication refused', {
+        fatal: false,
+        reasonCode: code,
+        reasonString,
+        userProperties,
+      }),
+    );
+  }
+
   private finishActive(reason: Readonly<Error>, preserveAcknowledgments: boolean, durableRefusals = false): void {
-    for (const { publication, identifier, rejectAck, acknowledgmentCode, phase } of this.active.values()) {
+    for (const exchange of this.active.values()) {
+      const { publication, identifier, rejectAck, acknowledgmentCode, phase } = exchange;
       publication.cancellation?.detach();
       // An accepting PUBREC does not settle a QoS 2 publication. Its PUBCOMP does.
       const settled =
         acknowledgmentCode !== undefined && (phase === undefined || phase === 'complete' || acknowledgmentCode >= 128);
       if (preserveAcknowledgments && settled && !(durableRefusals && acknowledgmentCode >= 128))
-        reportAcknowledgment(publication, acknowledgmentCode);
+        this.report(exchange, acknowledgmentCode);
       else publication.reject(reason);
       rejectAck(reason);
       identifier.release();
     }
     this.active.clear();
+    this.refusals.clear();
     this.reportActiveSettled();
   }
 
@@ -377,7 +396,7 @@ export class OutboundQosOne<Item> {
         identifier.messageId,
         acknowledgment,
       );
-      reportAcknowledgment(publication, code);
+      this.report(exchange, code);
     } catch (reason) {
       publication.reject(reason);
     } finally {
@@ -425,7 +444,7 @@ export class OutboundQosOne<Item> {
         else {
           const code = await (resent ? this.retransmit : this.transmit)(publication.outgoing, messageId, received);
           if (code >= 128) {
-            reportAcknowledgment(publication, code);
+            this.report(exchange, code);
             return;
           }
         }
@@ -444,7 +463,10 @@ export class OutboundQosOne<Item> {
     const { publication, identifier } = exchange;
     publication.cancellation?.detach();
     publication.releaseBudget();
-    if (this.active.get(identifier.messageId) === exchange) this.active.delete(identifier.messageId);
+    if (this.active.get(identifier.messageId) === exchange) {
+      this.active.delete(identifier.messageId);
+      if (this.refusals.size !== 0) this.refusals.delete(identifier.messageId);
+    }
     identifier.release();
     if (this.activeSettled !== undefined) this.reportActiveSettled();
     this.drain();
