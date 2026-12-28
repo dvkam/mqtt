@@ -7,6 +7,7 @@ import {
   MqttError,
   ProtocolInputError,
   type ByteClientOptions,
+  type ClientDiagnostic,
   type SessionEnd,
 } from '../src/portableClient.js';
 import { createWebSocketClient } from '../src/ws.js';
@@ -14,7 +15,9 @@ import { exchangeBroker, settle, type Delivery, type ExchangeScript } from './ex
 import { startTcpPacketPeer } from './experiments/tcp-packet-peer.js';
 import { startWebSocketPacketPeer } from './experiments/websocket-packet-peer.js';
 
-type Handlers = Readonly<Pick<ByteClientOptions, 'onMessage' | 'onQosOneMessage' | 'onQosTwoMessage'>>;
+type Handlers = Readonly<
+  Pick<ByteClientOptions, 'onMessage' | 'onQosOneMessage' | 'onQosTwoMessage' | 'onUnhandledMessage' | 'onDiagnostic'>
+>;
 
 const noop = (): void => {};
 /** Each handler set a client can have, with the highest QoS it acknowledges. */
@@ -23,6 +26,7 @@ const configurations = [
   { name: 'onMessage', handlers: { onMessage: noop }, acknowledges: 0 },
   { name: 'onQosOneMessage', handlers: { onQosOneMessage: noop }, acknowledges: 1 },
   { name: 'onQosOneMessage and onQosTwoMessage', handlers: { onQosOneMessage: noop, onQosTwoMessage: noop }, acknowledges: 2 },
+  { name: 'onUnhandledMessage', handlers: { onUnhandledMessage: noop }, acknowledges: 2 },
 ] as const;
 
 function publication(qos: 0 | 1 | 2, messageId = 7): Delivery {
@@ -46,25 +50,25 @@ const aboveHandlers = configurations.flatMap(({ name, handlers, acknowledges }) 
   ([1, 2] as const).filter((qos) => qos > acknowledges).map((qos) => ({ name, handlers, qos })),
 );
 
-// MQTT 5 section 3.3.4: a client that receives an Application Message above the QoS it supports uses DISCONNECT with
-// Reason Code 0x9B. The client never acknowledges a PUBLISH that no handler received.
+// MQTT-4.5.0-2: the client acknowledges a PUBLISH also when it does not process the message. 0x83 tells the broker that
+// nothing took it.
 test.each(aboveHandlers)(
-  'a QoS $qos PUBLISH to a client with $name ends the session with DISCONNECT 0x9B',
+  'a client with $name refuses a QoS $qos PUBLISH with reason 0x83 and keeps the session',
   async ({ handlers, qos }: Readonly<{ handlers: Handlers; qos: 1 | 2 }>) => {
-    const { session, connection, ends } = await open(handlers);
+    const events: ClientDiagnostic[] = [];
+    const { session, connection, ends } = await open({
+      ...handlers,
+      onDiagnostic(event) {
+        if (event.kind === 'refused') events.push(event);
+      },
+    });
     connection.deliver(publication(qos));
     await settle();
-    expect(connection.frames).toEqual([[0xe0, 1, 0x9b]]);
-    expect(connection.closes).toEqual([true]);
-    const failure = await session.ping().catch((reason: unknown) => reason);
-    expect(failure).toBeInstanceOf(ProtocolInputError);
-    expect(failure).toMatchObject({
-      code: 'ERR_MQTT_PROTOCOL',
-      fatal: true,
-      reasonCode: 0x9b,
-      message: `Inbound QoS ${String(qos)} PUBLISH exceeds the QoS this client acknowledges`,
-    });
-    expect(ends).toEqual([{ kind: 'error', error: failure }]);
+    expect(connection.frames).toEqual([[qos === 1 ? 0x40 : 0x50, 3, 0, 7, 0x83]]);
+    expect(events).toEqual([{ kind: 'refused', qos }]);
+    await session.ping();
+    expect(ends).toEqual([]);
+    await session.disconnect();
   },
 );
 
@@ -111,7 +115,7 @@ test.each(['createTransportClient', 'createTcpClient', 'createWebSocketClient', 
       name: 'MqttError',
       code: 'ERR_MQTT_INVALID_ARGUMENT',
       fatal: false,
-      message: 'MQTT onQosTwoMessage needs onQosOneMessage',
+      message: 'MQTT onQosTwoMessage needs onQosOneMessage or onUnhandledMessage',
     });
     expect(peer.connections).toEqual([]);
   },
@@ -126,7 +130,7 @@ const invalidHandlers = [
 
 // A handler that is not a function would let the client acknowledge a message that no code received.
 test.each(
-  (['onQosOneMessage', 'onQosTwoMessage'] as const).flatMap((option) =>
+  (['onQosOneMessage', 'onQosTwoMessage', 'onUnhandledMessage'] as const).flatMap((option) =>
     invalidHandlers.map(([name, value]) => ({ option, name, value })),
   ),
 )(
@@ -218,7 +222,7 @@ test.each([0, 1, 2] as const)('no handler runs for a coalesced QoS %i PUBLISH on
 
 test.each([
   ['PUBREL', { cmd: 'pubrel', messageId: 7, reasonCode: 0 }],
-  ['PUBLISH above the handler QoS', publication(2)],
+  ['PUBLISH without a handler', publication(2)],
 ] satisfies [string, Delivery][])('a coalesced %s does not change the missing-session refusal', async (_name, packet) => {
   const peer = exchangeBroker({
     connack: () => ({ sessionPresent: true }),
@@ -287,11 +291,22 @@ type Adapter = (typeof adapters)[number];
 test.each(
   adapters.flatMap((adapter) => aboveHandlers.map((vector: Readonly<(typeof aboveHandlers)[number]>) => ({ adapter, ...vector }))),
 )(
-  '$adapter ends the session with DISCONNECT 0x9B on a QoS $qos PUBLISH to a client with $name',
+  '$adapter refuses a QoS $qos PUBLISH to a client with $name and delivers the next message',
   async ({ adapter, handlers, qos }: Readonly<{ adapter: Adapter; handlers: Handlers; qos: 1 | 2 }>) => {
     const reply = [qos === 1 ? 0x32 : 0x34, 7, 0, 1, 0x61, 0, 7, 0, 0x68, 0x30, 4, 0, 1, 0x62, 0, 0xd0, 0];
-    const onMessage = vi.fn<() => void>();
-    const options = { clientId: 'receiver', timeoutMs: 1000, ...handlers, onMessage };
+    const topics: string[] = [];
+    const refused: ClientDiagnostic[] = [];
+    const options = {
+      clientId: 'receiver',
+      timeoutMs: 1000,
+      ...handlers,
+      onMessage({ topic }: Readonly<{ topic: string }>) {
+        topics.push(topic);
+      },
+      onDiagnostic(event: ClientDiagnostic) {
+        if (event.kind === 'refused') refused.push(event);
+      },
+    };
     const peer =
       adapter === 'tcp' ? await startTcpPacketPeer('fixed-reply', reply) : await startWebSocketPacketPeer('fixed-reply', reply);
     try {
@@ -302,16 +317,12 @@ test.each(
             ? createBrowserClient({ ...peer, ...options })
             : createWebSocketClient({ ...peer, ...options })
       ).connect();
-      const failure = await client.ping().catch((reason: unknown) => reason);
-      expect(failure).toBeInstanceOf(ProtocolInputError);
-      expect(failure).toMatchObject({
-        code: 'ERR_MQTT_PROTOCOL',
-        reasonCode: 0x9b,
-        message: `Inbound QoS ${String(qos)} PUBLISH exceeds the QoS this client acknowledges`,
-      });
-      expect(onMessage).not.toHaveBeenCalled();
-      await expect(client.ping()).rejects.toBe(failure);
-      await expect.poll(() => peer.disconnectReasons).toEqual([0x9b]);
+      await client.ping();
+      expect(topics).toEqual(['b']);
+      // The event follows the write of the PUBACK or PUBREC.
+      await expect.poll(() => refused).toEqual([{ kind: 'refused', qos }]);
+      await client.disconnect();
+      expect(peer.disconnectReasons).toEqual([0]);
     } finally {
       await peer.close();
     }
@@ -339,9 +350,14 @@ async function subscribed(granted: 0 | 1 | 2) {
 }
 
 test.each([
-  { granted: 2, handlers: { onQosOneMessage: noop }, name: 'onQosOneMessage', needs: 'onQosTwoMessage and onQosOneMessage' },
-  { granted: 2, handlers: {}, name: 'no handler', needs: 'onQosTwoMessage and onQosOneMessage' },
-  { granted: 1, handlers: {}, name: 'no handler', needs: 'onQosOneMessage' },
+  {
+    granted: 2,
+    handlers: { onQosOneMessage: noop },
+    name: 'onQosOneMessage',
+    needs: 'onQosTwoMessage and onQosOneMessage, or onUnhandledMessage',
+  },
+  { granted: 2, handlers: {}, name: 'no handler', needs: 'onQosTwoMessage and onQosOneMessage, or onUnhandledMessage' },
+  { granted: 1, handlers: {}, name: 'no handler', needs: 'onQosOneMessage or onUnhandledMessage' },
 ] as const)(
   'a session state that was granted QoS $granted rejects a resuming client with $name before the transport opens',
   async ({ granted, handlers, needs }: Readonly<{ granted: 1 | 2; handlers: Handlers; needs: string }>) => {
@@ -411,7 +427,7 @@ test('a later grant of a lower QoS does not lower what the session state was gra
   await first.disconnect();
   await expect(createTransportClient(peer.transport, { ...options, cleanStart: false }).connect()).rejects.toMatchObject({
     code: 'ERR_MQTT_INVALID_ARGUMENT',
-    message: 'MQTT session can hold a QoS 2 subscription, which needs onQosTwoMessage and onQosOneMessage',
+    message: 'MQTT session can hold a QoS 2 subscription, which needs onQosTwoMessage and onQosOneMessage, or onUnhandledMessage',
   });
 });
 
@@ -447,7 +463,7 @@ test.each([
     code: 'ERR_MQTT_INVALID_ARGUMENT',
     fatal: false,
     message:
-      'MQTT adoptBrokerSession needs onQosTwoMessage and onQosOneMessage, because the session can hold a subscription at any QoS',
+      'MQTT adoptBrokerSession needs onQosTwoMessage and onQosOneMessage, or onUnhandledMessage, because the session can hold a subscription at any QoS',
   });
   expect(peer.connections).toHaveLength(0);
   // The option has no effect on a connection with Clean Start true.
@@ -483,7 +499,7 @@ test('a client with both handlers takes the messages of an adopted session, and 
   await adopted.disconnect();
   await expect(createTransportClient(peer.transport, { ...options, onQosOneMessage: noop }).connect()).rejects.toMatchObject({
     code: 'ERR_MQTT_INVALID_ARGUMENT',
-    message: 'MQTT session can hold a QoS 2 subscription, which needs onQosTwoMessage and onQosOneMessage',
+    message: 'MQTT session can hold a QoS 2 subscription, which needs onQosTwoMessage and onQosOneMessage, or onUnhandledMessage',
   });
   expect(peer.connections).toHaveLength(1);
 });
@@ -502,7 +518,7 @@ test.each([1, 2] as const)('a SUBSCRIBE at QoS %i whose SUBACK never arrived cou
   // The broker can hold the subscription, because it answered a SUBSCRIBE that it got (MQTT-3.8.4-1).
   await expect(createTransportClient(peer.transport, { ...options, cleanStart: false }).connect()).rejects.toMatchObject({
     code: 'ERR_MQTT_INVALID_ARGUMENT',
-    message: `MQTT session can hold a QoS ${String(qos)} subscription, which needs ${qos === 2 ? 'onQosTwoMessage and onQosOneMessage' : 'onQosOneMessage'}`,
+    message: `MQTT session can hold a QoS ${String(qos)} subscription, which needs ${qos === 2 ? 'onQosTwoMessage and onQosOneMessage, or onUnhandledMessage' : 'onQosOneMessage or onUnhandledMessage'}`,
   });
   expect(peer.connections).toHaveLength(1);
 });

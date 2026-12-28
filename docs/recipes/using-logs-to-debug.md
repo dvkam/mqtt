@@ -16,10 +16,11 @@ const client = await createTcpClient({
 }).connect();
 ```
 
-The callback receives only two event shapes.
+The callback receives three kinds of event.
 
 - A packet event names the inbound or outbound direction and the MQTT command.
 - A connection event reports when the MQTT session becomes active or retires.
+- A `refused` event reports that the client refused a message, because [no handler took it](../qos1-receive.md#a-message-without-a-handler). It names the QoS and not the topic.
 
 An outbound event records a transport call that returned. A synchronous throw reaches the session without invoking the observer. Use the operation result to check local completion or a broker acknowledgment. A synchronous custom transport may deliver a response before the outbound call returns. An inbound event records a packet whose synchronous dispatch returned. Opening failures before MQTT starts use the connection promise.
 

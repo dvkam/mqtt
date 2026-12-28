@@ -393,6 +393,30 @@ test('MQTT-4.3.3-8 and MQTT-4.3.3-12: an inbound delivery is durable before its 
   expect(restarted(store).phase(7)).toBeUndefined();
 });
 
+test('MQTT-4.3.3-9: a refusal makes the end of an earlier record durable before its PUBREC leaves', async () => {
+  const { store, peer } = await open({}, { onUnhandledMessage() {} });
+  peer.connection(0).deliver(inbound(7));
+  await settle();
+  store.flush();
+  await settle();
+  expect(restarted(store).phase(7)).toBe('delivered');
+  peer.connection(0).end();
+  await settle();
+  // This connection has no handler. The broker replaced the exchange, so it uses the identifier for a new message.
+  const resumed = connect(store, { connack: () => ({ sessionPresent: true }) }, { cleanStart: false });
+  await settle();
+  await resumed.connecting.promise;
+  resumed.peer.connection(0).deliver(inbound(7));
+  await settle();
+  expect(store.changes().slice(2)).toEqual(['released 7']);
+  expect(resumed.peer.connection(0).frames).toEqual([]);
+  store.flush();
+  await settle();
+  expect(resumed.peer.connection(0).frames).toEqual([[0x50, 3, 0, 7, 0x83]]);
+  // A restarted process must not take a later message with this identifier for the delivered one.
+  expect(restarted(store).phase(7)).toBeUndefined();
+});
+
 test('MQTT-4.6.0-3: the PUBREC of the next inbound message follows the PUBCOMP before it, also when its commit returns undefined', async () => {
   const handled: number[] = [];
   const { store, peer, sent } = await open(

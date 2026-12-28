@@ -1,6 +1,6 @@
 # Inbound QoS 1 delivery
 
-Set `onQosOneMessage` when creating a supported TCP, Node WebSocket, browser or portable packet client. Request QoS 1 with `subscribe(topic, { qos: 1 })`. The broker can grant QoS 0. Set `onMessage` too if the application handles those deliveries. Both handlers receive their respective QoS even if they share a topic.
+Set `onQosOneMessage` when creating a supported TCP, Node WebSocket, browser or portable packet client, or [one handler for every message](#a-message-without-a-handler). Request QoS 1 with `subscribe(topic, { qos: 1 })`. The broker can grant QoS 0. Set `onMessage` too if the application handles those deliveries. Both handlers receive their respective QoS even if they share a topic.
 
 ```ts
 import { createTcpClient } from 'mqtt';
@@ -20,7 +20,7 @@ Node handlers receive a `Buffer`. Browser handlers receive a `Uint8Array`. The Q
 
 ## Flow control
 
-The handler makes the client send a Receive Maximum in CONNECT, 16 by default. The broker sends up to that many publications before it waits for an acknowledgment. Set `receiveMaximum`, an integer from 1 to 65,535, to change it. The client sends PUBACK after the handler returns or fulfills. The operation deadline covers the handler and PUBACK write. Control packets and QoS 0 callbacks can proceed while the handler waits. Incoming IDs are scoped to the broker-to-client direction, so an outgoing exchange may hold the same number. The broker can reuse an ID after PUBACK. The new delivery still reaches the handler when its DUP flag is set. [MQTT 5 sections 2.2.1, 3.1.2.11, 4.3.2, 4.6 and 4.9](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)
+The client sends a Receive Maximum in CONNECT, 16 by default. The broker sends up to that many publications before it waits for an acknowledgment. Set `receiveMaximum`, an integer from 1 to 65,535, to change it. The client sends PUBACK after the handler returns or fulfills. The operation deadline covers the handler and PUBACK write. Control packets and QoS 0 callbacks can proceed while the handler waits. Incoming IDs are scoped to the broker-to-client direction, so an outgoing exchange may hold the same number. The broker can reuse an ID after PUBACK. The new delivery still reaches the handler when its DUP flag is set. [MQTT 5 sections 2.2.1, 3.1.2.11, 4.3.2, 4.6 and 4.9](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)
 
 A QoS 1 publication can arrive with successful CONNACK while the local CONNECT write is settling. The session keeps such publications, up to the Receive Maximum, and delivers them at activation. The handler can run before the connection promise resolves.
 
@@ -45,23 +45,50 @@ A handler rejection, inbound deadline, or failed PUBACK write retires the connec
 
 QoS 1 delivers at least once. The client keeps no record of inbound QoS 1 messages between connections. When a session resumes with `cleanStart: false`, the broker sends again, with DUP set, each message the client has not acknowledged, and the handler receives it again. The application owns durable or idempotent processing and should handle repeat delivery. [Resuming the session](reconnect.md#resuming-the-session) [QoS 2](qos2.md#receive-at-qos-2) describes delivery that happens once.
 
-## A PUBLISH the client cannot acknowledge
+## A message without a handler
 
-MQTT-4.5.0-2 reads "The Client MUST acknowledge any Publish packet it receives according to the applicable QoS rules regardless of whether it elects to process the Application Message that it contains". MQTT-3.3.4-1 and MQTT-4.3.2-4 make PUBACK the answer to a QoS 1 PUBLISH, and the receiver sends it "having accepted ownership of the Application Message". The client sends an acknowledgment only after a handler took the message, so it never accepts ownership of a message that no code received. The handlers therefore set the highest QoS the client supports. A PUBLISH above that QoS gets no acknowledgment, so the client does not meet MQTT-4.5.0-2 by its letter there. It sends a DISCONNECT instead, which the specification prescribes for a similar case, as the paragraphs below quote.
+A QoS 1 or QoS 2 message can arrive that no handler takes. It then comes from a subscription that this client did not make, because `subscribe()` rejects a QoS above the handlers. The broker assigned that subscription, or another program made it under the same Client Identifier.
 
-| Handlers | Highest QoS the client supports, subscribes at and acknowledges |
-| --- | --- |
-| None, or only `onMessage` | 0 |
-| `onQosOneMessage` | 1 |
-| `onQosOneMessage` and `onQosTwoMessage` | 2 |
-| `onQosTwoMessage` without `onQosOneMessage` | None. `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens, because a QoS 2 subscription also delivers QoS 1 publications. |
-| A handler option that is neither a function nor undefined, such as `null` | None. `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens, because the client acknowledges a PUBLISH only after it called a handler. |
+MQTT-4.5.0-2 reads "The Client MUST acknowledge any Publish packet it receives according to the applicable QoS rules regardless of whether it elects to process the Application Message that it contains". The client answers a message without a handler with PUBACK or PUBREC and reason code 0x83, Implementation specific error. MQTT 5 section 3.4.2.1 describes that code as "The receiver does not accept the publish but either does not want to reveal the reason, or it does not match one of the other values." The session goes on, and the place in the Receive Maximum is free again.
 
-A QoS 1 or QoS 2 PUBLISH above that QoS ends the session with `ERR_MQTT_PROTOCOL`. The error is a `ProtocolInputError` with `reasonCode` 0x9B, and the client sends DISCONNECT with reason 0x9B, QoS not supported, and closes the transport. A client without the handler used to drop such a PUBLISH and send nothing. The broker's send quota then filled, and delivery stalled without an error. The TCP, Node WebSocket, browser and custom transport clients share the rule, which is in the session and not in a transport.
+A refused message is lost for this client, because MQTT-4.4.0-2 forbids the broker to send it again. No answer in MQTT 5 makes a broker keep one message for later. Set `onUnhandledMessage` to receive these messages instead of refusing them.
 
-`subscribe` rejects a QoS above the handlers, and the broker delivers at the lower of the publication's QoS and the granted QoS (MQTT-3.8.4-8). Such a PUBLISH therefore comes from a subscription that this client did not make, or from a broker that broke that rule. [Resumed sessions](#resumed-sessions) describes the first case, which a conforming broker reaches.
+```ts
+import { createTcpClient } from 'mqtt';
 
-MQTT 5 section 3.3.4 names the reason code: "If a Client receives an unsolicited Application Message (not resulting from a subscription) which has a QoS greater than Maximum QoS, it uses a DISCONNECT packet with Reason Code 0x9B (QoS not supported) as described in section 4.13 Handling errors." The client has no Maximum QoS property of its own to send, so the QoS of its handlers stands for it. The reason code table of section 3.14.2.1 disagrees with that sentence. Its row reads "155 0x9B QoS not supported Server The Client specified a QoS greater than the QoS specified in a Maximum QoS in the CONNACK.", which names the server as the only sender. The client follows section 3.3.4, because the PUBLISH is no protocol error of the broker. That sentence covers a message without a subscription. The client cannot tell it from a message of a subscription that it does not know, so it answers both the same way. For the second one that is a choice of this client. 0x82, Protocol Error, stays the reason for a packet that a conforming broker cannot send, such as a PUBREL before the client's PUBREC.
+const client = await createTcpClient({
+  host: 'localhost',
+  clientId: 'reader',
+  async onUnhandledMessage(message) {
+    await saveReading(message.topic, message.payload);
+  },
+}).connect();
+
+await client.subscribe('sensors/+/temperature', { qos: 2 });
+```
+
+`onUnhandledMessage` receives each message that no other handler takes, at every QoS, and `message.qos` says which one it was. It takes the place of each of `onMessage`, `onQosOneMessage` and `onQosTwoMessage` that you leave out, so it can also be the only handler of a client. The client acknowledges a message after the handler returned or its promise fulfilled, as it does for the other handlers.
+
+The handlers also set the highest QoS that `subscribe()` accepts.
+
+| Handlers in the client options | Highest QoS of `subscribe()` | A message that no subscription handler takes |
+| --- | --- | --- |
+| None, or only `onMessage` | 0 | QoS 1 and QoS 2 are refused |
+| `onQosOneMessage` | 1 | QoS 2 is refused |
+| `onQosOneMessage` and `onQosTwoMessage` | 2 | Goes to the handler for its QoS |
+| `onUnhandledMessage`, alone or with others | 2 | Goes to the handler for its QoS, or else to `onUnhandledMessage` |
+| `onQosTwoMessage` without `onQosOneMessage` and without `onUnhandledMessage` | None. `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens, because a QoS 2 subscription also delivers QoS 1 publications. | |
+| A QoS 1, QoS 2 or `onUnhandledMessage` option that is neither a function nor undefined, such as `null` | None. `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. | |
+
+A QoS 0 message without a handler is dropped, because QoS 0 has no acknowledgment.
+
+[`onDiagnostic`](recipes/using-logs-to-debug.md) reports `{ kind: 'refused', qos }` for each refused message. The event has no topic, as diagnostics carry no packet contents. A refusal takes its turn among the handlers, so PUBACK and PUBREC packets still leave in arrival order.
+
+Mosquitto stops sending QoS 1 and QoS 2 messages on a connection that refused as many QoS 2 messages as its Receive Maximum, 16 by default. Section 4.9 of MQTT 5 has the broker free the place of a message when a PUBREC with an error code arrives, and [Mosquitto does not](https://github.com/eclipse-mosquitto/mosquitto/blob/v2.0.22/lib/handle_pubrec.c), up to and including version 2.1.0. Delivery starts again on the next connection. `onUnhandledMessage` avoids it, because the client then refuses nothing. Refusals at QoS 1 are not affected, and EMQX 6.1.1 and HiveMQ CE free the place.
+
+MQTT.js 5.18.1 acknowledges such a message with success, also when the application has no `message` listener. The publisher and the broker then cannot tell it from a message that was processed.
+
+A PUBLISH above the Maximum QoS of the broker's CONNACK ends the session with `ERR_MQTT_PROTOCOL`, and the client sends DISCONNECT with reason 0x9B. MQTT 5 section 3.3.4 names that code: "If a Client receives an unsolicited Application Message (not resulting from a subscription) which has a QoS greater than Maximum QoS, it uses a DISCONNECT packet with Reason Code 0x9B (QoS not supported) as described in section 4.13 Handling errors."
 
 ### Before CONNACK
 
@@ -71,12 +98,12 @@ MQTT-3.2.0-1 reads "The Server MUST send a CONNACK with a 0x00 (Success) Reason 
 
 A broker session that resumes still has its subscriptions, so the broker delivers at their granted QoS as soon as it sent CONNACK. The [session state](reconnect.md#resuming-the-session) records the highest QoS at which the broker can deliver to the session. That is the highest QoS that a SUBACK granted or that a SUBSCRIBE without a SUBACK requested. A connection with `cleanStart: false` whose handlers are below that QoS rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. A CONNACK with Session Present false resets the record. A connection with Clean Start true skips the check, because the broker then discards the subscriptions. An unsubscribe does not lower the record.
 
-A client that continues the session of an earlier process with [`adoptBrokerSession`](reconnect.md#a-session-that-the-state-does-not-hold) needs both handlers, because no packet tells it which subscriptions that session holds. `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens without them. The record of an adopted session starts at QoS 2, so a later connection with the same state needs both handlers too.
+A client that continues the session of an earlier process with [`adoptBrokerSession`](reconnect.md#a-session-that-the-state-does-not-hold) needs `onUnhandledMessage`, or both `onQosOneMessage` and `onQosTwoMessage`, because no packet tells it which subscriptions that session holds. `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens without them. The record of an adopted session starts at QoS 2, so a later connection with the same state needs them too.
 
-The client asks for the handlers before it connects because MQTT has no answer that makes the broker keep a message for later. A PUBACK or PUBREC with a reason code of 0x80 or more also counts as an acknowledgment, and the broker must not send the message again (MQTT-4.4.0-2). A client without a handler could only lose the message or end the connection. MQTT.js 5.18.1 acknowledges a message with success when the application has no `message` listener.
+The client asks for the handlers before it connects because a message that it refuses does not come again.
 
-Two kinds of subscription stay unknown to the state. One is made by another program under the same Client Identifier while the state holds the session. The other is assigned by the broker itself. A PUBLISH above the handlers from such a subscription ends the session with the DISCONNECT 0x9B above. The broker keeps the message until its session ends or the message expires, because the client did not acknowledge it. Give each program its own Client Identifier, and give the client both handlers when the broker assigns subscriptions.
+Two kinds of subscription stay unknown to the state. One is made by another program under the same Client Identifier while the state holds the session. The other is assigned by the broker itself. The client refuses a message of such a subscription when it has [no handler for it](#a-message-without-a-handler). Give each program its own Client Identifier, and set `onUnhandledMessage` when the broker assigns subscriptions.
 
 ## Verification
 
-Fixed wire vectors cover CONNECT Receive Maximum, QoS 1 SUBSCRIBE and DISCONNECT 0x93. Scripted peers cover separate ID directions, opening delivery, held handlers and writes, overflow, failures and the graceful-close fence. `test/receive-maximum.test.ts` covers the option, the order of handlers and acknowledgments, the limit and the waiting publications at a close, for QoS 1, QoS 2 and both together. Packed Mosquitto fixtures verify that ping still succeeds with the first handler held, then confirm the second QoS 1 delivery after release. The DOM-only type fixture checks that the browser callback and subscription types compile without Node declarations. `test/inbound-acknowledgement.test.ts` covers a PUBLISH above the handlers for each handler set, over a scripted transport and over the TCP, Node WebSocket and browser clients. It also covers each packet before CONNACK and the granted QoS in the session state.
+Fixed wire vectors cover CONNECT Receive Maximum, QoS 1 SUBSCRIBE and DISCONNECT 0x93. Scripted peers cover separate ID directions, opening delivery, held handlers and writes, overflow, failures and the graceful-close fence. `test/receive-maximum.test.ts` covers the option, the order of handlers and acknowledgments, the limit and the waiting publications at a close, for QoS 1, QoS 2 and both together. Packed Mosquitto fixtures verify that ping still succeeds with the first handler held, then confirm the second QoS 1 delivery after release. The DOM-only type fixture checks that the browser callback and subscription types compile without Node declarations. `test/unhandled-message.test.ts` covers `onUnhandledMessage` and refused messages. `test/inbound-acknowledgement.test.ts` covers a message without a handler for each handler set, over a scripted transport and over the TCP, Node WebSocket and browser clients. It also covers each packet before CONNACK and the granted QoS in the session state.

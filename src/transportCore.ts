@@ -102,8 +102,8 @@ export interface SessionOptions {
    * Present true for a state without a session ends the connection with `ERR_MQTT_SESSION_MISSING` (MQTT-3.2.2-4). Set
    * it when a new process or a reloaded page has to keep the subscriptions and the queued messages of a session that an
    * earlier one opened. The broker can hold a subscription at any QoS then, so `connect()` rejects with
-   * `ERR_MQTT_INVALID_ARGUMENT` before the transport opens unless the client has `onQosOneMessage` and
-   * `onQosTwoMessage`. The state starts empty, so it knows nothing of the exchanges the earlier one left open. A
+   * `ERR_MQTT_INVALID_ARGUMENT` before the transport opens unless the client has `onUnhandledMessage`, or both
+   * `onQosOneMessage` and `onQosTwoMessage`. The state starts empty, so it knows nothing of the exchanges the earlier one left open. A
    * QoS 2 publication that gets the Packet Identifier of one of them is answered by the broker and never delivered, and
    * an inbound QoS 2 message whose handler already ran can reach the handler again. Without a `sessionExpiryInterval`
    * above 0 the broker ends the adopted session when the connection closes. With Clean Start true the option has no
@@ -179,7 +179,7 @@ function captureSessionOptions(
   if (!cleanStart && adoptBrokerSession && clientId !== '' && binding?.holdsSession() === false && acknowledged < 2)
     throw new MqttError(
       'ERR_MQTT_INVALID_ARGUMENT',
-      'MQTT adoptBrokerSession needs onQosTwoMessage and onQosOneMessage, because the session can hold a subscription at any QoS',
+      'MQTT adoptBrokerSession needs onQosTwoMessage and onQosOneMessage, or onUnhandledMessage, because the session can hold a subscription at any QoS',
     );
   const deliveryQos = cleanStart ? 0 : (binding?.deliveryQos() ?? 0);
   if (deliveryQos > acknowledged)
@@ -188,7 +188,9 @@ function captureSessionOptions(
       'MQTT session can hold a QoS ' +
         String(deliveryQos) +
         ' subscription, which needs ' +
-        (deliveryQos === 2 ? 'onQosTwoMessage and onQosOneMessage' : 'onQosOneMessage'),
+        (deliveryQos === 2
+          ? 'onQosTwoMessage and onQosOneMessage, or onUnhandledMessage'
+          : 'onQosOneMessage or onUnhandledMessage'),
     );
   const session = binding?.claim(clientId, cleanStart);
   if (session instanceof MqttError) throw session;
@@ -239,7 +241,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   onSessionState: (state: SessionState) => void,
 ): Promise<ClientSession<Bytes>> {
   const { name, supportsSharedSubscriptions = true, supportsPassword = true } = transport;
-  const { clientId, onDiagnostic, onSessionEnd, onQosOneMessage, onQosTwoMessage, signal } = options;
+  const { clientId, onDiagnostic, onSessionEnd, onQosOneMessage, onQosTwoMessage, onUnhandledMessage, signal } = options;
   const isAborted = (): boolean => signal?.aborted === true;
   const abortReason = () => {
     const reason: unknown = signal?.reason;
@@ -490,6 +492,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
           timeoutMs,
           onQosOneMessage,
           onQosTwoMessage,
+          onUnhandledMessage,
         },
         acceptConnection,
       );

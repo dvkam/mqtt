@@ -210,6 +210,10 @@ export const adoptingTcp = createTcpClient({
   onQosOneMessage() {},
   onQosTwoMessage() {},
 });
+export const oneHandler = createTcpClient({ host: 'localhost', clientId: 'one-handler', async onUnhandledMessage() {} });
+type UnhandledMessage = Parameters<NonNullable<TcpClientOptions['onUnhandledMessage']>>[0];
+export type UnhandledMessageHasNodePayload = RequireTrue<UnhandledMessage['payload'] extends Buffer ? true : false>;
+export type UnhandledMessageCoversEveryQos = RequireTrue<0 | 1 | 2 extends UnhandledMessage['qos'] ? true : false>;
 export const adoptingResume = createReconnectingClient(
   createTcpClient,
   {

@@ -23,7 +23,7 @@ await client.subscribe('alerts/#', {
 });
 ```
 
-One handler receives the messages of every QoS, and `message.qos` says which one it was. The handlers in the client options still decide the highest QoS that the client can receive. A QoS 1 subscription needs `onQosOneMessage`, and a QoS 2 subscription needs `onQosTwoMessage` too, also when the subscription has its own handler. A message can always reach them, for example after the subscription ended.
+One handler receives the messages of every QoS, and `message.qos` says which one it was. The handlers in the client options still decide the highest QoS that the client can receive. A QoS 1 subscription needs `onQosOneMessage`, and a QoS 2 subscription needs `onQosTwoMessage` too, also when the subscription has its own handler. A message can always reach them, for example after the subscription ended. The one handler [`onUnhandledMessage`](qos1-receive.md#a-message-without-a-handler) can replace all of them.
 
 ## When a handler starts and ends
 

@@ -9,6 +9,7 @@ Nothing is on npm yet. The first release will contain the following.
 - MQTT 5 over TCP, TLS and WebSocket in Node, over WebSocket in browsers, and over a custom byte transport.
 - Publishing and subscribing at QoS 0, 1 and 2, with retain, a Will, User Properties, Topic Aliases and the other PUBLISH properties.
 - A handler for each subscription, with the subscription options of MQTT 5.
+- `onUnhandledMessage`, one handler for every message that no other handler takes. Without a handler the client refuses a QoS 1 or QoS 2 message with reason code 0x83.
 - Automatic Keep Alive, reconnecting with restored subscriptions, and resuming an MQTT session within one process.
 - `createReconnectingClient` now retries temporary failures indefinitely by default, including before the first connection. Set `maxAttempts: 10` to keep the previous limit.
 - When the broker or the client sets a positive effective Session Expiry Interval, the client keeps unfinished exchanges in memory. The factory, session and reconnecting client expose `sessionState` for a [manual resume](docs/reconnect.md#keep-the-state-for-a-manual-resume).

@@ -105,10 +105,10 @@ test.each([
   expect(connection.packets[0]).toMatchObject({ cmd: 'connect', receiveMaximum: sent });
 });
 
-test('a client without a QoS 1 handler sends no Receive Maximum', async () => {
+test('a client without a QoS 1 handler sends its Receive Maximum, because it still acknowledges', async () => {
   const peer = exchangeBroker();
   await createTransportClient(peer.transport, { clientId: 'window', receiveMaximum: 8 }).connect();
-  expect(peer.connection(0).packets[0]).not.toHaveProperty('receiveMaximum');
+  expect(peer.connection(0).packets[0]).toHaveProperty('receiveMaximum', 8);
 });
 
 test.each([0, -1, 1.5, 65_536, Number.NaN, Number.POSITIVE_INFINITY, '8', null])(

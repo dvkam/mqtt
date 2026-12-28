@@ -102,9 +102,9 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
   keepAlive?: number;
   /**
    * How many QoS 1 and QoS 2 publications the broker may send before the client acknowledged them, an integer from 1 to
-   * 65,535. The client sends it as the CONNECT Receive Maximum when it has a QoS 1 or QoS 2 handler. Handlers run one at
-   * a time in arrival order, and the publications behind the running one wait in memory. They can take
-   * `receiveMaximum` times `maxPacketBytes`, which is 16 MiB with the defaults of both. Defaults to 16.
+   * 65,535. The client sends it as the CONNECT Receive Maximum. Handlers run one at a time in arrival order, and the
+   * publications behind the running one wait in memory. They can take `receiveMaximum` times `maxPacketBytes`, which is
+   * 16 MiB with the defaults of both. Defaults to 16.
    */
   receiveMaximum?: number;
   /** The largest packet the transport accepts, sent as the CONNECT Maximum Packet Size. Without it CONNECT has none. */
@@ -129,11 +129,28 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
   /**
    * Receives each inbound QoS 2 publication once. The client sends PUBREC after the handler returns or its promise
    * fulfills. A handler that throws or rejects ends the session without PUBREC. It needs `onQosOneMessage` too, because a
-   * QoS 2 subscription also delivers QoS 1 publications. Without it `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT`.
+   * QoS 2 subscription also delivers QoS 1 publications. `onUnhandledMessage` can take those instead. Without either
+   * `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT`.
    */
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The application's handler receives `packet` as its own message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type in this declaration would be false.
   onQosTwoMessage?: (packet: QosTwoMessage<PublishMessage<Bytes>>) => void | Promise<void>;
+  /**
+   * Receives each message that no other handler takes, at every QoS. It stands in for `onMessage`, `onQosOneMessage` and
+   * `onQosTwoMessage` where they are absent, so with it alone the client can subscribe at QoS 2. The client acknowledges
+   * the message after the handler returns or its promise fulfills. A handler that throws or rejects ends the session.
+   *
+   * Without a handler for a QoS 1 or QoS 2 message, the client refuses it with reason code 0x83 in PUBACK or PUBREC, and
+   * the session goes on. The broker does not send a refused message again (MQTT-4.4.0-2). A QoS 0 message without a
+   * handler is dropped.
+   */
+  onUnhandledMessage?: SubscriptionHandler<Bytes>;
 }
+
+/**
+ * Implementation specific error: "The receiver does not accept the publish but either does not want to reveal the reason,
+ * or it does not match one of the other values" (MQTT 5 section 3.4.2.1, and the same for PUBREC in section 3.5.2.1).
+ */
+const unhandledReason = 0x83;
 
 /**
  * Where a QoS 2 publication of this connection is. `received` waits for its PUBREC, `acknowledged` for its PUBREL and
@@ -149,14 +166,18 @@ function hasHandler(name: string, handler: unknown): boolean {
 }
 
 /**
- * The highest QoS the handlers let the client acknowledge, which is the highest QoS it subscribes at. A QoS 2 subscription
- * also delivers QoS 1 publications (MQTT-3.8.4-8), so `onQosTwoMessage` without `onQosOneMessage` is an invalid argument.
- * Only a function counts as a handler, because the client acknowledges a PUBLISH after it called one.
+ * The highest QoS the handlers let the client accept, which is the highest QoS it subscribes at. A QoS 2 subscription also
+ * delivers QoS 1 publications (MQTT-3.8.4-8), so `onQosTwoMessage` needs a handler for those too. Only a function counts
+ * as a handler, because the client accepts a PUBLISH after it called one.
  */
-export function acknowledgedQos(handlers: Readonly<{ onQosOneMessage?: unknown; onQosTwoMessage?: unknown }>): 0 | 1 | 2 {
+export function acknowledgedQos(
+  handlers: Readonly<{ onQosOneMessage?: unknown; onQosTwoMessage?: unknown; onUnhandledMessage?: unknown }>,
+): 0 | 1 | 2 {
   const one = hasHandler('onQosOneMessage', handlers.onQosOneMessage);
   const two = hasHandler('onQosTwoMessage', handlers.onQosTwoMessage);
-  if (two && !one) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT onQosTwoMessage needs onQosOneMessage');
+  if (hasHandler('onUnhandledMessage', handlers.onUnhandledMessage)) return 2;
+  if (two && !one)
+    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT onQosTwoMessage needs onQosOneMessage or onUnhandledMessage');
   if (two) return 2;
   return one ? 1 : 0;
 }
@@ -262,9 +283,6 @@ class PortableClient<Bytes extends Uint8Array> {
   private maximumQos: 0 | 1 | 2 = 2;
   private connackReceived = false;
   private readonly acknowledgedQos: 0 | 1 | 2;
-  // The highest QoS of a PUBLISH the session takes now. It is 0 until CONNACK and `acknowledgedQos` from then on, so one
-  // comparison rejects a QoS 1 or QoS 2 PUBLISH that arrives before CONNACK or that this client cannot acknowledge.
-  private inboundQos: 0 | 1 | 2 = 0;
   private readonly receiveMaximum: number;
   // The inbound publications that hold a place in the Receive Maximum. A QoS 1 publication leaves when its PUBACK is
   // submitted, and a QoS 2 publication when its PUBCOMP is.
@@ -286,6 +304,7 @@ class PortableClient<Bytes extends Uint8Array> {
   // The inbound QoS 2 publications whose exchange has not ended. A session state shares its own, so they outlive the
   // connection.
   private inbound?: InboundQosTwo;
+  // The handlers for the messages that no subscription handler takes.
   private readonly onQosOneMessage: PortableOptions<Bytes>['onQosOneMessage'];
   private readonly onQosTwoMessage: PortableOptions<Bytes>['onQosTwoMessage'];
   private readonly timeoutMs: number;
@@ -318,8 +337,9 @@ class PortableClient<Bytes extends Uint8Array> {
     // Only a session state that makes its changes durable has `commit`. Every other session keeps the packet writer as it
     // is. A PUBCOMP can follow a CONNACK before open() continues, so the wrapper is in place before the CONNECT.
     if (this.session?.commit !== undefined) this.sendPacket = this.sendDurably(this.sendPacket);
-    this.onQosOneMessage = options.onQosOneMessage;
-    this.onQosTwoMessage = options.onQosTwoMessage;
+    const { onUnhandledMessage } = options;
+    this.onQosOneMessage = options.onQosOneMessage ?? onUnhandledMessage;
+    this.onQosTwoMessage = options.onQosTwoMessage ?? onUnhandledMessage;
     this.acknowledgedQos = acknowledgedQos(options);
     this.inbound = options.session?.inbound;
     this.routes = options.session?.routes ?? new SubscriptionRoutes();
@@ -394,12 +414,19 @@ class PortableClient<Bytes extends Uint8Array> {
           if (this.closing) return;
           if (packet.qos === 0) {
             if (this.activation === 'opening') this.rejectBeforeConnack(packet.cmd);
-            else if (this.routes.empty) options.onMessage?.(packet);
+            else if (this.routes.empty && options.onMessage !== undefined) options.onMessage(packet);
             else this.routeQosZero(packet);
             return;
           }
-          if (packet.qos > this.inboundQos) {
-            this.rejectUnacknowledged(packet.qos);
+          if (this.activation === 'opening') {
+            this.rejectBeforeConnack(packet.cmd);
+            return;
+          }
+          if (packet.qos > this.maximumQos) {
+            // MQTT 5 section 3.3.4 prescribes the DISCONNECT and its reason code for a message above the Maximum QoS.
+            this.rejectProtocolInput(
+              new ProtocolInputError('Inbound QoS ' + String(packet.qos) + ' PUBLISH exceeds the broker Maximum QoS', 0x9b),
+            );
             return;
           }
           const { messageId, dup } = packet;
@@ -431,12 +458,13 @@ class PortableClient<Bytes extends Uint8Array> {
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This method hands `packet` to the application's handler, which owns the message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
   private routeQosZero(packet: PublishMessage<Bytes>): void {
     const routes = this.routes.match(packet, this.subscriptionIdentifiers);
-    if (routes === undefined) {
-      this.options.onMessage?.(packet);
+    const { onMessage, onUnhandledMessage } = this.options;
+    if (routes === undefined && onMessage !== undefined) {
+      onMessage(packet);
       return;
     }
     // A handler that throws ends the session as `onMessage` in the options does.
-    const delivery: unknown = deliverTo(routes, packet);
+    const delivery: unknown = routes === undefined ? onUnhandledMessage?.(packet) : deliverTo(routes, packet);
     // A handler can return a value that is not a promise, such as the result of `(message) => list.push(message)`.
     if (delivery !== undefined)
       Promise.resolve(delivery).catch((reason: unknown) => {
@@ -492,8 +520,9 @@ class PortableClient<Bytes extends Uint8Array> {
       return;
     }
     const { maximumPacketSize } = packet;
-    // The client's PUBACK takes 4 bytes, and MQTT-3.2.2-15 forbids sending a packet over the limit.
-    if (maximumPacketSize !== undefined && maximumPacketSize < 4) {
+    // MQTT-3.2.2-15 forbids sending a packet over the limit. The client's PUBACK takes 4 bytes. One that refuses a message
+    // takes 5, and only a client with a handler for every QoS never refuses one.
+    if (maximumPacketSize !== undefined && maximumPacketSize < (this.acknowledgedQos === 2 ? 4 : 5)) {
       pending({ cmd: 'connack', error: 'Unsupported broker Maximum Packet Size' });
       return;
     }
@@ -547,7 +576,7 @@ class PortableClient<Bytes extends Uint8Array> {
     }
     if (this.session !== undefined) this.options.onSessionState?.(this.session.state);
     this.activation = 'accepted';
-    this.inboundQos = this.acknowledgedQos;
+    this.maximumQos = connection.maximumQos;
     pending({ cmd: 'connack', connection, resends: resumed === undefined ? undefined : () => resumed });
   }
 
@@ -582,7 +611,7 @@ class PortableClient<Bytes extends Uint8Array> {
         username: this.options.username,
         password: this.options.password,
         ...(this.will === undefined ? {} : { will: this.will }),
-        ...(this.acknowledgedQos > 0 ? { receiveMaximum: this.receiveMaximum } : {}),
+        receiveMaximum: this.receiveMaximum,
         ...(this.options.maximumPacketSize === undefined ? {} : { maximumPacketSize: this.options.maximumPacketSize }),
       },
       (ack) => {
@@ -598,11 +627,10 @@ class PortableClient<Bytes extends Uint8Array> {
     if (reply.cmd !== 'connack') throw new MqttError('ERR_MQTT_PROTOCOL', 'Expected CONNACK');
     if ('error' in reply) throw new MqttError('ERR_MQTT_PROTOCOL', reply.error);
     const { connection } = reply;
-    const { receiveMaximum, maximumQos, keepAlive } = connection;
+    const { receiveMaximum, keepAlive } = connection;
     this.retainAvailable = connection.retainAvailable;
     this.wildcardSubscriptions = connection.wildcardSubscriptionAvailable;
     this.sharedSubscriptions = connection.sharedSubscriptionAvailable;
-    this.maximumQos = maximumQos;
     if (connection.maximumPacketSize !== undefined) {
       this.publications.limitPacketSize(connection.maximumPacketSize);
       this.subscriptions.limitPacketSize(connection.maximumPacketSize);
@@ -661,10 +689,13 @@ class PortableClient<Bytes extends Uint8Array> {
       throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported shared subscription');
     if (qos !== 0 && qos !== 1 && qos !== 2) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported MQTT subscription QoS');
     if (qos === 1 && this.acknowledgedQos < 1)
-      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'QoS 1 subscription requires onQosOneMessage');
+      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'QoS 1 subscription requires onQosOneMessage or onUnhandledMessage');
     // The broker delivers a QoS 1 publication on a QoS 2 subscription at QoS 1 (MQTT 5 section 3.8.4).
     if (qos === 2 && this.acknowledgedQos < 2)
-      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'QoS 2 subscription requires onQosTwoMessage and onQosOneMessage');
+      throw new MqttError(
+        'ERR_MQTT_INVALID_ARGUMENT',
+        'QoS 2 subscription requires onQosTwoMessage and onQosOneMessage, or onUnhandledMessage',
+      );
     const problem = subscriptionFlagsProblem(topic, { noLocal, retainAsPublished, retainHandling });
     if (problem !== undefined) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', problem);
     const subscribing = command === 'subscribe';
@@ -790,8 +821,10 @@ class PortableClient<Bytes extends Uint8Array> {
         await (routes === undefined ? this.onQosOneMessage?.(packet) : deliverTo(routes, packet));
         if (this.failure || this.closing) return;
         this.inboundOutstanding -= 1;
-        await this.sendPacket({ cmd: 'puback', messageId, reasonCode: 0 });
+        const accepted = routes !== undefined || this.onQosOneMessage !== undefined;
+        await this.sendPacket({ cmd: 'puback', messageId, reasonCode: accepted ? 0 : unhandledReason });
         this.wrote = true;
+        if (!accepted) this.reportRefusal(1);
       }, 'inbound-publish');
     } catch (reason) {
       this.failInbound(reason);
@@ -819,6 +852,7 @@ class PortableClient<Bytes extends Uint8Array> {
     // Declared outside the try block. A closure that captured a variable of the block would make each delivery allocate a
     // context for it.
     let deliver = earlier !== 'delivered';
+    let accepted = true;
     try {
       if (earlier === 'handling') {
         // The operation deadline covers the wait, as it covers a handler of this connection.
@@ -828,9 +862,13 @@ class PortableClient<Bytes extends Uint8Array> {
       }
       await this.operations.run(async () => {
         if (deliver) {
+          const routes = this.inboundRoutes.size === 0 ? undefined : this.takeRoutes(packet);
+          accepted = routes !== undefined || this.onQosTwoMessage !== undefined;
+          // MQTT-4.3.3-9: a refusal ends the exchange, so the next PUBLISH with this Packet Identifier is a new message.
+          // The record of an earlier message must not outlive it, and `release` is the step that a store makes durable.
+          if (!accepted) inbound.release(messageId);
           const delivery = inbound.begin(messageId);
           try {
-            const routes = this.inboundRoutes.size === 0 ? undefined : this.takeRoutes(packet);
             await (routes === undefined ? this.onQosTwoMessage?.(packet) : deliverTo(routes, packet));
           } catch (reason) {
             inbound.failed(messageId, delivery);
@@ -838,22 +876,29 @@ class PortableClient<Bytes extends Uint8Array> {
           }
           // The handler can settle after its connection ended, so its outcome reaches the record through the token of
           // this delivery, whatever became of this operation.
-          inbound.delivered(messageId, delivery);
+          if (accepted) inbound.delivered(messageId, delivery);
+          else inbound.failed(messageId, delivery);
         } else {
           this.inboundRoutes.delete(packet);
           // `answer` says why a write does not start while the client handles the packet that causes it.
           await Promise.resolve();
         }
         if (this.failure || this.closing) return;
-        if (this.session?.commit === undefined) this.advanceExchange('pubrec', messageId);
-        await this.sendPacket({ cmd: 'pubrec', messageId, reasonCode: 0 });
+        const reasonCode = accepted ? 0 : unhandledReason;
+        if (this.session?.commit === undefined) this.advanceExchange('pubrec', messageId, reasonCode);
+        await this.sendPacket({ cmd: 'pubrec', messageId, reasonCode });
         this.wrote = true;
+        if (!accepted) this.reportRefusal(2);
       }, 'inbound-publish');
     } catch (reason) {
       this.failInbound(reason);
     } finally {
       this.advanceInbound();
     }
+  }
+
+  private reportRefusal(qos: 1 | 2): void {
+    if (this.onDiagnostic !== undefined) void notifyObserver(this.onDiagnostic, { kind: 'refused', qos });
   }
 
   /** A handler that failed, or an acknowledgment that could not be written, ends the session. */
@@ -866,14 +911,14 @@ class PortableClient<Bytes extends Uint8Array> {
 
   /**
    * The client writes a PUBREC or PUBCOMP next, after any commit that it had to wait for. From then on the broker may
-   * send the PUBREL, or another publication. The state changes before the write, because the broker can answer before the
-   * write settles.
+   * send the PUBREL, or another publication. A PUBREC that refuses the publication ends its exchange, as a PUBCOMP does.
+   * The state changes before the write, because the broker can answer before the write settles.
    */
-  private advanceExchange(cmd: 'pubrec' | 'pubcomp', messageId: number): void {
+  private advanceExchange(cmd: 'pubrec' | 'pubcomp', messageId: number, reasonCode: number): void {
     const exchange = this.inboundExchanges.get(messageId);
-    if (cmd === 'pubrec') {
+    if (cmd === 'pubrec' && reasonCode < 128) {
       if (exchange === 'received') this.inboundExchanges.set(messageId, 'acknowledged');
-    } else if (exchange === 'released') {
+    } else if (exchange === (cmd === 'pubrec' ? 'received' : 'released')) {
       this.inboundExchanges.delete(messageId);
       this.inboundOutstanding -= 1;
     }
@@ -978,7 +1023,7 @@ class PortableClient<Bytes extends Uint8Array> {
     try {
       await this.operations.run(async () => {
         await Promise.resolve();
-        if (endsExchange && this.session?.commit === undefined) this.advanceExchange('pubcomp', packet.messageId);
+        if (endsExchange && this.session?.commit === undefined) this.advanceExchange('pubcomp', packet.messageId, 0);
         await this.sendPacket(packet);
         this.wrote = true;
       }, 'inbound-publish');
@@ -1187,7 +1232,7 @@ class PortableClient<Bytes extends Uint8Array> {
         // MQTT-3.14.4-1: nothing follows a DISCONNECT that became due during the wait. A session that ended before the
         // call has no wait, and its change may not be durable either.
         if (this.writesEnded) throw this.writesEnded;
-        this.advanceExchange(packet.cmd, packet.messageId);
+        this.advanceExchange(packet.cmd, packet.messageId, packet.reasonCode);
       }
       await send(packet, waitForDrain);
     };
@@ -1523,22 +1568,6 @@ class PortableClient<Bytes extends Uint8Array> {
     // A CONNACK that failed a check already decides how the attempt ends.
     if (this.connackReceived) return;
     this.rejectProtocolInput(new ProtocolInputError('MQTT ' + command.toUpperCase() + ' arrived before CONNACK', 0x82));
-  }
-
-  /**
-   * This client has no handler for `qos`, so it cannot take the message, and it never acknowledges a PUBLISH that no
-   * handler received. It subscribes at most at the QoS of its handlers, and the broker delivers at most at the granted
-   * QoS (MQTT-3.8.4-8), so the PUBLISH comes from a subscription that this client did not make or from a broker that
-   * broke that rule. MQTT 5 section 3.3.4 names the reason code for a client that receives an Application Message above
-   * the QoS it supports: 0x9B, QoS not supported. The reason code table of section 3.14.2.1 lists 0x9B for the server
-   * only, and the client follows the sentence that addresses this case.
-   */
-  private rejectUnacknowledged(qos: 1 | 2): void {
-    if (this.activation === 'opening') this.rejectBeforeConnack('publish');
-    else
-      this.rejectProtocolInput(
-        new ProtocolInputError('Inbound QoS ' + String(qos) + ' PUBLISH exceeds the QoS this client acknowledges', 0x9b),
-      );
   }
 
   private rejectProtocolInput(error: Readonly<Error & { reasonCode: number }>): void {

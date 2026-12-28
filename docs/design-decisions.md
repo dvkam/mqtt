@@ -287,7 +287,7 @@ Question: how does a resumed session learn that its subscriptions need a handler
 | Also record the requested QoS before the SUBSCRIBE is written (not implemented) | It closes the case of a SUBACK that never arrived, because the broker may hold a subscription that the state has not seen granted. It rejects a later connection also when the broker granted less than the request, and the record cannot fall once the SUBACK is lost. |
 | No record. The first PUBLISH above the handlers ends the session | Nothing to store. The mistake in the client's options then shows only when a message arrives. |
 
-Reason given by the pull request author: the chosen record is the smallest one that turns the common mistake into an argument error. No record in the client is complete. The state does not know a subscription of another process under the same Client Identifier, of an earlier process whose state is gone, one whose SUBACK never arrived, or one the broker assigned. For those the first PUBLISH above the handlers still ends the session with DISCONNECT 0x9B, and [Error codes](errors.md#a-publish-above-the-qos-of-the-handlers) lists the case. `drop()` of the session state resets the record, as the start of a new session does.
+Reason given by the pull request author: the chosen record is the smallest one that turns the common mistake into an argument error. No record in the client is complete. The state does not know a subscription of another process under the same Client Identifier, of an earlier process whose state is gone, one whose SUBACK never arrived, or one the broker assigned. For those the first PUBLISH above the handlers still ends the session with DISCONNECT 0x9B, and [Error codes](qos1-receive.md#a-message-without-a-handler) lists the case. `drop()` of the session state resets the record, as the start of a new session does.
 
 Question: what does a resumed session do with the duplicate of a QoS 2 PUBLISH whose handler an earlier connection started and that still runs?
 
@@ -322,11 +322,36 @@ Consequences, added by the pull request author:
 - The packet listener of a transport no longer filters by handler. It forwards a PUBLISH of every QoS, and the session decides.
 - The QoS 2 guide said that a duplicate is recognized "with or without the DUP flag". That now holds only on the connection that received the first PUBLISH.
 
-What follows: [Inbound QoS 1](qos1-receive.md#a-publish-the-client-cannot-acknowledge) states the rule for a PUBLISH above the handlers, and [QoS 2](qos2.md#handler-failures) the held PUBREC. A journal for #14 has to store the granted QoS with the session.
+What follows: [Inbound QoS 1](qos1-receive.md#a-message-without-a-handler) states the rule for a PUBLISH above the handlers, and [QoS 2](qos2.md#handler-failures) the held PUBREC. A journal for #14 has to store the granted QoS with the session.
 
 Update, 29 November 2026: a new state no longer continues the session of an earlier process unless the caller sets `adoptBrokerSession`. Only then can a subscription of that process deliver above the handlers.
 
 Update, 28 December 2026: the owner chose that `adoptBrokerSession` needs `onQosOneMessage` and `onQosTwoMessage`, and that the QoS of a SUBSCRIBE counts before its SUBACK arrives. The owner asked how to follow MQTT-4.5.0-2 without losing a message that no handler takes. A PUBACK or PUBREC with an error code ends the delivery (MQTT-4.4.0-2), so the client can only make sure that the handlers exist before the broker delivers. The state counts the SUBSCRIBE packets without a SUBACK. A connection is therefore not rejected when the broker granted less than the request, which was the drawback of the option in the table above. MQTT.js 5.18.1 takes no such step. It acknowledges a message with success when no listener exists.
+
+Update, 28 December 2026: the entry "Refuse a message that no handler takes" replaces the first two choices of this entry.
+
+## Refuse a message that no handler takes
+
+Decided on 28 December 2026 (UTC). The owner asked for a profile without a partial rule, and to look at the specification and at other clients for a way that has no disadvantage. The owner then accepted the recommended option.
+
+Question: what does a client do with a QoS 1 or QoS 2 message that no handler takes?
+
+| Option | Trade-off |
+| --- | --- |
+| Refuse it with 0x83 in PUBACK or PUBREC, and offer the handler `onUnhandledMessage` that receives every such message (chosen, recommended) | It meets MQTT-3.3.4-1 and MQTT-4.5.0-2, and the session goes on. An application that must not lose such a message sets one handler. Without it the message is lost for this client, because the broker must not send it again (MQTT-4.4.0-2). The acknowledgment and a diagnostic event both say so. |
+| End the session with DISCONNECT 0x9B, as before | The message stays at the broker until the session ends. A client that lacks the handler meets it again on each connection, so a reconnecting client stops for good. It does not meet MQTT-4.5.0-2. |
+| Acknowledge it with success | MQTT.js 5.18.1, Opifex, Paho, MQTTnet, rumqttc and the HiveMQ client for Java do this by default. Nothing tells the broker or the application that the message was not processed. |
+
+Reason given: an acknowledgment is mandatory, and one with an error code is the only acknowledgment that does not claim a delivery. The HiveMQ client for Java offers a stream of all messages, or of those that no other stream takes, which is the model for `onUnhandledMessage`.
+
+Consequences, added by the pull request author:
+
+- DISCONNECT 0x9B stays for a PUBLISH above the Maximum QoS of the broker's CONNACK, which is the case that section 3.3.4 names. The client did not check that before.
+- A client without a handler for QoS 1 now sends its Receive Maximum too, because it takes part in these exchanges.
+- A PUBACK with a reason code takes 5 bytes. A client that can refuse a message declines a broker with a Maximum Packet Size of 4.
+- A refusal removes the stored record of an earlier QoS 2 message with the same Packet Identifier before its PUBREC leaves (MQTT-4.3.3-9).
+- The diagnostic event names the QoS and not the topic, because diagnostics carry no packet contents.
+- Mosquitto 2.0.22 and 2.1.0 do not free the place in the Receive Maximum after a refusing PUBREC, against section 4.9. A test found that after the owner had chosen. After 16 refused QoS 2 messages Mosquitto delivers no further QoS 1 or QoS 2 message on that connection. [Inbound QoS 1](qos1-receive.md#a-message-without-a-handler) states the limit.
 
 ## The session journal is a segment of checksummed commit frames
 
@@ -515,7 +540,7 @@ Reason given by the pull request author: the explicit option keeps the factories
 
 Consequences, added by the pull request author:
 
-- The internal `SessionBinding` in `src/sessionState.ts` holds the in-memory `Map` from Packet Identifier to the publication and the steps that use it: claim, resume, record, settle, forget and drop. Since the decision of 28 December 2026, a one-shot client also includes `bindSessionState` for a positive interval set by the broker. A connection records a copy of each QoS 1 publication before its first write and deletes it when its PUBACK arrives. Copying keeps the payload safe after the publish promise settles, and costs 380 to 470 sampled heap bytes per QoS 1 publish in an in-memory benchmark with a 16-byte payload, only when `sessionState` is set.
+- The internal `SessionBinding` in `src/sessionState.ts` holds the in-memory `Map` from Packet Identifier to the publication and the steps that use it: claim, resume, record, settle, forget and drop. Since the decision of 28 December 2026, a one-shot client also includes `bindSessionState` for a positive interval set by the broker. A connection records a copy of each QoS 1 publication before its first write and deletes it when its PUBACK arrives. Copying keeps the payload safe after the publish promise settles, and costs 380 to 470 sampled heap bytes per QoS 1 publish in an in-memory benchmark with a 16-byte payload. That cost arises only with a `sessionState` or a positive effective Session Expiry Interval.
 - The state is claimed before the transport opens and released when the open fails, so a state that another connection holds rejects without opening a transport. `cleanStart: false` needs a `sessionState`, because MQTT-3.2.2-4 makes a client without session state close on Session Present true.
 - Resends go out one at a time, each after the write of the one before it settled. New QoS 1 publications stay queued, unstored and cancelable, and new QoS 0 publications wait before their write deadline starts, until every resend was written. Then the QoS 0 publications go out, followed by the QoS 1 publications in call order. MQTT orders publications only within one QoS level. The default publication write budget, 1 MiB minus the 128 KiB control reserve, is smaller than the default admission limit of 1 MiB, so stored publications written back to back could exceed it. On TCP and `ws`, where a write settles once the socket took the bytes, the wait keeps one resend at a time in the native buffer, so memory stays bounded by one stored publication and nothing is written twice on one connection. The pull request author chose this over exempting resends from the budget, which could fill the native buffer past the control reserve and then end the session on its next PUBACK. A resend the budget still refuses, such as one larger than the budget or one behind a browser `bufferedAmount` that has not drained, ends the connection with `ERR_MQTT_SESSION_CONFLICT`. The publication keeps its Packet Identifier in the state, and `resetSession()` is the remedy when the refusal repeats.
 - `createReconnectingClient` gains `resume`, which reads `sessionExpiryInterval` from the factory options and replaces `cleanStart` and `sessionState` on each attempt. The `connected` event gains `resumed`, `resent` and `dropped`, and a new `puback` event reports the broker's answer to each resent publication. `client.resetSession()` makes the next attempt start a new session.

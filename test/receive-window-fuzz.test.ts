@@ -7,6 +7,7 @@ import { exchangeBroker, settle } from './experiments/exchange-broker.js';
 // PUBLISH and PUBREL packets again in the order of the messages, or it says that it lost the session and forgets them.
 // A resumed connection can have a smaller Receive Maximum, and the broker then holds back what exceeds it. A PUBREL can
 // follow its PUBREC later, together with others.
+// A client without a QoS 2 handler refuses each QoS 2 publication, which ends its exchange at the PUBREC.
 // Handlers return at once or settle at a random later step, writes stay pending for a while, and connections drop and
 // disconnect at random steps.
 
@@ -56,11 +57,19 @@ interface Outcome {
   readonly widest: number;
   /** The PUBCOMP packets with reason 0x92, for a PUBREL whose first PUBCOMP was lost. */
   readonly forgotten: number;
+  /** The PUBREC packets with reason 0x83. */
+  readonly refusals: number;
   /** The connections after the first. */
   readonly resumed: number;
 }
 
-async function walk(seed: number, steps: number, receiveMaximum: number, losesSession: boolean): Promise<Outcome> {
+async function walk(
+  seed: number,
+  steps: number,
+  receiveMaximum: number,
+  losesSession: boolean,
+  refuses: boolean,
+): Promise<Outcome> {
   const next = random(seed);
   const trace: string[] = [];
   const violations: string[] = [];
@@ -92,6 +101,7 @@ async function walk(seed: number, steps: number, receiveMaximum: number, losesSe
   let resends: Exchange[] = [];
   let owed: Exchange[] = [];
   let forgotten = 0;
+  let refusals = 0;
   const has = (message: number, ...states: readonly Call['state'][]): boolean =>
     calls.some((call: Readonly<Call>) => call.message === message && states.includes(call.state));
 
@@ -183,15 +193,18 @@ async function walk(seed: number, steps: number, receiveMaximum: number, losesSe
         violations.push(`${packet.cmd} ${String(packet.messageId)} answers nothing`);
         continue;
       }
-      if (packet.reasonCode === 0x92 && exchange.repeated && packet.cmd === 'pubcomp') forgotten += 1;
+      const refused = refuses && packet.cmd === 'pubrec';
+      if (refused && packet.reasonCode === 0x83) refusals += 1;
+      else if (packet.reasonCode === 0x92 && exchange.repeated && packet.cmd === 'pubcomp') forgotten += 1;
       else if (packet.reasonCode !== 0) violations.push(`${packet.cmd} with reason ${String(packet.reasonCode)}`);
       if (packet.cmd !== 'pubcomp') {
         // MQTT-4.6.0-2 and MQTT-4.6.0-3 order the PUBACKs and the PUBRECs. One handler at a time orders both together.
         if (unanswered[0] !== exchange) violations.push(`${packet.cmd} ${String(packet.messageId)} left out of order`);
         unanswered = unanswered.filter((other: Readonly<Exchange>) => other !== exchange);
-        if (!has(exchange.message, 'fulfilled')) violations.push(`${packet.cmd} for m${String(exchange.message)} unhandled`);
+        if (!refused && !has(exchange.message, 'fulfilled'))
+          violations.push(`${packet.cmd} for m${String(exchange.message)} unhandled`);
       }
-      if (packet.cmd === 'pubrec') {
+      if (packet.cmd === 'pubrec' && !refused) {
         exchange.awaits = 'pubcomp';
         owed.push(exchange);
         if (next() < 0.6) releaseOwed();
@@ -215,7 +228,7 @@ async function walk(seed: number, steps: number, receiveMaximum: number, losesSe
       sessionExpiryInterval: 60,
       sessionState,
       onQosOneMessage: async ({ topic }: Readonly<{ topic: string }>) => handler(topic, 1),
-      onQosTwoMessage: async ({ topic }: Readonly<{ topic: string }>) => handler(topic, 2),
+      ...(refuses ? {} : { onQosTwoMessage: async ({ topic }: Readonly<{ topic: string }>) => handler(topic, 2) }),
       onSessionEnd(event) {
         ends.push(event);
       },
@@ -303,22 +316,24 @@ async function walk(seed: number, steps: number, receiveMaximum: number, losesSe
     if (end.kind === 'error' && !/handler failed|closed|ended/iv.test(end.error.message))
       violations.push(`a session ended with ${end.error.message}`);
   await session?.disconnect().catch(() => {});
-  return { violations, trace, completed, widest, forgotten, resumed: connection };
+  return { violations, trace, completed, widest, forgotten, refusals, resumed: connection };
 }
 
 test.each([
-  [1, false],
-  [2, false],
-  [3, true],
-  [8, false],
-  [8, true],
-  [40, true],
+  [1, false, false],
+  [2, false, false],
+  [3, true, false],
+  [8, false, false],
+  [8, true, false],
+  [40, true, false],
+  [1, false, true],
+  [8, true, true],
 ] as const)(
-  'a client with Receive Maximum %i delivers in order and finishes every exchange, broker loses sessions: %s',
-  async (receiveMaximum, losesSession) => {
+  'a client with Receive Maximum %i delivers in order and finishes every exchange, broker loses sessions: %s, client refuses QoS 2: %s',
+  async (receiveMaximum, losesSession, refuses) => {
     const outcomes: Outcome[] = [];
     for (let seed = 1; seed <= 150; seed++)
-      outcomes.push(await walk(seed * 7919 + receiveMaximum, 80, receiveMaximum, losesSession));
+      outcomes.push(await walk(seed * 7919 + receiveMaximum, 80, receiveMaximum, losesSession, refuses));
     expect(
       outcomes
         .filter((outcome: Readonly<Outcome>) => outcome.violations.length > 0)
@@ -327,7 +342,10 @@ test.each([
     const total = (count: (outcome: Readonly<Outcome>) => number): number =>
       outcomes.reduce((sum: number, outcome: Readonly<Outcome>) => sum + count(outcome), 0);
     // The walks finish exchanges, resume sessions, lose a PUBCOMP and fill the window.
-    expect(total((outcome: Readonly<Outcome>) => outcome.forgotten)).toBeGreaterThan(10);
+    // A refusal leaves no PUBCOMP to lose.
+    expect(total((outcome: Readonly<Outcome>) => (refuses ? outcome.refusals : outcome.forgotten))).toBeGreaterThan(
+      refuses ? 1000 : 10,
+    );
     expect(total((outcome: Readonly<Outcome>) => outcome.completed)).toBeGreaterThan(1000);
     expect(total((outcome: Readonly<Outcome>) => outcome.resumed)).toBeGreaterThan(500);
     expect(Math.max(...outcomes.map((outcome: Readonly<Outcome>) => outcome.widest))).toBe(receiveMaximum);

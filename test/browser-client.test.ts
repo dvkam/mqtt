@@ -119,17 +119,19 @@ test('forwards broker limits and PUBACK to the portable session', async () => {
   }
 });
 
-test('ends the session on a QoS 1 publication without a QoS 1 handler, as on Node', async () => {
+test('refuses a QoS 1 publication without a QoS 1 handler and delivers the next one, as on Node', async () => {
   const broker = await peer(0, true);
   const onMessage = vi.fn<(message: unknown) => void>();
   try {
     const client = await createBrowserClient({ url: broker.url, clientId: 'qos-1-inbound', onMessage }).connect();
     // A QoS 1 publication, then a QoS 0 one with payload 'b'.
     broker.sendWire([0x32, 7, 0, 1, 97, 0, 1, 0, 255, 0x30, 5, 0, 1, 97, 0, 98]);
-    await expect.poll(() => broker.packets).toContainEqual(expect.objectContaining({ cmd: 'disconnect', reasonCode: 0x9b }));
-    await expect(client.ping()).rejects.toMatchObject({ code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x9b });
-    expect(onMessage).not.toHaveBeenCalled();
-    expect(broker.packets).not.toContainEqual(expect.objectContaining({ cmd: 'puback' }));
+    await expect
+      .poll(() => broker.packets)
+      .toContainEqual(expect.objectContaining({ cmd: 'puback', messageId: 1, reasonCode: 0x83 }));
+    expect(onMessage).toHaveBeenCalledTimes(1);
+    expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({ payload: Uint8Array.of(98) }));
+    await client.disconnect();
   } finally {
     await broker.close();
   }
