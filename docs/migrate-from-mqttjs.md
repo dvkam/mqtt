@@ -131,7 +131,7 @@ Both print:
 order 7 at QoS 1
 ```
 
-`subscribe()` takes one filter. It rejects with `ERR_MQTT_REFUSED` when the broker refuses that filter. The broker sends one QoS 1 or QoS 2 message at a time by default. Raise `receiveMaximum` when your handlers are slow and the [memory it can take](qos1-receive.md) is acceptable.
+`subscribe()` takes one filter. It rejects with `ERR_MQTT_REFUSED` when the broker refuses that filter. The broker sends up to 16 QoS 1 and QoS 2 messages before it waits for an acknowledgment. MQTT.js names no limit in CONNECT unless you set one, and MQTT 5 then allows 65,535. Raise `receiveMaximum` for a fast stream over a connection with delay when the [memory it can take](qos1-receive.md#choosing-a-receive-maximum) is acceptable.
 
 ## Reconnect
 
@@ -222,7 +222,7 @@ A successful PUBACK says that the broker accepted the message. It does not say t
 | --- | --- |
 | `clean: false` | `cleanStart: false` with a `sessionState`, or `resume: true` in the reconnecting client. Both need a `sessionExpiryInterval` above 0 to keep the session after a lost connection. With `resume: true` alone, the first connection discards a session that the broker kept from an earlier process. [Resuming the session](reconnect.md#resuming-the-session) and [A session that the state does not hold](reconnect.md#a-session-that-the-state-does-not-hold) |
 | `properties.sessionExpiryInterval` | `sessionExpiryInterval` |
-| `properties.receiveMaximum` | `receiveMaximum`, 1 by default |
+| `properties.receiveMaximum` | `receiveMaximum`, 16 by default |
 | `properties.maximumPacketSize` | `maxPacketBytes`, 1 MiB by default |
 | `properties.topicAliasMaximum` | `inboundTopicAliasMaximum` |
 | `autoAssignTopicAlias`, `autoUseTopicAlias` | `outboundTopicAliasMaximum` |

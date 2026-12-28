@@ -18,19 +18,23 @@ Node handlers receive a `Buffer`. Browser handlers receive a `Uint8Array`. The Q
 
 ## Flow control
 
-The handler makes the client send a Receive Maximum in CONNECT, 1 by default. Set `receiveMaximum`, an integer from 1 to 65,535, to let the broker send more publications before it waits for an acknowledgment. The client sends PUBACK after the handler returns or fulfills. The operation deadline covers the handler and PUBACK write. Control packets and QoS 0 callbacks can proceed while the handler waits. Incoming IDs are scoped to the broker-to-client direction, so an outgoing exchange may hold the same number. The broker can reuse an ID after PUBACK. The new delivery still reaches the handler when its DUP flag is set. [MQTT 5 sections 2.2.1, 3.1.2.11, 4.3.2, 4.6 and 4.9](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)
+The handler makes the client send a Receive Maximum in CONNECT, 16 by default. The broker sends up to that many publications before it waits for an acknowledgment. Set `receiveMaximum`, an integer from 1 to 65,535, to change it. The client sends PUBACK after the handler returns or fulfills. The operation deadline covers the handler and PUBACK write. Control packets and QoS 0 callbacks can proceed while the handler waits. Incoming IDs are scoped to the broker-to-client direction, so an outgoing exchange may hold the same number. The broker can reuse an ID after PUBACK. The new delivery still reaches the handler when its DUP flag is set. [MQTT 5 sections 2.2.1, 3.1.2.11, 4.3.2, 4.6 and 4.9](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)
 
 A QoS 1 publication can arrive with successful CONNACK while the local CONNECT write is settling. The session keeps such publications, up to the Receive Maximum, and delivers them at activation. The handler can run before the connection promise resolves.
 
-Handlers run one at a time in arrival order, whatever the Receive Maximum is, and the PUBACKs leave in that order (MQTT-4.6.0-2). The publications behind the running handler wait in memory. A publication counts against the Receive Maximum until the client submits its PUBACK. The peer can receive that PUBACK before the native send callback completes and send another publication, so one more than `receiveMaximum` can be in memory until the write settles. The next handler starts after that. With the default, that is one delivery and one waiting publication. Native framing and packet size limits apply separately.
+Handlers run one at a time in arrival order, whatever the Receive Maximum is, and the PUBACKs leave in that order (MQTT-4.6.0-2). The publications behind the running handler wait in memory. A publication counts against the Receive Maximum until the client submits its PUBACK. The peer can receive that PUBACK before the native send callback completes and send another publication, so one more than `receiveMaximum` can be in memory until the write settles. The next handler starts after that. With the default, that is one delivery and up to 16 waiting publications. Native framing and packet size limits apply separately.
 
 ### Choosing a Receive Maximum
 
-With Receive Maximum 1 the broker sends one message per round trip. At 20 ms that is fewer than 50 messages per second, however fast the handler is. The [receive window measurement](measurements.md#inbound-receive-window) shows how the rate grows with the value.
+The broker can send `receiveMaximum` QoS 1 messages per round trip. At 20 ms the default of 16 allows at most 800 messages per second, and a value of 1 at most 50, however fast the handler is. The [receive window measurement](measurements.md#inbound-receive-window) shows how the rate grows with the value.
 
-- A larger value costs memory. The waiting publications can hold `receiveMaximum` times `maxPacketBytes`, which is 64 MiB for 64 publications at the default packet limit of 1 MiB. Lower `maxPacketBytes` when the messages are small. The broker then [discards a larger publication](tcp-packet-input.md#maximum-packet-size-in-connect) for this client without a notice.
+Without a value in CONNECT, MQTT 5 section 3.1.2.11.3 makes the broker assume 65,535, and MQTT.js 5.18.1 and the HiveMQ MQTT client for Java use that value by default. The broker then sets the limit. Without configuration, Mosquitto 2.0.22 sends 20 messages to such a client, and it follows an explicit value above 20. EMQX takes the smaller of the client's value and its own limit, which is 32 without configuration. This client sends 16, so the memory for waiting messages has a bound that does not depend on the broker.
+
+Change the value for these reasons.
+
+- A larger value costs memory. The waiting publications can hold `receiveMaximum` times `maxPacketBytes`, which is 16 MiB for the default of 16 publications and the default packet limit of 1 MiB. Lower `maxPacketBytes` when the messages are small. The broker then [discards a larger publication](tcp-packet-input.md#maximum-packet-size-in-connect) for this client without a notice.
 - A larger value does not run handlers in parallel. A handler that takes longer than the round trip limits the rate at any value.
-- After a connection loss, the broker sends each unacknowledged message of the session again. More messages can therefore arrive twice with a larger value.
+- After a connection loss, the broker sends each unacknowledged message of the session again. More messages can therefore arrive twice with a larger value. Set 1 to repeat at most one.
 - The operation deadline covers one handler and its PUBACK write. It does not include the time a publication waits.
 
 ## Failure and close

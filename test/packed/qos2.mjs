@@ -137,6 +137,8 @@ const client = createReconnectingClient(
     clientId: `packed-qos2-${process.pid}`,
     sessionExpiryInterval: 60,
     outboundTopicAliasMaximum: 1,
+    // The broker then finishes one inbound exchange before the next, so the proxy sees them in a fixed order.
+    receiveMaximum: 1,
     onQosOneMessage: unexpectedQosOne,
     onQosTwoMessage: onClientMessage,
   },

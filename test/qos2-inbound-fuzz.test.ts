@@ -86,6 +86,7 @@ async function walk(seed: number, steps: number, loss: Loss, firstCopyMayBeLost 
       cleanStart,
       sessionExpiryInterval: 60,
       sessionState,
+      receiveMaximum: 1,
       onQosOneMessage() {},
       async onQosTwoMessage({ topic, dup }: Readonly<{ topic: string; dup: boolean }>) {
         const message = Number(topic.slice(1));

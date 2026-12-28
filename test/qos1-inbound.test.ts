@@ -83,7 +83,8 @@ async function peer(
     },
   };
   return {
-    client: await connectPortable(transport, { clientId: 'receive-qos1', ...options }),
+    // One place in the Receive Maximum, so each test shows when a publication takes it and gives it back.
+    client: await connectPortable(transport, { clientId: 'receive-qos1', receiveMaximum: 1, ...options }),
     receive,
     retire,
     sent,

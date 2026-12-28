@@ -41,7 +41,7 @@ Question: what is the default?
 
 | Option | Trade-off |
 | --- | --- |
-| 1, as before (chosen) | At most two messages wait in memory, and a lost connection repeats at most one QoS 1 message. A client on a slow link has to set the option to get more than one message per round trip. |
+| 1, as before (chosen at first, replaced by the update below) | At most two messages wait in memory, and a lost connection repeats at most one QoS 1 message. A client on a slow link has to set the option to get more than one message per round trip. |
 | A larger value, such as 16 or 64 | Fast by default. The waiting messages can take that many times `maxPacketBytes`, which matters on a small device. |
 
 Reason given by the pull request author: memory that grows without the caller asking for it is harder to notice than a low rate, and the guide names the option next to the rate.
@@ -49,6 +49,8 @@ Reason given by the pull request author: memory that grows without the caller as
 Consequence: a QoS 2 message no longer waits for the PUBREL of the message before it when the Receive Maximum allows another one. Its handler starts once the PUBREC before it was written.
 
 What follows: running several handlers at once stays open.
+
+Update, 28 December 2026: the owner chose 16 as the default. With 1, a client on a connection with 20 ms of delay received 45 QoS 1 messages per second. MQTT 5 section 3.1.2.11.3 makes the broker assume 65,535 when CONNECT names no value, and MQTT.js 5.18.1 and the HiveMQ MQTT client for Java use 65,535. When CONNECT names no value, Mosquitto 2.0.22 sends a client at most 20 unacknowledged messages by default. It follows an explicit value above that too. EMQX takes the smaller of the client's value and its own limit, which is 32 by default. With fast handlers on a connection with delay, the rate follows the number of messages in flight, so 16 comes close to what a client without a value gets from Mosquitto. A slow handler limits the rate at any value. The default bounds the waiting messages at 16 times `maxPacketBytes`. A value of 1 stays available, and with it a lost connection repeats at most one QoS 1 message.
 
 ## A lease on the session state, and a commit that the client waits for
 

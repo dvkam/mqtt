@@ -35,6 +35,8 @@ async function receiver(script: Readonly<ExchangeScript> = {}, options: Handlers
   const ends: SessionEnd[] = [];
   const session = await createTransportClient(peer.transport, {
     clientId: 'receiver',
+    // One place in the Receive Maximum, so each test shows when a publication takes it and gives it back.
+    receiveMaximum: 1,
     onQosOneMessage() {},
     onQosTwoMessage(message: Readonly<{ messageId: number }>) {
       delivered.push(message.messageId);
@@ -260,7 +262,7 @@ test('a transport that answers from inside its write call completes inbound QoS 
   await session.disconnect();
 });
 
-test('a client with both handlers advertises Receive Maximum 1', async () => {
+test('a client with both handlers sends its Receive Maximum', async () => {
   const { session, connection } = await receiver();
   expect(connection.packets[0]).toMatchObject({ cmd: 'connect', receiveMaximum: 1 });
   await session.disconnect();

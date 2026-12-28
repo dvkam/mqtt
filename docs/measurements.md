@@ -19,7 +19,7 @@ Keep workload, environment, tool versions, individual observations, summary and 
 | Node parser occupancy                  | [Individual observations](baseline/node-framing-occupancy.md)                                             | Native fragment bytes/items and compact assembly capacity; no allocation or timing claim             |
 | Mixed traffic preview                  | [Six observations](baseline/mixed-traffic-probe.md) and [method](mixed-traffic-probe.md)                  | QoS 0 bursts, capacity rejection, ping, subscriptions, delayed echoes and same-process metrics       |
 | Property decoding | [Three runs before and after](property-decoding.md#measurements) | Node decode throughput for packets with and without properties; no allocation or browser measurement |
-| Inbound receive window | [Receive Maximum over a 20 ms link](#inbound-receive-window) | QoS 1 and QoS 2 delivery rate for four values, with MQTT.js at the same values |
+| Inbound receive window | [Receive Maximum over a 20 ms link](#inbound-receive-window) | QoS 1 and QoS 2 delivery rate for five values, with MQTT.js at the same values |
 | Packet identifier allocator            | [Set and bitset observations](baseline/packet-id-allocator.md)                                            | Sparse and nearly full occupancy, five repetitions per variant                                       |
 
 The compact runner now uses the private production decoder described in [TCP packet input](tcp-packet-input.md) and [Node WebSocket packet input](websocket-packet-input.md). Historical prototype runs remain pinned in the measurement record. Decoder-only throughput excludes the input helper, session and native socket.
@@ -94,12 +94,13 @@ A separate Node optimization trace recorded 13 wrong-map deoptimizations across 
 
 ### Inbound receive window
 
-On 28 December 2026, one client received messages of 64 bytes through a proxy that adds 20 ms to each round trip, for four values of `receiveMaximum`. The runs used Node 26.13.0 and the pinned Mosquitto 2.0.22 fixture on a laptop with an i7-7500U, which has two cores. MQTT.js 5.18.1 ran the same workload with the same Receive Maximum. Each cell shows two runs in messages per second.
+On 28 December 2026, one client received messages of 64 bytes through a proxy that adds 20 ms to each round trip, for five values of `receiveMaximum`. The default is 16. The runs used Node 26.13.0 and the pinned Mosquitto 2.0.22 fixture on a laptop with an i7-7500U, which has two cores. MQTT.js 5.18.1 ran the same workload with the same Receive Maximum. Each cell shows two runs in messages per second.
 
 | Receive Maximum | QoS 1, mqtt | QoS 1, MQTT.js | QoS 2, mqtt | QoS 2, MQTT.js |
 | ---: | ---: | ---: | ---: | ---: |
 | 1 | 45, 45 | 45, 45 | 23, 23 | 22, 22 |
 | 8 | 362, 363 | 260, 288 | 184, 183 | 136, 133 |
+| 16 | 732, 667 | 505, 583 | 357, 367 | 278, 269 |
 | 64 | 2,875, 2,889 | 2,553, 2,450 | 1,474, 1,458 | 1,304, 1,276 |
 | 512 | 13,398, 15,443 | 13,768, 18,304 | 9,975, 10,090 | 9,473, 8,944 |
 

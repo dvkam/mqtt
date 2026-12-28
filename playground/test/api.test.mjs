@@ -57,7 +57,7 @@ await test('every form field setter updates state and persists only nonsecret fi
   playground.setPassword('secret-pass');
   playground.setWillTopic('api/status');
   playground.setKeepAlive(30);
-  playground.setReceiveMaximum(16);
+  playground.setReceiveMaximum(8);
   playground.setFilter('api/#');
   playground.setSubscribeQos(2);
   playground.setNoLocal(true);
@@ -83,7 +83,7 @@ await test('every form field setter updates state and persists only nonsecret fi
     password: 'secret-pass',
     willTopic: 'api/status',
     keepAlive: 30,
-    receiveMaximum: 16,
+    receiveMaximum: 8,
     filter: 'api/#',
     subscribeQos: 2,
     noLocal: true,
@@ -123,7 +123,7 @@ await test('every form field setter updates state and persists only nonsecret fi
   assert.equal(restored.filter, 'api/#');
   assert.equal(restored.subscribeQos, 2);
   assert.equal(restored.keepAlive, 30);
-  assert.equal(restored.receiveMaximum, 16);
+  assert.equal(restored.receiveMaximum, 8);
   assert.equal(restored.topic, 'api/hello');
   assert.equal(restored.publishQos, 1);
   assert.equal(restored.username, '');
@@ -387,6 +387,7 @@ await test('the recovery button never shows a token or connects to a broker the 
 
 await test('the scripted broker delivers all retained QoS 1 messages at Receive Maximum 1', async () => {
   const api = createPlayground();
+  api.setReceiveMaximum(1);
   api.connect();
   await waitForState(api, (state) => state.connectionState === 'connected');
   for (const topic of ['a/1', 'a/2', 'a/3']) await api.publish({ topic, qos: 1, retain: true });

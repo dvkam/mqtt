@@ -222,7 +222,7 @@ const DEFAULT_FIELDS: PlaygroundFields = {
   password: '',
   willTopic: '',
   keepAlive: 60,
-  receiveMaximum: 1,
+  receiveMaximum: 16,
   filter: 'playground/#',
   subscribeQos: 0,
   noLocal: false,
