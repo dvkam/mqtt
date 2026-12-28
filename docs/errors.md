@@ -41,7 +41,7 @@ When the decoder rejects broker input with a `ProtocolInputError`, the session s
 | `ERR_MQTT_RECEIVE_LIMIT` | A WebSocket message was larger than `maxWebSocketMessageBytes`. On Node, `cause` holds the error of `ws`. | `true` | None |
 | `ERR_MQTT_REFUSED` | The broker refused CONNACK | `true` | The CONNACK reason code |
 | `ERR_MQTT_REFUSED` | The broker refused SUBACK, UNSUBACK or PUBACK, or answered a QoS 2 PUBLISH with a PUBREC of 0x80 or above | `false` | The acknowledgment's reason code |
-| `ERR_MQTT_TIMEOUT` | An operation passed `timeoutMs`, or a Keep Alive deadline passed while an acknowledgment was pending | `true` | None |
+| `ERR_MQTT_TIMEOUT` | An operation passed `timeoutMs`, or a Keep Alive deadline passed while CONNACK or another acknowledgment was pending | `true` | None |
 | `ERR_MQTT_TIMEOUT` | The TCP or TLS connection, or the native WebSocket handshake, did not open within `timeoutMs` | `true` | None |
 | `ERR_MQTT_TIMEOUT` | The disconnect drain passed `drainTimeoutMs` before a publication's outcome was available. This includes a broker refusal that still needs to be made durable. The publication outcome is unknown and DISCONNECT proceeds. | `true` | None |
 | `ERR_MQTT_BROKER_DISCONNECT` | The broker sent DISCONNECT | `true` | The DISCONNECT reason code, 0 when omitted |
