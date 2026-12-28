@@ -132,49 +132,47 @@ export class OutboundQosOne<Item> {
       throw this.stopped;
     }
     return new Promise((resolve, reject) => {
-      let publication: Publication<Item>;
-      if (signal === undefined) publication = { outgoing, releaseBudget, resolve, reject, cancellation: undefined };
-      else {
-        try {
-          publication = this.cancelable(outgoing, releaseBudget, resolve, reject, signal);
-        } catch (reason) {
-          releaseBudget();
-          reject(reason instanceof Error ? reason : new Error('Unable to observe publish cancellation'));
-          return;
-        }
-      }
-      this.queued.add(publication);
-      publication.cancellation?.cancelIfAborted();
+      if (signal === undefined) this.queued.add({ outgoing, releaseBudget, resolve, reject, cancellation: undefined });
+      else this.queueCancelable(outgoing, releaseBudget, resolve, reject, signal);
       this.drain();
     });
   }
 
-  /** A publication that leaves the queue when `signal` aborts. It is separate, so a publish without a signal pays nothing. */
-  private cancelable(
+  /** Queue a publication that leaves when `signal` aborts. It is separate, so a publish without a signal pays nothing. */
+  private queueCancelable(
     outgoing: Item,
     releaseBudget: () => void,
     resolve: () => void,
     reject: (reason: unknown) => void,
     signal: Readonly<AbortSignal>,
-  ): Publication<Item> {
-    // A listener on the caller's signal can stop event propagation.
-    const observed = AbortSignal.any([signal]);
+  ): void {
+    let observed: AbortSignal | undefined;
     const detach = () => {
-      observed.removeEventListener('abort', cancel);
+      observed?.removeEventListener('abort', cancel);
     };
     const cancel = () => {
       detach();
       if (this.queued.delete(publication)) releaseBudget();
-      reject(observed.reason);
+      reject(observed?.reason);
     };
     const cancelIfAborted = () => {
-      if (!observed.aborted) return false;
+      if (observed?.aborted !== true) return false;
       cancel();
       return true;
     };
     const publication = { outgoing, releaseBudget, resolve, reject, cancellation: { detach, cancelIfAborted } };
-    observed.addEventListener('abort', cancel, { once: true });
-    return publication;
+    // Observing the signal can run code that ends the session, so `stop` must already find the publication here.
+    this.queued.add(publication);
+    try {
+      // A listener on the caller's signal can stop event propagation.
+      observed = AbortSignal.any([signal]);
+      observed.addEventListener('abort', cancel, { once: true });
+    } catch (reason) {
+      if (this.queued.delete(publication)) releaseBudget();
+      reject(reason instanceof Error ? reason : new Error('Unable to observe publish cancellation'));
+      return;
+    }
+    cancelIfAborted();
   }
 
   /**
