@@ -115,15 +115,19 @@ test.each([
   await client.disconnect();
 });
 
-test('a packet over the limit fails the session with a RangeError', async () => {
-  // Main failed it with a plain Error with the same message.
+test('a packet over the limit fails the session with ERR_MQTT_RECEIVE_LIMIT', async () => {
   vi.stubGlobal('WebSocket', ScriptedSocket);
   const client = await createBrowserClient({ ...options, maxPacketBytes: 8 }).connect();
   const pending = client.ping();
   ScriptedSocket.instance.receive([0x30, 9, 0, 1, 97, 0, 1, 2, 3, 4, 5]);
   const failure: unknown = await pending.catch((error: unknown) => error);
-  expect(failure).toBeInstanceOf(RangeError);
-  expect(failure).toMatchObject({ message: 'MQTT packet allocation limit exceeded' });
+  expect(failure).toMatchObject({
+    name: 'MqttError',
+    code: 'ERR_MQTT_RECEIVE_LIMIT',
+    fatal: true,
+    reasonCode: 0x95,
+    message: 'MQTT packet allocation limit exceeded',
+  });
 });
 
 test('an invalid packet limit names the allowed range', async () => {
@@ -145,7 +149,7 @@ test('an abort whose reason is not an Error names the WebSocket transport', asyn
 });
 
 test('a pre-aborted signal wins over invalid options', async () => {
-  // Main validated the options first and rejected with their RangeError.
+  // Main validated the options first and rejected with their error.
   const reason = new Error('pre-aborted');
   await expect(
     createBrowserClient({ ...options, signal: AbortSignal.abort(reason), maxWebSocketMessageBytes: 0 }).connect(),

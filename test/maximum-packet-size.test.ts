@@ -109,8 +109,12 @@ test.each([
   expect(remote.frames).toEqual(frames);
   expect(remote.closes).toEqual([true]);
   const failure: unknown = await session.ping().catch((reason: unknown) => reason);
-  expect(failure).toBeInstanceOf(RangeError);
-  expect(failure).toMatchObject({ message: 'MQTT packet allocation limit exceeded' });
+  expect(failure).toMatchObject({
+    code: 'ERR_MQTT_RECEIVE_LIMIT',
+    fatal: true,
+    reasonCode: 0x95,
+    message: 'MQTT packet allocation limit exceeded',
+  });
 });
 
 test('a CONNACK over the announced limit rejects connect without a DISCONNECT', async () => {

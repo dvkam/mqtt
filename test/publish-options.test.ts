@@ -66,6 +66,14 @@ test.each([0, 1] as const)('sends retain and every MQTT 5 PUBLISH property at Qo
   });
 });
 
+test('treats null options like no options', async () => {
+  const { session, lastPublish } = await connected();
+  const none: unknown = null;
+  // @ts-expect-error A JavaScript caller can pass null.
+  await session.publish('t', 'x', none);
+  expect(lastPublish()).toMatchObject({ cmd: 'publish', topic: 't', retain: false });
+});
+
 test('encodes and decodes each PUBLISH property, a byte payload and retain on the wire', () => {
   const packet: ClientPacket = { cmd: 'publish', topic: 't', payload: Uint8Array.of(0, 255), ...properties };
   // The encoder writes User Properties first, then the other properties in identifier order.

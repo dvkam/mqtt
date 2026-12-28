@@ -3,6 +3,7 @@ import { watchPageLifecycle, type PageLifecycleOptions, type PageReturn } from '
 import { createTransportClient, type ByteClientOptions } from '../src/portableClient.js';
 import { createReconnectingClient, type ReconnectEvent, type ReconnectOptions } from '../src/reconnect.js';
 import { broker } from './experiments/scripted-broker.js';
+import { MqttError } from '../src/mqttError.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
 
 /** An open session holds a timer for its Keep Alive and, until `timeoutMs` passed, the idle one of its operations. */
@@ -425,7 +426,9 @@ test.each([-1, Number.NaN, Number.POSITIVE_INFINITY])('rejects checkAfterMs %s a
       clientId: 'invalid',
     },
   );
-  expect(() => watchPageLifecycle(client, { checkAfterMs })).toThrow(RangeError);
+  expect(() => watchPageLifecycle(client, { checkAfterMs })).toThrow(
+    new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'checkAfterMs must be a finite number of 0 or more'),
+  );
   void client.disconnect();
 });
 

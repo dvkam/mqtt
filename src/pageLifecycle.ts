@@ -51,13 +51,13 @@ type Outcome = PageReturn['outcome'];
  * session's `timeoutMs` bounds, and calls `retryNow()` after a ping that ended the session. While an attempt opens, it
  * does nothing. The adapter never disconnects. It listens on `window` and `document`, and without them, as in a server
  * render, it listens for nothing. It needs a client from `createReconnectingClient`, whose `session()` returns an already
- * fulfilled promise while a session is connected. Throws a RangeError at once for an invalid `checkAfterMs`. Returns a function that
+ * fulfilled promise while a session is connected. Throws `ERR_MQTT_INVALID_ARGUMENT` at once for an invalid `checkAfterMs`. Returns a function that
  * removes the listeners and stops `onReturn`.
  */
 export function watchPageLifecycle(client: Readonly<ReconnectingClient>, options: Readonly<PageLifecycleOptions> = {}): () => void {
   const { checkAfterMs = 0, onReturn } = options;
   if (!(Number.isFinite(checkAfterMs) && checkAfterMs >= 0))
-    throw new RangeError('checkAfterMs must be a finite number of 0 or more');
+    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'checkAfterMs must be a finite number of 0 or more');
   if (typeof window === 'undefined' || typeof document === 'undefined') return () => {};
   const page = window;
   const view = document;

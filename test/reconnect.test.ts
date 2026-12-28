@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { ByteTransport } from '../src/byteTransport.js';
 import { MqttError } from '../src/mqttError.js';
 import { createTransportClient } from '../src/portableClient.js';
-import { createReconnectingClient, type ReconnectEvent, type ReconnectOptions } from '../src/reconnect.js';
+import { createReconnectingClient, type ReconnectEvent, type ReconnectOptions, type SubscriptionIntent } from '../src/reconnect.js';
 import type { ByteClientOptions } from '../src/transportCore.js';
 import { broker } from './experiments/scripted-broker.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
@@ -10,11 +10,7 @@ import type { ReadonlyDeep } from '../src/util/bytes.js';
 /** An open session holds a timer for its Keep Alive and, until `timeoutMs` passed, the idle one of its operations. */
 const sessionTimers = 2;
 
-interface FactoryOptions {
-  readonly signal?: AbortSignal;
-  readonly timeoutMs?: number;
-  readonly maxPacketBytes?: number;
-}
+type FactoryOptions = Partial<Omit<ByteClientOptions, 'clientId' | 'onSessionEnd'>>;
 
 function reconnecting(
   transport: Readonly<ByteTransport>,
@@ -277,11 +273,21 @@ test('a ten-minute timer jump starts one attempt and leaves at most one timer', 
 
 test('rejects invalid reconnect options at once', () => {
   const { transport } = broker();
-  expect(() => reconnecting(transport, { initialDelayMs: -1 })).toThrow(RangeError);
-  expect(() => reconnecting(transport, { maxDelayMs: Number.NaN })).toThrow(RangeError);
-  expect(() => reconnecting(transport, { stableAfterMs: Number.POSITIVE_INFINITY })).toThrow(RangeError);
-  expect(() => reconnecting(transport, { maxAttempts: -1 })).toThrow(RangeError);
-  expect(() => reconnecting(transport, { maxAttempts: Number.NaN })).toThrow(RangeError);
+  expect(() => reconnecting(transport, { initialDelayMs: -1 })).toThrow(
+    new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'initialDelayMs must be a finite number of 0 or more'),
+  );
+  expect(() => reconnecting(transport, { maxDelayMs: Number.NaN })).toThrow(
+    new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'maxDelayMs must be a finite number of 0 or more'),
+  );
+  expect(() => reconnecting(transport, { stableAfterMs: Number.POSITIVE_INFINITY })).toThrow(
+    new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'stableAfterMs must be a finite number of 0 or more'),
+  );
+  expect(() => reconnecting(transport, { maxAttempts: -1 })).toThrow(
+    new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'maxAttempts must be a number of 0 or more'),
+  );
+  expect(() => reconnecting(transport, { maxAttempts: Number.NaN })).toThrow(
+    new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'maxAttempts must be a number of 0 or more'),
+  );
 });
 
 test('passes the error from a failed connection to the retrying event', async () => {
@@ -432,7 +438,7 @@ test('a value that create throws stops the client with ERR_MQTT_TRANSPORT', asyn
 test('an invalid factory option stops the client before it opens a connection', async () => {
   const peer = broker();
   const { client, events } = reconnecting(peer.transport, {}, { timeoutMs: 0 });
-  await expect(client.session()).rejects.toBeInstanceOf(RangeError);
+  await expect(client.session()).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
   await vi.advanceTimersByTimeAsync(60_000);
   expect(peer.connections).toHaveLength(0);
   expect(events).toMatchObject([{ kind: 'stopped', reason: 'fatal' }]);
@@ -446,25 +452,138 @@ test('retries after a broker packet over maxPacketBytes', async () => {
   peer.connections[0]?.deliver({ cmd: 'publish', topic: 'large', payload: new Uint8Array(100), qos: 0, retain: false });
   await vi.advanceTimersByTimeAsync(0);
   const retrying = events[1];
-  expect(retrying).toMatchObject({ kind: 'retrying', attempt: 2, error: { message: 'MQTT packet allocation limit exceeded' } });
-  expect(retrying?.kind === 'retrying' ? retrying.error : undefined).toBeInstanceOf(RangeError);
+  expect(retrying).toMatchObject({
+    kind: 'retrying',
+    attempt: 2,
+    error: { code: 'ERR_MQTT_RECEIVE_LIMIT', fatal: true, reasonCode: 0x95 },
+  });
   await vi.advanceTimersByTimeAsync(500);
   await client.session();
   expect(events.at(-1)).toMatchObject({ kind: 'connected', generation: 2 });
   await client.disconnect();
 });
 
+test.each<readonly [name: string, value: unknown, message: string]>([
+  ['random', 1, 'random must be a function'],
+  ['onReconnect', {}, 'onReconnect must be a function'],
+  ['resume', 'true', 'resume must be a boolean'],
+  ['maxAttempts', '2', 'maxAttempts must be a number of 0 or more'],
+  ['initialDelayMs', '5', 'initialDelayMs must be a finite number of 0 or more'],
+  ['random', null, 'random must be a function'],
+  ['maxAttempts', null, 'maxAttempts must be a number of 0 or more'],
+  ['subscriptions', 'a', 'subscriptions must be an array'],
+  ['subscriptions', [null], 'An MQTT subscription must be an object'],
+  ['subscriptions', Array(1), 'An MQTT subscription must be an object'],
+])('rejects the reconnect option %s: %j', (name, value, message) => {
+  const peer = broker();
+  expect(() =>
+    createReconnectingClient(
+      (options: ReadonlyDeep<ByteClientOptions>) => createTransportClient(peer.transport, options),
+      { clientId: 'invalid' },
+      { [name]: value },
+    ),
+  ).toThrow(new MqttError('ERR_MQTT_INVALID_ARGUMENT', message));
+  expect(peer.connections).toHaveLength(0);
+});
+
+test('reads each subscription once', async () => {
+  const peer = broker();
+  const subscriptions: ReadonlyDeep<SubscriptionIntent>[] = [];
+  let reads = 0;
+  Object.defineProperty(subscriptions, 0, {
+    enumerable: true,
+    get() {
+      reads++;
+      return { topic: 'a' };
+    },
+  });
+  const { client } = reconnecting(peer.transport, { subscriptions });
+  await client.session();
+  expect(reads).toBe(1);
+  expect(peer.received(0).topics).toEqual(['a']);
+  await client.disconnect();
+});
+
+test('rejects a signal that is not an AbortSignal at once', () => {
+  const peer = broker();
+  const invalid: Record<string, unknown> = { signal: {} };
+  expect(() => reconnecting(peer.transport, {}, invalid)).toThrow(
+    new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT connection signal must be an AbortSignal'),
+  );
+  expect(peer.connections).toHaveLength(0);
+});
+
+test('stops for a username that no attempt can send', async () => {
+  const peer = broker();
+  const { client, events } = reconnecting(peer.transport, {}, { username: 'nul\u0000' });
+  await expect(client.session()).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+  expect(events).toMatchObject([{ kind: 'stopped', reason: 'fatal' }]);
+  expect(peer.connections).toHaveLength(0);
+});
+
+test('retries after the write budget refused a control packet', async () => {
+  const peer = broker();
+  const { client, events } = reconnecting(peer.transport, {}, { maxBufferedBytes: 64, reservedControlBytes: 0 });
+  const session = await client.session();
+  const refused = { code: 'ERR_MQTT_TRANSPORT', fatal: true, message: 'Scripted broker write budget exceeded' };
+  await expect(session.subscribe('a'.repeat(64))).rejects.toMatchObject(refused);
+  await vi.advanceTimersByTimeAsync(500);
+  await client.session();
+  expect(events).toMatchObject([{ kind: 'connected' }, { kind: 'retrying', error: refused }, { kind: 'connected', generation: 2 }]);
+  await client.disconnect();
+});
+
+const publication = { cmd: 'publish', topic: 'a', payload: new Uint8Array(), retain: false } as const;
+
+test('stops after a handler rethrew ERR_MQTT_CAPACITY', async () => {
+  const peer = broker();
+  const rethrown = new MqttError('ERR_MQTT_CAPACITY', 'full');
+  const handlers = {
+    onQosOneMessage() {
+      throw rethrown;
+    },
+  };
+  const { client, events } = reconnecting(peer.transport, {}, handlers);
+  await client.session();
+  peer.connections[0]?.deliver({ ...publication, qos: 1, messageId: 1 });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(events[1]).toMatchObject({
+    kind: 'stopped',
+    reason: 'fatal',
+    error: { code: 'ERR_MQTT_CAPACITY', fatal: true, cause: rethrown },
+  });
+});
+
+test.each([0, 1] as const)('retries after a QoS %i handler threw a value that is not an Error', async (qos) => {
+  const peer = broker();
+  const fail = () => {
+    // An abort reason can be any value, and the signal throws it as it is.
+    AbortSignal.abort('store failed').throwIfAborted();
+  };
+  const { client, events } = reconnecting(peer.transport, {}, { onMessage: fail, onQosOneMessage: fail });
+  await client.session();
+  peer.connections[0]?.deliver(qos === 0 ? { ...publication, qos } : { ...publication, qos, messageId: 1 });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(events[1]).toMatchObject({ kind: 'retrying', error: { name: 'Error', cause: 'store failed' } });
+  await client.disconnect();
+});
+
 test.each([
-  ['a topic that is not a string', (): Record<string, unknown> => ({ topic: 5 })],
-  ['an invalid topic filter', (): Record<string, unknown> => ({ topic: 'a/#/b' })],
-  ['an unsupported QoS', (): Record<string, unknown> => ({ topic: 'a', qos: 3 })],
-])('rejects a subscription with %s before any attempt', (_name, make) => {
+  ['a topic that is not a string', (): Record<string, unknown> => ({ topic: 5 }), 'Invalid MQTT subscription topic filter'],
+  [
+    'a shared filter without a filter after the group',
+    (): Record<string, unknown> => ({ topic: '$share/g' }),
+    'Invalid MQTT subscription topic filter',
+  ],
+  ['an invalid topic filter', (): Record<string, unknown> => ({ topic: 'a/#/b' }), 'Invalid MQTT subscription topic filter'],
+  ['an unsupported QoS', (): Record<string, unknown> => ({ topic: 'a', qos: 3 }), 'Invalid MQTT subscription QoS'],
+])('rejects a subscription with %s before any attempt', (_name, make, message) => {
   const peer = broker();
   // The test passes a value the types exclude, as a JavaScript caller could.
   const subscriptions: unknown = [make()];
   expect(() => {
     Reflect.apply(reconnecting, undefined, [peer.transport, { subscriptions }]);
-  }).toThrow(RangeError);
+  }).toThrow(new MqttError('ERR_MQTT_INVALID_ARGUMENT', message));
   expect(peer.connections).toHaveLength(0);
 });
 

@@ -11,7 +11,7 @@ test.each(['maxPendingPublishes', 'maxPendingPublishBytes'] as const)('validates
       throw new Error('registered');
     });
     const transport: PacketTransport = { listen, async send() {}, async close() {} };
-    await expect(connectPortable(transport, options)).rejects.toBeInstanceOf(RangeError);
+    await expect(connectPortable(transport, options)).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
     expect(listen).not.toHaveBeenCalled();
     const endpoint = vi.fn<() => never>(() => {
       throw new Error('endpoint read');
@@ -23,7 +23,7 @@ test.each(['maxPendingPublishes', 'maxPendingPublishBytes'] as const)('validates
           return endpoint();
         },
       }).connect(),
-    ).rejects.toBeInstanceOf(RangeError);
+    ).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
     await expect(
       createWebSocketClient({
         ...options,
@@ -31,7 +31,7 @@ test.each(['maxPendingPublishes', 'maxPendingPublishBytes'] as const)('validates
           return endpoint();
         },
       }).connect(),
-    ).rejects.toBeInstanceOf(RangeError);
+    ).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
     await expect(
       createBrowserClient({
         ...options,
@@ -39,7 +39,7 @@ test.each(['maxPendingPublishes', 'maxPendingPublishBytes'] as const)('validates
           return endpoint();
         },
       }).connect(),
-    ).rejects.toBeInstanceOf(RangeError);
+    ).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
     expect(endpoint).not.toHaveBeenCalled();
   }
 });

@@ -101,7 +101,10 @@ export class PacketInput<Bytes extends Uint8Array> {
         protocolError(reason);
         return undefined;
       }
-      return this.retire('error', reason instanceof Error ? endingFailure(reason) : new Error('MQTT input failed'));
+      return this.retire(
+        'error',
+        reason instanceof Error ? endingFailure(reason) : new Error('MQTT input failed', { cause: reason }),
+      );
     }
   }
 
@@ -120,7 +123,7 @@ export class PacketInput<Bytes extends Uint8Array> {
     try {
       this.decoder.finish();
     } catch (failure) {
-      selected = failure instanceof Error ? failure : new Error('MQTT input completion failed');
+      selected = failure instanceof Error ? failure : new Error('MQTT input completion failed', { cause: failure });
     }
     this.terminal = { owner: 'input', kind: 'remote', reason: selected };
     this.clearTopicAliases?.();

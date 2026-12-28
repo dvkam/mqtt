@@ -31,7 +31,8 @@ Only an end, a failure or fatal input during the open is kept for the session. A
 
 - It validates the options before it opens anything.
 - It frames and checks inbound packets with the framer the platform supplies, and applies the inbound rules.
-- It applies the write budget: `bufferedBytes` plus `frameOverhead` must fit before a write. A refusal rejects with `<name> write budget exceeded`, and a refused QoS 1 publication leaves the session usable.
+- It applies the write budget: `bufferedBytes` plus `frameOverhead` must fit before a write. A refused publication rejects with `ERR_MQTT_CAPACITY` and leaves the session usable. A refused control packet ends the session with `ERR_MQTT_TRANSPORT`. The message is `<name> write budget exceeded` for both.
+- A [reconnecting client](reconnect.md#retries) reads the error that the transport passes to `fail`. It stops on a `RangeError`, because Node reports an invalid option that way. A transport that limits the size of received messages, such as one over `ws`, should therefore pass `new MqttError('ERR_MQTT_RECEIVE_LIMIT', message, { cause })` when a message is too large. The client then retries.
 - It handles the caller's abort signal and force-closes the writer after a remote end, a transport failure, rejected input or an abort. It starts one forced close per writer and shares its settlement with session shutdown. It removes the signal listener when a forced close starts or a graceful close settles. A transport failure can escalate a graceful close.
 - If the open rejects, it reports the first failure the transport delivered to `inbound`, and otherwise the rejection.
 

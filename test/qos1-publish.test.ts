@@ -6,7 +6,6 @@ import { expect, test, vi } from 'vitest';
 import { connectPortable, type PacketTransport, type PortableOptions } from '../src/portable.js';
 import { PublicationAdmission } from '../src/publicationAdmission.js';
 import { PacketIdentifiers } from '../src/packetIdentifiers.js';
-import { MqttError } from '../src/mqttError.js';
 import { OutboundQosOne } from '../src/outboundQosOne.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
 import { entryAt } from './experiments/entry.js';
@@ -312,7 +311,6 @@ test('an invalid drain timeout rejects without starting a disconnect', async () 
   const broker = await peer();
   const failure: unknown = await broker.client.disconnect({ drainTimeoutMs: 0 }).catch((error: unknown) => error);
   expect(failure).toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT', fatal: false });
-  expect(failure instanceof MqttError && failure.cause instanceof RangeError).toBe(true);
   await broker.client.ping();
   await broker.client.disconnect();
   expect(broker.commands()).toEqual(['connect', 'pingreq', 'disconnect']);

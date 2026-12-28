@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { ByteInbound, ByteTransport } from '../src/byteTransport.js';
+import { MqttError } from '../src/mqttError.js';
 import { encodePacket, PacketDecoder, type BrokerPacket, type ClientPacket } from '../src/codec.js';
 import {
   createSessionState,
@@ -526,7 +527,7 @@ const budgetConflict = {
   fatal: true,
   reasonCode: 0,
   message: 'Stored MQTT publication does not fit the write budget',
-  cause: { message: 'Session broker write budget exceeded' },
+  cause: { code: 'ERR_MQTT_CAPACITY', fatal: false, message: 'Session broker write budget exceeded' },
 };
 
 test('a resend that the write budget refuses ends the connection with a conflict and stays stored', async () => {
@@ -1086,9 +1087,10 @@ test('a Topic Alias after a resume is still a protocol error, because the client
 
 test('resume needs a Session Expiry Interval above 0', () => {
   const peer = broker();
-  expect(() => supervise(peer.transport, {}, {})).toThrow(RangeError);
-  expect(() => supervise(peer.transport, {}, { sessionExpiryInterval: 0 })).toThrow(RangeError);
-  expect(() => supervise(peer.transport, {}, { sessionExpiryInterval: 2 ** 32 })).toThrow(RangeError);
+  const invalidExpiry = new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'resume needs a sessionExpiryInterval from 1 to 4294967295');
+  expect(() => supervise(peer.transport, {}, {})).toThrow(invalidExpiry);
+  expect(() => supervise(peer.transport, {}, { sessionExpiryInterval: 0 })).toThrow(invalidExpiry);
+  expect(() => supervise(peer.transport, {}, { sessionExpiryInterval: 2 ** 32 })).toThrow(invalidExpiry);
   expect(peer.connections).toHaveLength(0);
 });
 

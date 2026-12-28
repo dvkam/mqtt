@@ -2,6 +2,7 @@ import { parser } from 'mqtt-packet';
 import { expect, test, vi } from 'vitest';
 import { StreamingNodeDecoder } from './experiments/streaming-node-decoder.js';
 import { NodePacketDecoder } from '../src/nodePacketDecoder.js';
+import { MqttError } from '../src/mqttError.js';
 
 const publication = Uint8Array.of(0x30, 6, 0, 1, 97, 0, 104, 105);
 const broadVectors = [
@@ -95,7 +96,9 @@ test.each(['zero', 'body'])('streaming callback retirement fences a %s packet su
 test.each([0, 1, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 268_435_461])(
   'bounded Node decoder rejects packet capacity %s',
   (maxPacketBytes) => {
-    expect(() => createCandidateDecoder({ maxPacketBytes, onPacket() {} })).toThrow(RangeError);
+    expect(() => createCandidateDecoder({ maxPacketBytes, onPacket() {} })).toThrow(
+      new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT packet capacity must be an integer from 2 to 268435460'),
+    );
   },
 );
 
@@ -399,7 +402,7 @@ test.each(['push', 'finish'] as const)('reentrant %s fails permanently before an
   const failure = captureFailure(() => {
     decoder.push(publication);
   });
-  expect(failure).toBeInstanceOf(Error);
+  expect(failure).toMatchObject({ code: 'ERR_MQTT_TRANSPORT', fatal: true });
   expect(
     captureFailure(() => {
       decoder.push(publication);

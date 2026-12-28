@@ -1,16 +1,24 @@
 import { generate } from 'mqtt-packet';
 import { expect, test } from 'vitest';
+import { MqttError } from '../src/mqttError.js';
 import { SubscriptionExchanges, resolveSubscriptionLimits } from '../src/subscriptionExchanges.js';
 import { entryAt } from './experiments/entry.js';
 
 test.each([0, -1, 1.5, NaN, Infinity, 65_536])('rejects invalid entry capacity %s', (maxPendingSubscriptions) => {
-  expect(() => resolveSubscriptionLimits({ maxPendingSubscriptions })).toThrow(RangeError);
+  expect(() => resolveSubscriptionLimits({ maxPendingSubscriptions })).toThrow(
+    new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT subscription limits require 1 through 65535 entries and positive safe bytes'),
+  );
 });
 
 test.each([0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])(
   'rejects invalid byte capacity %s',
   (maxPendingSubscriptionBytes) => {
-    expect(() => resolveSubscriptionLimits({ maxPendingSubscriptionBytes })).toThrow(RangeError);
+    expect(() => resolveSubscriptionLimits({ maxPendingSubscriptionBytes })).toThrow(
+      new MqttError(
+        'ERR_MQTT_INVALID_ARGUMENT',
+        'MQTT subscription limits require 1 through 65535 entries and positive safe bytes',
+      ),
+    );
   },
 );
 

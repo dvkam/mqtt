@@ -244,7 +244,7 @@ Question: how does a resumed session learn that its subscriptions need a handler
 | Also record the requested QoS before the SUBSCRIBE is written (not implemented) | It closes the case of a SUBACK that never arrived, because the broker may hold a subscription that the state has not seen granted. It rejects a later connection also when the broker granted less than the request, and the record cannot fall once the SUBACK is lost. |
 | No record. The first PUBLISH above the handlers ends the session | Nothing to store. The mistake in the client's options then shows only when a message arrives. |
 
-Reason given by the pull request author: the chosen record is the smallest one that turns the common mistake into an argument error. No record in the client is complete. The state does not know a subscription of another process under the same Client Identifier, of an earlier process whose state is gone, one whose SUBACK never arrived, or one the broker assigned. For those the first PUBLISH above the handlers still ends the session with DISCONNECT 0x9B, and [Error codes](errors.md#gaps) lists the case. `drop()` of the session state resets the record, as the start of a new session does.
+Reason given by the pull request author: the chosen record is the smallest one that turns the common mistake into an argument error. No record in the client is complete. The state does not know a subscription of another process under the same Client Identifier, of an earlier process whose state is gone, one whose SUBACK never arrived, or one the broker assigned. For those the first PUBLISH above the handlers still ends the session with DISCONNECT 0x9B, and [Error codes](errors.md#a-publish-above-the-qos-of-the-handlers) lists the case. `drop()` of the session state resets the record, as the start of a new session does.
 
 Question: what does a resumed session do with the duplicate of a QoS 2 PUBLISH whose handler an earlier connection started and that still runs?
 
@@ -476,7 +476,7 @@ Consequences, added by the pull request author:
 - `createReconnectingClient` gains `resume`, which reads `sessionExpiryInterval` from the factory options and replaces `cleanStart` and `sessionState` on each attempt. The `connected` event gains `resumed`, `resent` and `dropped`, and a new `puback` event reports the broker's answer to each resent publication. `client.resetSession()` makes the next attempt start a new session.
 - A resent publication does not settle its original publish promise, which rejected when its session ended. Its outcome arrives in the `puback` event.
 - A stored publication larger than the new Maximum Packet Size, a retained stored publication when CONNACK sets Retain Available 0, or a broker whose Maximum QoS is now 0 ends the connection with the new code `ERR_MQTT_SESSION_CONFLICT` before any PUBLISH. The client writes DISCONNECT with reason 0, which the error carries as `reasonCode`, so the broker keeps the session and does not publish the Will. The reconnecting client retries this code within `maxAttempts`, and the stored publications stay for a later resume or a reset.
-- `cleanStart`, `sessionExpiryInterval` and `sessionState` reject with `ERR_MQTT_INVALID_ARGUMENT`, as the Will and the password do, and not with the `RangeError` of the numeric options.
+- `cleanStart`, `sessionExpiryInterval` and `sessionState` reject with `ERR_MQTT_INVALID_ARGUMENT`, as the Will and the password do, and not with the `RangeError` that the numeric options had then.
 - At the time of this decision, the client sent no Topic Alias and advertised a Topic Alias Maximum of 0. [Outbound Topic Aliases](outbound-topic-aliases.md) now have their own connection-local map when enabled.
 
 What follows: the fenced journal that survives a process restart is #14, which waits for QoS 2 in #13. The finite models in `verification/` still assume Clean Start true.
@@ -684,13 +684,20 @@ Consequences: `ProtocolInputError` extends `MqttError`, so its reason code moves
 The implementation departs from the #155 proposal in the places below. They were not put to the owner as separate questions:
 
 - `fatal` defaults by code. Only `ERR_MQTT_CAPACITY`, `ERR_MQTT_INVALID_ARGUMENT` and a refused SUBACK, UNSUBACK or PUBACK are non-fatal.
-- `ERR_MQTT_WRITE_BUDGET` is not in the union yet, and the `WeakMap` in `src/nativeWriteBudget.ts` stays. A refusal leaves the session usable for a publication and ends it for a control packet, so the code alone would not say whether the session ended.
-- Option validation still throws `RangeError`. The choice is between a Node-style `RangeError` that also has a `code` and an `MqttError` that drops `instanceof RangeError`.
+- `ERR_MQTT_WRITE_BUDGET` is not in the union yet (see the update below), and the `WeakMap` in `src/nativeWriteBudget.ts` stays. A refusal leaves the session usable for a publication and ends it for a control packet, so the code alone would not say whether the session ended.
+- Option validation still throws `RangeError` (see the update below). The choice is between a Node-style `RangeError` that also has a `code` and an `MqttError` that drops `instanceof RangeError`.
 - When an `onMessage` or `onQosOneMessage` handler rethrows a non-fatal rejection, the session ends with a fatal copy that keeps the code and sets `cause` to the original.
 - A refused SUBACK, UNSUBACK or PUBACK carries `reasonCode` only. #155 also asks for `reasonString` and `userProperties`, which only DISCONNECT and CONNACK carry so far.
 - `ProtocolInputError` stays a subclass of `MqttError`, exported from `mqtt/portable`, instead of becoming an alias. A caller's `instanceof ProtocolInputError` check keeps working.
 
-What follows: the errors listed in [docs/errors.md](errors.md#gaps). One #155 acceptance item is also open. Some tests still assert only the message of a rejection that now has a code, and no check fails when `src/` adds an uncoded error.
+Update, 28 December 2026: the pull request for `feat/complete-error-codes` gives a code to every error that the client creates, before the API is frozen. A later change of an error's class or code would break its readers.
+
+- Invalid options report `ERR_MQTT_INVALID_ARGUMENT`. The check `instanceof RangeError` stops working for them. An invalid `drainTimeoutMs` or `reasonCode` of `disconnect()` had that code already, and its `cause` no longer holds a `RangeError`. One class for every error of the client was judged worth more than that check.
+- A publication that the write budget refuses rejects with `ERR_MQTT_CAPACITY`. A refused control packet ends the session with `ERR_MQTT_TRANSPORT`. It does not use `ERR_MQTT_CAPACITY`, because that error rejects every pending call, and a caller that retries on `ERR_MQTT_CAPACITY` would retry on a session that ended.
+- Broker input over a receive limit reports the new code `ERR_MQTT_RECEIVE_LIMIT`, for the same reason. The reconnecting client retries on it, as it did on the `RangeError`. A custom transport over `ws` that passes on the raw `RangeError` of `ws` now makes that client stop. It has to pass an error with the new code, as [the transport guide](byte-transport.md) says.
+- Errors from outside the client keep their class. [docs/errors.md](errors.md#errors-from-outside-the-client) lists them.
+
+What follows: one #155 acceptance item is open. Some tests still assert only the message of a rejection that now has a code, and no check fails when `src/` adds an uncoded error.
 
 Update, 28 November 2026: [#183](https://github.com/dvkam/mqtt/pull/183) merged the first part on 26 November 2026. The gaps and the open #155 acceptance item listed above remain.
 
