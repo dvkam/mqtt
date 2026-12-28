@@ -3,6 +3,7 @@ import type { ByteInbound, ByteTransport } from '../src/byteTransport.js';
 import { encodePacket, PacketDecoder, type ClientPacket } from '../src/codec.js';
 import { createTransportClient } from '../src/portableClient.js';
 import type { ReadonlyBytes } from '../src/util/bytes.js';
+import { exchangeBroker, settle } from './experiments/exchange-broker.js';
 
 // A broker that sends `maximumPacketSize` in CONNACK and answers PINGREQ, and SUBSCRIBE, UNSUBSCRIBE and QoS 1 PUBLISH
 // unless `withhold` is set. It records the size and command of every write and the packet it decoded from it. The codec
@@ -76,16 +77,45 @@ function publishSize(payloadBytes: number, qos: 0 | 1): number {
 }
 
 // The CONNACK of this broker takes 5 bytes.
-test.each([
-  [undefined, 1_048_576],
-  [5, 5],
-  [4096, 4096],
-  [268_435_460, 268_435_460],
-])('sends maxPacketBytes %s as the CONNECT Maximum Packet Size %i', async (maxPacketBytes, maximumPacketSize) => {
+test.each([[5], [4096], [268_435_460]])('sends maxPacketBytes %i as the CONNECT Maximum Packet Size', async (maxPacketBytes) => {
   const peer = broker(undefined);
-  const session = await peer.connect(maxPacketBytes === undefined ? {} : { maxPacketBytes });
+  const session = await peer.connect({ maxPacketBytes });
   await session.disconnect();
-  expect(peer.writes[0]?.packet).toMatchObject({ cmd: 'connect', maximumPacketSize });
+  expect(peer.writes[0]?.packet).toMatchObject({ cmd: 'connect', maximumPacketSize: maxPacketBytes });
+});
+
+test.each([{}, { maxPacketBytes: undefined }])('sends no Maximum Packet Size for the default limit in %o', async (limits) => {
+  const peer = broker(undefined);
+  const session = await peer.connect(limits);
+  await session.disconnect();
+  expect(peer.writes[0]?.packet).toMatchObject({ cmd: 'connect' });
+  expect(peer.writes[0]?.packet).not.toHaveProperty('maximumPacketSize');
+});
+
+// PUBLISH headers that declare one byte over a limit of 64 bytes and one byte over the default limit of 1 MiB.
+test.each([
+  ['0x95 when CONNECT announced the limit', { maxPacketBytes: 64 }, [0x30, 63], [[0xe0, 1, 0x95]]],
+  ['nothing when CONNECT did not announce the limit', {}, [0x30, 0xfd, 0xff, 0x3f], []],
+] as const)('a broker packet over the limit ends the session and sends %s', async (_name, limits, header, frames) => {
+  const peer = exchangeBroker();
+  const session = await createTransportClient(peer.transport, { clientId: 'limited', ...limits }).connect();
+  const remote = peer.connection(0);
+  remote.deliverBytes(header);
+  remote.deliverBytes(header);
+  await settle();
+  expect(remote.frames).toEqual(frames);
+  expect(remote.closes).toEqual([true]);
+  const failure: unknown = await session.ping().catch((reason: unknown) => reason);
+  expect(failure).toBeInstanceOf(RangeError);
+  expect(failure).toMatchObject({ message: 'MQTT packet allocation limit exceeded' });
+});
+
+test('a CONNACK over the announced limit rejects connect without a DISCONNECT', async () => {
+  const peer = exchangeBroker({ early: [0x20, 63] });
+  const opening = createTransportClient(peer.transport, { clientId: 'limited', maxPacketBytes: 64 }).connect();
+  await expect(opening).rejects.toThrow('MQTT packet allocation limit exceeded');
+  expect(peer.connection(0).frames).toEqual([]);
+  expect(peer.connection(0).closes).toEqual([true]);
 });
 
 const oversized = { code: 'ERR_MQTT_CAPACITY', fatal: false, message: 'MQTT packet exceeds the Maximum Packet Size' };

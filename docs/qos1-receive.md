@@ -28,7 +28,7 @@ Handlers run one at a time in arrival order, whatever the Receive Maximum is, an
 
 With Receive Maximum 1 the broker sends one message per round trip. At 20 ms that is fewer than 50 messages per second, however fast the handler is. The [receive window measurement](measurements.md#inbound-receive-window) shows how the rate grows with the value.
 
-- A larger value costs memory. The waiting publications can hold `receiveMaximum` times `maxPacketBytes`, which is 64 MiB for 64 publications at the default packet limit of 1 MiB. Lower `maxPacketBytes` when the messages are small.
+- A larger value costs memory. The waiting publications can hold `receiveMaximum` times `maxPacketBytes`, which is 64 MiB for 64 publications at the default packet limit of 1 MiB. Lower `maxPacketBytes` when the messages are small. The broker then [discards a larger publication](tcp-packet-input.md#maximum-packet-size-in-connect) for this client without a notice.
 - A larger value does not run handlers in parallel. A handler that takes longer than the round trip limits the rate at any value.
 - After a connection loss, the broker sends each unacknowledged message of the session again. More messages can therefore arrive twice with a larger value.
 - The operation deadline covers one handler and its PUBACK write. It does not include the time a publication waits.

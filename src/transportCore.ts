@@ -45,9 +45,9 @@ export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array>
   password?: string | Uint8Array;
   signal?: AbortSignal;
   /**
-   * The largest incoming MQTT packet in bytes, an integer from 2 to 268,435,460. The client sends it as the CONNECT
-   * Maximum Packet Size, so the broker discards a larger publication for this client and reports nothing. A larger packet
-   * that arrives anyway ends the connection. Defaults to 1 MiB.
+   * The largest incoming MQTT packet in bytes, an integer from 2 to 268,435,460. A larger packet ends the connection.
+   * When you set it, the client also sends it as the CONNECT Maximum Packet Size. The broker then discards a larger
+   * publication for this client and reports nothing. Defaults to 1 MiB, which the client does not send.
    */
   maxPacketBytes?: number;
   will?: WillOptions;
@@ -206,7 +206,8 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   const subscriptionLimits = resolveSubscriptionLimits(options);
   const writeLimits = resolveNativeWriteLimits(options);
   const inboundAliasMaximum = resolveInboundTopicAliasMaximum(options.inboundTopicAliasMaximum);
-  const input = new PacketInput(options.maxPacketBytes, platform, inboundAliasMaximum);
+  const { maxPacketBytes } = options;
+  const input = new PacketInput(maxPacketBytes, platform, inboundAliasMaximum);
   let will: WillMessage | undefined;
   let password: Uint8Array | undefined;
   let keepAlive: number;
@@ -413,7 +414,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
           will,
           keepAlive,
           receiveMaximum,
-          maximumPacketSize: input.maxPacketBytes,
+          maximumPacketSize: maxPacketBytes,
           ...sessionOptions,
           onMessage: options.onMessage,
           onDiagnostic,

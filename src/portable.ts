@@ -68,7 +68,7 @@ export interface PacketTransport<Bytes extends Uint8Array = Uint8Array> {
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. A transport's close listener receives `error` as its own and may write its message (`PacketErrorMessageIsWritable` in test/types/mutable-contracts.ts). A read-only parameter type in this public declaration would be false.
     onClose: (error: Error) => void,
     /** Report a decoder rejection while the transport can still write DISCONNECT. */
-    onProtocolError?: (error: Readonly<ProtocolInputError>) => void,
+    onProtocolError?: (error: Readonly<Error & { reasonCode: number }>) => void,
   ): () => void;
   /** Forced closure must promptly release pending I/O and settle. */
   close(force?: boolean): Promise<void>;
@@ -1357,7 +1357,7 @@ class PortableClient<Bytes extends Uint8Array> {
       );
   }
 
-  private rejectProtocolInput(error: Readonly<ProtocolInputError>): void {
+  private rejectProtocolInput(error: Readonly<Error & { reasonCode: number }>): void {
     if (this.failure) return;
     const notice = this.activation !== 'opening' && !this.closing ? error.reasonCode : undefined;
     void this.abort(error, notice).catch(() => {});

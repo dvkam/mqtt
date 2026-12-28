@@ -69,7 +69,10 @@ export function isMqttError<Code extends MqttErrorCode = MqttErrorCode>(
  * Broker input over a receive limit, such as a packet over `maxPacketBytes`. It stays a RangeError for callers, and the
  * reconnecting client retries on it while it stops on the RangeError of an invalid option.
  */
-export class ReceiveLimitError extends RangeError {}
+export class ReceiveLimitError extends RangeError {
+  /** Packet too large, the DISCONNECT reason when CONNECT announced the limit. */
+  readonly reasonCode = 0x95;
+}
 
 /** `reason` when it is an Error. Otherwise an ERR_MQTT_TRANSPORT error that keeps the value as its cause. */
 export function transportFailure(reason: unknown, message: string): Error {

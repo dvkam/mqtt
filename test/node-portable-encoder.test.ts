@@ -167,9 +167,9 @@ test('TCP client writes the portable encoding for a connect, subscribe, publish 
     await session.subscribe('a');
     await session.publish('a', 'x');
     await session.disconnect();
-    await expect.poll(() => written.length).toBe(39);
+    await expect.poll(() => written.length).toBe(34);
     expect(written).toEqual([
-      ...[0x10, 19, 0, 4, 0x4d, 0x51, 0x54, 0x54, 5, 2, 0, 60, 5, 0x27, 0, 0x10, 0, 0, 0, 1, 0x63],
+      ...[0x10, 14, 0, 4, 0x4d, 0x51, 0x54, 0x54, 5, 2, 0, 60, 0, 0, 1, 0x63],
       ...[0x82, 7, 0, 1, 0, 0, 1, 0x61, 0],
       ...[0x30, 5, 0, 1, 0x61, 0, 0x78],
       ...[0xe0, 0],
