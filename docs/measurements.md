@@ -7,6 +7,7 @@ Keep workload, environment, tool versions, individual observations, summary and 
 | Pinned upstream comparison             | [Baseline data](baseline/results.jsonl) and [runner](baseline/measure.mjs)                                | Initial Node and browser reference workloads                                                         |
 | Packed bundle sizes | [Measurements and limits](bundle-size.md) | Minified and gzip bytes for the browser clients, codec and Node TCP client |
 | Performance gate | [Method and limits](performance-gate.md) | Throughput, p99 latency, allocation and delivery against a bare socket in CI |
+| Four MQTT clients | [Speed and memory over TCP](client-comparison.md) | This client, MQTT.js, u8-mqtt and Opifex at each QoS |
 | Portable codec                         | [Codec measurements](codec.md#initial-measurements)                                                       | Encoding and decoding a 256-byte payload; three-run medians                                          |
 | Application consumption                | [Queue comparison](message-stream-comparison.md)                                                          | Callback, iterator and Web Streams delivery; queue accounting and ownership                          |
 | Fixed-rate delivery allocation         | [Burst profiles](fixed-rate-delivery-allocation.md)                                                       | Node and Chromium allocation stacks and separate unprofiled queue age                                |
