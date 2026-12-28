@@ -19,7 +19,9 @@ function collector(): () => void {
 async function publishAndDrop(): Promise<WeakRef<() => void>> {
   const peer = broker();
   const onMessage = (): void => {};
-  const session = await createTransportClient(peer.transport, { clientId: 'idle-timer', timeoutMs: 60_000, onMessage }).connect();
+  // The Keep Alive timer holds a session that still has to send PINGREQ, so this test turns it off.
+  const options = { clientId: 'idle-timer', keepAlive: 0, timeoutMs: 60_000, onMessage };
+  const session = await createTransportClient(peer.transport, options).connect();
   await session.publish('idle/timer', 'payload');
   expect(peer.received(0).commands).toEqual(['connect', 'publish']);
   return new WeakRef(onMessage);

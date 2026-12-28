@@ -18,7 +18,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function scriptedPeer(reply: ReadonlyBytes = connack, connackDelayMs = 0, timeoutMs = 250, keepAlive?: number) {
+function scriptedPeer(
+  reply: ReadonlyBytes = connack,
+  connackDelayMs = 0,
+  timeoutMs = 250,
+  keepAlive?: number,
+  onWrite: () => void = () => {},
+) {
   let inbound: ByteInbound | undefined;
   let connectKeepAlive: number | undefined;
   const commands: number[] = [];
@@ -38,6 +44,7 @@ function scriptedPeer(reply: ReadonlyBytes = connack, connackDelayMs = 0, timeou
         async write(bytes: ReadonlyBytes) {
           const command = (bytes[0] ?? 0) >> 4;
           commands.push(command);
+          onWrite();
           if (command === 1) {
             const [packet] = new PacketDecoder().push(bytes);
             if (packet?.cmd === 'connect') connectKeepAlive = packet.keepAlive;
@@ -108,13 +115,13 @@ test('the broker override schedules an idle PINGREQ and successful writes defer 
 
   await vi.advanceTimersByTimeAsync(600);
   await client.publish('ci/idle', 'hello');
-  await vi.advanceTimersByTimeAsync(999);
+  await vi.advanceTimersByTimeAsync(749);
   expect(peer.commands).toEqual([1, 3]);
   await vi.advanceTimersByTimeAsync(1);
   expect(peer.commands).toEqual([1, 3, 12]);
 
   peer.answerPing();
-  await vi.advanceTimersByTimeAsync(1000);
+  await vi.advanceTimersByTimeAsync(750);
   expect(peer.commands).toEqual([1, 3, 12, 12]);
   peer.answerPing();
   await client.disconnect();
@@ -125,7 +132,7 @@ test.each([Uint8Array.of(0x20, 3, 0, 0, 0), Uint8Array.of(0x20, 6, 0, 0, 3, 0x13
   'CONNECT Keep Alive 0 sends no automatic pings if the server value is absent or zero (%j)',
   async (reply: ReadonlyBytes) => {
     vi.useFakeTimers();
-    const peer = scriptedPeer(reply);
+    const peer = scriptedPeer(reply, 0, 250, 0);
     const client = await peer.factory.connect();
     expect(vi.getTimerCount()).toBe(0);
     await vi.advanceTimersByTimeAsync(5000);
@@ -140,7 +147,7 @@ test('a delayed CONNACK keeps the deadline anchored to the CONNECT write', async
   const connecting = peer.factory.connect();
   await vi.advanceTimersByTimeAsync(200);
   const client = await connecting;
-  await vi.advanceTimersByTimeAsync(799);
+  await vi.advanceTimersByTimeAsync(549);
   expect(peer.commands).toEqual([1]);
   await vi.advanceTimersByTimeAsync(1);
   expect(peer.commands).toEqual([1, 12]);
@@ -152,14 +159,14 @@ test('a manual ping owns its response while the idle timer expires', async () =>
   vi.useFakeTimers();
   const peer = scriptedPeer();
   const client = await peer.factory.connect();
-  await vi.advanceTimersByTimeAsync(900);
+  await vi.advanceTimersByTimeAsync(650);
   const manual = client.ping();
   await vi.advanceTimersByTimeAsync(150);
   expect(peer.commands).toEqual([1, 12]);
   await expect(client.ping()).rejects.toThrow('Another acknowledgment is pending');
   peer.answerPing();
   await manual;
-  await vi.advanceTimersByTimeAsync(850);
+  await vi.advanceTimersByTimeAsync(600);
   expect(peer.commands).toEqual([1, 12, 12]);
   peer.answerPing();
   await client.disconnect();
@@ -169,7 +176,7 @@ test('a manual ping can wait on an automatic exchange without another write', as
   vi.useFakeTimers();
   const peer = scriptedPeer();
   const client = await peer.factory.connect();
-  await vi.advanceTimersByTimeAsync(1000);
+  await vi.advanceTimersByTimeAsync(750);
   const answered = vi.fn<() => void>();
   const manual = client.ping().then(answered);
   await vi.advanceTimersByTimeAsync(50);
@@ -186,7 +193,7 @@ test.each(['no response', 'blocked write'] as const)('an automatic ping retires 
   const peer = scriptedPeer();
   const client = await peer.factory.connect();
   if (mode === 'blocked write') peer.blockPingWrite();
-  await vi.advanceTimersByTimeAsync(1000);
+  await vi.advanceTimersByTimeAsync(750);
   expect(peer.commands).toEqual([1, 12]);
   const outcome = client.ping().catch((reason: unknown) => reason);
   if (mode === 'blocked write') peer.answerPing();
@@ -205,7 +212,7 @@ test('abort stops the idle timer and keeps the original error', async () => {
   vi.useFakeTimers();
   const peer = scriptedPeer();
   const client = await peer.factory.connect();
-  await vi.advanceTimersByTimeAsync(999);
+  await vi.advanceTimersByTimeAsync(749);
   const reason = new Error('caller stopped');
   peer.caller.abort(reason);
   await expect(client.ping()).rejects.toBe(reason);
@@ -219,7 +226,7 @@ test('an automatic ping timeout cannot preempt a graceful disconnect already wri
   vi.useFakeTimers();
   const peer = scriptedPeer();
   const client = await peer.factory.connect();
-  await vi.advanceTimersByTimeAsync(1200);
+  await vi.advanceTimersByTimeAsync(950);
   peer.blockDisconnectWrite();
   const closing = client.disconnect().catch((error: unknown) => error);
   await vi.advanceTimersByTimeAsync(100);
@@ -235,9 +242,9 @@ test('a long operation timeout cannot leave a second idle interval without any c
   vi.useFakeTimers();
   const peer = scriptedPeer(connack, 0, 3000);
   const client = await peer.factory.connect();
-  await vi.advanceTimersByTimeAsync(1000);
+  await vi.advanceTimersByTimeAsync(750);
   const outcome = client.ping().catch((reason: unknown) => reason);
-  await vi.advanceTimersByTimeAsync(999);
+  await vi.advanceTimersByTimeAsync(749);
   expect(peer.ends).toEqual([]);
   await vi.advanceTimersByTimeAsync(1);
   expect(peer.ends).toHaveLength(1);
@@ -250,7 +257,7 @@ test('a blocked manual ping cannot postpone the existing idle deadline', async (
   vi.useFakeTimers();
   const peer = scriptedPeer(connack, 0, 3000);
   const client = await peer.factory.connect();
-  await vi.advanceTimersByTimeAsync(900);
+  await vi.advanceTimersByTimeAsync(650);
   peer.blockPingWrite();
   const outcome = client.ping().catch((reason: unknown) => reason);
   await vi.advanceTimersByTimeAsync(100);
@@ -265,9 +272,9 @@ test('successful writes let a manual ping keep its configured response timeout',
   const peer = scriptedPeer(connack, 0, 3000);
   const client = await peer.factory.connect();
   const manual = client.ping().catch((reason: unknown) => reason);
-  await vi.advanceTimersByTimeAsync(800);
+  await vi.advanceTimersByTimeAsync(700);
   await client.publish('ci/idle', 'still writing');
-  await vi.advanceTimersByTimeAsync(400);
+  await vi.advanceTimersByTimeAsync(300);
   expect(peer.ends).toEqual([]);
   peer.answerPing();
   await expect(manual).resolves.toBeUndefined();
@@ -283,10 +290,10 @@ test('the live connection keeps its heartbeat while disconnect waits for PUBACK'
   const closing = client.disconnect();
   const settled = Promise.allSettled([publication, closing]);
   try {
-    await vi.advanceTimersByTimeAsync(1000);
+    await vi.advanceTimersByTimeAsync(750);
     expect(peer.commands).toEqual([1, 3, 12]);
     peer.answerPing();
-    await vi.advanceTimersByTimeAsync(750);
+    await vi.advanceTimersByTimeAsync(500);
     peer.acknowledgePublish();
     await Promise.all([publication, closing]);
     expect(peer.commands).toEqual([1, 3, 12, 14]);
@@ -297,15 +304,46 @@ test('the live connection keeps its heartbeat while disconnect waits for PUBACK'
   }
 });
 
-test('client Keep Alive defaults to 0 on CONNECT and reports 0 when the broker omits Server Keep Alive', async () => {
+test('Keep Alive defaults to 60 seconds and sends PINGREQ after 45 seconds without a write', async () => {
   vi.useFakeTimers();
   const peer = scriptedPeer(connackWithoutKeepAlive);
   const client = await peer.factory.connect();
-  expect(peer.connectKeepAlive()).toBe(0);
-  expect(client.connection.serverKeepAlive).toBe(0);
-  expect(vi.getTimerCount()).toBe(0);
-  await vi.advanceTimersByTimeAsync(5000);
+  expect(peer.connectKeepAlive()).toBe(60);
+  expect(client.connection).toMatchObject({ keepAlive: 60, serverKeepAlive: 0 });
+  await vi.advanceTimersByTimeAsync(44_999);
   expect(peer.commands).toEqual([1]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(peer.commands).toEqual([1, 12]);
+  peer.answerPing();
+  await client.disconnect();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('a client that only receives ends a session whose broker stopped answering', async () => {
+  vi.useFakeTimers();
+  const peer = scriptedPeer(connackWithoutKeepAlive, 0, 3000);
+  await peer.factory.connect();
+  await vi.advanceTimersByTimeAsync(45_000 + 3000);
+  expect(peer.commands).toEqual([1, 12]);
+  expect(peer.ends).toMatchObject([{ kind: 'error', error: { code: 'ERR_MQTT_TIMEOUT' } }]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('no two packets of an idle client are further apart than the Keep Alive', async () => {
+  vi.useFakeTimers();
+  const sentAt: number[] = [];
+  const peer = scriptedPeer(connackWithoutKeepAlive, 0, 250, 1, () => {
+    sentAt.push(performance.now());
+  });
+  const client = await peer.factory.connect();
+  for (let step = 0; step < 100; step++) {
+    if (step % 17 === 0) await client.publish('ci/idle', 'hello');
+    await vi.advanceTimersByTimeAsync(100);
+    peer.answerPing();
+  }
+  const gaps = sentAt.slice(1).map((time, index) => time - (sentAt[index] ?? 0));
+  expect(gaps.length).toBeGreaterThan(10);
+  expect(Math.max(...gaps)).toBeLessThanOrEqual(1000);
   await client.disconnect();
 });
 
@@ -314,17 +352,17 @@ test('client Keep Alive schedules automatic PINGREQ when the broker omits Server
   const peer = scriptedPeer(connackWithoutKeepAlive, 0, 250, 2);
   const client = await peer.factory.connect();
   expect(peer.connectKeepAlive()).toBe(2);
-  expect(client.connection.serverKeepAlive).toBe(2);
+  expect(client.connection).toMatchObject({ keepAlive: 2, serverKeepAlive: 0 });
 
   await vi.advanceTimersByTimeAsync(1200);
   await client.publish('ci/idle', 'hello');
-  await vi.advanceTimersByTimeAsync(1999);
+  await vi.advanceTimersByTimeAsync(1499);
   expect(peer.commands).toEqual([1, 3]);
   await vi.advanceTimersByTimeAsync(1);
   expect(peer.commands).toEqual([1, 3, 12]);
 
   peer.answerPing();
-  await vi.advanceTimersByTimeAsync(2000);
+  await vi.advanceTimersByTimeAsync(1500);
   expect(peer.commands).toEqual([1, 3, 12, 12]);
   peer.answerPing();
   await client.disconnect();
@@ -336,7 +374,7 @@ test('explicit broker Server Keep Alive 0 disables automatic pings even when cli
   const peer = scriptedPeer(connackWithZeroKeepAlive, 0, 250, 2);
   const client = await peer.factory.connect();
   expect(peer.connectKeepAlive()).toBe(2);
-  expect(client.connection.serverKeepAlive).toBe(0);
+  expect(client.connection).toMatchObject({ keepAlive: 0, serverKeepAlive: 0 });
   expect(vi.getTimerCount()).toBe(0);
   await vi.advanceTimersByTimeAsync(5000);
   expect(peer.commands).toEqual([1]);
@@ -353,8 +391,8 @@ test.each([
     const peer = scriptedPeer(connackWithServerKeepAlive(brokerOverride), 0, 250, requested);
     const client = await peer.factory.connect();
     expect(peer.connectKeepAlive()).toBe(requested);
-    expect(client.connection.serverKeepAlive).toBe(brokerOverride);
-    await vi.advanceTimersByTimeAsync(brokerOverride * 1000 - 1);
+    expect(client.connection).toMatchObject({ keepAlive: brokerOverride, serverKeepAlive: brokerOverride });
+    await vi.advanceTimersByTimeAsync(brokerOverride * 750 - 1);
     expect(peer.commands).toEqual([1]);
     await vi.advanceTimersByTimeAsync(1);
     expect(peer.commands).toEqual([1, 12]);
@@ -364,13 +402,13 @@ test.each([
   },
 );
 
-test('client Keep Alive 65535 encodes uint16 max and schedules PINGREQ at 65,535 seconds', async () => {
+test('client Keep Alive 65535 encodes uint16 max and schedules PINGREQ at three quarters of it', async () => {
   vi.useFakeTimers();
   const peer = scriptedPeer(connackWithoutKeepAlive, 0, 250, 65_535);
   const client = await peer.factory.connect();
   expect(peer.connectKeepAlive()).toBe(65_535);
-  expect(client.connection.serverKeepAlive).toBe(65_535);
-  await vi.advanceTimersByTimeAsync(65_535_000 - 1);
+  expect(client.connection.keepAlive).toBe(65_535);
+  await vi.advanceTimersByTimeAsync(65_535 * 750 - 1);
   expect(peer.commands).toEqual([1]);
   await vi.advanceTimersByTimeAsync(1);
   expect(peer.commands).toEqual([1, 12]);
@@ -384,7 +422,7 @@ test('negative zero Keep Alive normalizes to 0', async () => {
   const peer = scriptedPeer(connackWithoutKeepAlive, 0, 250, -0);
   const client = await peer.factory.connect();
   expect(peer.connectKeepAlive()).toBe(0);
-  expect(Object.is(client.connection.serverKeepAlive, 0)).toBe(true);
+  expect(Object.is(client.connection.keepAlive, 0)).toBe(true);
   expect(vi.getTimerCount()).toBe(0);
   await client.disconnect();
 });
@@ -420,8 +458,8 @@ test('client Keep Alive retains the value captured at connect across option muta
   };
   const client = await createTransportClient(transport, options).connect();
   expect(connectKeepAlive).toBe(2);
-  expect(client.connection.serverKeepAlive).toBe(2);
-  await vi.advanceTimersByTimeAsync(2000);
+  expect(client.connection.keepAlive).toBe(2);
+  await vi.advanceTimersByTimeAsync(1500);
   expect(commands).toEqual([1, 12]);
   inbound?.bytes(pingresp);
   await client.disconnect();

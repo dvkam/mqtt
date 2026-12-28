@@ -81,7 +81,7 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
   sessionExpiryInterval?: number;
   /**
    * The CONNECT Keep Alive in seconds, an integer from 0 to 65,535. 0 disables automatic PINGREQ unless the broker
-   * sends a positive Server Keep Alive in CONNACK. Defaults to 0.
+   * sends a positive Server Keep Alive in CONNACK. Defaults to 60.
    */
   keepAlive?: number;
   /**
@@ -136,9 +136,9 @@ export function acknowledgedQos(handlers: Readonly<{ onQosOneMessage?: unknown; 
   return one ? 1 : 0;
 }
 
-/** Validate and capture CONNECT Keep Alive in seconds, defaulting to 0. */
+/** Validate and capture CONNECT Keep Alive in seconds, defaulting to 60. */
 export function resolveKeepAlive(value: unknown): number {
-  if (value === undefined) return 0;
+  if (value === undefined) return 60;
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 65_535)
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT keepAlive must be an integer from 0 to 65535');
   return value === 0 ? 0 : value;
@@ -165,9 +165,8 @@ type Acknowledgment =
   | Readonly<{ cmd: 'pingresp' }>;
 
 interface KeepAlive {
-  readonly intervalMs: number;
-  deadline: number;
-  timer?: ReturnType<typeof setTimeout>;
+  readonly idleLimitMs: number;
+  timer?: ReturnType<typeof setTimeout> | number;
 }
 
 /** A QoS 0 publication that waits for the resends. */
@@ -178,7 +177,7 @@ interface WaitingWrite {
 
 class PortableClient<Bytes extends Uint8Array> {
   private readonly transport: PacketTransport<Bytes>;
-  private sendPacket: PacketTransport<Bytes>['send'];
+  private readonly sendPacket: PacketTransport<Bytes>['send'];
   private releaseTurn?: Promise<void>;
   private readonly onDiagnostic: DiagnosticObserver | undefined;
   private readonly onSessionEnd: SessionEndObserver | undefined;
@@ -198,6 +197,8 @@ class PortableClient<Bytes extends Uint8Array> {
   private writesEnded?: Error;
   private pendingAck?: (packet: Acknowledgment) => void;
   private keepAlive?: KeepAlive;
+  // When the last write other than a QoS 0 PUBLISH completed. `qosZeroWrites` keeps the time of the QoS 0 writes.
+  private lastWriteAt = 0;
   private automaticPing?: Promise<void>;
   private readonly pendingOperations = new Set<(error: Readonly<Error>) => void>();
   private failure?: Error;
@@ -413,7 +414,7 @@ class PortableClient<Bytes extends Uint8Array> {
       sessionPresent,
       sessionExpiryInterval = this.options.sessionExpiryInterval ?? 0,
       retainAvailable = true,
-      serverKeepAlive = this.keepAliveSeconds,
+      serverKeepAlive,
       topicAliasMaximum = 0,
       wildcardSubscriptionAvailable = true,
       subscriptionIdentifiersAvailable = true,
@@ -432,7 +433,8 @@ class PortableClient<Bytes extends Uint8Array> {
       receiveMaximum,
       maximumQos: maximumQoS ?? 2,
       retainAvailable,
-      serverKeepAlive,
+      keepAlive: serverKeepAlive ?? this.keepAliveSeconds,
+      serverKeepAlive: serverKeepAlive ?? 0,
       topicAliasMaximum,
       wildcardSubscriptionAvailable,
       subscriptionIdentifiersAvailable,
@@ -453,7 +455,6 @@ class PortableClient<Bytes extends Uint8Array> {
   }
 
   async open(acceptConnection?: (connection: ReadonlyDeep<ConnectionInfo>) => void): Promise<ConnectionInfo> {
-    let connectSentAt = 0;
     const reply = await this.exchange(
       {
         cmd: 'connect',
@@ -467,17 +468,12 @@ class PortableClient<Bytes extends Uint8Array> {
         ...(this.acknowledgedQos > 0 ? { receiveMaximum: 1 } : {}),
       },
       (ack) => ack.cmd === 'connack',
-      {
-        onSent: () => {
-          connectSentAt = performance.now();
-        },
-      },
     );
     if (this.failure) throw this.failure;
     if (reply.cmd !== 'connack') throw new MqttError('ERR_MQTT_PROTOCOL', 'Expected CONNACK');
     if ('error' in reply) throw new MqttError('ERR_MQTT_PROTOCOL', reply.error);
     const { connection } = reply;
-    const { receiveMaximum, maximumQos, serverKeepAlive } = connection;
+    const { receiveMaximum, maximumQos, keepAlive } = connection;
     this.retainAvailable = connection.retainAvailable;
     this.maximumQos = maximumQos;
     if (connection.maximumPacketSize !== undefined) {
@@ -514,7 +510,7 @@ class PortableClient<Bytes extends Uint8Array> {
       outbound.resume(resends, this.transmitter(true));
     }
     this.activation = 'active';
-    if (serverKeepAlive > 0) this.startKeepAlive(serverKeepAlive * 1000, connectSentAt);
+    if (keepAlive > 0) this.startKeepAlive(keepAlive * 1000);
     this.advanceInbound();
     const interrupted = this.reportConnection('active');
     if (interrupted) throw interrupted;
@@ -612,6 +608,7 @@ class PortableClient<Bytes extends Uint8Array> {
         if (this.failure || this.closing) return;
         this.inboundPhase = 'acknowledging';
         await this.sendPacket({ cmd: 'puback', messageId, reasonCode: 0 });
+        this.lastWriteAt = performance.now();
       }, 'inbound-publish');
     } catch (reason) {
       this.failInbound(reason);
@@ -660,6 +657,7 @@ class PortableClient<Bytes extends Uint8Array> {
         if (this.failure || this.closing) return false;
         this.inboundPhase = 'releasing';
         await this.sendPacket({ cmd: 'pubrec', messageId, reasonCode: 0 });
+        this.lastWriteAt = performance.now();
         return true;
       }, 'inbound-publish');
     } catch (reason) {
@@ -767,6 +765,7 @@ class PortableClient<Bytes extends Uint8Array> {
     void this.run(async () => {
       await Promise.resolve();
       await this.sendPacket(packet);
+      this.lastWriteAt = performance.now();
     }, 'inbound-publish')
       .catch(this.failInbound.bind(this))
       .finally(() => {
@@ -1114,6 +1113,7 @@ class PortableClient<Bytes extends Uint8Array> {
   private async sendIdentified(packet: ClientPacket, fallback: string): Promise<void> {
     try {
       await this.sendPacket(packet);
+      this.lastWriteAt = performance.now();
     } catch (reason) {
       const failure = transportFailure(reason, fallback);
       if (
@@ -1142,27 +1142,23 @@ class PortableClient<Bytes extends Uint8Array> {
 
   private async exchangePing(background = false): Promise<void> {
     if (this.closing && (!background || !this.drainingPublications)) throw closingError();
-    await this.exchange({ cmd: 'pingreq' }, (ack) => ack.cmd === 'pingresp', { background });
+    await this.exchange({ cmd: 'pingreq' }, (ack) => ack.cmd === 'pingresp', background);
   }
 
-  private startKeepAlive(intervalMs: number, lastSentAt: number): void {
-    const keepAlive: KeepAlive = { intervalMs, deadline: lastSentAt + intervalMs };
-    this.keepAlive = keepAlive;
-    const send = this.sendPacket;
-    // Only a session with a positive Keep Alive observes completed writes.
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` goes to `PacketTransport.send`, and the transport receives it as its own with writable fields and a writable payload (`packetTransport` in test/types/mutable-contracts.ts replaces the payload). A read-only parameter type would be false.
-    this.sendPacket = async (packet) => {
-      await send(packet);
-      keepAlive.deadline = performance.now() + intervalMs;
-    };
+  /**
+   * MQTT-3.1.2-20 allows at most the Keep Alive between two packets. The idle limit is three quarters of it, so a late
+   * timer and a slow write still fit.
+   */
+  private startKeepAlive(intervalMs: number): void {
+    this.keepAlive = { idleLimitMs: intervalMs * 0.75 };
     this.scheduleKeepAlive();
   }
 
   private scheduleKeepAlive(): void {
     const keepAlive = this.keepAlive;
     if (!keepAlive || keepAlive.timer !== undefined) return;
-    const remaining = () => keepAlive.deadline - performance.now();
-    keepAlive.timer = setTimeout(
+    const remaining = () => Math.max(this.lastWriteAt, this.qosZeroWrites.lastWriteAt) + keepAlive.idleLimitMs - performance.now();
+    const timer = setTimeout(
       () => {
         keepAlive.timer = undefined;
         if (remaining() > 0) {
@@ -1174,7 +1170,7 @@ class PortableClient<Bytes extends Uint8Array> {
           return;
         }
         // Starting the automatic PINGREQ begins the next interval.
-        keepAlive.deadline = performance.now() + keepAlive.intervalMs;
+        this.lastWriteAt = performance.now();
         // Publish the owner before sending so a call from a diagnostic or transport callback can join it.
         this.automaticPing = Promise.resolve().then(async () => {
           try {
@@ -1188,6 +1184,9 @@ class PortableClient<Bytes extends Uint8Array> {
       },
       Math.max(0, Math.ceil(remaining())),
     );
+    keepAlive.timer = timer;
+    // The connection keeps a Node process running. This timer does not.
+    if (typeof timer === 'object') timer.unref();
   }
 
   private stopKeepAlive(): void {
@@ -1332,7 +1331,7 @@ class PortableClient<Bytes extends Uint8Array> {
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` goes to `PacketTransport.send`, and the transport receives it as its own with writable fields and a writable payload (`packetTransport` in test/types/mutable-contracts.ts replaces the payload). A read-only parameter type would be false.
     packet: ClientPacket,
     matches: (ack: Acknowledgment) => boolean,
-    { onSent, background = false }: Readonly<{ onSent?: () => void; background?: boolean }> = {},
+    background = false,
   ): Promise<Acknowledgment> {
     const failureBeforeExchange = this.failure;
     if (failureBeforeExchange) throw failureBeforeExchange;
@@ -1346,8 +1345,10 @@ class PortableClient<Bytes extends Uint8Array> {
     try {
       return await this.run(
         async () => {
-          const sent = this.sendPacket(packet);
-          const [received] = await Promise.all([ack, onSent ? sent.then(onSent) : sent]);
+          const sent = this.sendPacket(packet).then(() => {
+            this.lastWriteAt = performance.now();
+          });
+          const [received] = await Promise.all([ack, sent]);
           return received;
         },
         background ? 'auto-ping' : 'operation',

@@ -56,6 +56,8 @@ So while the tab is hidden, a `timeoutMs` deadline can pass up to 1 second late.
 - When the client waits for its retry timer, `retryNow()` starts the attempt at once.
 - When an attempt is open, the check does nothing and reports `connecting`. The overdue deadline ends that attempt, and the client then waits its backoff delay before the next attempt. With the default `maxDelayMs`, that delay is 30,000 milliseconds at most.
 
+The Keep Alive timer is such a chain as well, because each run arms the next. With the default `keepAlive` of 60, a PINGREQ is due 45 seconds after the last write. If it runs 1 minute late, the gap is 105 seconds, and a broker may close the connection after 90. A page that must stay connected while hidden can set `keepAlive` to 120 or more. The PINGREQ is then due after 90 seconds and runs within 150 seconds, before the 180 seconds that the broker allows.
+
 Firefox and Safari throttle the timers of hidden tabs by rules of their own. No check here measured them.
 
 ## Discarded tabs
@@ -64,7 +66,7 @@ A browser can discard a hidden tab to free memory. Chromium fires `pagehide` wit
 
 ## Pages in the back-forward cache
 
-On a `pagehide` with `persisted` true, the adapter leaves the connection open. A reconnecting client cannot connect again after a disconnect, so a disconnect on `pagehide` would leave nothing to restore. Chromium keeps such a page in the back-forward cache with its WebSocket. When the page is restored, the WebSocket fails, the session ends, and the adapter starts the next attempt at once. With the default Keep Alive of 0, the broker counts the client as connected until the page is restored or evicted. The connection then ends without DISCONNECT, so the broker publishes the Will if one is set.
+On a `pagehide` with `persisted` true, the adapter leaves the connection open. A reconnecting client cannot connect again after a disconnect, so a disconnect on `pagehide` would leave nothing to restore. Chromium keeps such a page in the back-forward cache with its WebSocket. When the page is restored, the WebSocket fails, the session ends, and the adapter starts the next attempt at once. The cached page sends no PINGREQ, so the broker closes the connection after one and a half times the Keep Alive, 90 seconds by default, and publishes the Will if one is set. With `keepAlive: 0`, the broker counts the client as connected until the page is restored or evicted.
 
 An application that must send DISCONNECT before the page enters the cache disconnects the client in its own `pagehide` handler, then creates a new reconnecting client and a new adapter in its `pageshow` handler.
 

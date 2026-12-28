@@ -12,6 +12,8 @@ export class QosZeroWrites {
   private readonly onTimeout: () => void;
   private timer?: WriteTimer;
   private stopped?: Error;
+  /** When the last write completed, for the Keep Alive schedule. */
+  lastWriteAt = 0;
 
   constructor(timeoutMs: number, onTimeout: () => void) {
     this.timeoutMs = timeoutMs;
@@ -53,6 +55,7 @@ export class QosZeroWrites {
       };
       try {
         void write().then(() => {
+          this.lastWriteAt = performance.now();
           if (finish()) resolve();
         }, failed);
       } catch (reason) {

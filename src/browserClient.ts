@@ -32,7 +32,7 @@ export interface BrowserClientOptions extends PublicationLimits, SubscriptionLim
   signal?: AbortSignal;
   /**
    * The CONNECT Keep Alive in seconds, an integer from 0 to 65,535. 0 disables automatic PINGREQ unless the broker
-   * sends a positive Server Keep Alive in CONNACK. Defaults to 0.
+   * sends a positive Server Keep Alive in CONNACK. Defaults to 60.
    */
   keepAlive?: number;
   timeoutMs?: number;

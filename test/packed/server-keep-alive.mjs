@@ -71,7 +71,7 @@ async function runScenario(scenario) {
       signal,
     }).connect();
     const client = scenario.expectPing ? (await Promise.all([connecting, once(peer, 'ping', { signal })]))[0] : await connecting;
-    assert.equal(client.connection.serverKeepAlive, scenario.expectedEffectiveKeepAlive);
+    assert.equal(client.connection.keepAlive, scenario.expectedEffectiveKeepAlive);
     if (scenario.waitMs !== undefined) await delay(scenario.waitMs, undefined, { signal });
     await Promise.all([once(peer, 'disconnect', { signal }), client.disconnect()]);
     assert.deepEqual(commands, scenario.expectPing ? [0x10, 0xc0, 0xe0] : [0x10, 0xe0]);
@@ -82,7 +82,7 @@ async function runScenario(scenario) {
 }
 
 await runScenario({
-  expectedConnectKeepAlive: 0,
+  expectedConnectKeepAlive: 60,
   connack: [0x20, 6, 0, 0, 3, 0x13, 0, 1],
   expectedEffectiveKeepAlive: 1,
   expectPing: true,
