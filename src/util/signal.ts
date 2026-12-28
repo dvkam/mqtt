@@ -1,3 +1,5 @@
+import { MqttError } from '../mqttError.js';
+
 // Read on first use, so an AbortSignal polyfill installed after this module loads is still found.
 let abortedGetter: (() => unknown) | undefined;
 
@@ -16,4 +18,10 @@ export function isAbortSignal(value: unknown): value is AbortSignal {
   } catch {
     return false;
   }
+}
+
+/** Checks the `signal` option of a client. A value that is not a signal would fail only once the client listens to it. */
+export function checkConnectionSignal(value: unknown): void {
+  if (value !== undefined && !isAbortSignal(value))
+    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT connection signal must be an AbortSignal');
 }

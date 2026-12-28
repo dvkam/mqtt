@@ -7,6 +7,7 @@ import { build, normalizePath } from 'vite';
 import { describe, expect, test, vi } from 'vitest';
 import type { ByteInbound, ByteTransport, ByteWriter, OpenContext } from '../src/byteTransport.js';
 import type { SessionEnd } from '../src/session.js';
+import { createSessionState } from '../src/sessionState.js';
 import type { BytePlatform } from '../src/bytePlatform.js';
 import { nodePlatform } from '../src/nodePlatform.js';
 import { portablePlatform } from '../src/portablePlatform.js';
@@ -336,7 +337,11 @@ describe('the core over a transport that controls its write budget', () => {
     const { peer, writer } = memoryPeer();
     const client = await nodeClient(peer.transport, options).connect();
     writer.bufferedBytes = 800;
-    await expect(client.publish('t', 'x')).rejects.toThrow('Memory write budget exceeded');
+    await expect(client.publish('t', 'x')).rejects.toMatchObject({
+      code: 'ERR_MQTT_CAPACITY',
+      fatal: false,
+      message: 'Memory write budget exceeded',
+    });
     await client.ping();
     expect(peer.received).toEqual(['connect', 'pingreq']);
   });
@@ -346,16 +351,36 @@ describe('the core over a transport that controls its write budget', () => {
     const { onSessionEnd } = sessionEnd();
     const client = await nodeClient(peer.transport, { ...options, onSessionEnd }).connect();
     writer.bufferedBytes = 800;
-    await expect(client.publish('t', 'x', { qos: 1 })).rejects.toThrow('Memory write budget exceeded');
+    await expect(client.publish('t', 'x', { qos: 1 })).rejects.toMatchObject({
+      code: 'ERR_MQTT_CAPACITY',
+      fatal: false,
+      message: 'Memory write budget exceeded',
+    });
     await client.ping();
     expect(onSessionEnd).not.toHaveBeenCalled();
+  });
+
+  test('ends the session when a control packet finds no room, and every call rejects with that error', async () => {
+    const { peer, writer } = memoryPeer();
+    const { onSessionEnd } = sessionEnd();
+    const client = await nodeClient(peer.transport, { ...options, onSessionEnd }).connect();
+    writer.bufferedBytes = 1000;
+    const failure: unknown = await client.ping().catch((error: unknown) => error);
+    expect(failure).toMatchObject({ code: 'ERR_MQTT_TRANSPORT', fatal: true, message: 'Memory write budget exceeded' });
+    await expect(client.publish('t', 'x')).rejects.toBe(failure);
+    expect(onSessionEnd).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'error', error: failure }));
+    expect(peer.received).toEqual(['connect']);
   });
 
   test('counts the frame overhead the writer reports', async () => {
     const { peer, writer } = memoryPeer();
     const client = await nodeClient(peer.transport, options).connect();
     writer.frameOverhead = () => 800;
-    await expect(client.publish('t', 'x')).rejects.toThrow('Memory write budget exceeded');
+    await expect(client.publish('t', 'x')).rejects.toMatchObject({
+      code: 'ERR_MQTT_CAPACITY',
+      fatal: false,
+      message: 'Memory write budget exceeded',
+    });
     writer.frameOverhead = () => 0;
     await client.publish('t', 'x');
     expect(peer.received).toEqual(['connect', 'publish']);
@@ -815,9 +840,41 @@ describe('the core while it opens a transport', () => {
     }
   });
 
+  test.each([
+    ['clientId', 'x'.repeat(65_536)],
+    ['clientId', 'é'.repeat(40_000)],
+    ['clientId', 'nul\u0000'],
+    ['clientId', 'lone \ud800'],
+    ['clientId', null],
+    ['username', 'x'.repeat(65_536)],
+    ['username', 'nul\u0000'],
+    ['username', 5],
+  ])('rejects a %s that CONNECT cannot hold before it opens the transport', async (name, value) => {
+    const { peer } = memoryPeer();
+    await expect(nodeClient(peer.transport, { clientId: 'c', [name]: value }).connect()).rejects.toMatchObject({
+      code: 'ERR_MQTT_INVALID_ARGUMENT',
+      message: `MQTT ${name} must be a string of at most 65,535 UTF-8 bytes without U+0000`,
+    });
+    expect(peer.opens()).toBe(0);
+  });
+
+  test('a value that is not a signal rejects and leaves the session state free', async () => {
+    const { peer } = memoryPeer();
+    const session = { clientId: 'c', cleanStart: false, sessionExpiryInterval: 60, sessionState: createSessionState() };
+    const invalid: Record<string, unknown> = { signal: {} };
+    await expect(nodeClient(peer.transport, { ...session, ...invalid }).connect()).rejects.toMatchObject({
+      code: 'ERR_MQTT_INVALID_ARGUMENT',
+      message: 'MQTT connection signal must be an AbortSignal',
+    });
+    expect(peer.opens()).toBe(0);
+    await (await nodeClient(peer.transport, session).connect()).disconnect();
+  });
+
   test('rejects an invalid option before it opens the transport', async () => {
     const { peer } = memoryPeer();
-    await expect(nodeClient(peer.transport, { clientId: 'invalid', maxPacketBytes: 1 }).connect()).rejects.toThrow(RangeError);
+    await expect(nodeClient(peer.transport, { clientId: 'invalid', maxPacketBytes: 1 }).connect()).rejects.toMatchObject({
+      code: 'ERR_MQTT_INVALID_ARGUMENT',
+    });
     expect(peer.opens()).toBe(0);
   });
 });

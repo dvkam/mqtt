@@ -257,7 +257,7 @@ A successful PUBACK says that the broker accepted the message. It does not say t
 
 ## Errors
 
-A rejection is an `MqttError` with a stable `code`, apart from a [few cases](errors.md#gaps). Compare the code and never the message text. `fatal` says whether the session ended.
+A rejection is an `MqttError` with a stable `code`, unless the error came from [outside the client](errors.md#errors-from-outside-the-client), such as from a socket or from your handler. Compare the code and never the message text. `fatal` says whether the session ended.
 
 ```js
 import { createTcpClient, isMqttError } from 'mqtt';

@@ -2,7 +2,8 @@ import { expect, test, vi } from 'vitest';
 import { createTcpClient } from '../src/tcpClient.js';
 import { createWebSocketClient } from '../src/websocketClient.js';
 import { createBrowserClient } from '../src/browserClient.js';
-import type { NativeWriteLimits } from '../src/nativeWriteBudget.js';
+import { MqttError } from '../src/mqttError.js';
+import { resolveNativeWriteLimits, type NativeWriteLimits } from '../src/nativeWriteBudget.js';
 
 test.each([
   { maxBufferedBytes: 0 },
@@ -29,7 +30,7 @@ test.each([
         return endpoint();
       },
     }).connect(),
-  ).rejects.toBeInstanceOf(RangeError);
+  ).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
   await expect(
     createWebSocketClient({
       ...limits,
@@ -38,7 +39,7 @@ test.each([
         return endpoint();
       },
     }).connect(),
-  ).rejects.toBeInstanceOf(RangeError);
+  ).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
   await expect(
     createBrowserClient({
       ...limits,
@@ -47,7 +48,7 @@ test.each([
         return endpoint();
       },
     }).connect(),
-  ).rejects.toBeInstanceOf(RangeError);
+  ).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
   expect(endpoint).not.toHaveBeenCalled();
 });
 
@@ -89,4 +90,15 @@ test.each(['tcp', 'websocket'] as const)('%s preserves pre-aborted precedence ov
     reservedControlBytes: -1,
   };
   await expect((kind === 'tcp' ? createTcpClient(options) : createWebSocketClient(options)).connect()).rejects.toBe(reason);
+});
+
+test('rejects a BigInt budget although the default reserve is a part of the budget', () => {
+  expect(() => {
+    Reflect.apply(resolveNativeWriteLimits, undefined, [{ maxBufferedBytes: 1024n }]);
+  }).toThrow(
+    new MqttError(
+      'ERR_MQTT_INVALID_ARGUMENT',
+      'Native write limits require a positive safe budget and a reserve from zero through that budget',
+    ),
+  );
 });

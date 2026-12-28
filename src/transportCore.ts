@@ -8,6 +8,7 @@ import {
   allowsNativeWrite,
   recordNativeBudgetFailure,
   resolveNativeWriteLimits,
+  writeBudgetExceeded,
   type NativeWriteLimits,
 } from './nativeWriteBudget.js';
 import {
@@ -28,6 +29,8 @@ import { captureWill, type WillMessage, type WillOptions } from './will.js';
 import { isSessionExpiryInterval, sessionBinding, type SessionLease, type SessionState } from './sessionState.js';
 import { encodeWithInboundTopicAliasMaximum, type ClientPacket } from './wireCodec.js';
 import type { ReadonlyDeep } from './util/bytes.js';
+import { checkConnectionSignal } from './util/signal.js';
+import { validateMqttString } from './util/validateTopic.js';
 import { OutboundTopicAliases, resolveOutboundTopicAliasMaximum } from './outboundTopicAliases.js';
 
 export const flushNativeWrites = Symbol('flushNativeWrites');
@@ -101,6 +104,12 @@ export interface SessionOptions {
    * effect. Defaults to false.
    */
   adoptBrokerSession?: boolean;
+}
+
+/** A value that MQTT cannot encode fails here, before the transport opens, because no later attempt can send it either. */
+function checkConnectString(value: unknown, name: 'clientId' | 'username'): void {
+  if (typeof value !== 'string' || !validateMqttString(value))
+    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', `MQTT ${name} must be a string of at most 65,535 UTF-8 bytes without U+0000`);
 }
 
 function captureSessionOptions(
@@ -206,6 +215,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
       ? reason
       : Object.assign(new MqttError('ERR_MQTT_ABORTED', name + ' connection aborted', { cause: reason }), { name: 'AbortError' });
   };
+  checkConnectionSignal(signal);
   if (isAborted()) throw abortReason();
 
   const timeoutMs = resolveTimeout(options.timeoutMs);
@@ -217,6 +227,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   const input = new PacketInput(maxPacketBytes, platform, inboundAliasMaximum);
   let will: WillMessage | undefined;
   let password: Uint8Array | undefined;
+  let username: string | undefined;
   let keepAlive: number;
   let receiveMaximum: number;
   let sessionOptions: ReturnType<typeof captureSessionOptions>;
@@ -224,6 +235,9 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   try {
     keepAlive = resolveKeepAlive(options.keepAlive);
     receiveMaximum = resolveReceiveMaximum(options.receiveMaximum);
+    checkConnectString(clientId, 'clientId');
+    ({ username } = options);
+    if (username !== undefined) checkConnectString(username, 'username');
     password = supportsPassword ? capturePassword(options.password) : undefined;
     will = captureWill(options.will);
     aliasMaximum = resolveOutboundTopicAliasMaximum(options.outboundTopicAliasMaximum);
@@ -314,8 +328,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
       inboundAliasMaximum === 0 ? encodeWirePacket : encodeWithInboundTopicAliasMaximum.bind(undefined, inboundAliasMaximum);
     const nativeDrain = new NativeDrain((length) => {
       const size = length + (opened.frameOverhead?.(length) ?? 0);
-      if (!allowsNativeWrite(writeLimits, 0, size, 'publication'))
-        throw new MqttError('ERR_MQTT_CAPACITY', name + ' write budget exceeded');
+      if (!allowsNativeWrite(writeLimits, 0, size, 'publication')) throw writeBudgetExceeded(name, 'publication');
       const buffered = opened.bufferedBytes;
       if (!Number.isSafeInteger(buffered) || buffered < 0)
         throw new MqttError('ERR_MQTT_CAPACITY', name + ' invalid buffered byte count');
@@ -339,7 +352,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
             await nativeDrain.defer(delayed.length, packet, async () => opened.write(delayed));
             return;
           }
-          throw recordNativeBudgetFailure(packet, new Error(name + ' write budget exceeded'));
+          throw recordNativeBudgetFailure(packet, writeBudgetExceeded(name, traffic));
         }
         try {
           await opened.write(bytes);
@@ -396,7 +409,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
                   const fallback = aliases.fallbackAfterRefusal(packet);
                   if (fallback !== undefined) bytes = fallback;
                   if (nativeDrain.busy || fallback === undefined || !fits(bytes.length)) {
-                    if (wait !== true) throw recordNativeBudgetFailure(packet, new Error(name + ' write budget exceeded'));
+                    if (wait !== true) throw recordNativeBudgetFailure(packet, writeBudgetExceeded(name, 'publication'));
                     const delayed = bytes;
                     await nativeDrain.defer(delayed.length, packet, async () => opened.write(delayed));
                     return;
@@ -416,7 +429,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
         packets,
         {
           clientId,
-          username: options.username,
+          username,
           password,
           will,
           keepAlive,

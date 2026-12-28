@@ -10,7 +10,7 @@ import type { SubscriptionLimits } from './subscriptionExchanges.js';
 import { createByteClient, type SessionOptions } from './transportCore.js';
 import { openMqttWebSocket } from './websocket.js';
 import { resolveWebSocketMessageLimit } from './websocketLimits.js';
-import { MqttError, ReceiveLimitError } from './mqttError.js';
+import { MqttError } from './mqttError.js';
 import type { WillOptions } from './will.js';
 import type { ReadonlyDeep } from './util/bytes.js';
 
@@ -105,7 +105,7 @@ async function openBrowserSocket(
       return;
     }
     if (event.data.byteLength > maxWebSocketMessageBytes) {
-      inbound.fail(new ReceiveLimitError('WebSocket receive message limit exceeded'));
+      inbound.fail(new MqttError('ERR_MQTT_RECEIVE_LIMIT', 'WebSocket receive message limit exceeded'));
       return;
     }
     inbound.bytes(new Uint8Array(event.data));

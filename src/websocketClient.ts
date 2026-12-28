@@ -104,7 +104,11 @@ async function openSocket(
     });
   });
   socket.on('error', (error: Readonly<Error>) => {
-    inbound.fail(error);
+    // ws/lib/receiver.js raises the error with this code for a message over maxPayload.
+    const tooLong = 'code' in error && error.code === 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH';
+    inbound.fail(
+      tooLong ? new MqttError('ERR_MQTT_RECEIVE_LIMIT', 'WebSocket receive message limit exceeded', { cause: error }) : error,
+    );
   });
   socket.on('message', (data: ReadonlyDeep<RawData>, binary) => {
     if (!binary || !Buffer.isBuffer(data)) {

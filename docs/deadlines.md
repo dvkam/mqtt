@@ -1,6 +1,6 @@
 # Connection and operation deadlines
 
-The built-in and custom byte transport factories accept timeoutMs as an integer from 1 through 2,147,483,647 milliseconds. Omitting it selects 3,000 milliseconds. Zero, negative values, fractions, NaN and infinities reject with RangeError. Validation happens before TCP endpoint access, opening a custom transport or native WebSocket construction. A signal already aborted when the Node or native WebSocket attempt starts keeps its existing precedence.
+The built-in and custom byte transport factories accept timeoutMs as an integer from 1 through 2,147,483,647 milliseconds. Omitting it selects 3,000 milliseconds. Zero, negative values, fractions, NaN and infinities reject with `ERR_MQTT_INVALID_ARGUMENT`. Validation happens before TCP endpoint access, opening a custom transport or native WebSocket construction. A signal already aborted when the Node or native WebSocket attempt starts keeps its existing precedence.
 
 Each supported factory captures its timeout when connect starts and uses that value through the transport-to-session handoff. The shared session keeps its own validated numeric deadline. Changing the original options afterward does not change active operation timers. This is not a promise to snapshot every other option.
 

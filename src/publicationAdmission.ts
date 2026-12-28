@@ -24,7 +24,7 @@ export function resolvePublicationLimits(options: Readonly<PublicationLimits>) {
     !Number.isSafeInteger(maxPendingPublishBytes) ||
     maxPendingPublishBytes <= 0
   ) {
-    throw new RangeError('MQTT publication limits must be positive safe integers');
+    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT publication limits must be positive safe integers');
   }
   return { maxPendingPublishes, maxPendingPublishBytes, maxWaitingPublishes, maxWaitingPublishBytes };
 }

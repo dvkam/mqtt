@@ -67,7 +67,7 @@ test.each(invalidTimeouts)('rejects TCP timeout %s before endpoint access', asyn
     },
   });
   expect(endpoint).not.toHaveBeenCalled();
-  await expect(factory.connect()).rejects.toBeInstanceOf(RangeError);
+  await expect(factory.connect()).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
   expect(endpoint).not.toHaveBeenCalled();
 });
 
@@ -78,7 +78,9 @@ test.each(invalidTimeouts)('rejects custom transport timeout %s before registrat
   const send = vi.fn<() => Promise<void>>(async () => {});
   const close = vi.fn<() => Promise<void>>(async () => {});
   const transport: PacketTransport = { listen, send, close };
-  await expect(connectPortable(transport, { clientId: 'invalid-timeout', timeoutMs })).rejects.toBeInstanceOf(RangeError);
+  await expect(connectPortable(transport, { clientId: 'invalid-timeout', timeoutMs })).rejects.toMatchObject({
+    code: 'ERR_MQTT_INVALID_ARGUMENT',
+  });
   expect(listen).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
   expect(close).not.toHaveBeenCalled();
@@ -95,7 +97,7 @@ test.each(invalidTimeouts)('rejects native WebSocket timeout %s before construct
     throw new Error('socket constructed');
   });
   vi.stubGlobal('WebSocket', construct);
-  await expect(openMqttWebSocket('ws://unused', { timeoutMs })).rejects.toBeInstanceOf(RangeError);
+  await expect(openMqttWebSocket('ws://unused', { timeoutMs })).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
   expect(construct).not.toHaveBeenCalled();
 });
 
@@ -110,7 +112,7 @@ test.each(invalidTimeouts)('rejects Node WebSocket timeout %s before endpoint ac
       return endpoint();
     },
   });
-  await expect(factory.connect()).rejects.toBeInstanceOf(RangeError);
+  await expect(factory.connect()).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
   expect(endpoint).not.toHaveBeenCalled();
 });
 

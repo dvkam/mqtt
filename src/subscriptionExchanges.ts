@@ -21,7 +21,10 @@ export function resolveSubscriptionLimits(options: Readonly<SubscriptionLimits>)
     !Number.isSafeInteger(maxPendingSubscriptionBytes) ||
     maxPendingSubscriptionBytes <= 0
   )
-    throw new RangeError('MQTT subscription limits require 1 through 65535 entries and positive safe bytes');
+    throw new MqttError(
+      'ERR_MQTT_INVALID_ARGUMENT',
+      'MQTT subscription limits require 1 through 65535 entries and positive safe bytes',
+    );
   return { maxPendingSubscriptions, maxPendingSubscriptionBytes };
 }
 

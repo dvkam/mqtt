@@ -6,7 +6,7 @@ for (const mode of ['limit-connect', 'prefix-connect']) {
   const peer = await startTcpPacketPeer(mode);
   try {
     await assert.rejects(createTcpClient({ ...peer, clientId: mode, maxPacketBytes: 8 }).connect(), {
-      name: 'RangeError',
+      code: 'ERR_MQTT_RECEIVE_LIMIT',
       message: 'MQTT packet allocation limit exceeded',
     });
   } finally {

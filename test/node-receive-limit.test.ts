@@ -21,7 +21,7 @@ test.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2_147_483_648, 4_29
         clientId: 'invalid-cap',
         maxWebSocketMessageBytes: capacity,
       }).connect(),
-    ).rejects.toThrow(RangeError);
+    ).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
     expect(accesses).toBe(0);
   },
 );
@@ -62,9 +62,12 @@ test.each([
       failure = await (mode === 'suback-overflow' ? client.subscribe('a') : client.ping()).catch((reason: unknown) => reason);
       later = await client.publish('a', 'late').catch((reason: unknown) => reason);
     }
-    expect(failure).toBeInstanceOf(RangeError);
     expect(await Promise.all(immediateFailures)).toEqual(mode === 'oversized-connect' ? [] : [failure]);
-    expect(failure).toMatchObject({ code: 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH' });
+    expect(failure).toMatchObject({
+      code: 'ERR_MQTT_RECEIVE_LIMIT',
+      fatal: true,
+      cause: { code: 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH' },
+    });
     expect(later).toBe(mode === 'oversized-connect' ? undefined : failure);
     expect(onMessage).not.toHaveBeenCalled();
     let messages = 0;

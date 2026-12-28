@@ -76,7 +76,11 @@ test('remote EOF rejects a pending ping with truncation and retires later writes
   const rejected = pending.catch((error: unknown) => error);
   ScriptedSocket.instance.receive([0xd0]);
   ScriptedSocket.instance.remoteClose();
-  await expect(rejected).resolves.toMatchObject({ message: 'Truncated MQTT packet at end of input' });
+  await expect(rejected).resolves.toMatchObject({
+    code: 'ERR_MQTT_TRANSPORT',
+    fatal: true,
+    message: 'Truncated MQTT packet at end of input',
+  });
   await expect(client.publish('a', 'late')).rejects.toThrow('Truncated MQTT');
   ScriptedSocket.instance.remoteClose();
   expect(finish).toHaveBeenCalledTimes(1);

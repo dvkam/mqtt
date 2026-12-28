@@ -192,7 +192,7 @@ if (engines.length > 0) {
           receive.rejected,
           ['oversized-connect', 'suback-overflow', 'ping-overflow', 'partial-overflow', 'ws-fragments-overflow'].map((mode) => ({
             mode,
-            rangeError: true,
+            code: 'ERR_MQTT_RECEIVE_LIMIT',
             message: 'WebSocket receive message limit exceeded',
             sameFailure: true,
             delivered: 0,

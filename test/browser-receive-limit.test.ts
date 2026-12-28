@@ -37,7 +37,7 @@ test.each(['browser', 'node'])('%s derives its message cap from the configured M
       maxPacketBytes: 8,
       onMessage,
     }).connect();
-    await expect(session.ping()).rejects.toBeInstanceOf(RangeError);
+    await expect(session.ping()).rejects.toMatchObject({ code: 'ERR_MQTT_RECEIVE_LIMIT', fatal: true });
     expect(onMessage).not.toHaveBeenCalled();
   } finally {
     await peer.close();
@@ -69,8 +69,11 @@ test.each(['oversized-connect', 'suback-overflow', 'ping-overflow', 'partial-ove
         laterFailure = await client.publish('a', 'late').catch((reason: unknown) => reason);
       }
       expect(laterFailure).toBe(mode === 'oversized-connect' ? undefined : failure);
-      expect(failure).toBeInstanceOf(RangeError);
-      expect(failure).toMatchObject({ message: 'WebSocket receive message limit exceeded' });
+      expect(failure).toMatchObject({
+        code: 'ERR_MQTT_RECEIVE_LIMIT',
+        fatal: true,
+        message: 'WebSocket receive message limit exceeded',
+      });
       // Reason 0x95 names an MQTT packet that is too large, and every packet of this message can fit.
       expect(failure).not.toHaveProperty('reasonCode');
       expect(onMessage).not.toHaveBeenCalled();

@@ -208,6 +208,19 @@ test('rejects an unsubscribe one byte below its complete encoded size', async ()
   await broker.client.disconnect();
 });
 
+test.each(['$share/g', '$share/g/', '$share//a', '$share/+/a'])(
+  'rejects the malformed shared filter %s and keeps the session usable',
+  async (filter) => {
+    const broker = await peer();
+    const rejected = { code: 'ERR_MQTT_INVALID_ARGUMENT', fatal: false, message: 'Invalid MQTT topic filter' };
+    await expect(broker.client.subscribe(filter)).rejects.toMatchObject(rejected);
+    await expect(broker.client.unsubscribe(filter)).rejects.toMatchObject(rejected);
+    expect(broker.packets).toHaveLength(1);
+    await broker.client.ping();
+    await broker.client.disconnect();
+  },
+);
+
 test('preserves shared-filter spelling for transports that can encode it', async () => {
   const broker = await peer();
   const filter = '$share/group/a';

@@ -1,6 +1,8 @@
 import { loneSurrogate } from './utf8.js';
 const topicEncoder = new TextEncoder();
 const maxTopicBytes = 65_535;
+/** A Shared Subscription names a group without wildcards and then a filter (MQTT-4.8.2-1 and MQTT-4.8.2-2). */
+const sharedFilter = /^\$share\/[^+#/]+\/./su;
 
 /** Whether `value` is an MQTT 5 UTF-8 string: at most 65,535 bytes, with no U+0000 and no unpaired surrogate. */
 export function validateMqttString(value: string): boolean {
@@ -10,12 +12,12 @@ export function validateMqttString(value: string): boolean {
   return length <= maxTopicBytes / 3 || topicEncoder.encode(value).byteLength <= maxTopicBytes;
 }
 
-function validateTopicString(topic: string): boolean {
-  return topic.length !== 0 && validateMqttString(topic);
+function validateTopicString(topic: unknown): topic is string {
+  return typeof topic === 'string' && topic.length !== 0 && validateMqttString(topic);
 }
 
-export function validateTopicName(topic: string): boolean {
-  return !topic.includes('+') && !topic.includes('#') && validateTopicString(topic);
+export function validateTopicName(topic: unknown): boolean {
+  return typeof topic === 'string' && !topic.includes('+') && !topic.includes('#') && validateTopicString(topic);
 }
 
 /**
@@ -37,8 +39,9 @@ export function validateTopicName(topic: string): boolean {
  * @param {String} topic - A topic
  * @returns {Boolean} If the topic is valid, returns true. Otherwise, returns false.
  */
-export function validateTopic(topic: string) {
+export function validateTopic(topic: unknown) {
   if (!validateTopicString(topic)) return false;
+  if (topic.startsWith('$share/') && !sharedFilter.test(topic)) return false;
   if (!topic.includes('+') && !topic.includes('#')) return true;
   const levels: string[] = topic.split('/');
 

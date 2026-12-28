@@ -1,5 +1,5 @@
 import { decodeFramedPacket, isClientOnlyCommand, type FramedPacket } from './wireCodec.ts';
-import { PacketLimitError } from './mqttError.ts';
+import { MqttError, PacketLimitError } from './mqttError.ts';
 import { brokerPacketDirectionError, ProtocolInputError } from './protocolInputError.ts';
 import type { ReadonlyBytes } from './util/bytes.js';
 
@@ -84,7 +84,7 @@ export class PacketFramer {
   constructor(options: FramerOptions) {
     const { maxPacketBytes: capacity = DEFAULT_MAX_PACKET_BYTES } = options;
     if (!Number.isInteger(capacity) || capacity < 2 || capacity > 268_435_460) {
-      throw new RangeError('MQTT packet capacity must be an integer from 2 to 268435460');
+      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT packet capacity must be an integer from 2 to 268435460');
     }
     this.maxPacketBytes = capacity;
     this.onPacket = options.onPacket;
@@ -94,7 +94,7 @@ export class PacketFramer {
   push(bytes: ReadonlyBytes): void {
     this.assertOpen();
     if (this.ended) throw new Error('MQTT decoder has ended');
-    if (this.pushing) throw this.reject(new Error('MQTT decoder input is reentrant'));
+    if (this.pushing) throw this.reject(new MqttError('ERR_MQTT_TRANSPORT', 'MQTT decoder input is reentrant'));
     this.pushing = true;
     try {
       let index = 0;
@@ -132,7 +132,7 @@ export class PacketFramer {
           multiplier *= 128;
         }
         const size = 1 + this.lengthBytes.length + remainingLength;
-        if (size > this.maxPacketBytes) throw new PacketLimitError('MQTT packet allocation limit exceeded');
+        if (size > this.maxPacketBytes) throw new PacketLimitError();
         const region = this.allocate(size - 1);
         // The allocator is caller code and can stop the framer.
         this.assertOpen();
@@ -151,8 +151,8 @@ export class PacketFramer {
 
   finish(): void {
     this.assertOpen();
-    if (this.pushing) throw this.reject(new Error('MQTT decoder completion is reentrant'));
-    if (this.header !== undefined) throw this.reject(new Error('Truncated MQTT packet at end of input'));
+    if (this.pushing) throw this.reject(new MqttError('ERR_MQTT_TRANSPORT', 'MQTT decoder completion is reentrant'));
+    if (this.header !== undefined) throw this.reject(new MqttError('ERR_MQTT_TRANSPORT', 'Truncated MQTT packet at end of input'));
     this.ended = true;
     this.open = false;
   }
@@ -179,7 +179,7 @@ export class PacketFramer {
   }
 
   private reject(reason: unknown): Error {
-    this.failure ??= reason instanceof Error ? reason : new Error('MQTT decode failed');
+    this.failure ??= reason instanceof Error ? reason : new Error('MQTT decode failed', { cause: reason });
     this.open = false;
     this.remainder = undefined;
     this.lengthBytes = [];
