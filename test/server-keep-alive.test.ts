@@ -384,6 +384,29 @@ test('a check that runs late does not end the session for a ping that was sent a
   await client.disconnect();
 });
 
+test('a ping that is rejected does not move the Keep Alive deadline', async () => {
+  vi.useFakeTimers();
+  const peer = scriptedPeer(undefined, undefined, 3000);
+  const client = await peer.factory.connect();
+  const now = vi.spyOn(performance, 'now');
+  const start = performance.now();
+  now.mockReturnValue(start + 1);
+  const ended = client.ping().catch((error: unknown) => error);
+  await vi.advanceTimersByTimeAsync(0);
+  now.mockReturnValue(start + 400);
+  await expect(client.ping()).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+  // The first check runs at 450 ms and arms the next one for 751 ms, three quarters of a second after the PINGREQ.
+  now.mockReturnValue(start + 450);
+  await vi.advanceTimersByTimeAsync(250);
+  now.mockReturnValue(start + 700);
+  await vi.advanceTimersByTimeAsync(250);
+  now.mockReturnValue(start + 751);
+  await vi.advanceTimersByTimeAsync(51);
+  await expect(ended).resolves.toMatchObject({ code: 'ERR_MQTT_TIMEOUT', message: 'MQTT Keep Alive deadline expired' });
+  now.mockRestore();
+  expect(peer.commands).toEqual([1, 12]);
+});
+
 test('client Keep Alive schedules automatic PINGREQ when the broker omits Server Keep Alive', async () => {
   vi.useFakeTimers();
   const peer = scriptedPeer(connackWithoutKeepAlive, 0, 250, 2);

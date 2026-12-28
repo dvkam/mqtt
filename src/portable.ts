@@ -203,7 +203,7 @@ class PortableClient<Bytes extends Uint8Array> {
   private keepAlive?: KeepAlive;
   // Whether a write completed since the last Keep Alive check. `qosZeroWrites` has the flag of the QoS 0 writes.
   private wrote = false;
-  // When the last PINGREQ was sent. A late check must not take the PINGREQ of a moment ago for an overdue one.
+  // When the last PINGREQ write completed. A late check must not take the PINGREQ of a moment ago for an overdue one.
   private pingAt = 0;
   private automaticPing?: Promise<void>;
   private readonly pendingOperations = new Set<(error: Readonly<Error>) => void>();
@@ -1149,7 +1149,6 @@ class PortableClient<Bytes extends Uint8Array> {
 
   private async exchangePing(background = false): Promise<void> {
     if (this.closing && (!background || !this.drainingPublications)) throw closingError();
-    this.pingAt = performance.now();
     await this.exchange({ cmd: 'pingreq' }, (ack) => ack.cmd === 'pingresp', background);
   }
 
@@ -1367,6 +1366,7 @@ class PortableClient<Bytes extends Uint8Array> {
         async () => {
           const sent = this.sendPacket(packet).then(() => {
             this.wrote = true;
+            if (ping) this.pingAt = performance.now();
           });
           const [received] = await Promise.all([ack, sent]);
           return received;
