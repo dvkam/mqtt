@@ -33,6 +33,7 @@ function scriptedPeer(
   const caller = new AbortController();
   let finishWrite: (() => void) | undefined;
   let finishDisconnectWrite: (() => void) | undefined;
+  let holdConnect = false;
   let holdPing = false;
   let holdDisconnect = false;
   const transport: ByteTransport = {
@@ -54,7 +55,7 @@ function scriptedPeer(
                 input.bytes(reply);
               }, connackDelayMs);
           }
-          if (command === 12 && holdPing)
+          if ((command === 1 && holdConnect) || (command === 12 && holdPing))
             return new Promise((resolve) => {
               finishWrite = resolve;
             });
@@ -95,6 +96,9 @@ function scriptedPeer(
     },
     acknowledgePublish() {
       inbound?.bytes(Uint8Array.of(0x40, 2, 0, 1));
+    },
+    blockConnectWrite() {
+      holdConnect = true;
     },
     blockPingWrite() {
       holdPing = true;
@@ -155,6 +159,67 @@ test('a delayed CONNACK keeps the deadline anchored to the CONNECT write', async
   peer.answerPing();
   await client.disconnect();
 });
+
+test.each([
+  { keepAlive: 1, timeoutMs: 3000, endsAt: 1000 },
+  { keepAlive: 2, timeoutMs: 3000, endsAt: 2000 },
+  { keepAlive: 1, timeoutMs: 250, endsAt: 250 },
+  { keepAlive: 0, timeoutMs: 3000, endsAt: 3000 },
+])(
+  'no CONNACK with Keep Alive $keepAlive and timeoutMs $timeoutMs ends the attempt after $endsAt ms',
+  async (limits: Readonly<{ keepAlive: number; timeoutMs: number; endsAt: number }>) => {
+    vi.useFakeTimers();
+    const peer = scriptedPeer(connack, 10_000, limits.timeoutMs, limits.keepAlive);
+    let failure: unknown;
+    void peer.factory.connect().catch((reason: unknown) => {
+      failure = reason;
+    });
+    await vi.advanceTimersByTimeAsync(limits.endsAt - 1);
+    expect(failure).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(failure).toMatchObject({ code: 'ERR_MQTT_TIMEOUT', fatal: true });
+    expect(peer.commands).toEqual([1]);
+    expect(peer.closed).toEqual([true]);
+  },
+);
+
+test('the Keep Alive also limits a CONNECT write that does not finish after an early CONNACK', async () => {
+  vi.useFakeTimers();
+  const peer = scriptedPeer(connackWithoutKeepAlive, 0, 3000, 1);
+  peer.blockConnectWrite();
+  const ended = peer.factory.connect().then(
+    () => undefined,
+    (reason: unknown) => reason,
+  );
+  await vi.advanceTimersByTimeAsync(999);
+  expect(peer.closed).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(await ended).toMatchObject({ code: 'ERR_MQTT_TIMEOUT' });
+  expect(peer.closed).toEqual([true]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test.each([
+  { name: 'just inside the Keep Alive', reply: connackWithoutKeepAlive, delayMs: 999, keepAlive: 1 },
+  { name: 'with a Server Keep Alive that has passed', reply: connackWithServerKeepAlive(1), delayMs: 1500, keepAlive: 2 },
+])(
+  'a CONNACK $name connects and PINGREQ follows at once',
+  async (late: Readonly<{ reply: ReadonlyBytes; delayMs: number; keepAlive: number }>) => {
+    vi.useFakeTimers();
+    const peer = scriptedPeer(late.reply, late.delayMs, 3000, late.keepAlive);
+    const connecting = peer.factory.connect();
+    await vi.advanceTimersByTimeAsync(late.delayMs);
+    const client = await connecting;
+    await vi.advanceTimersByTimeAsync(1);
+    expect(peer.commands).toEqual([1, 12]);
+    peer.answerPing();
+    // The limit on the CONNECT ends with it.
+    await vi.advanceTimersByTimeAsync(700);
+    expect(peer.ends).toEqual([]);
+    await client.disconnect();
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
 
 test('a manual ping owns its response while the idle timer expires', async () => {
   vi.useFakeTimers();
