@@ -183,3 +183,44 @@ test.each(['abort', 'end'])('keeps the first error when %s happens first', async
   if (first === 'end') controller.abort();
   expect(await waiting).toBe(first === 'abort' ? controller.signal.reason : await active);
 });
+
+test('aborting the head, middle and tail returns their places and bytes and keeps the remaining order', async () => {
+  const broker = exchangeBroker({ hold: ({ topic }) => topic === 'first' });
+  const client = await createTransportClient(broker.transport, {
+    clientId: 'unlink',
+    maxPendingPublishes: 1,
+    maxWaitingPublishes: 64,
+    maxWaitingPublishBytes: 512,
+  }).connect();
+  const first = client.publish('first', '');
+  // Each waiting publication takes eight bytes.
+  const queue = Array.from({ length: 64 }, (_, i) => {
+    const topic = String(i).padStart(2, '0');
+    const controller = new AbortController();
+    const pending = client.publish(topic, 'x', { wait: true, signal: controller.signal });
+    return { topic, controller, pending };
+  });
+  const retained: string[] = [];
+  const completed: Promise<void>[] = [first];
+  for (const index of [0, 31, 63]) {
+    const entry = queue[index];
+    if (entry === undefined) throw new Error('Expected a waiting publish');
+    entry.controller.abort();
+    await expect(entry.pending).rejects.toBe(entry.controller.signal.reason);
+  }
+  for (const entry of queue) {
+    if (entry.controller.signal.aborted) continue;
+    retained.push(entry.topic);
+    completed.push(entry.pending);
+  }
+  await expect(client.publish('a', 'x'.repeat(19), { wait: true })).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+  for (const topic of ['64', '65', '66']) {
+    retained.push(topic);
+    completed.push(client.publish(topic, 'x', { wait: true }));
+  }
+  await expect(client.publish('a', '', { wait: true })).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+  broker.releaseWrites();
+  await Promise.all(completed);
+  expect(broker.sent(0)).toEqual(['first', ...retained].map((topic) => 'publish ' + topic + ' qos 0 id undefined'));
+  await client.disconnect();
+});
