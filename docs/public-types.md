@@ -1,32 +1,57 @@
 # Public client types
 
-Use `import type` for the named contracts. TypeScript 7.0.2 is the supported compiler floor for the preview. The repository builds with 7.1.0-beta. The packed CI job checks the installed Node and DOM-only browser consumers with both versions.
+## Public API freeze
 
-| Type                                                                              | Entry point                             | Contract                                                                                                                                     |
-| --------------------------------------------------------------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TcpClientOptions`                                                                | `mqtt`                                  | Host, optional port, session options and cancellation signal                                                                                 |
-| `WebSocketClientOptions`                                                          | `mqtt/ws`                               | URL, TLS and agent options, session options and local write budget                                                                           |
+The public API is declared frozen. Every change to the declarations that a consumer can reach needs an explicit review, including additions. A change to a type that a factory returns counts even if the package does not export the type by name.
+
+`pnpm test:types` compares the emitted declarations with [the public API record](../test/public-api.txt) on Ubuntu and Windows. The [check](../lint/publicApi.ts) starts with each entry and condition in [package.json](../package.json). It follows aliases and references to other declarations in this package. It leaves out comments, private fields and declarations that no public entry reaches.
+
+If the check fails, read the diff. Revert an unintended change. For an intended change, explain its effect on existing callers and add a consumer test. Run `pnpm api:write`, review `git diff -- test/public-api.txt` and commit the updated record with the change. The check also compares every exported name and entry point with the table below. Update the table and review the [playground](../playground/README.md) for the same change.
+
+The check compares declaration text. It records references to external types such as `Buffer`, but it does not copy their definitions. Moving a public type to another file or changing the compiler can also change the text. Review behavior separately. Adding a code to `MqttErrorCode` changes the record. Returning an existing code for a call that used to return another code can break a caller without changing the record. A different default timeout or a change to when the client acknowledges a message can do the same.
+
+## Public exports
+
+Use `import type` for types. Import `mqtt` on Node and `mqtt/browser` in a browser. The browser condition on the root entry throws an error that points to `mqtt/browser`.
+
+TypeScript 7.0.2 is the supported compiler floor for the preview. The repository builds with 7.1.0-beta. The packed CI job checks the installed Node and DOM-only browser consumers with both versions.
+
+| Export | Entry points | Contract |
+| --- | --- | --- |
+| `createTcpClient`, `TcpClientOptions`, `TcpTlsOptions` | `mqtt` | Connect to a host and port over TCP with optional [TLS settings](tcp-tls.md). |
+| `createWebSocketClient` | `mqtt/ws` | Connect over a Node WebSocket with the optional `ws` peer. |
+| `createBrowserClient` | `mqtt/browser` | Connect over a browser WebSocket. |
+| `createTransportClient` | `mqtt`, `mqtt/portable` | Connect over a custom byte transport. The Node entry delivers `Buffer` payloads and the portable entry delivers `Uint8Array` payloads. |
+| `SubscriptionHandler`, `SubscriptionMessage` | `mqtt`, `mqtt/browser`, `mqtt/portable`, `mqtt/ws` | The handler for one subscription and the message it receives. |
+| `MessageProperties` | `mqtt`, `mqtt/browser`, `mqtt/portable` | MQTT 5 properties of a received message. |
+| `UserProperty` | `mqtt`, `mqtt/browser`, `mqtt/codec` | One name and value pair in the order sent. |
+| `PublishMessage`, `ReceivedPacket` | `mqtt/portable` | A QoS 0 message and the union of packets a session can receive. |
+| `BrokerPacket`, `ClientPacket` | `mqtt/portable`, `mqtt/codec` | Packets sent by the broker and by the client, respectively. |
+| `PacketDecoder`, `encodePacket`, `WirePacket`, `WillMessage` | `mqtt/codec` | Incremental decoding, packet encoding, the packet union and the Will carried by CONNECT. |
+| `WebSocketClientOptions` | `mqtt/ws` | URL, TLS and agent options, session options and local write budget |
 | `NodeMessage`, `NodeQosOneMessage`, `NodeQosTwoMessage` | `mqtt` | Received QoS 0, 1 and 2 PUBLISH as a flat object with a mutable Buffer payload |
-| `BrowserClientOptions`                                                            | `mqtt/browser`                          | URL, session options, cancellation and independent byte and packet budgets                                                                   |
+| `BrowserClientOptions` | `mqtt/browser` | URL, session options, cancellation and independent byte and packet budgets |
 | `BrowserMessage`, `BrowserQosOneMessage`, `BrowserQosTwoMessage` | `mqtt/browser` | Received QoS 0, 1 and 2 PUBLISH as a flat object with a mutable Uint8Array payload |
-| `QosOneMessage`, `QosTwoMessage` | Both client entries and `mqtt/portable` | A received message type with `qos` 1 or 2, a `messageId` and a `dup` flag |
-| `ClientDiagnostic`, `DiagnosticObserver`                                          | Both client entries and `mqtt/portable` | Optional packet command and connection state metadata                                                                                        |
-| `SessionEnd`, `SessionEndObserver`, `UncertainPublication` | Both client entries and `mqtt/portable` | First logical retirement, the QoS 1 and QoS 2 publications in flight at that point with their `qos` and `acknowledged` flag, and its optional observer |
-| `createReconnectingClient`, `ReconnectOptions`, `ReconnectEvent`, `ReconnectingClient`, `Reconnectable`, `SubscriptionIntent`, `SubscriptionRestore` | Both client entries and `mqtt/portable` | A client that opens a new session after each failure. See [reconnecting](reconnect.md). |
+| `QosOneMessage`, `QosTwoMessage` | `mqtt`, `mqtt/browser`, `mqtt/portable` | A received message type with `qos` 1 or 2, a `messageId` and a `dup` flag |
+| `ClientDiagnostic`, `DiagnosticObserver` | `mqtt`, `mqtt/browser`, `mqtt/portable` | Optional packet command and connection state metadata |
+| `SessionEnd`, `SessionEndObserver`, `UncertainPublication` | `mqtt`, `mqtt/browser`, `mqtt/portable` | First logical retirement, the QoS 1 and QoS 2 publications in flight at that point with their `qos` and `acknowledged` flag, and its optional observer |
+| `createReconnectingClient`, `ReconnectOptions`, `ReconnectEvent`, `ReconnectingClient`, `Reconnectable`, `SubscriptionIntent`, `SubscriptionRestore` | `mqtt`, `mqtt/browser`, `mqtt/portable` | A client that opens a new session after each failure. See [reconnecting](reconnect.md). |
 | `watchPageLifecycle`, `PageLifecycleOptions`, `PageReturn` | `mqtt/browser` | Checks a reconnecting client each time the page comes back. See [page lifecycle](page-lifecycle.md). |
-| `ClientFactory`                                                                   | Both client entries                     | One cached connection attempt through `connect()`                                                                                            |
-| `ClientSession`                                                                   | Both client entries                     | Subscribe, unsubscribe, text and byte publish, ping and disconnect promises |
-| `BrowserSession`                                                                  | `mqtt/browser`                          | Alias for `ClientSession`                                                                                                                    |
-| `PublishOptions`, `PublishProperties`, `SubscribeOptions` | Both client entries and `mqtt/portable` | QoS, cancellation, retain and the MQTT 5 PUBLISH properties. See [publishing](publishing.md). |
+| `ClientFactory` | `mqtt`, `mqtt/browser`, `mqtt/portable` | One cached connection attempt through `connect()` |
+| `ClientSession` | `mqtt`, `mqtt/browser`, `mqtt/portable` | Subscribe, unsubscribe, text and byte publish, ping and disconnect promises |
+| `BrowserSession` | `mqtt/browser` | Alias for `ClientSession` |
+| `PublishOptions`, `PublishProperties`, `SubscribeOptions` | `mqtt`, `mqtt/browser`, `mqtt/portable` | QoS, cancellation, retain and the MQTT 5 PUBLISH properties. See [publishing](publishing.md). |
 | `DisconnectOptions` | `mqtt`, `mqtt/browser`, `mqtt/portable` | QoS 1 and QoS 2 drain, drain timeout, and normal or Will disconnection reason |
 | `WillOptions` | `mqtt`, `mqtt/ws`, `mqtt/browser`, `mqtt/portable` | Will topic, string or byte payload, QoS 0, 1, or 2, retain, and Will properties |
 | `ConnectionInfo`, `SubscribeResult`, `UnsubscribeResult` | `mqtt`, `mqtt/ws`, `mqtt/browser`, `mqtt/portable` | Negotiated connection snapshot and successful subscription outcomes |
-| `SessionOptions`, `SessionState`, `createSessionState` | Both client entries and `mqtt/portable` | Clean Start, Session Expiry Interval, `adoptBrokerSession` and the state, held in memory, that keeps unfinished QoS 1 and QoS 2 exchanges for the next connection. Only `createSessionState` makes a `SessionState`. See [resuming the session](reconnect.md#resuming-the-session). |
-| `WebSocketOptions`                                                                | `mqtt/websocket`                        | Type for native WebSocket timeout and cancellation options                                                                                 |
+| `SessionOptions`, `SessionState`, `createSessionState` | `mqtt`, `mqtt/browser`, `mqtt/portable` | Clean Start, Session Expiry Interval, `adoptBrokerSession` and the state, held in memory, that keeps unfinished QoS 1 and QoS 2 exchanges for the next connection. Only `createSessionState` makes a `SessionState`. See [resuming the session](reconnect.md#resuming-the-session). |
+| `WebSocketOptions` | `mqtt/websocket` | Type for native WebSocket timeout and cancellation options |
 | `ByteClientOptions`, `ByteTransport`, `ByteInbound`, `ByteWriter`, `OpenContext` | `mqtt`, `mqtt/portable` | Session options and the [custom transport contract](#custom-transport-contract) |
 | `ReadonlyBytes` | `mqtt`, `mqtt/portable`, `mqtt/codec` | The parameter of `ByteInbound.bytes` and of `PacketDecoder.push`: a `Uint8Array` that the receiver only reads. Every `Uint8Array` is assignable to it. |
-| `MqttError`, `isMqttError`, `MqttErrorCode`, `MqttErrorDetails` | `mqtt`, `mqtt/browser`, `mqtt/portable` | Session rejection with a stable `code`, a `fatal` flag and the MQTT `reasonCode`. See [error codes](errors.md). |
-| `ProtocolInputError`, `ProtocolInputCode`                                         | `mqtt/portable`                         | Decoder rejection. An `MqttError` with code `ERR_MQTT_PROTOCOL` and `reasonCode` 0x81, 0x82, 0x94 or 0x9B |
+| `MqttError`, `isMqttError`, `MqttErrorCode`, `MqttErrorDetails` | `mqtt`, `mqtt/browser`, `mqtt/portable` | Errors created by the client carry a stable `code`, a `fatal` flag and an optional MQTT `reasonCode`. See [error codes](errors.md). |
+| `ProtocolInputError`, `ProtocolInputCode` | `mqtt/portable` | Decoder rejection. An `MqttError` with code `ERR_MQTT_PROTOCOL` and `reasonCode` 0x81, 0x82, 0x94 or 0x9B |
+
+Check `isMqttError(error, 'ERR_MQTT_RECEIVE_LIMIT')` for a packet or WebSocket message over the receive limit. Only the packet case carries reason code `0x95`. Errors that come from [outside the client](errors.md#errors-from-outside-the-client) can have a different type.
 
 `subscribe()` accepts an `onMessage` handler for one filter. `SubscriptionHandler` and `SubscriptionMessage` name its type and its message. See [handlers for one subscription](subscription-handlers.md). The rest of this section is about the handlers in the client options.
 

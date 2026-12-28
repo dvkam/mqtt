@@ -1,0 +1,935 @@
+mqtt browser = ./dist/browserRoot.js
+mqtt types = ./dist/index.d.ts
+mqtt import = ./dist/index.js
+mqtt/portable types = ./dist/portableClient.d.ts
+mqtt/portable import = ./dist/portableClient.js
+mqtt/codec types = ./dist/codec.d.ts
+mqtt/codec import = ./dist/codec.js
+mqtt/browser types = ./dist/browser.d.ts
+mqtt/browser import = ./dist/browser.js
+mqtt/websocket types = ./dist/websocketOptions.d.ts
+mqtt/websocket import = ./dist/websocketOptions.js
+mqtt/ws types = ./dist/ws.d.ts
+mqtt/ws import = ./dist/ws.js
+
+## Exports
+mqtt ByteClientOptions
+mqtt ByteInbound
+mqtt ByteTransport
+mqtt ByteWriter
+mqtt ClientDiagnostic
+mqtt ClientFactory
+mqtt ClientSession
+mqtt ConnectionInfo
+mqtt DiagnosticObserver
+mqtt DisconnectOptions
+mqtt MessageProperties
+mqtt MqttError
+mqtt MqttErrorCode
+mqtt MqttErrorDetails
+mqtt NodeMessage
+mqtt NodeQosOneMessage
+mqtt NodeQosTwoMessage
+mqtt OpenContext
+mqtt PublishOptions
+mqtt PublishProperties
+mqtt QosOneMessage
+mqtt QosTwoMessage
+mqtt ReadonlyBytes
+mqtt ReconnectEvent
+mqtt ReconnectOptions
+mqtt Reconnectable
+mqtt ReconnectingClient
+mqtt SessionEnd
+mqtt SessionEndObserver
+mqtt SessionOptions
+mqtt SessionState
+mqtt SubscribeOptions
+mqtt SubscribeResult
+mqtt SubscriptionHandler
+mqtt SubscriptionIntent
+mqtt SubscriptionMessage
+mqtt SubscriptionRestore
+mqtt TcpClientOptions
+mqtt TcpTlsOptions
+mqtt UncertainPublication
+mqtt UnsubscribeResult
+mqtt UserProperty
+mqtt WillOptions
+mqtt createReconnectingClient
+mqtt createSessionState
+mqtt createTcpClient
+mqtt createTransportClient
+mqtt isMqttError
+mqtt/browser BrowserClientOptions
+mqtt/browser BrowserMessage
+mqtt/browser BrowserQosOneMessage
+mqtt/browser BrowserQosTwoMessage
+mqtt/browser BrowserSession
+mqtt/browser ClientDiagnostic
+mqtt/browser ClientFactory
+mqtt/browser ClientSession
+mqtt/browser ConnectionInfo
+mqtt/browser DiagnosticObserver
+mqtt/browser DisconnectOptions
+mqtt/browser MessageProperties
+mqtt/browser MqttError
+mqtt/browser MqttErrorCode
+mqtt/browser MqttErrorDetails
+mqtt/browser PageLifecycleOptions
+mqtt/browser PageReturn
+mqtt/browser PublishOptions
+mqtt/browser PublishProperties
+mqtt/browser QosOneMessage
+mqtt/browser QosTwoMessage
+mqtt/browser ReconnectEvent
+mqtt/browser ReconnectOptions
+mqtt/browser Reconnectable
+mqtt/browser ReconnectingClient
+mqtt/browser SessionEnd
+mqtt/browser SessionEndObserver
+mqtt/browser SessionOptions
+mqtt/browser SessionState
+mqtt/browser SubscribeOptions
+mqtt/browser SubscribeResult
+mqtt/browser SubscriptionHandler
+mqtt/browser SubscriptionIntent
+mqtt/browser SubscriptionMessage
+mqtt/browser SubscriptionRestore
+mqtt/browser UncertainPublication
+mqtt/browser UnsubscribeResult
+mqtt/browser UserProperty
+mqtt/browser WillOptions
+mqtt/browser createBrowserClient
+mqtt/browser createReconnectingClient
+mqtt/browser createSessionState
+mqtt/browser isMqttError
+mqtt/browser watchPageLifecycle
+mqtt/codec BrokerPacket
+mqtt/codec ClientPacket
+mqtt/codec PacketDecoder
+mqtt/codec ReadonlyBytes
+mqtt/codec UserProperty
+mqtt/codec WillMessage
+mqtt/codec WirePacket
+mqtt/codec encodePacket
+mqtt/portable BrokerPacket
+mqtt/portable ByteClientOptions
+mqtt/portable ByteInbound
+mqtt/portable ByteTransport
+mqtt/portable ByteWriter
+mqtt/portable ClientDiagnostic
+mqtt/portable ClientFactory
+mqtt/portable ClientPacket
+mqtt/portable ClientSession
+mqtt/portable ConnectionInfo
+mqtt/portable DiagnosticObserver
+mqtt/portable DisconnectOptions
+mqtt/portable MessageProperties
+mqtt/portable MqttError
+mqtt/portable MqttErrorCode
+mqtt/portable MqttErrorDetails
+mqtt/portable OpenContext
+mqtt/portable ProtocolInputCode
+mqtt/portable ProtocolInputError
+mqtt/portable PublishMessage
+mqtt/portable PublishOptions
+mqtt/portable PublishProperties
+mqtt/portable QosOneMessage
+mqtt/portable QosTwoMessage
+mqtt/portable ReadonlyBytes
+mqtt/portable ReceivedPacket
+mqtt/portable ReconnectEvent
+mqtt/portable ReconnectOptions
+mqtt/portable Reconnectable
+mqtt/portable ReconnectingClient
+mqtt/portable SessionEnd
+mqtt/portable SessionEndObserver
+mqtt/portable SessionOptions
+mqtt/portable SessionState
+mqtt/portable SubscribeOptions
+mqtt/portable SubscribeResult
+mqtt/portable SubscriptionHandler
+mqtt/portable SubscriptionIntent
+mqtt/portable SubscriptionMessage
+mqtt/portable SubscriptionRestore
+mqtt/portable UncertainPublication
+mqtt/portable UnsubscribeResult
+mqtt/portable WillOptions
+mqtt/portable createReconnectingClient
+mqtt/portable createSessionState
+mqtt/portable createTransportClient
+mqtt/portable isMqttError
+mqtt/websocket WebSocketOptions
+mqtt/ws ConnectionInfo
+mqtt/ws SubscribeResult
+mqtt/ws SubscriptionHandler
+mqtt/ws SubscriptionMessage
+mqtt/ws UnsubscribeResult
+mqtt/ws WebSocketClientOptions
+mqtt/ws WillOptions
+mqtt/ws createWebSocketClient
+
+## browser.d.ts
+export { createBrowserClient } from './browserClient.js';
+export type { BrowserClientOptions } from './browserClient.js';
+export type { BrowserMessage } from './browserClient.js';
+export type { BrowserQosOneMessage } from './browserClient.js';
+export type { BrowserQosTwoMessage } from './browserClient.js';
+export type { BrowserSession } from './browserClient.js';
+export type { MessageProperties } from './messageProperties.js';
+export type { UserProperty } from './codec.js';
+export type { WillOptions } from './will.js';
+export type { PublishProperties } from './publication.js';
+export type { ClientFactory } from './session.js';
+export type { ClientSession } from './session.js';
+export type { ConnectionInfo } from './session.js';
+export type { DisconnectOptions } from './session.js';
+export type { PublishOptions } from './session.js';
+export type { QosOneMessage } from './session.js';
+export type { QosTwoMessage } from './session.js';
+export type { SessionEnd } from './session.js';
+export type { SessionEndObserver } from './session.js';
+export type { SubscribeOptions } from './session.js';
+export type { SubscribeResult } from './session.js';
+export type { SubscriptionHandler } from './session.js';
+export type { SubscriptionMessage } from './session.js';
+export type { UncertainPublication } from './session.js';
+export type { UnsubscribeResult } from './session.js';
+export { createReconnectingClient } from './reconnect.js';
+export { createSessionState } from './sessionState.js';
+export type { SessionState } from './sessionState.js';
+export type { SessionOptions } from './transportCore.js';
+export type { Reconnectable } from './reconnect.js';
+export type { ReconnectEvent } from './reconnect.js';
+export type { ReconnectingClient } from './reconnect.js';
+export type { ReconnectOptions } from './reconnect.js';
+export type { SubscriptionIntent } from './reconnect.js';
+export type { SubscriptionRestore } from './reconnect.js';
+export { watchPageLifecycle } from './pageLifecycle.js';
+export type { PageLifecycleOptions } from './pageLifecycle.js';
+export type { PageReturn } from './pageLifecycle.js';
+export type { ClientDiagnostic } from './diagnostics.js';
+export type { DiagnosticObserver } from './diagnostics.js';
+export { MqttError } from './mqttError.js';
+export { isMqttError } from './mqttError.js';
+export type { MqttErrorCode } from './mqttError.js';
+export type { MqttErrorDetails } from './mqttError.js';
+
+## browserClient.d.ts
+import type { DiagnosticObserver } from './diagnostics.js';
+import type { PublishMessage } from './messageProperties.js';
+import type { NativeWriteLimits } from './nativeWriteBudget.js';
+import type { PortableOptions } from './portable.js';
+import type { PublicationLimits } from './publicationAdmission.js';
+import type { ClientFactory } from './session.js';
+import type { ClientSession } from './session.js';
+import type { QosOneMessage } from './session.js';
+import type { QosTwoMessage } from './session.js';
+import type { SessionEndObserver } from './session.js';
+import type { SubscriptionLimits } from './subscriptionExchanges.js';
+import { type SessionOptions } from './transportCore.js';
+import type { WillOptions } from './will.js';
+export type BrowserMessage = PublishMessage;
+export type BrowserQosOneMessage = QosOneMessage<BrowserMessage>;
+export type BrowserQosTwoMessage = QosTwoMessage<BrowserMessage>;
+export type BrowserSession = ClientSession;
+export interface BrowserClientOptions extends PublicationLimits, SubscriptionLimits, NativeWriteLimits, SessionOptions {
+    url: string | URL;
+    clientId: string;
+    username?: string;
+    password?: string | Uint8Array;
+    signal?: AbortSignal;
+    keepAlive?: number;
+    receiveMaximum?: number;
+    timeoutMs?: number;
+    maxPacketBytes?: number;
+    maxWebSocketMessageBytes?: number;
+    outboundTopicAliasMaximum?: number;
+    inboundTopicAliasMaximum?: number;
+    will?: WillOptions;
+    onDiagnostic?: DiagnosticObserver;
+    onSessionEnd?: SessionEndObserver;
+    onMessage?: (message: BrowserMessage) => void;
+    onQosOneMessage?: (message: BrowserQosOneMessage) => void | Promise<void>;
+    onQosTwoMessage?: NonNullable<PortableOptions['onQosTwoMessage']>;
+}
+export declare function createBrowserClient(options: BrowserClientOptions): ClientFactory;
+
+## browserRoot.d.ts
+declare const unavailable: never;
+export { unavailable as createTcpClient };
+export { unavailable as createTransportClient };
+export { unavailable as createSessionState };
+export { unavailable as createReconnectingClient };
+export { unavailable as MqttError };
+export { unavailable as isMqttError };
+
+## byteTransport.d.ts
+import type { ReadonlyBytes } from './util/bytes.js';
+export interface ByteInbound {
+    bytes(this: void, chunk: ReadonlyBytes): void;
+    end(this: void, reason?: Readonly<Error>): void;
+    fail(this: void, error: Readonly<Error>): void;
+}
+export interface OpenContext {
+    readonly signal: AbortSignal;
+    readonly timeoutMs: number;
+    readonly maxPacketBytes?: number;
+}
+export interface ByteWriter {
+    readonly bufferedBytes: number;
+    onDrain?(wake: () => void): () => void;
+    frameOverhead?(length: number): number;
+    write(chunk: Uint8Array<ArrayBuffer>): Promise<void>;
+    close(force: boolean): Promise<void>;
+}
+export interface ByteTransport {
+    readonly name: string;
+    readonly supportsSharedSubscriptions?: boolean;
+    readonly supportsPassword?: boolean;
+    open(inbound: ByteInbound, context: OpenContext): Promise<ByteWriter>;
+}
+
+## codec.d.ts
+export type { ReadonlyBytes } from './util/bytes.js';
+export type { WillMessage } from './will.js';
+export { encodePacket } from './wireCodec.js';
+export { PacketDecoder } from './wireCodec.js';
+export { type BrokerPacket } from './wireCodec.js';
+export { type ClientPacket } from './wireCodec.js';
+export { type UserProperty } from './wireCodec.js';
+export { type WirePacket } from './wireCodec.js';
+
+## diagnostics.d.ts
+declare const commands: readonly ['auth', 'connack', 'connect', 'disconnect', 'pingreq', 'pingresp', 'puback', 'pubcomp', 'publish', 'pubrel', 'pubrec', 'suback', 'subscribe', 'unsuback', 'unsubscribe'];
+type Command = (typeof commands)[number];
+type Direction = 'inbound' | 'outbound';
+export type ClientDiagnostic = Readonly<{
+    kind: 'packet';
+    direction: Direction;
+    command: Command;
+}> | Readonly<{
+    kind: 'connection';
+    state: 'active' | 'retired';
+}>;
+export type DiagnosticObserver = (event: ClientDiagnostic) => void | Promise<void>;
+
+## index.d.ts
+import type { ByteTransport } from './byteTransport.js';
+import type { ClientFactory } from './session.js';
+import { type ByteClientOptions } from './transportCore.js';
+export { createTcpClient } from './tcpClient.js';
+export type { TcpClientOptions } from './tcpClient.js';
+export type { TcpTlsOptions } from './tcpClient.js';
+export type { ByteInbound } from './byteTransport.js';
+export type { ByteTransport } from './byteTransport.js';
+export type { ByteWriter } from './byteTransport.js';
+export type { OpenContext } from './byteTransport.js';
+export type { ReadonlyBytes } from './util/bytes.js';
+export type { ByteClientOptions } from './transportCore.js';
+export type { SessionOptions } from './transportCore.js';
+export { createSessionState } from './sessionState.js';
+export type { SessionState } from './sessionState.js';
+export type { ClientFactory } from './session.js';
+export type { ClientSession } from './session.js';
+export type { ConnectionInfo } from './session.js';
+export type { DisconnectOptions } from './session.js';
+export type { PublishOptions } from './session.js';
+export type { QosOneMessage } from './session.js';
+export type { QosTwoMessage } from './session.js';
+export type { SessionEnd } from './session.js';
+export type { SessionEndObserver } from './session.js';
+export type { SubscribeOptions } from './session.js';
+export type { SubscribeResult } from './session.js';
+export type { SubscriptionHandler } from './session.js';
+export type { SubscriptionMessage } from './session.js';
+export type { UncertainPublication } from './session.js';
+export type { UnsubscribeResult } from './session.js';
+export { createReconnectingClient } from './reconnect.js';
+export type { Reconnectable } from './reconnect.js';
+export type { ReconnectEvent } from './reconnect.js';
+export type { ReconnectingClient } from './reconnect.js';
+export type { ReconnectOptions } from './reconnect.js';
+export type { SubscriptionIntent } from './reconnect.js';
+export type { SubscriptionRestore } from './reconnect.js';
+export type { NodeMessage } from './nodeMessage.js';
+export type { NodeQosOneMessage } from './nodeMessage.js';
+export type { NodeQosTwoMessage } from './nodeMessage.js';
+export type { MessageProperties } from './messageProperties.js';
+export type { UserProperty } from './codec.js';
+export type { WillOptions } from './will.js';
+export type { PublishProperties } from './publication.js';
+export type { ClientDiagnostic } from './diagnostics.js';
+export type { DiagnosticObserver } from './diagnostics.js';
+export { MqttError } from './mqttError.js';
+export { isMqttError } from './mqttError.js';
+export type { MqttErrorCode } from './mqttError.js';
+export type { MqttErrorDetails } from './mqttError.js';
+export declare function createTransportClient(transport: Readonly<ByteTransport>, options: Readonly<ByteClientOptions<Buffer>>): ClientFactory<Buffer>;
+
+## messageProperties.d.ts
+import type { UserProperty } from './wireCodec.js';
+export interface MessageProperties<Bytes extends Uint8Array = Uint8Array> {
+    payloadFormatIndicator?: 0 | 1;
+    messageExpiryInterval?: number;
+    contentType?: string;
+    responseTopic?: string;
+    correlationData?: Bytes;
+    subscriptionIdentifiers?: readonly number[];
+    userProperties?: readonly UserProperty[];
+}
+export interface PublishMessage<Bytes extends Uint8Array = Uint8Array> extends MessageProperties<Bytes> {
+    cmd: 'publish';
+    topic: string;
+    payload: Bytes;
+    qos: 0;
+    dup: false;
+    retain: boolean;
+}
+
+## mqttError.d.ts
+import type { UserProperty } from './codec.js';
+export type MqttErrorCode = 'ERR_MQTT_CAPACITY' | 'ERR_MQTT_RECEIVE_LIMIT' | 'ERR_MQTT_TIMEOUT' | 'ERR_MQTT_REFUSED' | 'ERR_MQTT_PROTOCOL' | 'ERR_MQTT_BROKER_DISCONNECT' | 'ERR_MQTT_CLOSING' | 'ERR_MQTT_TRANSPORT' | 'ERR_MQTT_ABORTED' | 'ERR_MQTT_INVALID_ARGUMENT' | 'ERR_MQTT_SESSION_CONFLICT' | 'ERR_MQTT_SESSION_MISSING';
+export interface MqttErrorDetails {
+    readonly fatal?: boolean;
+    readonly reasonCode?: number;
+    readonly reasonString?: string;
+    readonly userProperties?: readonly UserProperty[];
+    readonly serverReference?: string;
+    readonly cause?: unknown;
+}
+export declare class MqttError extends Error {
+    name: string;
+    readonly code: MqttErrorCode;
+    readonly fatal: boolean;
+    readonly reasonCode?: number;
+    readonly reasonString?: string;
+    readonly userProperties?: readonly UserProperty[];
+    readonly serverReference?: string;
+    readonly cause?: unknown;
+    constructor(code: MqttErrorCode, message: string, details?: Readonly<MqttErrorDetails>);
+}
+export declare function isMqttError<Code extends MqttErrorCode = MqttErrorCode>(error: unknown, code?: Code): error is MqttError & {
+    readonly code: Code;
+};
+
+## nativeWriteBudget.d.ts
+export interface NativeWriteLimits {
+    maxBufferedBytes?: number;
+    reservedControlBytes?: number;
+}
+
+## nodeMessage.d.ts
+import type { PublishMessage } from './messageProperties.js';
+import type { QosOneMessage } from './session.js';
+import type { QosTwoMessage } from './session.js';
+export type NodeMessage = PublishMessage<Buffer>;
+export type NodeQosOneMessage = QosOneMessage<NodeMessage>;
+export type NodeQosTwoMessage = QosTwoMessage<NodeMessage>;
+
+## pageLifecycle.d.ts
+import type { ReconnectingClient } from './reconnect.js';
+export interface PageReturn {
+    readonly trigger: 'pageshow' | 'resume' | 'visibilitychange';
+    readonly awayMs: number;
+    readonly outcome: 'retried' | 'answered' | 'ended' | 'connecting' | 'stopped' | 'skipped';
+}
+export interface PageLifecycleOptions {
+    readonly checkAfterMs?: number;
+    readonly onReturn?: (event: PageReturn) => void | Promise<void>;
+}
+export declare function watchPageLifecycle(client: Readonly<ReconnectingClient>, options?: Readonly<PageLifecycleOptions>): () => void;
+
+## portable.d.ts
+import { type DiagnosticObserver } from './diagnostics.js';
+import type { PublishMessage } from './messageProperties.js';
+import type { BrokerPacket } from './wireCodec.js';
+import type { QosOneMessage } from './session.js';
+import type { QosTwoMessage } from './session.js';
+import type { SessionEndObserver } from './session.js';
+import { type PublicationLimits } from './publicationAdmission.js';
+import { type SubscriptionLimits } from './subscriptionExchanges.js';
+export type ReceivedPacket<Bytes extends Uint8Array = Uint8Array> = Exclude<BrokerPacket, {
+    cmd: 'publish';
+}> | PublishMessage<Bytes> | QosOneMessage<PublishMessage<Bytes>> | QosTwoMessage<PublishMessage<Bytes>>;
+export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends PublicationLimits, SubscriptionLimits {
+    clientId: string;
+    username?: string;
+    keepAlive?: number;
+    receiveMaximum?: number;
+    timeoutMs?: number;
+    onDiagnostic?: DiagnosticObserver;
+    onSessionEnd?: SessionEndObserver;
+    onMessage?: (packet: PublishMessage<Bytes>) => void;
+    onQosOneMessage?: (packet: QosOneMessage<PublishMessage<Bytes>>) => void | Promise<void>;
+    onQosTwoMessage?: (packet: QosTwoMessage<PublishMessage<Bytes>>) => void | Promise<void>;
+}
+
+## portableClient.d.ts
+import type { ByteTransport } from './byteTransport.js';
+import type { ClientFactory } from './session.js';
+import { type ByteClientOptions } from './transportCore.js';
+export type { PublishProperties } from './publication.js';
+export type { ByteInbound } from './byteTransport.js';
+export type { ByteTransport } from './byteTransport.js';
+export type { ByteWriter } from './byteTransport.js';
+export type { OpenContext } from './byteTransport.js';
+export type { ReadonlyBytes } from './util/bytes.js';
+export type { ByteClientOptions } from './transportCore.js';
+export type { SessionOptions } from './transportCore.js';
+export { createSessionState } from './sessionState.js';
+export type { SessionState } from './sessionState.js';
+export type { WillOptions } from './will.js';
+export type { ClientDiagnostic } from './diagnostics.js';
+export type { DiagnosticObserver } from './diagnostics.js';
+export { MqttError } from './mqttError.js';
+export { isMqttError } from './mqttError.js';
+export type { MqttErrorCode } from './mqttError.js';
+export type { MqttErrorDetails } from './mqttError.js';
+export type { MessageProperties } from './messageProperties.js';
+export type { PublishMessage } from './messageProperties.js';
+export type { ReceivedPacket } from './portable.js';
+export { ProtocolInputError } from './protocolInputError.js';
+export type { ProtocolInputCode } from './protocolInputError.js';
+export type { ClientFactory } from './session.js';
+export type { ClientSession } from './session.js';
+export type { ConnectionInfo } from './session.js';
+export type { DisconnectOptions } from './session.js';
+export type { PublishOptions } from './session.js';
+export type { QosOneMessage } from './session.js';
+export type { QosTwoMessage } from './session.js';
+export type { SessionEnd } from './session.js';
+export type { SessionEndObserver } from './session.js';
+export type { SubscribeOptions } from './session.js';
+export type { SubscribeResult } from './session.js';
+export type { SubscriptionHandler } from './session.js';
+export type { SubscriptionMessage } from './session.js';
+export type { UncertainPublication } from './session.js';
+export type { UnsubscribeResult } from './session.js';
+export { createReconnectingClient } from './reconnect.js';
+export type { Reconnectable } from './reconnect.js';
+export type { ReconnectEvent } from './reconnect.js';
+export type { ReconnectingClient } from './reconnect.js';
+export type { ReconnectOptions } from './reconnect.js';
+export type { SubscriptionIntent } from './reconnect.js';
+export type { SubscriptionRestore } from './reconnect.js';
+export type { BrokerPacket } from './wireCodec.js';
+export type { ClientPacket } from './wireCodec.js';
+export declare function createTransportClient(transport: Readonly<ByteTransport>, options: Readonly<ByteClientOptions>): ClientFactory;
+
+## protocolInputError.d.ts
+import { MqttError } from './mqttError.ts';
+export type ProtocolInputCode = 0x81 | 0x82 | 0x94 | 0x9b;
+export declare class ProtocolInputError extends MqttError {
+    readonly code: 'ERR_MQTT_PROTOCOL';
+    readonly reasonCode: ProtocolInputCode;
+    constructor(message: string, reasonCode: ProtocolInputCode);
+}
+
+## publication.d.ts
+import type { UserProperty } from './wireProperties.js';
+export interface PublishProperties {
+    retain?: boolean;
+    payloadFormatIndicator?: 0 | 1;
+    messageExpiryInterval?: number;
+    contentType?: string;
+    responseTopic?: string;
+    correlationData?: Uint8Array;
+    userProperties?: readonly UserProperty[];
+}
+
+## publicationAdmission.d.ts
+export interface PublicationLimits {
+    maxPendingPublishes?: number;
+    maxPendingPublishBytes?: number;
+    maxWaitingPublishes?: number;
+    maxWaitingPublishBytes?: number;
+}
+
+## reconnect.d.ts
+import type { ClientFactory } from './session.js';
+import type { ClientSession } from './session.js';
+import type { DisconnectOptions } from './session.js';
+import type { SessionEnd } from './session.js';
+import type { SessionEndObserver } from './session.js';
+import type { SubscribeResult } from './session.js';
+import type { SubscriptionHandler } from './session.js';
+import type { UncertainPublication } from './session.js';
+import { type SubscriptionFlags } from './subscriptionFlags.js';
+import { type SessionState } from './sessionState.js';
+export interface Reconnectable {
+    cleanStart?: boolean;
+    sessionExpiryInterval?: number;
+    sessionState?: SessionState;
+    onSessionEnd?: SessionEndObserver;
+    signal?: AbortSignal;
+}
+export interface SubscriptionIntent<Bytes extends Uint8Array = Uint8Array> extends Readonly<SubscriptionFlags> {
+    readonly topic: string;
+    readonly qos?: 0 | 1 | 2;
+    readonly onMessage?: SubscriptionHandler<Bytes>;
+}
+export type SubscriptionRestore = Readonly<{
+    topic: string;
+    qos: 0 | 1 | 2;
+} & ({
+    result: SubscribeResult;
+} | {
+    error: unknown;
+})>;
+export type ReconnectEvent<Bytes extends Uint8Array = Uint8Array> = Readonly<{
+    kind: 'connected';
+    generation: number;
+    attempt: number;
+    session: Readonly<ClientSession<Bytes>>;
+    previous?: SessionEnd;
+    subscriptions: readonly SubscriptionRestore[];
+    resumed: boolean;
+    resent?: readonly UncertainPublication[];
+    dropped?: readonly UncertainPublication[];
+}> | Readonly<{
+    kind: 'puback' | 'pubrec' | 'pubcomp';
+    topic: string;
+    messageId: number;
+    reasonCode: number;
+}> | Readonly<{
+    kind: 'retrying';
+    attempt: number;
+    delayMs: number;
+    error: Readonly<Error>;
+}> | Readonly<{
+    kind: 'stopped';
+    reason: 'disconnect' | 'aborted' | 'refused' | 'fatal' | 'exhausted';
+    error?: Readonly<Error>;
+}>;
+export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
+    readonly subscriptions?: readonly SubscriptionIntent<Bytes>[];
+    readonly resume?: boolean;
+    readonly initialDelayMs?: number;
+    readonly maxDelayMs?: number;
+    readonly maxAttempts?: number;
+    readonly stableAfterMs?: number;
+    readonly random?: () => number;
+    readonly onReconnect?: (event: ReconnectEvent<Bytes>) => void | Promise<void>;
+}
+export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
+    session(): Promise<ClientSession<Bytes>>;
+    retryNow(): boolean;
+    disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
+    resetSession(): void;
+}
+export declare function createReconnectingClient<Options extends Reconnectable, Bytes extends Uint8Array = Uint8Array>(create: (options: Options) => ClientFactory<Bytes>, options: Options, reconnect?: Readonly<ReconnectOptions<Bytes>>): ReconnectingClient<Bytes>;
+
+## session.d.ts
+import type { PublishMessage } from './messageProperties.js';
+import type { PublishProperties } from './publication.js';
+import type { SubscriptionFlags } from './subscriptionFlags.js';
+export interface UncertainPublication {
+    readonly topic: string;
+    readonly messageId: number;
+    readonly qos: 1 | 2;
+    readonly acknowledged: boolean;
+}
+export type SessionEnd = Readonly<{
+    kind: 'disconnect';
+}> | Readonly<{
+    kind: 'error';
+    error: Readonly<Error>;
+    uncertain?: readonly UncertainPublication[];
+}>;
+export type SessionEndObserver = (event: SessionEnd) => void | Promise<void>;
+export interface PublishOptions extends PublishProperties {
+    qos?: 0 | 1 | 2;
+    wait?: boolean;
+    signal?: AbortSignal;
+}
+export type SubscriptionMessage<Bytes extends Uint8Array = Uint8Array> = PublishMessage<Bytes> | QosOneMessage<PublishMessage<Bytes>> | QosTwoMessage<PublishMessage<Bytes>>;
+export type SubscriptionHandler<Bytes extends Uint8Array = Uint8Array> = (message: SubscriptionMessage<Bytes>) => void | Promise<void>;
+export type SubscribeOptions<Bytes extends Uint8Array = Uint8Array> = SubscriptionFlags & {
+    qos?: 0 | 1 | 2;
+    onMessage?: SubscriptionHandler<Bytes>;
+};
+export interface DisconnectOptions {
+    drain?: boolean;
+    drainTimeoutMs?: number;
+    reasonCode?: 0 | 4;
+}
+export type QosOneMessage<Message> = Omit<Message, 'cmd' | 'qos' | 'messageId' | 'dup'> & {
+    cmd: 'publish';
+    qos: 1;
+    messageId: number;
+    dup: boolean;
+};
+export type QosTwoMessage<Message> = Omit<Message, 'cmd' | 'qos' | 'messageId' | 'dup'> & {
+    cmd: 'publish';
+    qos: 2;
+    messageId: number;
+    dup: boolean;
+};
+export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
+    readonly connection: ConnectionInfo;
+    subscribe(topic: string, options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeResult>;
+    unsubscribe(topic: string): Promise<UnsubscribeResult>;
+    publish(topic: string, payload: string | Uint8Array, options?: Readonly<PublishOptions>): Promise<void>;
+    ping(): Promise<void>;
+    disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
+}
+export interface ClientFactory<Bytes extends Uint8Array = Uint8Array> {
+    connect(): Promise<ClientSession<Bytes>>;
+}
+import type { UserProperty } from './wireProperties.js';
+export interface ConnectionInfo {
+    readonly clientId: string;
+    readonly sessionPresent: boolean;
+    readonly sessionExpiryInterval: number;
+    readonly receiveMaximum: number;
+    readonly maximumQos: 0 | 1 | 2;
+    readonly maximumPacketSize?: number;
+    readonly retainAvailable: boolean;
+    readonly keepAlive: number;
+    readonly serverKeepAlive: number;
+    readonly topicAliasMaximum: number;
+    readonly wildcardSubscriptionAvailable: boolean;
+    readonly subscriptionIdentifiersAvailable: boolean;
+    readonly sharedSubscriptionAvailable: boolean;
+    readonly responseInformation?: string;
+    readonly serverReference?: string;
+    readonly userProperties?: readonly UserProperty[];
+}
+export interface SubscribeResult {
+    readonly grantedQos: 0 | 1 | 2;
+    readonly reasonCode: 0 | 1 | 2;
+    readonly reasonString?: string;
+    readonly userProperties?: readonly UserProperty[];
+}
+export interface UnsubscribeResult {
+    readonly reasonCode: 0 | 17;
+    readonly reasonString?: string;
+}
+
+## sessionState.d.ts
+import type { UncertainPublication } from './session.js';
+declare const sessionStateBrand: unique symbol;
+export interface SessionState {
+    readonly [sessionStateBrand]: true;
+    readonly inFlight: readonly UncertainPublication[];
+}
+export declare function createSessionState(): SessionState;
+
+## subscriptionExchanges.d.ts
+export interface SubscriptionLimits {
+    maxPendingSubscriptions?: number;
+    maxPendingSubscriptionBytes?: number;
+}
+
+## subscriptionFlags.d.ts
+export interface SubscriptionFlags {
+    noLocal?: boolean;
+    retainAsPublished?: boolean;
+    retainHandling?: 0 | 1 | 2;
+}
+
+## tcpClient.d.ts
+import { type ConnectionOptions } from 'node:tls';
+import type { ClientFactory } from './session.js';
+import { type ByteClientOptions } from './transportCore.js';
+export type TcpTlsOptions = Pick<ConnectionOptions, 'ca' | 'cert' | 'key' | 'pfx' | 'passphrase' | 'crl' | 'servername' | 'ALPNProtocols' | 'minVersion' | 'maxVersion' | 'ciphers' | 'sigalgs' | 'ecdhCurve' | 'secureContext'>;
+export interface TcpClientOptions extends ByteClientOptions<Buffer> {
+    host: string;
+    port?: number;
+    tls?: TcpTlsOptions;
+}
+export declare function createTcpClient(options: Readonly<TcpClientOptions>): ClientFactory<Buffer>;
+
+## transportCore.d.ts
+import { type NativeWriteLimits } from './nativeWriteBudget.js';
+import { type PortableOptions } from './portable.js';
+import { type WillOptions } from './will.js';
+import { type SessionState } from './sessionState.js';
+export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array> extends Omit<PortableOptions<Bytes>, 'will' | 'password' | 'cleanStart' | 'sessionExpiryInterval' | 'session' | 'adoptBrokerSession' | 'maximumPacketSize' | 'toBytes'>, SessionOptions, NativeWriteLimits {
+    password?: string | Uint8Array;
+    signal?: AbortSignal;
+    maxPacketBytes?: number;
+    will?: WillOptions;
+    outboundTopicAliasMaximum?: number;
+    inboundTopicAliasMaximum?: number;
+}
+export interface SessionOptions {
+    cleanStart?: boolean;
+    sessionExpiryInterval?: number;
+    sessionState?: SessionState;
+    adoptBrokerSession?: boolean;
+}
+
+## util/bytes.d.ts
+export type ReadonlyBytes = Readonly<Uint8Array<Readonly<ArrayBufferLike>>>;
+
+## websocketClient.d.ts
+import type { Agent } from 'node:http';
+import type { ConnectionOptions } from 'node:tls';
+import type { ClientFactory } from './session.js';
+import { type ByteClientOptions } from './transportCore.js';
+type WebSocketTlsOptions = Pick<ConnectionOptions, 'ca' | 'cert' | 'key' | 'pfx' | 'passphrase' | 'crl' | 'minVersion' | 'maxVersion' | 'ciphers' | 'sigalgs' | 'ecdhCurve' | 'secureContext'>;
+export interface WebSocketClientOptions extends ByteClientOptions<Buffer>, WebSocketTlsOptions {
+    url: string | URL;
+    agent?: Agent;
+    headers?: Record<string, string>;
+    maxWebSocketMessageBytes?: number;
+}
+export declare function createWebSocketClient(options: Readonly<WebSocketClientOptions>): ClientFactory<Buffer>;
+
+## websocketOptions.d.ts
+export interface WebSocketOptions {
+    signal?: AbortSignal;
+    timeoutMs?: number;
+}
+
+## will.d.ts
+import type { MessageProperties } from './messageProperties.js';
+export interface WillMessage<Payload extends string | Uint8Array = Uint8Array> extends Omit<MessageProperties, 'subscriptionIdentifiers'> {
+    topic: string;
+    payload: Payload;
+    qos?: 0 | 1 | 2;
+    retain?: boolean;
+    delayInterval?: number;
+}
+export type WillOptions = WillMessage<string | Uint8Array>;
+
+## wireCodec.d.ts
+import { type WillMessage } from './will.js';
+import { type ReadonlyBytes } from './util/bytes.js';
+import { type UserProperty } from './wireProperties.js';
+export type { UserProperty } from './wireProperties.js';
+interface Properties {
+    userProperties?: readonly UserProperty[];
+}
+type PublishFields = Properties & {
+    cmd: 'publish';
+    topic: string;
+    payload: Uint8Array;
+    retain?: boolean;
+    payloadFormatIndicator?: 0 | 1;
+    messageExpiryInterval?: number;
+    contentType?: string;
+    responseTopic?: string;
+    correlationData?: Uint8Array;
+    subscriptionIdentifiers?: readonly number[];
+};
+type Acknowledgment<Command extends string> = Properties & {
+    cmd: Command;
+    messageId: number;
+    reasonCode: number;
+    reasonString?: string;
+};
+export type WirePacket = (Properties & {
+    cmd: 'connect';
+    clientId: string;
+    cleanStart?: boolean;
+    keepAlive?: number;
+    receiveMaximum?: number;
+    maximumPacketSize?: number;
+    sessionExpiryInterval?: number;
+    username?: string;
+    password?: Uint8Array;
+    will?: WillMessage;
+}) | (Properties & {
+    cmd: 'connack';
+    sessionPresent: boolean;
+    reasonCode: number;
+    receiveMaximum?: number;
+    maximumQoS?: number;
+    topicAliasMaximum?: number;
+    assignedClientIdentifier?: string;
+    sessionExpiryInterval?: number;
+    serverKeepAlive?: number;
+    authenticationMethod?: string;
+    authenticationData?: Uint8Array;
+    responseInformation?: string;
+    serverReference?: string;
+    reasonString?: string;
+    retainAvailable?: boolean;
+    maximumPacketSize?: number;
+    wildcardSubscriptionAvailable?: boolean;
+    subscriptionIdentifiersAvailable?: boolean;
+    sharedSubscriptionAvailable?: boolean;
+}) | (PublishFields & ({
+    qos?: 0;
+    messageId?: never;
+    dup?: never;
+} | {
+    qos: 1 | 2;
+    messageId: number;
+    dup?: boolean;
+})) | Acknowledgment<'puback'> | Acknowledgment<'pubrec'> | Acknowledgment<'pubrel'> | Acknowledgment<'pubcomp'> | (Properties & {
+    cmd: 'subscribe';
+    messageId: number;
+    topics: readonly string[];
+    qos?: 0 | 1 | 2;
+    noLocal?: boolean;
+    retainAsPublished?: boolean;
+    retainHandling?: 0 | 1 | 2;
+    subscriptionIdentifier?: number;
+}) | (Properties & {
+    cmd: 'suback';
+    messageId: number;
+    granted: readonly number[];
+    reasonString?: string;
+}) | (Properties & {
+    cmd: 'unsubscribe';
+    messageId: number;
+    topics: readonly string[];
+}) | (Properties & {
+    cmd: 'unsuback';
+    messageId: number;
+    granted: readonly number[];
+    reasonString?: string;
+}) | (Properties & {
+    cmd: 'disconnect';
+    reasonCode?: number;
+    reasonString?: string;
+    serverReference?: string;
+}) | {
+    cmd: 'pingreq';
+} | {
+    cmd: 'pingresp';
+};
+export declare const clientOnlyCommands: readonly ["connect", "subscribe", "unsubscribe", "pingreq"];
+export declare const brokerOnlyCommands: readonly ["connack", "suback", "unsuback", "pingresp"];
+export type ClientPacket = Exclude<WirePacket, {
+    cmd: (typeof brokerOnlyCommands)[number];
+}>;
+export type BrokerPacket = Exclude<WirePacket, {
+    cmd: (typeof clientOnlyCommands)[number];
+}>;
+export declare function encodePacket(packet: Readonly<WirePacket>, { sharedSubscriptions }?: Readonly<{
+    sharedSubscriptions?: boolean;
+}>): Uint8Array<ArrayBuffer>;
+type PacketBytes = Readonly<Pick<Uint8Array, 'length' | 'subarray'>> & {
+    readonly [index: number]: number;
+};
+type PacketBatch = WirePacket[] | {
+    packets: WirePacket[];
+    error: Error;
+};
+export declare class PacketDecoder {
+    constructor({ maxPacketBytes }?: Readonly<{
+        maxPacketBytes?: number;
+    }>);
+    push(bytes: ReadonlyBytes): WirePacket[];
+    pushBatch(bytes: PacketBytes): PacketBatch;
+    finish(): void;
+}
+
+## wireProperties.d.ts
+export type UserProperty = readonly [key: string, value: string];
+
+## ws.d.ts
+export { createWebSocketClient } from './websocketClient.js';
+export type { WebSocketClientOptions } from './websocketClient.js';
+export type { WillOptions } from './will.js';
+export type { ConnectionInfo } from './session.js';
+export type { SubscribeResult } from './session.js';
+export type { SubscriptionHandler } from './session.js';
+export type { SubscriptionMessage } from './session.js';
+export type { UnsubscribeResult } from './session.js';
