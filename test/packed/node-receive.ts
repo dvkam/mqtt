@@ -55,7 +55,8 @@ for (const mode of [
     }
   }
   assert.ok(isMqttError(failure, 'ERR_MQTT_RECEIVE_LIMIT'));
-  assert.partialDeepStrictEqual(failure.cause, { code: 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH' });
+  assert.ok(failure.cause instanceof RangeError && 'code' in failure.cause);
+  assert.equal(failure.cause.code, 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH');
   assert.equal(delivered, 0);
 }
 console.log('packed Node WebSocket receive limits passed');
