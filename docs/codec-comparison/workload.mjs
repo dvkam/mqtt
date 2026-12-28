@@ -186,18 +186,25 @@ function operation({ name, label, task }) {
 
 // Make results escape in both runtimes without retaining the entire timed batch.
 const recent = new Array(64);
-let run;
-export function prepare(row) {
-  run = operation(row);
-  batch(5000);
+const operations = [];
+export function prepare({ row, index }) {
+  operations[index] = operation(row);
+  batch({ index, duration: 200, minimum: 10000 });
 }
 
-export function batch(count) {
+export function batch({ index, duration = 0, minimum = 0 }) {
+  const run = operations[index];
   const start = performance.now();
-  for (let i = 0; i < count; i++) recent[i % 64] = run();
-  const elapsed = performance.now() - start;
+  let elapsed;
+  let count = 0;
+  // Read the clock between blocks so the fastest adapters spend little time checking it.
+  do {
+    const end = duration === 0 ? minimum : count + 512;
+    for (; count < end; count++) recent[count % 64] = run();
+    elapsed = performance.now() - start;
+  } while (count < minimum || elapsed < duration);
   check(recent[0] !== undefined, 'Missing result');
-  return elapsed;
+  return { count, elapsed };
 }
 
 // Separate frames model a caller that releases each input after decoding. Using one shared wire buffer would

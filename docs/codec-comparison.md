@@ -69,43 +69,83 @@ The runner reuses a decoder and a prepared input for each timed case. mqtt-packe
 
 For A and B the runner checks each encoder's bytes against the fixed input. Only mqtt-packet offers a stream writer among these entries. Its six writes for A and ten for B concatenate to the same bytes as `generate`. The timed sink counts bytes without joining chunks or writing to a socket. The other three encoders return one byte array. C is left out of the write comparison because two decoded packets have lost a property.
 
-Each cell gives thousands of operations per second and sampled bytes per operation. The rate uses the median elapsed time of five batches after 5,000 warm-up operations. Each batch has 10,000 operations, or 100,000 for the adapter. A separate batch uses the V8 heap sampler at a 1,024-byte interval with collected objects included. Sampling estimates allocations and can miss the backing stores of byte arrays. Small timing differences can change between runs. A dash means that the operation was omitted.
+Each case warms up for at least 200 ms and 10,000 operations. Each runtime then runs eight rounds. Every case gets one batch per round, and the order reverses in every second round. The runner checks the clock every 512 operations and stops a batch after at least 75 ms. The two runtimes run one at a time. The measurement held the machine's shared benchmark lock throughout.
 
-### Node
+The throughput tables show the median of the eight rates in thousands of operations per second. The brackets give the lowest and highest rates. The ranges describe these eight batches only. A dash means that the operation was omitted.
 
-| Packet | Codec | Whole decode | Split decode | Adapter | Encode | Stream write |
-| --- | --- | ---: | ---: | ---: | ---: | ---: |
-| A | This codec | 332 / 1,440 | 358 / 1,459 | Identity | 608 / 349 | - |
-| A | mqtt-packet | 144 / 2,800 | 282 / 3,222 | 24,064 / 100 | 531 / 2,142 | 969 / 1,388 |
-| A | u8-mqtt-packet | 94 / 2,825 | 84 / 3,218 | 7,095 / 100 | 93 / 2,078 | - |
-| A | Opifex | 1,317 / 736 | - | 12,548 / 100 | 249 / 1,389 | - |
-| B | This codec | 771 / 1,664 | 643 / 1,801 | Identity | 870 / 403 | - |
-| B | mqtt-packet | 298 / 3,914 | 264 / 4,645 | 11,355 / 100 | 333 / 3,096 | 327 / 2,341 |
-| B | u8-mqtt-packet | 55 / 4,487 | 48 / 4,562 | 7,102 / 102 | 71 / 4,011 | - |
-| B | Opifex | 1,353 / 783 | - | 15,971 / 101 | 397 / 1,994 | - |
-| C | This codec | 429 / 1,833 | 329 / 1,967 | Identity | - | - |
-| C | mqtt-packet | 144 / 6,695 | 152 / 7,050 | 1,259 / 965 | - | - |
-| C | u8-mqtt-packet | 47 / 6,036 | 44 / 6,116 | 1,179 / 957 | - | - |
-| C | Opifex | 281 / 1,680 | - | 11,301 / 100 | - | - |
+The runner waits until the last timing round before it starts the V8 heap sampler. It samples a separate batch of 10,000 operations, or 100,000 for the adapter, at a 1,024-byte interval with collected objects included. The sampled bytes per operation estimate allocations and can miss the backing stores of byte arrays. The [retained bytes](#bytes-retained-per-publication) include that storage.
 
-### Chromium
+Opifex decoded whole packet A fastest in both runtimes. It takes a complete frame and borrows the payload. This codec encoded B into a byte array fastest in both runtimes. In each of these comparisons, even the lowest rate exceeded the other codecs' highest rates. The stream writer does different work because its sink never joins the chunks. These measurements do not predict the rate over a socket.
+
+All six comparisons for A gave a lower median for split decoding. For B and C the split median was higher in five cases. Those were this codec in Node for B and C, mqtt-packet in Chromium for B and C, and u8-mqtt-packet in Chromium for C. In each case the ranges overlap and both orders occurred across the eight rounds. For example, on B in Node this codec handled 25% more split packets than whole packets in the first round and 17% fewer in the third. The timing varies enough to reverse the comparison. These batches give no evidence of a consistent advantage for splitting the input.
+
+### Node throughput
 
 | Packet | Codec | Whole decode | Split decode | Adapter | Encode | Stream write |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| A | This codec | 621 / 783 | 578 / 800 | Identity | 1,111 / 187 | - |
-| A | mqtt-packet | 265 / 1,662 | 235 / 1,884 | 28,571 / 50 | 216 / 1,926 | 746 / 1,046 |
-| A | u8-mqtt-packet | 117 / 1,424 | 151 / 1,691 | 10,204 / 52 | 131 / 1,065 | - |
-| A | Opifex | 1,389 / 393 | - | 11,905 / 52 | 294 / 734 | - |
-| B | This codec | 581 / 928 | 588 / 1,015 | Identity | 1,449 / 224 | - |
-| B | mqtt-packet | 151 / 2,379 | 135 / 2,520 | 8,772 / 51 | 163 / 2,939 | 377 / 1,726 |
-| B | u8-mqtt-packet | 80 / 2,336 | 73 / 2,333 | 8,264 / 52 | 88 / 2,088 | - |
-| B | Opifex | 1,587 / 429 | - | 13,699 / 52 | 296 / 1,040 | - |
-| C | This codec | 552 / 1,017 | 559 / 1,097 | Identity | - | - |
-| C | mqtt-packet | 85 / 4,800 | 87 / 4,887 | 1,656 / 497 | - | - |
-| C | u8-mqtt-packet | 47 / 2,930 | 48 / 2,912 | 1,490 / 498 | - | - |
-| C | Opifex | 256 / 931 | - | 16,393 / 51 | - | - |
+| A | This codec | 421 [347, 553] | 415 [237, 504] | Identity | 863 [646, 1,085] | - |
+| A | mqtt-packet | 334 [281, 451] | 294 [204, 389] | 8,797 [5,609, 11,889] | 650 [530, 875] | 1,309 [1,189, 1,852] |
+| A | u8-mqtt-packet | 104 [98, 138] | 91 [85, 122] | 7,371 [6,921, 9,362] | 109 [94, 153] | - |
+| A | Opifex | 1,780 [1,717, 2,195] | - | 12,258 [11,782, 16,012] | 316 [222, 429] | - |
+| B | This codec | 405 [333, 565] | 507 [343, 640] | Identity | 1,406 [1,299, 1,895] | - |
+| B | mqtt-packet | 275 [175, 363] | 238 [147, 321] | 8,226 [7,150, 11,414] | 401 [387, 541] | 698 [617, 861] |
+| B | u8-mqtt-packet | 38 [36, 75] | 38 [34, 59] | 6,248 [5,956, 8,890] | 65 [43, 87] | - |
+| B | Opifex | 1,292 [686, 1,804] | - | 11,210 [9,419, 15,417] | 378 [325, 422] | - |
+| C | This codec | 388 [367, 460] | 408 [366, 484] | Identity | - | - |
+| C | mqtt-packet | 156 [154, 158] | 146 [145, 149] | 1,152 [1,091, 1,213] | - | - |
+| C | u8-mqtt-packet | 35 [31, 46] | 33 [29, 47] | 1,045 [570, 1,199] | - | - |
+| C | Opifex | 430 [217, 444] | - | 12,449 [1,942, 12,884] | - | - |
 
-In both runtimes Opifex decoded whole packets A and B fastest. It works on a complete frame and borrows the payload. This codec decoded C fastest and kept all three User Properties. It also produced the most complete byte arrays per second for A and B. The stream writer does different work because its sink never joins the chunks. These results do not predict the rate over a socket.
+### Chromium throughput
+
+| Packet | Codec | Whole decode | Split decode | Adapter | Encode | Stream write |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| A | This codec | 675 [616, 942] | 648 [581, 878] | Identity | 1,029 [771, 1,282] | - |
+| A | mqtt-packet | 205 [183, 255] | 179 [169, 231] | 12,479 [11,687, 16,698] | 223 [177, 309] | 694 [551, 1,098] |
+| A | u8-mqtt-packet | 146 [80, 186] | 119 [113, 154] | 7,702 [6,668, 10,342] | 118 [67, 153] | - |
+| A | Opifex | 1,417 [1,096, 1,761] | - | 11,732 [8,492, 16,985] | 295 [221, 394] | - |
+| B | This codec | 647 [255, 739] | 576 [405, 806] | Identity | 1,920 [1,439, 2,229] | - |
+| B | mqtt-packet | 153 [143, 199] | 160 [158, 185] | 10,476 [7,612, 11,947] | 117 [94, 127] | 257 [116, 278] |
+| B | u8-mqtt-packet | 81 [30, 83] | 77 [63, 78] | 6,851 [2,574, 7,475] | 73 [67, 75] | - |
+| B | Opifex | 1,065 [687, 1,244] | - | 10,895 [10,207, 11,713] | 287 [243, 297] | - |
+| C | This codec | 538 [362, 604] | 537 [203, 587] | Identity | - | - |
+| C | mqtt-packet | 79 [33, 86] | 83 [53, 86] | 1,466 [1,249, 1,732] | - | - |
+| C | u8-mqtt-packet | 42 [24, 55] | 49 [46, 55] | 1,382 [1,104, 1,543] | - | - |
+| C | Opifex | 333 [276, 352] | - | 12,203 [3,277, 12,964] | - | - |
+
+### Node sampled bytes per operation
+
+| Packet | Codec | Whole decode | Split decode | Adapter | Encode | Stream write |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| A | This codec | 1,407 | 1,923 | Identity | 670 | - |
+| A | mqtt-packet | 3,366 | 3,785 | 101 | 2,265 | 1,449 |
+| A | u8-mqtt-packet | 2,790 | 3,266 | 102 | 2,098 | - |
+| A | Opifex | 851 | - | 102 | 1,985 | - |
+| B | This codec | 1,810 | 1,823 | Identity | 711 | - |
+| B | mqtt-packet | 4,235 | 4,715 | 102 | 3,171 | 2,398 |
+| B | u8-mqtt-packet | 4,503 | 4,531 | 99 | 4,003 | - |
+| B | Opifex | 884 | - | 100 | 2,438 | - |
+| C | This codec | 1,897 | 2,043 | Identity | - | - |
+| C | mqtt-packet | 6,869 | 7,530 | 961 | - | - |
+| C | u8-mqtt-packet | 6,043 | 6,062 | 960 | - | - |
+| C | Opifex | 1,723 | - | 101 | - | - |
+
+### Chromium sampled bytes per operation
+
+| Packet | Codec | Whole decode | Split decode | Adapter | Encode | Stream write |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| A | This codec | 808 | 817 | Identity | 343 | - |
+| A | mqtt-packet | 1,801 | 2,026 | 52 | 1,975 | 1,087 |
+| A | u8-mqtt-packet | 1,435 | 1,698 | 52 | 1,071 | - |
+| A | Opifex | 431 | - | 51 | 853 | - |
+| B | This codec | 941 | 1,006 | Identity | 357 | - |
+| B | mqtt-packet | 2,317 | 2,416 | 52 | 2,950 | 1,738 |
+| B | u8-mqtt-packet | 2,308 | 2,320 | 52 | 2,074 | - |
+| B | Opifex | 472 | - | 52 | 1,202 | - |
+| C | This codec | 1,007 | 1,119 | Identity | - | - |
+| C | mqtt-packet | 4,880 | 4,988 | 499 | - | - |
+| C | u8-mqtt-packet | 2,895 | 2,968 | 498 | - | - |
+| C | Opifex | 917 | - | 52 | - | - |
 
 ### Bytes retained per publication
 
@@ -113,12 +153,12 @@ A separate run held 8,192 adapted results at once. Each decode received a fresh 
 
 | Codec | Node A | Node B | Node C | Chromium A | Chromium B | Chromium C |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| This codec | 395 | 434 | 674 | 282 | 245 | 362 |
-| mqtt-packet | 353 | 349 | 624 | 300 | 247 | 324 |
-| u8-mqtt-packet | 451 | 433 | 532 | 303 | 248 | 349 |
-| Opifex | 439 | 433 | 632 | 299 | 245 | 382 |
+| This codec | 402 | 434 | 673 | 282 | 245 | 362 |
+| mqtt-packet | 356 | 355 | 624 | 300 | 247 | 324 |
+| u8-mqtt-packet | 451 | 433 | 533 | 303 | 248 | 349 |
+| Opifex | 444 | 433 | 633 | 299 | 245 | 382 |
 
-The [observations](codec-comparison/results.jsonl) include the decode outcomes, the elapsed time in milliseconds for each of the five batches and the two memory readings per batch. These runs exclude transport, session and broker work.
+The [observations](codec-comparison/results.jsonl) include the decode outcomes, the operation count and elapsed milliseconds for each of the eight batches and the before and after readings for each retention measurement. These runs exclude transport, session and broker work.
 
 ## Earlier comparison with a parser overlay
 

@@ -44,7 +44,7 @@ try {
     await measure(
       'chromium',
       (row) => page.evaluate((item) => comparison.prepare(item), row),
-      (count) => page.evaluate((n) => comparison.batch(n), count),
+      (request) => page.evaluate((item) => comparison.batch(item), request),
       (row) => page.evaluate((item) => comparison.hold(item), row),
       (method, options) => protocol.send(method, options),
     );
@@ -84,28 +84,35 @@ async function measure(runtime, prepare, batch, hold, send) {
     }
     return;
   }
-  for (const row of local.cases()) {
-    const count = row.task === 'adapt' ? 100000 : 10000;
-    await prepare(row);
-    const times = [];
-    for (let i = 0; i < 5; i++) times.push(await batch(count));
+  const rows = local.cases();
+  const order = rows.map((row, index) => ({ row, index, batches: [] }));
+  for (const { row, index } of order) await prepare({ row, index });
+  // Alternate which codec goes first. Keep the sampler off until all timing rounds finish.
+  for (let round = 0; round < 8; round++) {
+    for (const { index, batches } of round % 2 === 0 ? order : order.toReversed()) {
+      batches.push(await batch({ index, duration: 75 }));
+    }
+  }
+  for (const { row, index, batches } of order) {
+    const minimum = row.task === 'adapt' ? 100000 : 10000;
     await send('HeapProfiler.startSampling', {
       samplingInterval: 1024,
       includeObjectsCollectedByMajorGC: true,
       includeObjectsCollectedByMinorGC: true,
     });
-    await batch(count);
+    const { count } = await batch({ index, minimum });
     const { profile } = await send('HeapProfiler.stopSampling');
     const allocated = profile.samples.reduce((sum, sample) => sum + sample.size, 0);
-    const median = times.toSorted((a, b) => a - b)[2];
-    assert.ok(median > 0);
+    const rates = batches.map(({ count, elapsed }) => (count * 1000) / elapsed).sort((a, b) => a - b);
     console.log(
       JSON.stringify({
         runtime,
         ...row,
-        count,
-        times,
-        perSecond: Math.round((count * 1000) / median),
+        batches,
+        perSecond: Math.round((rates[3] + rates[4]) / 2),
+        low: Math.round(rates[0]),
+        high: Math.round(rates.at(-1)),
+        sampleCount: count,
         sampledBytes: Math.round(allocated / count),
       }),
     );
