@@ -71,6 +71,8 @@ test.each(['oversized-connect', 'suback-overflow', 'ping-overflow', 'partial-ove
       expect(laterFailure).toBe(mode === 'oversized-connect' ? undefined : failure);
       expect(failure).toBeInstanceOf(RangeError);
       expect(failure).toMatchObject({ message: 'WebSocket receive message limit exceeded' });
+      // Reason 0x95 names an MQTT packet that is too large, and every packet of this message can fit.
+      expect(failure).not.toHaveProperty('reasonCode');
       expect(onMessage).not.toHaveBeenCalled();
       let largestDecodedMessage = 0;
       for (const [chunk] of push.mock.calls) largestDecodedMessage = Math.max(largestDecodedMessage, chunk.byteLength);

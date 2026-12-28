@@ -71,6 +71,11 @@ export function isMqttError<Code extends MqttErrorCode = MqttErrorCode>(
  */
 export class ReceiveLimitError extends RangeError {}
 
+/** A packet over `maxPacketBytes`. `reasonCode` is the DISCONNECT reason when CONNECT announced the limit: Packet too large. */
+export class PacketLimitError extends ReceiveLimitError {
+  readonly reasonCode = 0x95;
+}
+
 /** `reason` when it is an Error. Otherwise an ERR_MQTT_TRANSPORT error that keeps the value as its cause. */
 export function transportFailure(reason: unknown, message: string): Error {
   return reason instanceof Error ? reason : new MqttError('ERR_MQTT_TRANSPORT', message, { cause: reason });

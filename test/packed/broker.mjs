@@ -125,9 +125,8 @@ try {
   assert.ok(qos === '0' || qos === '1', 'MQTT_TEST_QOS must be 0 or 1');
   /** @type {{qos: 1} | undefined} */
   const publishOptions = qos === '1' ? { qos: 1 } : undefined;
-  const start = performance.now();
-  for (let index = 0; index < iterations; index++) {
-    const started = performance.now();
+  /** @param {string} payload */
+  const echo = async (payload) => {
     const received = new Promise(
       /** @param {(packet: EchoPacket | undefined) => void} resolve */ (resolve) => {
         receive = resolve;
@@ -137,17 +136,22 @@ try {
       receive?.(undefined);
     }, 3000);
     try {
-      await client.publish('ci/echo', String(index), publishOptions);
+      await client.publish('ci/echo', payload, publishOptions);
       const packet = await received;
       assert.ok(packet, 'MQTT echo timed out');
       assert.equal(packet.topic, 'ci/echo');
-      assert.equal(packet.payload.toString(), String(index));
+      assert.equal(packet.payload.toString(), payload);
       assert.equal(packet.qos, 0);
-      samples.push(performance.now() - started);
     } finally {
       clearTimeout(timer);
       receive = undefined;
     }
+  };
+  const start = performance.now();
+  for (let index = 0; index < iterations; index++) {
+    const started = performance.now();
+    await echo(String(index));
+    samples.push(performance.now() - started);
   }
   const elapsed = performance.now() - start;
   samples.sort((leftMilliseconds, rightMilliseconds) => leftMilliseconds - rightMilliseconds);
@@ -162,6 +166,9 @@ try {
       p99Ms: samples[Math.ceil(samples.length * 0.99) - 1],
     }),
   );
+  // The client announces its 4,096 bytes in CONNECT. Mosquitto discards the larger publication, so the next echo arrives.
+  await client.publish('ci/echo', 'x'.repeat(5000), publishOptions);
+  await echo('after the oversized publication');
   const cancellation = new Error('packed active cancellation');
   await client.unsubscribe('ci/echo');
   const ping = client.ping().catch((/** @type {unknown} */ error) => error);

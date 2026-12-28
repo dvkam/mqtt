@@ -78,7 +78,7 @@ export interface PacketTransport<Bytes extends Uint8Array = Uint8Array> {
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. A transport's close listener receives `error` as its own and may write its message (`PacketErrorMessageIsWritable` in test/types/mutable-contracts.ts). A read-only parameter type in this public declaration would be false.
     onClose: (error: Error) => void,
     /** Report a decoder rejection while the transport can still write DISCONNECT. */
-    onProtocolError?: (error: Readonly<ProtocolInputError>) => void,
+    onProtocolError?: (error: Readonly<Error & { reasonCode: number }>) => void,
   ): () => void;
   /** Forced closure must promptly release pending I/O and settle. */
   close(force?: boolean): Promise<void>;
@@ -105,6 +105,8 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
    * `receiveMaximum` times `maxPacketBytes`. Defaults to 1.
    */
   receiveMaximum?: number;
+  /** The largest packet the transport accepts, sent as the CONNECT Maximum Packet Size. Without it CONNECT has none. */
+  maximumPacketSize?: number;
   /**
    * The lease on the state that keeps unfinished QoS 1 and QoS 2 exchanges across connections. The client releases it
    * when the connection ends.
@@ -534,6 +536,7 @@ class PortableClient<Bytes extends Uint8Array> {
         password: this.options.password,
         ...(this.will === undefined ? {} : { will: this.will }),
         ...(this.acknowledgedQos > 0 ? { receiveMaximum: this.receiveMaximum } : {}),
+        ...(this.options.maximumPacketSize === undefined ? {} : { maximumPacketSize: this.options.maximumPacketSize }),
       },
       (ack) => ack.cmd === 'connack',
     );
@@ -1430,7 +1433,7 @@ class PortableClient<Bytes extends Uint8Array> {
       );
   }
 
-  private rejectProtocolInput(error: Readonly<ProtocolInputError>): void {
+  private rejectProtocolInput(error: Readonly<Error & { reasonCode: number }>): void {
     if (this.failure) return;
     const notice = this.activation !== 'opening' && !this.closing ? error.reasonCode : undefined;
     void this.abort(error, notice).catch(() => {});
