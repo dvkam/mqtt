@@ -6,11 +6,41 @@ The workflow pulls the image with a 180-second deadline before starting the ten-
 
 The required checks cover the public MQTT 5 clients, unknown CA, hostname mismatch, client certificates and the proxy paths. They use the existing consumer deadlines and preserve their exit status. Scheduled browser tools still use the runner's package setup.
 
+## Capability map
+
+The [CI workflow](../.github/workflows/ci.yml) runs the installed package against local brokers. `packed-consumer` requires Mosquitto. The optional `packed-emqx` job uses the same tarball. The browser jobs build their own tarball from the same commit. They run on pull requests that touch the paths in `browser-changes`, on a schedule and on request. No job needs a hosted MQTT service.
+
+| Capability | What the check exercises |
+| --- | --- |
+| Node TCP, WS and the MQTT 5 handshake | [The echo check](../test/packed/broker.mjs) connects to both brokers on both transports, subscribes, publishes, pings and unsubscribes. |
+| Node TLS, WSS, client certificates and proxies | [The Mosquitto launcher](../test/packed/mosquitto-ws.sh) checks trusted certificates, unknown issuers, wrong hostnames, missing client certificates and [proxies](../test/packed/websocket-proxy-check.ts). |
+| Browser WebSocket and the portable codec | [The Chromium check](../test/packed/websocket-session-check.ts) runs [the browser client and codec](../test/packed/websocket-session.mjs) over WS with both brokers. Mosquitto also covers WSS and certificate failures. |
+| Custom byte transports | [The Node client](../test/packed/custom-transport.mjs) uses a TCP stream to Mosquitto. [The portable client](../test/packed/browser.mjs) uses a scripted transport in the browser jobs. |
+| Credentials and refusals | [The browser client in Node](../test/packed/browser-password.mjs) checks text, bytes, wrong and missing passwords against Mosquitto. [EMQX](../test/packed/emqx-container.sh) refuses long Client Identifiers on TCP and WS. |
+| QoS 0 and 1, Receive Maximum and cancellation | [The echo check](../test/packed/broker.mjs) checks message order with a pending QoS 1 handler and aborts a live session on each broker. [Receive Maximum tests](../test/receive-maximum.test.ts) exercise larger windows and excess packets. |
+| QoS 2, Clean Start and Session Expiry | [The EMQX check](../test/packed/session-state.ts) resumes a subscription and receives queued and retained messages on TCP and WS. [The Mosquitto check](../test/packed/qos2.mjs) drops each acknowledgment in both directions and checks adoption of an existing session. See the [EMQX limitations](#emqx-611-limitations). |
+| Retain, byte payloads and PUBLISH properties | [The TCP check](../test/packed/publish-properties.mjs) sends binary data, a Response Topic, Correlation Data, Content Type, expiry and repeated User Properties through both brokers. [The property tests](../test/publish-options.test.ts) cover Payload Format Indicator. |
+| Topic Aliases | [The wire check](../test/bench/wire-bytes.ts) requires compact packets in both directions on EMQX. [Mosquitto sent full topic names](#differences-between-the-brokers). |
+| Subscription options and routing | [The echo check](../test/packed/broker.mjs) exercises No Local, Retain As Published, all Retain Handling values and overlapping filters with separate handlers on both brokers. [Scripted tests](../test/subscribe-options.test.ts) cover shared filters and unsupported capabilities. |
+| Broker limits | [The CONNACK tests](../test/connack-agreement.test.ts) check the negotiated values. Scripted peers limit [Maximum QoS and Receive Maximum](../test/qos1-publish.test.ts), [retained messages](../test/publish-options.test.ts) and [outgoing packet size](../test/maximum-packet-size.test.ts). |
+| Framing and incoming limits | [The echo check](../test/packed/broker.mjs) verifies that each broker skips an oversized message and delivers the next one. [Node](../test/node-receive-limit.test.ts) and [browser](../test/browser-receive-limit.test.ts) tests send oversized input to the client. |
+| Diagnostics | [The portable tests](../test/portable.test.ts) check that diagnostics carry only connection states and packet commands. [The browser tests](../test/browser-core-changes.test.ts) check that the password stays out. |
+| Keep Alive, timeouts and errors | [A scripted TCP peer](../test/packed/server-keep-alive.mjs) sets Server Keep Alive. [The recovery check](../test/packed/first-connection-recovery.mjs) withholds CONNACK. [Error tests](../test/mqtt-error.test.ts) check codes and whether a session can continue. |
+| Backpressure and concurrent operations | Scripted tests control [subscription replies](../test/concurrent-subscriptions.test.ts), [publication limits](../test/outgoing-admission.test.ts), [waiting publishes](../test/publish-wait.test.ts) and [native write space](../test/native-wait.test.ts). |
+| Will and graceful shutdown | [The Will check](../test/packed/will-scenario.mjs) covers a normal disconnect, a dropped connection and reason 4 on both brokers. Scripted tests hold [QoS 1](../test/qos1-publish.test.ts) and [QoS 2](../test/qos2-publish.test.ts) acknowledgments during the drain. |
+| Reconnect and recovery | A proxy drops TCP to Mosquitto for [subscription restoration](../test/packed/reconnect.mjs) and [session resumption](../test/packed/session-resume.mjs). [The restart check](../test/packed/emqx-restart.ts) restarts EMQX itself. [Page lifecycle checks](../test/packed/page-lifecycle.sh) use Mosquitto. |
+
+The [MQTT 5 profile](mqtt5-profile.md) lists the individual protocol rules and the tests for malformed packets.
+
 ## A second MQTT 5 broker
 
 The optional `packed-emqx` job downloads the tarball that `packed-consumer` tested. It installs the tarball and `ws` in a fresh directory. [The launcher](../test/packed/emqx-container.sh) starts one EMQX 6.1.1 container on two ephemeral loopback ports. It waits for a successful MQTT connection on each port and removes the container even when a check fails.
 
 On TCP and WebSocket the clients exchange messages at QoS 0, 1 and 2. They check handlers for overlapping filters, Will delivery and the packet size limit. A subscriber disconnects and a publisher sends a QoS 2 message while the subscriber is away. The subscriber resumes with the same `createSessionState()` object. Its handler gets the queued message without another SUBSCRIBE. After the subscriber unsubscribes, the publisher sends a retained message. A new subscription gets that message with RETAIN set.
+
+EMQX limits Client Identifiers to 64 bytes in this fixture. On each transport the client checks that a 65-byte identifier gets `ERR_MQTT_REFUSED` with reason `0x85` and that 64 bytes connect. The Chromium job starts its own EMQX container for the browser session and Will checks.
+
+The last TCP check keeps a reconnecting client alive across a container restart. Docker can change the host port. The check waits for the new startup banner, reads the current port and calls `retryNow()`. It requires a new session, a successful SUBACK and an echo on the same topic as before the restart. This checks subscription restoration. The separate session resumption check leaves the broker running.
 
 ### Differences between the brokers
 
@@ -45,6 +75,13 @@ The Linux launcher tests check the digest, network mode, user, read-only mount, 
 For EMQX, start with a clean consumer directory that contains the installed tarball and the version of `ws` in `devDependencies`. Run these commands from the checkout.
 
 ```sh
-cp test/packed/{broker.mjs,will.mjs,will-scenario.mjs,publish-properties.mjs,session-state.ts} test/bench/wire-bytes.ts "$consumer/"
+cp test/packed/{broker.mjs,will.mjs,will-scenario.mjs,publish-properties.mjs,session-state.ts,emqx-restart.ts} test/bench/wire-bytes.ts "$consumer/"
 bash test/packed/emqx-container.sh "$consumer"
+```
+
+For the browser check, install the checkout dependencies and Playwright Chromium, then use the same consumer directory.
+
+```sh
+cp test/packed/{native-websocket,websocket-session}.mjs "$consumer/"
+MQTT_TEST_CHROMIUM=1 bash test/packed/emqx-container.sh "$consumer"
 ```
