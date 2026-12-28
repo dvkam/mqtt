@@ -80,6 +80,25 @@ export type SubscriptionRestore = Readonly<
   )
 >;
 
+type Acknowledgment<Kind extends 'puback' | 'pubrec' | 'pubcomp'> = Readonly<{
+  /**
+   * The broker answered a publication that a resumed session continued. `puback` ends a QoS 1 publication that the
+   * session sent again. `pubrec` answers a QoS 2 PUBLISH that the session sent again. Below 0x80 the broker has the
+   * message and the session sends PUBREL. From 0x80 the broker refused it and the exchange ended. `pubcomp` ends a QoS 2
+   * publication, after a PUBREL that followed that `pubrec` or that the session sent again.
+   */
+  kind: Kind;
+  /** The topic it was published to. */
+  topic: string;
+  /** The Packet Identifier it was sent with. */
+  messageId: number;
+  /**
+   * The reason code of the PUBACK, PUBREC or PUBCOMP. Below 0x80 means the broker accepted the publication. A PUBCOMP
+   * carries 0, or 0x92 when the broker no longer knew the Packet Identifier, and both end the exchange.
+   */
+  reasonCode: number;
+}>;
+
 /** What `onReconnect` receives. */
 export type ReconnectEvent<Bytes extends Uint8Array = Uint8Array> =
   | Readonly<{
@@ -124,24 +143,9 @@ export type ReconnectEvent<Bytes extends Uint8Array = Uint8Array> =
        */
       dropped?: readonly UncertainPublication[];
     }>
-  | Readonly<{
-      /**
-       * The broker answered a publication that a resumed session continued. `puback` ends a QoS 1 publication that the
-       * session sent again. `pubrec` answers a QoS 2 PUBLISH that the session sent again. Below 0x80 the broker has the
-       * message and the session sends PUBREL. From 0x80 the broker refused it and the exchange ended. `pubcomp` ends a QoS 2
-       * publication, after a PUBREL that followed that `pubrec` or that the session sent again.
-       */
-      kind: 'puback' | 'pubrec' | 'pubcomp';
-      /** The topic it was published to. */
-      topic: string;
-      /** The Packet Identifier it was sent with. */
-      messageId: number;
-      /**
-       * The reason code of the PUBACK, PUBREC or PUBCOMP. Below 0x80 means the broker accepted the publication. A PUBCOMP
-       * carries 0, or 0x92 when the broker no longer knew the Packet Identifier, and both end the exchange.
-       */
-      reasonCode: number;
-    }>
+  | Acknowledgment<'puback'>
+  | Acknowledgment<'pubrec'>
+  | Acknowledgment<'pubcomp'>
   | Readonly<{
       /** An attempt failed or a session ended, and the client waits before the next attempt. */
       kind: 'retrying';
@@ -215,7 +219,7 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
 /** A client that opens a new session after each failure. */
 export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
   /** The state of the last session the client accepted, also while waiting or after it stopped. */
-  readonly sessionState?: SessionState;
+  readonly sessionState?: SessionState | undefined;
   /**
    * The current session, or the next one once it connects and its subscriptions are made. Repeated calls return the same
    * promise until that session ends. After the client stops, it rejects with the error of the `stopped` event, or with
@@ -337,6 +341,16 @@ function waiter<Bytes extends Uint8Array>(): Waiter<Bytes> {
   return { promise, resolve, reject };
 }
 
+type ClientCreator<Options, Bytes extends Uint8Array> = (options: Options) => ClientFactory<Bytes>;
+
+// Each attempt replaces the signal and observer. A resumed session can also replace the identifier, Clean Start and
+// session state. A factory must accept those values even if the caller supplied a narrower type.
+type AttemptOptions<Options> = {
+  [Key in keyof Options]:
+    | Options[Key]
+    | (Key extends 'signal' | 'onSessionEnd' | 'clientId' | 'cleanStart' | 'sessionState' ? Required<Reconnectable>[Key] : never);
+};
+
 /**
  * Keep a connection to the broker. `create` builds a fresh one-shot factory for each attempt, such as
  * `(options) => createTcpClient(options)`. After a CONNACK, the client makes `subscriptions` unless it knows that the
@@ -346,7 +360,7 @@ function waiter<Bytes extends Uint8Array>(): Waiter<Bytes> {
  * invalid, or when `resume` is set and `options` has no `sessionExpiryInterval` from 1 to 4,294,967,295.
  */
 export function createReconnectingClient<Options extends Reconnectable, Bytes extends Uint8Array = Uint8Array>(
-  create: (options: Options) => ClientFactory<Bytes>,
+  create: ClientCreator<AttemptOptions<Options>, Bytes>,
   options: Options,
   reconnect: Readonly<ReconnectOptions<Bytes>> = {},
 ): ReconnectingClient<Bytes> {
@@ -528,7 +542,7 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
       await userEnd?.(event);
     };
     let stored: readonly UncertainPublication[] = [];
-    let attemptOptions: Options = { ...options, onSessionEnd, signal };
+    let attemptOptions: AttemptOptions<Options> = { ...options, onSessionEnd, signal };
     if (shared !== undefined) {
       // A reset must replace the session under its assigned identifier, even if the first Clean Start goes unanswered.
       if (attemptOptions.clientId === '') assignedClientId ??= shared.state.clientId;

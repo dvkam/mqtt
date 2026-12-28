@@ -21,10 +21,10 @@ function gate() {
 }
 
 async function peer(
-  properties?: Readonly<{ receiveMaximum?: number; maximumQoS?: number }>,
+  properties?: Readonly<{ receiveMaximum?: number; maximumQoS?: 0 | 1 }>,
   limits?: Readonly<Pick<PortableOptions, 'maxPendingPublishes' | 'maxPendingPublishBytes' | 'timeoutMs'>>,
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This function writes to `reply` (Cannot assign to 'receiveMaximum' because it is a read-only property), and the rule accepts no parameter that is written, so the code would have to copy the value first.
-  afterConnack?: (reply: { receiveMaximum?: number; maximumQoS?: number }) => void,
+  afterConnack?: (reply: { receiveMaximum?: number; maximumQoS?: 0 | 1 }) => void,
 ) {
   // The session replaces both when it listens. A fixture that used one earlier would fail here.
   let receive: Parameters<PacketTransport['listen']>[0] = () => {

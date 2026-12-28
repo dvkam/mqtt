@@ -27,6 +27,8 @@ Each entry of `subscriptions` can have an `onMessage` [handler of its own](subsc
 
 The first argument can be `createTcpClient`, `createWebSocketClient`, `createBrowserClient` or a function such as `(options) => createTransportClient(transport, options)`. The client passes the options to it on every attempt. It replaces `onSessionEnd` and `signal` with its own. It calls the `onSessionEnd` you set after it has handled each session end. Each attempt receives `AbortSignal.any` of the `signal` you set and the client's own signal. An invalid value in the reconnect options makes `createReconnectingClient` itself throw `ERR_MQTT_INVALID_ARGUMENT`.
 
+A custom factory must accept the values that the client supplies on each attempt. For example, take an ordinary `AbortSignal` even if your original signal has extra fields. With `resume`, the client can also replace `clientId`, `cleanStart` and `sessionState`. A factory that requires `cleanStart: true` cannot resume a session.
+
 ## Try a reconnect
 
 Start the [local broker](running-the-sample.md). Save this as `reconnect.mjs` in the ESM project where you installed the tarball and run `node reconnect.mjs`. When it prints `Subscribed on connection 1`, stop the broker and start it again with the same configuration. The client prints `Retrying` at least once, then `Subscribed on connection 2` and disconnects.

@@ -4,6 +4,7 @@
     "target": "ES2025",
     "types": ["node"],
     "strict": true,
+    "exactOptionalPropertyTypes": true,
     "noEmit": true
   },
   "include": ["consumer.ts"]

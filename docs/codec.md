@@ -28,6 +28,8 @@ Open a native WebSocket with the `mqtt` subprotocol and set `binaryType` to `arr
 | PINGREQ and PINGRESP | Empty bodies                                                                                                                                    |
 | DISCONNECT           | Every reason code in MQTT 5 section 3.14.2.1, Reason String, Server Reference, User Properties. Zero- and one-byte bodies when no property is present. |
 
+To advertise a Maximum QoS in CONNACK, set `maximumQoS` to 0 or 1. Omit the property for QoS 2. In that case the session reports `session.connection.maximumQos` as 2.
+
 User Properties are ordered key/value tuples. Duplicate keys and empty keys or values are preserved.
 
 `ClientPacket` names the packets a client may encode, and `BrokerPacket` the packets a broker may send in this profile. A zero packet identifier in a broker packet is a `ProtocolInputError` with reason code 0x82 (MQTT-2.2.1-3). Before, PUBLISH and PUBACK threw a `RangeError`. The browser client answers it with DISCONNECT 0x82 once the session is active, as the Node clients do.

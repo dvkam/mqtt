@@ -60,7 +60,7 @@ test('preserves a PUBACK reason string and ordered repeated user properties', ()
 });
 
 test('preserves CONNACK Maximum QoS and rejects invalid or duplicate values', () => {
-  for (const maximumQoS of [0, 1]) {
+  for (const maximumQoS of [0, 1] as const) {
     const packet = { cmd: 'connack', sessionPresent: false, reasonCode: 0, receiveMaximum: 1, maximumQoS } as const;
     const bytes = Uint8Array.of(0x20, 8, 0, 0, 5, 0x21, 0, 1, 0x24, maximumQoS);
     expect(encodePacket(packet)).toEqual(bytes);

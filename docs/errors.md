@@ -20,6 +20,8 @@ A retry helps when other publications filled the limit. A single publication tha
 
 After a [reconnecting client](reconnect.md) stops, its `session()` rejects with `ERR_MQTT_CLOSING` after a disconnect. Otherwise it rejects with the error of the `stopped` event. That error is the session error that stopped the client, the abort reason, or one of the `ERR_MQTT_ABORTED` and `ERR_MQTT_TRANSPORT` errors in the table.
 
+Pass the code as the second argument of `isMqttError` to narrow `error.code`. If you omit the argument or its type includes `undefined`, TypeScript keeps the full `MqttErrorCode` union. An `undefined` argument accepts every `MqttError`.
+
 A later release can add a code. Check for the codes you handle, as `isMqttError(error, 'ERR_MQTT_CAPACITY')` does, and treat any other code as unhandled. A `switch` on `error.code` needs a `default` branch.
 
 MQTT reason codes are in `error.reasonCode`, not `error.code`. `ProtocolInputError` extends `MqttError`. Before, its numeric `code` held the reason code. Read `reasonCode` instead. `PacketDecoder` from `mqtt/codec` reports `ProtocolInputError` too. `mqtt/codec` does not export the class, so import it from `mqtt/portable` to narrow the error. When the broker sent them, the error also carries `reasonString` and `userProperties`. That holds for a broker DISCONNECT and for a refused CONNACK, SUBACK, UNSUBACK, PUBACK or PUBREC.

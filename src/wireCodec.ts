@@ -59,7 +59,7 @@ export type WirePacket =
       sessionPresent: boolean;
       reasonCode: number;
       receiveMaximum?: number;
-      maximumQoS?: number;
+      maximumQoS?: 0 | 1;
       topicAliasMaximum?: number;
       assignedClientIdentifier?: string;
       sessionExpiryInterval?: number;

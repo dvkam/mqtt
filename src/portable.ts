@@ -504,7 +504,7 @@ class PortableClient<Bytes extends Uint8Array> {
       return;
     }
     if (pending === undefined || this.failure !== undefined) return;
-    const { receiveMaximum = 65_535, maximumQoS } = packet;
+    const { receiveMaximum = 65_535, maximumQoS }: { receiveMaximum?: number; maximumQoS?: unknown } = packet;
     if (!Number.isInteger(receiveMaximum) || receiveMaximum < 1 || receiveMaximum > 65_535) {
       pending({ cmd: 'connack', error: 'Invalid broker Receive Maximum' });
       return;

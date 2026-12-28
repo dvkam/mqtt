@@ -1,3 +1,4 @@
+import type { ClientFactory, ClientSession, ReconnectingClient } from '../../../dist/index.js';
 import { publishTopic } from '../../../.type-fixtures/packet.js';
 
 export const topic: string | undefined = publishTopic({
@@ -8,3 +9,15 @@ export const topic: string | undefined = publishTopic({
   dup: false,
   retain: false,
 });
+
+// These properties exist even before the client holds any state.
+type RequireTrue<Value extends true> = Value;
+export type FactoryStateCanBeUndefined = RequireTrue<
+  { sessionState: undefined } extends Pick<ClientFactory, 'sessionState'> ? true : false
+>;
+export type SessionStateCanBeUndefined = RequireTrue<
+  { sessionState: undefined } extends Pick<ClientSession, 'sessionState'> ? true : false
+>;
+export type ReconnectingStateCanBeUndefined = RequireTrue<
+  { sessionState: undefined } extends Pick<ReconnectingClient, 'sessionState'> ? true : false
+>;
