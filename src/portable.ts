@@ -122,10 +122,11 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
   timeoutMs?: number;
   onDiagnostic?: DiagnosticObserver;
   onSessionEnd?: SessionEndObserver;
+  /** Receives QoS 0 messages without waiting for the result. A throw or a rejected promise ends the session. */
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The application's handler receives `packet` as its own message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type in this declaration would be false.
-  onMessage?: (packet: PublishMessage<Bytes>) => void;
+  onMessage?: (this: void, packet: PublishMessage<Bytes>) => void;
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The application's handler receives `packet` as its own message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type in this declaration would be false.
-  onQosOneMessage?: (packet: QosOneMessage<PublishMessage<Bytes>>) => void | Promise<void>;
+  onQosOneMessage?: (this: void, packet: QosOneMessage<PublishMessage<Bytes>>) => void | Promise<void>;
   /**
    * Receives each inbound QoS 2 publication once. The client sends PUBREC after the handler returns or its promise
    * fulfills. A handler that throws or rejects ends the session without PUBREC. It needs `onQosOneMessage` too, because a
@@ -133,7 +134,7 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
    * `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT`.
    */
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The application's handler receives `packet` as its own message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type in this declaration would be false.
-  onQosTwoMessage?: (packet: QosTwoMessage<PublishMessage<Bytes>>) => void | Promise<void>;
+  onQosTwoMessage?: (this: void, packet: QosTwoMessage<PublishMessage<Bytes>>) => void | Promise<void>;
   /**
    * Receives each message that no other handler takes, at every QoS. It stands in for `onMessage`, `onQosOneMessage` and
    * `onQosTwoMessage` where they are absent, so with it alone the client can subscribe at QoS 2. The client acknowledges
@@ -414,7 +415,6 @@ class PortableClient<Bytes extends Uint8Array> {
           if (this.closing) return;
           if (packet.qos === 0) {
             if (this.activation === 'opening') this.rejectBeforeConnack(packet.cmd);
-            else if (this.routes.empty && options.onMessage !== undefined) options.onMessage(packet);
             else this.routeQosZero(packet);
             return;
           }
@@ -457,19 +457,13 @@ class PortableClient<Bytes extends Uint8Array> {
 
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This method hands `packet` to the application's handler, which owns the message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
   private routeQosZero(packet: PublishMessage<Bytes>): void {
-    const routes = this.routes.match(packet, this.subscriptionIdentifiers);
-    const { onMessage, onUnhandledMessage } = this.options;
-    if (routes === undefined && onMessage !== undefined) {
-      onMessage(packet);
-      return;
-    }
-    // A handler that throws ends the session as `onMessage` in the options does.
-    const delivery: unknown = routes === undefined ? onUnhandledMessage?.(packet) : deliverTo(routes, packet);
-    // A handler can return a value that is not a promise, such as the result of `(message) => list.push(message)`.
-    if (delivery !== undefined)
-      Promise.resolve(delivery).catch((reason: unknown) => {
-        this.failInbound(reason);
-      });
+    const routes = this.routes.empty ? undefined : this.routes.match(packet, this.subscriptionIdentifiers);
+    const handler = this.options.onMessage ?? this.options.onUnhandledMessage;
+    // A void callback can return a value such as the length from list.push(message). Observe rejected promises without
+    // making the next QoS 0 message wait or allocating a promise for the usual undefined result.
+    const delivery: unknown = routes === undefined ? handler?.(packet) : deliverTo(routes, packet);
+    if (delivery !== null && (typeof delivery === 'object' || typeof delivery === 'function'))
+      void Promise.resolve(delivery).catch(this.failInbound.bind(this));
   }
 
   private receiveConnack(packet: ReadonlyDeep<Connack>): void {
@@ -818,10 +812,11 @@ class PortableClient<Bytes extends Uint8Array> {
     const routes = this.inboundRoutes.size === 0 ? undefined : this.takeRoutes(packet);
     try {
       await this.operations.run(async () => {
-        await (routes === undefined ? this.onQosOneMessage?.(packet) : deliverTo(routes, packet));
+        const handler = this.onQosOneMessage;
+        await (routes === undefined ? handler?.(packet) : deliverTo(routes, packet));
         if (this.failure || this.closing) return;
         this.inboundOutstanding -= 1;
-        const accepted = routes !== undefined || this.onQosOneMessage !== undefined;
+        const accepted = routes !== undefined || handler !== undefined;
         await this.sendPacket({ cmd: 'puback', messageId, reasonCode: accepted ? 0 : unhandledReason });
         this.wrote = true;
         if (!accepted) this.reportRefusal(1);
@@ -863,13 +858,14 @@ class PortableClient<Bytes extends Uint8Array> {
       await this.operations.run(async () => {
         if (deliver) {
           const routes = this.inboundRoutes.size === 0 ? undefined : this.takeRoutes(packet);
-          accepted = routes !== undefined || this.onQosTwoMessage !== undefined;
+          const handler = this.onQosTwoMessage;
+          accepted = routes !== undefined || handler !== undefined;
           // A delivered record of an earlier connection is about another message by now. It must not outlive this one when
           // the client refuses it (MQTT-4.3.3-9) or its handler fails, and `release` is the step that a store makes durable.
           inbound.release(messageId);
           const delivery = inbound.begin(messageId);
           try {
-            await (routes === undefined ? this.onQosTwoMessage?.(packet) : deliverTo(routes, packet));
+            await (routes === undefined ? handler?.(packet) : deliverTo(routes, packet));
           } catch (reason) {
             inbound.failed(messageId, delivery);
             throw reason;

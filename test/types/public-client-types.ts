@@ -253,3 +253,11 @@ export const portableReconnecting = createReconnectingClient(
   { clientId: 'portable' },
   { subscriptions: [{ topic: 'a', onMessage: bufferHandler }] },
 );
+
+// A callback such as message => list.push(message) returns a number.
+export type CollectReturnsLength = RequireTrue<
+  ((message: Readonly<{ topic: string }>) => number) extends TcpClientOptions['onMessage'] ? true : false
+>;
+export type HandlerNeedsNoReceiver = RequireTrue<
+  ThisParameterType<NonNullable<TcpClientOptions['onMessage']>> extends void ? true : false
+>;

@@ -209,7 +209,7 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
   /** A source of numbers in [0, 1) for the jitter. Defaults to Math.random. */
   readonly random?: () => number;
   /** Receives every `connected`, `retrying` and `stopped` event. A thrown error or a rejection is ignored. */
-  readonly onReconnect?: (event: ReconnectEvent<Bytes>) => void | Promise<void>;
+  readonly onReconnect?: (this: void, event: ReconnectEvent<Bytes>) => void | Promise<void>;
 }
 
 /** A client that opens a new session after each failure. */
