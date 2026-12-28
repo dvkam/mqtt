@@ -815,7 +815,7 @@ class PortableClient<Bytes extends Uint8Array> {
       release = admission.claim();
     }
     if (qos !== 0 && this.outbound) {
-      await this.outbound.enqueue(qos === 1 ? publication : { ...publication, qos }, release, signal);
+      await this.outbound.enqueue(publication, release, signal);
       return;
     }
     if (this.resendPhase !== undefined)
