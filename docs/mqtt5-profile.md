@@ -14,7 +14,7 @@ All wire rules reference the [MQTT Version 5.0 OASIS Standard](https://docs.oasi
 | `mqtt/ws` | `createWebSocketClient` | Node WebSocket (`ws` optional peer, `mqtt` subprotocol) | `Buffer` | Supported |
 | `mqtt/browser` | `createBrowserClient` | Browser `WebSocket` (`mqtt` subprotocol, `arraybuffer`) | `Uint8Array` | Rejected with `ERR_MQTT_INVALID_ARGUMENT` |
 | `mqtt` | `createTransportClient` | Caller-supplied `ByteTransport` | `Buffer` | Controlled by transport capability |
-| `mqtt/portable` | `createPortableClient` | Caller-supplied `ByteTransport` | `Uint8Array` | Controlled by transport capability |
+| `mqtt/portable` | `createTransportClient` | Caller-supplied `ByteTransport` | `Uint8Array` | Controlled by transport capability |
 | `mqtt/codec` | `encodePacket`, `PacketDecoder` | Framing-free portable codec | `Uint8Array` | Opt-in via `{ sharedSubscriptions: true }` |
 
 Transport details live in the [TCP packet input guide](tcp-packet-input.md), [TCP TLS guide](tcp-tls.md), [WebSocket packet input guide](websocket-packet-input.md), [browser client profile](browser-client.md) and [byte transport core](byte-transport.md).
