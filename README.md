@@ -1,6 +1,6 @@
 # MQTT 5 client rewrite
 
-This fork of [mqttjs-v5](https://github.com/mqttjs/mqttjs-v5) explores a TypeScript-first MQTT 5 client for new Node and browser applications. It builds on work from [MQTT.js](https://github.com/mqttjs/MQTT.js). The current preview supports a small, tested protocol profile; it is not yet a full MQTT.js replacement.
+This fork of [mqttjs-v5](https://github.com/mqttjs/mqttjs-v5) explores a TypeScript-first MQTT 5 client for new Node and browser applications. It builds on work from [MQTT.js](https://github.com/mqttjs/MQTT.js). The current preview supports a small, tested protocol profile; it is not yet a full MQTT.js replacement. [Moving from MQTT.js](https://github.com/dvkam/mqtt/blob/main/docs/migrate-from-mqttjs.md) compares the two and shows the same work in both.
 
 The package is ESM only. Use Node 24.24.0 or later in the 24.x line, or Node 26.13.0 or later in the 26.x line. CI tests both minimums. Development uses the exact Node version in [.node-version](.node-version) and the pnpm version in [package.json](package.json).
 
