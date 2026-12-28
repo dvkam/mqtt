@@ -2,6 +2,7 @@ import { encodePacket as encodeWirePacket } from './codec.js';
 import type { ByteInbound, ByteTransport, ByteWriter } from './byteTransport.js';
 import type { BytePlatform } from './bytePlatform.js';
 import { resolveInboundTopicAliasMaximum } from './inboundTopicAliases.js';
+import { NativeDrain } from './nativeDrain.js';
 import { PacketInput } from './packetInput.js';
 import {
   allowsNativeWrite,
@@ -303,9 +304,19 @@ async function connectOverBytes<Bytes extends Uint8Array>(
     const opened = writer;
     let encodePacket =
       inboundAliasMaximum === 0 ? encodeWirePacket : encodeWithInboundTopicAliasMaximum.bind(undefined, inboundAliasMaximum);
+    const nativeDrain = new NativeDrain((length) => {
+      const size = length + (opened.frameOverhead?.(length) ?? 0);
+      if (!allowsNativeWrite(writeLimits, 0, size, 'publication'))
+        throw new MqttError('ERR_MQTT_CAPACITY', name + ' write budget exceeded');
+      const buffered = opened.bufferedBytes;
+      if (!Number.isSafeInteger(buffered) || buffered < 0)
+        throw new MqttError('ERR_MQTT_CAPACITY', name + ' invalid buffered byte count');
+      return allowsNativeWrite(writeLimits, buffered, size, 'publication');
+    }, opened.onDrain?.bind(opened));
     const packets = {
+      nativeDrain,
       supportsSharedSubscriptions,
-      async send(this: void, packet: ReadonlyDeep<ClientPacket>) {
+      async send(this: void, packet: ReadonlyDeep<ClientPacket>, wait?: boolean) {
         const bytes = encodePacket(packet, { sharedSubscriptions: supportsSharedSubscriptions });
         const wireBytes = bytes.length + (opened.frameOverhead?.(bytes.length) ?? 0);
         const traffic = packet.cmd === 'publish' ? 'publication' : 'control';
@@ -314,7 +325,12 @@ async function connectOverBytes<Bytes extends Uint8Array>(
           opened[flushNativeWrites]();
           allowed = allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, traffic);
         }
-        if (!allowed) {
+        if (!allowed || (traffic === 'publication' && nativeDrain.busy)) {
+          if (wait === true && traffic === 'publication') {
+            const delayed = bytes;
+            await nativeDrain.defer(delayed.length, packet, async () => opened.write(delayed));
+            return;
+          }
           throw recordNativeBudgetFailure(packet, new Error(name + ' write budget exceeded'));
         }
         try {
@@ -364,15 +380,19 @@ async function connectOverBytes<Bytes extends Uint8Array>(
               }
               return allowed;
             };
-            packets.send = async (packet) => {
+            packets.send = async (packet, wait) => {
               if (packet.cmd !== 'publish') return send(packet);
               try {
                 let bytes = aliases.encode(packet);
-                if (!fits(bytes.length)) {
+                if (!fits(bytes.length) || nativeDrain.busy) {
                   const fallback = aliases.fallbackAfterRefusal(packet);
-                  if (fallback === undefined || !fits(fallback.length))
-                    throw recordNativeBudgetFailure(packet, new Error(name + ' write budget exceeded'));
-                  bytes = fallback;
+                  if (fallback !== undefined) bytes = fallback;
+                  if (nativeDrain.busy || fallback === undefined || !fits(bytes.length)) {
+                    if (wait !== true) throw recordNativeBudgetFailure(packet, new Error(name + ' write budget exceeded'));
+                    const delayed = bytes;
+                    await nativeDrain.defer(delayed.length, packet, async () => opened.write(delayed));
+                    return;
+                  }
                 }
                 await opened.write(bytes);
               } catch (cause) {

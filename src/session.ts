@@ -40,7 +40,7 @@ export interface PublishOptions extends PublishProperties {
    * carries a reason of 0x80 or above. Defaults to 0.
    */
   qos?: 0 | 1 | 2;
-  /** Wait for a place and bytes in the publication pool. Defaults to false, which rejects when the pool is full. */
+  /** Wait for space in the publication pool and the native write budget. Defaults to false. */
   wait?: boolean;
   /** Cancels the publish while it is still queued. */
   signal?: AbortSignal;

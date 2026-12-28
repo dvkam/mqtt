@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events';
 import { setImmediate } from 'node:timers/promises';
 import { generate } from 'mqtt-packet';
 import type { ClientPacket } from '../src/codec.js';
@@ -6,6 +7,7 @@ import { connectPortable, type PacketTransport, type PortableOptions } from '../
 import { PublicationAdmission } from '../src/publicationAdmission.js';
 import { PacketIdentifiers } from '../src/packetIdentifiers.js';
 import { MqttError } from '../src/mqttError.js';
+import { OutboundQosOne } from '../src/outboundQosOne.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
 import { entryAt } from './experiments/entry.js';
 
@@ -452,6 +454,38 @@ test('pre-aborted QoS 1 publish consumes no capacity or packet identifier', asyn
     await outcome;
   }
 });
+
+test.each(['any', 'addEventListener'] as const)(
+  'settles a publication when AbortSignal %s ends the session before it returns',
+  async (observing) => {
+    const transmit = vi.fn<() => Promise<number>>();
+    const release = vi.fn<() => Promise<number>>();
+    const outbound = new OutboundQosOne<string>(1, new PacketIdentifiers(), transmit, release, () => false);
+    const terminal = new Error('session ended');
+    const observed = new AbortController().signal;
+    const any = vi.spyOn(AbortSignal, 'any').mockImplementation(() => {
+      if (observing === 'any') outbound.stop(terminal);
+      return observed;
+    });
+    const register = observed.addEventListener.bind(observed);
+    if (observing === 'addEventListener')
+      Object.defineProperty(observed, 'addEventListener', {
+        get() {
+          outbound.stop(terminal);
+          return register;
+        },
+      });
+    const releaseBudget = vi.fn<() => void>();
+    try {
+      await expect(outbound.enqueue('a', releaseBudget, new AbortController().signal)).rejects.toBe(terminal);
+      expect(releaseBudget).toHaveBeenCalledTimes(1);
+      expect(transmit).not.toHaveBeenCalled();
+      expect(getEventListeners(observed, 'abort')).toHaveLength(0);
+    } finally {
+      any.mockRestore();
+    }
+  },
+);
 
 test('holds actual-send bytes through terminal cleanup and removes the cancellation listener promptly', async () => {
   const broker = await peer({ receiveMaximum: 1 });

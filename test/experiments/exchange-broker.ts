@@ -57,6 +57,7 @@ export interface ExchangeScript {
   hold?: (packet: ReadPacket, connection: number) => boolean;
   /** The writer's `bufferedBytes`. Defaults to 0. */
   buffered?: () => number;
+  onDrain?: (wake: () => void) => () => void;
   /** Deliver each answer from inside the write call that caused it, as an in-memory transport can. Defaults to false. */
   immediate?: boolean;
 }
@@ -128,6 +129,7 @@ export function exchangeBroker(script: Readonly<ExchangeScript> = {}) {
       connections.push(connection);
       read.push(seen);
       return {
+        ...(script.onDrain === undefined ? {} : { onDrain: script.onDrain }),
         get bufferedBytes() {
           return script.buffered?.() ?? 0;
         },

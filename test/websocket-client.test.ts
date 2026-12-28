@@ -193,13 +193,21 @@ test.each([
     await expect(excess).resolves.toMatchObject({ message: 'WebSocket write budget exceeded' });
     const publication = client.publish('a', 'x'.repeat(payloadLength)).catch((reason: unknown) => reason);
     expect(owner.writableLength).toBe(frameBytes);
+    const waiting = client.publish('b', '', { wait: true });
     const ping = client.ping();
     expect(owner.writableLength).toBe(frameBytes + 8);
     expect(broker.packets.map(({ cmd }: Readonly<Pick<Packet, 'cmd'>>) => cmd)).toEqual(['connect']);
     owner.uncork();
     await expect(publication).resolves.toBeUndefined();
-    await ping;
-    expect(broker.packets.map(({ cmd }: Readonly<Pick<Packet, 'cmd'>>) => cmd)).toEqual(['connect', 'publish', 'pingreq']);
+    await Promise.all([ping, waiting]);
+    await client.ping();
+    expect(broker.packets.map(({ cmd }: Readonly<Pick<Packet, 'cmd'>>) => cmd)).toEqual([
+      'connect',
+      'publish',
+      'pingreq',
+      'publish',
+      'pingreq',
+    ]);
     await client.disconnect();
   } finally {
     writes.mockRestore();

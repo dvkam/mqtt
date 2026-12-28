@@ -21,6 +21,7 @@ import { validateTopic, validateTopicName } from './util/validateTopic.js';
 import { resolveTimeout } from './timeout.js';
 import { isAbortSignal } from './util/signal.js';
 import { capturePublication, type OutgoingPublication } from './publication.js';
+import type { NativeDrain } from './nativeDrain.js';
 import { PublicationAdmission, type PublicationLimits } from './publicationAdmission.js';
 import { SubscriptionExchanges, type SubscriptionLimits } from './subscriptionExchanges.js';
 import { PacketIdentifiers } from './packetIdentifiers.js';
@@ -59,7 +60,8 @@ export interface PacketTransport<Bytes extends Uint8Array = Uint8Array> {
   readonly supportsSharedSubscriptions?: boolean;
   /** Write `packet`. The built-in adapters record a write-budget refusal against this same object. */
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. A custom transport receives `packet` as its own and may write its fields and replace its payload (`packetTransport` in test/types/mutable-contracts.ts). A read-only parameter type in this public declaration would be false.
-  send(packet: ClientPacket): Promise<void>;
+  send(packet: ClientPacket, wait?: boolean): Promise<void>;
+  readonly nativeDrain?: Pick<NativeDrain, 'ready' | 'watch' | 'stop'>;
   listen(
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The receiver of `packet` becomes its owner and delivers it to the application, which may write its fields (`PacketTopicIsWritable` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
     onPacket: (packet: ReceivedPacket<Bytes>) => void,
@@ -265,6 +267,7 @@ class PortableClient<Bytes extends Uint8Array> {
     this.keepAliveSeconds = resolveKeepAlive(options.keepAlive);
     this.receiveMaximum = resolveReceiveMaximum(options.receiveMaximum);
     this.publications = new PublicationAdmission(options);
+    this.publications.nativeDrain = transport.nativeDrain;
     this.qosZeroWrites = new QosZeroWrites(this.timeoutMs, () => {
       void this.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT operation timed out')).catch(() => {});
     });
@@ -856,14 +859,13 @@ class PortableClient<Bytes extends Uint8Array> {
       this.publications.packetLimit,
       qos,
     );
-    if (wait === true) signal?.throwIfAborted();
-    const admission = this.publications.reserve(topic, publication.payloadBytes, publication.propertyBytes, qos, wait, signal);
-    let release: () => void;
-    if (typeof admission === 'function') release = admission;
-    else {
+    if (wait === true) publication.wait = true;
+    let admission = this.publications.reserve(topic, publication.payloadBytes, publication.propertyBytes, qos, wait, signal);
+    while (typeof admission !== 'function') {
       await admission.ready;
-      release = admission.claim();
+      admission = admission.claim();
     }
+    const release = admission;
     if (qos !== 0 && this.outbound) {
       await this.outbound.enqueue(publication, release, signal);
       return;
@@ -871,12 +873,12 @@ class PortableClient<Bytes extends Uint8Array> {
     if (this.resendPhase !== undefined)
       return this.afterResends(
         // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async arrow allocates a second promise for every QoS 0 publish. test/bench/promise-forwarding.ts measures about 97 bytes and 41 to 57 ns more for each awaited call (docs/measurements.md).
-        () => this.sendPacket(publishPacket(publication)),
+        () => this.sendPacket(publishPacket(publication), publication.wait),
         release,
       );
     await this.qosZeroWrites.run(
       // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async arrow allocates a second promise for every QoS 0 publish. test/bench/promise-forwarding.ts measures about 97 bytes and 41 to 57 ns more for each awaited call (docs/measurements.md).
-      () => this.sendPacket(publishPacket(publication)),
+      () => this.sendPacket(publishPacket(publication), publication.wait),
       release,
     );
   }
@@ -894,13 +896,14 @@ class PortableClient<Bytes extends Uint8Array> {
         return await this.operations.run(async () => {
           sent = dup
             ? this.resend(publishPacket(publication, messageId, true))
-            : this.sendIdentified(publishPacket(publication, messageId), 'MQTT publication send failed');
-          const [code] = await Promise.all([acknowledgment, sent]);
-          return code;
+            : this.sendIdentified(publishPacket(publication, messageId), 'MQTT publication send failed', publication.wait);
+          await sent;
+          return acknowledgment;
         }, 'outbound-publish');
-      } finally {
+      } catch (reason) {
         // Terminal failure can settle the caller before the native write releases its bytes.
-        await sent?.catch(() => {});
+        await sent?.catch(ignore);
+        throw reason;
       }
     };
   }
@@ -995,7 +998,7 @@ class PortableClient<Bytes extends Uint8Array> {
     // The last wait that has not ended.
     let turn: Promise<void> | undefined;
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` goes to `PacketTransport.send`, and the transport receives it as its own with writable fields and a writable payload (`packetTransport` in test/types/mutable-contracts.ts replaces the payload). A read-only parameter type would be false.
-    return async (packet) => {
+    return async (packet, waitForDrain) => {
       if (packet.cmd === 'pubrec' || packet.cmd === 'pubcomp') {
         // The callers have deadlines of their own.
         const wait = this.commitAfter(turn, undefined);
@@ -1013,7 +1016,7 @@ class PortableClient<Bytes extends Uint8Array> {
         if (this.writesEnded) throw this.writesEnded;
         this.advanceExchange(packet.cmd, packet.messageId);
       }
-      await send(packet);
+      await send(packet, waitForDrain);
     };
   }
 
@@ -1078,11 +1081,12 @@ class PortableClient<Bytes extends Uint8Array> {
     try {
       return await this.operations.run(async () => {
         sent = resent ? this.resend({ cmd: 'pubrel', messageId, reasonCode: 0 }) : this.answerPubrec(messageId);
-        const [code] = await Promise.all([completion, sent]);
-        return code;
+        await sent;
+        return completion;
       }, 'outbound-publish');
-    } finally {
-      await sent?.catch(() => {});
+    } catch (reason) {
+      await sent?.catch(ignore);
+      throw reason;
     }
   }
 
@@ -1164,6 +1168,7 @@ class PortableClient<Bytes extends Uint8Array> {
    */
   private endWrites(error: Readonly<Error>): void {
     this.writesEnded ??= error;
+    this.transport.nativeDrain?.stop(error);
     const phase = this.resendPhase;
     this.resendPhase = undefined;
     for (const { fail } of phase?.waiting ?? []) fail(error);
@@ -1178,11 +1183,13 @@ class PortableClient<Bytes extends Uint8Array> {
   }
 
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` goes to `PacketTransport.send`, and the transport receives it as its own with writable fields and a writable payload (`packetTransport` in test/types/mutable-contracts.ts replaces the payload). A read-only parameter type would be false.
-  private async sendIdentified(packet: ClientPacket, fallback: string): Promise<void> {
+  private async sendIdentified(packet: ClientPacket, fallback: string, wait?: boolean): Promise<void> {
     try {
-      await this.sendPacket(packet);
+      await this.sendPacket(packet, wait);
       this.wrote = true;
     } catch (reason) {
+      // Closing withdrew an admitted write before submission. The stored exchange stays for a resume.
+      if (this.writesEnded !== undefined && reason === this.writesEnded) throw this.writesEnded;
       const failure = transportFailure(reason, fallback);
       if (
         packet.cmd !== 'publish' ||

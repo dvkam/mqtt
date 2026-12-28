@@ -56,3 +56,35 @@ test('a budget error from an earlier byte view cannot classify another send as u
     await broker.close();
   }
 });
+
+test.each(['node-websocket', 'browser'] as const)(
+  '%s observes a drop in bufferedAmount without a write callback',
+  async (adapter) => {
+    const broker = await startProtocolPeer(1);
+    try {
+      const options = {
+        url: broker.url,
+        clientId: 'drain',
+        maxBufferedBytes: 64,
+        reservedControlBytes: 16,
+      };
+      const factory = adapter === 'browser' ? createBrowserClient(options) : createWebSocketClient(options);
+      const client = await factory.connect();
+      const prototype = adapter === 'browser' ? globalThis.WebSocket.prototype : WebSocket.prototype;
+      const buffered = vi.spyOn(prototype, 'bufferedAmount', 'get').mockReturnValue(48);
+      try {
+        const waiting = client.publish('a', 'waiting', { qos: 1, wait: true });
+        await client.ping();
+        expect(broker.commands).toEqual(['connect', 'pingreq']);
+        buffered.mockReturnValue(0);
+        await waiting;
+        await client.disconnect();
+        expect(broker.commands).toEqual(['connect', 'pingreq', 'publish', 'disconnect']);
+      } finally {
+        buffered.mockRestore();
+      }
+    } finally {
+      await broker.close();
+    }
+  },
+);
