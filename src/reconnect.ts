@@ -11,6 +11,7 @@ import type {
   SubscriptionHandler,
   UncertainPublication,
 } from './session.js';
+import { subscriptionFlagsProblem, type SubscriptionFlags } from './subscriptionFlags.js';
 import { bindSessionState, isSessionExpiryInterval, type SessionState } from './sessionState.js';
 
 /** The factory options that `createReconnectingClient` reads, or replaces with its own on each attempt. */
@@ -45,7 +46,7 @@ export interface Reconnectable {
  * A subscription the reconnecting client makes after a CONNACK, in the order given, unless it knows that the session
  * already holds its subscriptions.
  */
-export interface SubscriptionIntent<Bytes extends Uint8Array = Uint8Array> {
+export interface SubscriptionIntent<Bytes extends Uint8Array = Uint8Array> extends Readonly<SubscriptionFlags> {
   /** The topic filter. */
   readonly topic: string;
   /** The requested QoS. Defaults to 0. */
@@ -257,9 +258,9 @@ function stopReason(error: Readonly<Error>): 'refused' | 'fatal' | undefined {
 
 /**
  * Whether the client is done with the intent for this session. It is after a SUBACK, also a refused one, because the
- * broker has answered. It is after `ERR_MQTT_INVALID_ARGUMENT`, which the client raises from its own options before it
- * writes a SUBSCRIBE and would raise again on every connection. It is not after `ERR_MQTT_CAPACITY`, because the next
- * connection can have other limits.
+ * broker has answered. It is after `ERR_MQTT_INVALID_ARGUMENT`, which the client raises before it writes a SUBSCRIBE. Its
+ * own options cause that error on every connection, or the CONNACK ruled the filter out, which is an answer like a refused
+ * SUBACK. It is not after `ERR_MQTT_CAPACITY`, because the next connection can have other limits.
  */
 function settled(outcome: SubscriptionRestore): boolean {
   if ('result' in outcome) return true;
@@ -324,16 +325,23 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
   const stableAfterMs = milliseconds(reconnect.stableAfterMs, maxDelayMs, 'stableAfterMs');
   const random = reconnect.random ?? Math.random;
   // Each field is read once. A getter that throws later would otherwise leave an attempt that never ends.
-  const intents = (reconnect.subscriptions ?? []).map(({ topic, qos, onMessage }: Readonly<SubscriptionIntent<Bytes>>) => ({
-    topic,
-    qos,
-    onMessage,
-  }));
+  const intents = (reconnect.subscriptions ?? []).map(
+    ({ topic, qos, noLocal, retainAsPublished, retainHandling, onMessage }: Readonly<SubscriptionIntent<Bytes>>) => ({
+      topic,
+      ...(qos === undefined ? {} : { qos }),
+      ...(noLocal === undefined ? {} : { noLocal }),
+      ...(retainAsPublished === undefined ? {} : { retainAsPublished }),
+      ...(retainHandling === undefined ? {} : { retainHandling }),
+      ...(onMessage === undefined ? {} : { onMessage }),
+    }),
+  );
   for (const intent of intents) {
     const { topic, qos, onMessage }: Readonly<Partial<Record<'topic' | 'qos' | 'onMessage', unknown>>> = intent;
     if (typeof topic !== 'string' || !validateTopic(topic)) throw new RangeError('Invalid MQTT subscription topic filter');
     if (qos !== undefined && qos !== 0 && qos !== 1 && qos !== 2) throw new RangeError('Invalid MQTT subscription QoS');
     if (onMessage !== undefined && typeof onMessage !== 'function') throw new RangeError('Invalid MQTT subscription handler');
+    const problem = subscriptionFlagsProblem(topic, intent);
+    if (problem !== undefined) throw new RangeError(problem);
   }
   const { onReconnect } = reconnect;
   const userSignal = options.signal;
@@ -446,13 +454,9 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
 
   const restore = async (session: Readonly<ClientSession<Bytes>>): Promise<SubscriptionRestore[]> => {
     const results: SubscriptionRestore[] = [];
-    for (const { topic, qos = 0, onMessage } of intents) {
+    for (const { topic, qos = 0, ...rest } of intents) {
       try {
-        results.push({
-          topic,
-          qos,
-          result: await session.subscribe(topic, onMessage === undefined ? { qos } : { qos, onMessage }),
-        });
+        results.push({ topic, qos, result: await session.subscribe(topic, { ...rest, qos }) });
       } catch (error) {
         // A fatal MqttError, or an error of another class such as a failed SUBSCRIBE write, ended the session, and
         // onSessionEnd schedules the next attempt.

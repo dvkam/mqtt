@@ -26,6 +26,7 @@ import { capturePublication, type OutgoingPublication } from './publication.js';
 import type { NativeDrain } from './nativeDrain.js';
 import { PublicationAdmission, type PublicationLimits } from './publicationAdmission.js';
 import { SubscriptionExchanges, type SubscriptionLimits } from './subscriptionExchanges.js';
+import { subscriptionFlagsProblem } from './subscriptionFlags.js';
 import { PacketIdentifiers } from './packetIdentifiers.js';
 import { OutboundQosOne, type Resumed } from './outboundQosOne.js';
 import { FifoQueue } from './fifoQueue.js';
@@ -272,6 +273,8 @@ class PortableClient<Bytes extends Uint8Array> {
   // The subscription handlers of the session. A session state shares its own, so they outlive the connection.
   private readonly routes: SessionRoutes;
   private subscriptionIdentifiers = true;
+  private wildcardSubscriptions = true;
+  private sharedSubscriptions = true;
   // The QoS 2 publications of this connection that hold a place in the Receive Maximum, by Packet Identifier.
   private readonly inboundExchanges = new Map<number, InboundExchange>();
   // The inbound QoS 2 publications whose exchange has not ended. A session state shares its own, so they outlive the
@@ -555,6 +558,8 @@ class PortableClient<Bytes extends Uint8Array> {
     const { connection } = reply;
     const { receiveMaximum, maximumQos, keepAlive } = connection;
     this.retainAvailable = connection.retainAvailable;
+    this.wildcardSubscriptions = connection.wildcardSubscriptionAvailable;
+    this.sharedSubscriptions = connection.sharedSubscriptionAvailable;
     this.maximumQos = maximumQos;
     if (connection.maximumPacketSize !== undefined) {
       this.publications.limitPacketSize(connection.maximumPacketSize);
@@ -597,19 +602,16 @@ class PortableClient<Bytes extends Uint8Array> {
     return connection;
   }
 
-  changeSubscription(
-    topic: string,
-    command: 'subscribe',
-    qos?: number,
-    onMessage?: SubscriptionHandler<Bytes>,
-  ): Promise<SubscribeResult>;
+  changeSubscription(topic: string, command: 'subscribe', options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeResult>;
   changeSubscription(topic: string, command: 'unsubscribe'): Promise<UnsubscribeResult>;
   async changeSubscription(
     topic: string,
     command: 'subscribe' | 'unsubscribe',
-    qos = 0,
-    onMessage?: SubscriptionHandler<Bytes>,
+    options?: Readonly<SubscribeOptions<Bytes>>,
   ): Promise<SubscribeResult | UnsubscribeResult> {
+    const { onMessage, noLocal, retainAsPublished, retainHandling } = options ?? {};
+    // A JavaScript caller can pass any value. Only a missing QoS means 0.
+    const { qos = 0 }: Readonly<{ qos?: number }> = options ?? {};
     if (this.closing) throw closingError();
     if (this.failure) throw this.failure;
     if (!validateTopic(topic)) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT topic filter');
@@ -621,7 +623,14 @@ class PortableClient<Bytes extends Uint8Array> {
     // The broker delivers a QoS 1 publication on a QoS 2 subscription at QoS 1 (MQTT 5 section 3.8.4).
     if (qos === 2 && this.acknowledgedQos < 2)
       throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'QoS 2 subscription requires onQosTwoMessage and onQosOneMessage');
+    const problem = subscriptionFlagsProblem(topic, { noLocal, retainAsPublished, retainHandling });
+    if (problem !== undefined) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', problem);
     const subscribing = command === 'subscribe';
+    // The broker would answer with a DISCONNECT or a refusal (MQTT 5 sections 3.2.2.3.11 and 3.2.2.3.13).
+    if (subscribing && !this.sharedSubscriptions && topic.startsWith('$share/'))
+      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Broker does not support shared subscriptions');
+    if (subscribing && !this.wildcardSubscriptions && /[+#]/.test(topic))
+      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Broker does not support wildcard subscriptions');
     const target = onMessage === undefined ? undefined : this.target(onMessage);
     const change = subscribing
       ? this.routes.subscribe(topic, target, this.subscriptionIdentifiers)
@@ -637,8 +646,12 @@ class PortableClient<Bytes extends Uint8Array> {
     const packet: ClientPacket = subscribing
       ? { cmd: 'subscribe', messageId, topics: [topic], qos }
       : { cmd: 'unsubscribe', messageId, topics: [topic] };
-    if (packet.cmd === 'subscribe' && change !== undefined && change.identifier !== 0)
-      packet.subscriptionIdentifier = change.identifier;
+    if (packet.cmd === 'subscribe') {
+      if (change !== undefined && change.identifier !== 0) packet.subscriptionIdentifier = change.identifier;
+      if (noLocal === true) packet.noLocal = true;
+      if (retainAsPublished === true) packet.retainAsPublished = true;
+      if (retainHandling !== undefined) packet.retainHandling = retainHandling;
+    }
     return this.operations.run(async () => {
       try {
         const sent = this.sendIdentified(packet, subscribing ? 'MQTT subscription send failed' : 'MQTT unsubscribe send failed');
@@ -1685,7 +1698,7 @@ export async function connectPortable<Bytes extends Uint8Array = Uint8Array>(
   const session: ClientSession<Bytes> = {
     connection,
     subscribe: async (topic: string, options?: Readonly<SubscribeOptions<Bytes>>) =>
-      client.changeSubscription(topic, 'subscribe', options?.qos, options?.onMessage),
+      client.changeSubscription(topic, 'subscribe', options),
     unsubscribe: async (topic: string) => client.changeSubscription(topic, 'unsubscribe'),
     publish: client.publish.bind(client),
     ping: client.ping.bind(client),

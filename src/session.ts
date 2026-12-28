@@ -1,5 +1,6 @@
 import type { PublishMessage } from './messageProperties.js';
 import type { PublishProperties } from './publication.js';
+import type { SubscriptionFlags } from './subscriptionFlags.js';
 /**
  * A QoS 1 or QoS 2 publication the session had written when it ended before its publish promise settled. The publish
  * promise rejected with the session's error. Unless `acknowledged` is true, the broker may or may not have it. The client
@@ -64,7 +65,7 @@ export type SubscriptionHandler<Bytes extends Uint8Array = Uint8Array> = (
 ) => void | Promise<void>;
 
 /** Subscribe options. */
-export type SubscribeOptions<Bytes extends Uint8Array = Uint8Array> = {
+export type SubscribeOptions<Bytes extends Uint8Array = Uint8Array> = SubscriptionFlags & {
   /**
    * The highest QoS the broker may deliver at. 1 needs an `onQosOneMessage` handler. 2 needs `onQosTwoMessage` and
    * `onQosOneMessage`, because the broker delivers a QoS 1 publication on a QoS 2 subscription at QoS 1. Defaults to 0.
