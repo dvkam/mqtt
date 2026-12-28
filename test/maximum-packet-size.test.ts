@@ -84,7 +84,7 @@ test.each([[5], [4096], [268_435_460]])('sends maxPacketBytes %i as the CONNECT 
   expect(peer.writes[0]?.packet).toMatchObject({ cmd: 'connect', maximumPacketSize: maxPacketBytes });
 });
 
-test.each([{}, { maxPacketBytes: undefined }])('sends no Maximum Packet Size for the default limit in %o', async (limits) => {
+test.each([{}, { maxPacketBytes: undefined }])('sends no Maximum Packet Size for the default limit in %o', async (limits: Readonly<{ maxPacketBytes?: undefined }>) => {
   const peer = broker(undefined);
   const session = await peer.connect(limits);
   await session.disconnect();
