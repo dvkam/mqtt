@@ -26,7 +26,7 @@ MQTT.js gives you one client object that hides the connection. It queues your ca
 | Topic | MQTT.js | This client |
 | --- | --- | --- |
 | Connecting | `connect()` returns a client at once | `await factory.connect()` returns a session after CONNACK, or rejects |
-| Reconnecting | On by default, every second | Off by default. [`createReconnectingClient`](reconnect.md) adds it, with growing delays and 10 attempts |
+| Reconnecting | On by default, every second | Off by default. [`createReconnectingClient`](reconnect.md) adds it, with growing delays and no attempt limit by default |
 | Calls while offline | Queued, also at QoS 0 | Rejected. `await client.session()` waits for the next session |
 | QoS 1 and QoS 2 publishes that a lost connection interrupts | With the default `clean: true`, a publish without its PUBACK or PUBREC is sent again after the reconnect, in a new broker session, so the message can arrive twice. With `clean: false` and MQTT 5, a publish that was sent fails when the broker lost the session | Rejected by default. The next `connected` event lists those that were written as [uncertain](reconnect.md#lost-publications). With `resume: true`, the client continues them when the broker kept the session |
 | Connection errors | `error` and `close` events | The promise of the call rejects, and `onSessionEnd` or `onReconnect` reports the end |
@@ -163,8 +163,6 @@ const client = createReconnectingClient(
   createTcpClient,
   { host: 'localhost', port: 1883, clientId: 'guide-state' },
   {
-    initialDelayMs: 1000,
-    maxAttempts: Infinity,
     subscriptions: [{ topic: 'guide/state', onMessage: (message) => show(`${message.payload}`) }],
     onReconnect(event) {
       if (event.kind === 'retrying') console.error(event.error.message);

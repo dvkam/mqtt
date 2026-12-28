@@ -589,6 +589,7 @@ test('a handler that never settles makes a reconnecting client use up its attemp
     },
     {
       resume: true,
+      maxAttempts: 10,
       onReconnect(event) {
         events.push(event);
       },
@@ -597,7 +598,7 @@ test('a handler that never settles makes a reconnecting client use up its attemp
   await vi.advanceTimersByTimeAsync(600_000);
   const stopped = events.filter((event: Readonly<ReconnectEvent>) => event.kind === 'stopped');
   expect(stopped).toMatchObject([{ kind: 'stopped', reason: 'exhausted', error: { code: 'ERR_MQTT_TIMEOUT' } }]);
-  // The default maxAttempts is 10. Each connection lasted the default timeoutMs of 3,000 and ended without DISCONNECT.
+  // Each connection lasted the default timeoutMs of 3,000 and ended without DISCONNECT.
   expect(peer.connections).toHaveLength(10);
   expect(peer.connections.map((connection: Readonly<{ frames: readonly unknown[] }>) => connection.frames.length)).toEqual(
     Array.from({ length: 10 }, () => 0),
