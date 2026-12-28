@@ -1,0 +1,39 @@
+# Packed bundle sizes
+
+The `packed-consumer` job builds each application separately against the installed tarball. Its summary gives the minified and gzip sizes in bytes, with a limit for each. The job fails if either size exceeds its limit.
+
+## Baseline
+
+Two installations of the tarball from [edad390](https://github.com/dvkam/mqtt/commit/edad390ced6edd5d85d3deb7c0ab8fcdac93bc10) in different directories gave identical JavaScript for each application.
+
+| Application | What the application imports | Minified bytes | Gzip bytes |
+| --- | --- | ---: | ---: |
+| Browser | `createBrowserClient` from `mqtt/browser` | 93,719 | 25,960 |
+| Reconnecting browser | `createBrowserClient` and `createReconnectingClient` from `mqtt/browser` | 101,665 | 28,582 |
+| Codec | `encodePacket` and `PacketDecoder` from `mqtt/codec` | 26,542 | 7,659 |
+| Node TCP | `createTcpClient` from `mqtt` | 93,538 | 26,028 |
+
+Each browser application exports a function that opens an MQTT 5 connection over the browser's WebSocket with a URL and a client identifier. Only the second includes automatic reconnection. The codec and Node applications re-export the listed functions and class. Node supplies `node:net` and `node:tls` at runtime. The sizes cover one JavaScript file per application and exclude source maps and HTTP headers.
+
+For comparison, MQTT.js 5.18.1 took **337,514 minified bytes and 99,959 gzip bytes** in a separate browser build with the same settings. Vite resolved its default import to the published `dist/mqtt.esm.js`, which includes automatic reconnection. CI skips this comparison. The application used the following code.
+
+```js
+import mqtt from 'mqtt';
+export const open = (url, clientId) => mqtt.connect(url, { clientId, protocolVersion: 5 });
+```
+
+## Reproduce the check
+
+Use the Node version in [`.node-version`](../.node-version) and the frozen lockfile. The baseline used Node 26.13.0, Vite 8.3.8 and Rolldown 1.2.19. Vite builds ES2022 modules with Oxc minification. Node compresses each module with gzip level 9.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm build
+work=$(mktemp -d)
+printf '{"private":true,"type":"module"}\n' > "$work/package.json"
+pnpm pack --pack-destination "$work"
+npm install --prefix "$work" --ignore-scripts --no-audit --no-fund "$work"/*.tgz
+node test/packed/bundle-size.ts "$work"
+```
+
+The initial limits allow about 3% growth. To raise a limit, change the affected entry's `minifiedLimit` or `gzipLimit` in [the size check](../test/packed/bundle-size.ts). The pull request must give the old and new sizes and explain why the application needs the extra bytes.
