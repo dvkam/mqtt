@@ -277,8 +277,8 @@ test('ping timeout retires locally without waiting for a second native-close dea
     }
   }
   vi.stubGlobal('WebSocket', StalledSocket);
-  const client = await createBrowserClient({ url: 'ws://localhost', clientId: 'deadline', timeoutMs: 50 }).connect();
   vi.useFakeTimers();
+  const client = await createBrowserClient({ url: 'ws://localhost', clientId: 'deadline', timeoutMs: 50 }).connect();
   let settled = false;
   const result = client.ping().catch((error: unknown) => {
     settled = true;
