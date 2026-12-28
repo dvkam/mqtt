@@ -160,7 +160,7 @@ afterEach(() => {
 
 const client = (
   transport: Readonly<ByteTransport>,
-  options: Readonly<SessionOptions & Pick<ByteClientOptions, 'timeoutMs' | 'onQosTwoMessage'>> = {},
+  options: Readonly<SessionOptions & Pick<ByteClientOptions, 'timeoutMs' | 'onQosTwoMessage' | 'maxPendingPublishBytes'>> = {},
 ) => createTransportClient(transport, { clientId: 'resume', onQosOneMessage() {}, ...options });
 
 test('CONNECT carries Clean Start false and the Session Expiry Interval, and CONNACK may lower the interval', async () => {
