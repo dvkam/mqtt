@@ -29,6 +29,7 @@ const models: readonly VerificationCase[] = [
   ['SessionHeld', 'SessionHeldReplace', 'KeepsHeld'],
   ['SessionHeld', 'SessionHeldReset', 'ContinuesOnlyHeld'],
   ['SessionHeld', 'SessionHeldEstablish', 'ContinuesHeld'],
+  ['SessionHeld', 'SessionHeldUnanswered', 'NoStaleReplay'],
   ['ConnackAgreement', 'ConnackAgreement'],
   ['ConnackAgreement', 'ConnackAgreementMethod', 'ValidateBeforeAcceptance'],
   ['ConnackAgreement', 'ConnackAgreementData', 'ValidateBeforeAcceptance'],

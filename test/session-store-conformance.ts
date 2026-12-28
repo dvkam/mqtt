@@ -112,6 +112,35 @@ const cases: readonly Case[] = [
     },
   ],
   [
+    'an unanswered Clean Start prevents a resume until the state starts a new session or is reset',
+    async (create) => {
+      const store = create();
+      const [first] = await connect(store);
+      await disconnect(store, first);
+      const lost = claim(store);
+      lost.cleanStartSent();
+      await disconnect(store, lost);
+      lost.cleanStartRefused();
+      expect(store.binding.requiresCleanStart()).toBe(true);
+      const refused = claim(store);
+      refused.cleanStartSent();
+      refused.cleanStartRefused();
+      await disconnect(store, refused);
+      expect(store.binding.requiresCleanStart()).toBe(true);
+      const fresh = claim(store);
+      fresh.cleanStartSent();
+      expect(fresh.resume(absent, false)).toEqual([]);
+      await disconnect(store, fresh);
+      expect(store.binding.requiresCleanStart()).toBe(false);
+      const again = claim(store);
+      again.cleanStartSent();
+      await disconnect(store, again);
+      expect(store.binding.requiresCleanStart()).toBe(true);
+      store.binding.drop();
+      expect(store.binding.requiresCleanStart()).toBe(false);
+    },
+  ],
+  [
     'MQTT-3.2.2-4: Session Present true needs a session that the state holds',
     async (create) => {
       const store = create();

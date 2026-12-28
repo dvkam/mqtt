@@ -152,6 +152,11 @@ function captureSessionOptions(
   // MQTT-3.2.2-4: a client without session state must close on Session Present true, so Clean Start false needs one.
   if (!cleanStart && binding === undefined)
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT cleanStart false needs a sessionState');
+  if (!cleanStart && binding?.requiresCleanStart() === true)
+    throw new MqttError(
+      'ERR_MQTT_INVALID_ARGUMENT',
+      'MQTT Clean Start left the session uncertain. Connect with cleanStart: true to start a new session',
+    );
   // A CONNECT without a Session Expiry Interval, or with 0, makes the broker end the session when this connection
   // closes (MQTT 5 section 3.1.2.11.2). The client would refuse to continue a session that the state does not hold, and
   // the broker would discard that session all the same. A CONNACK can lower the interval (section 3.2.2.3.2), which
@@ -383,6 +388,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
           const connectBytes = bytes;
           const writeConnect = async (): Promise<void> => {
             try {
+              if (sessionOptions.cleanStart) sessionOptions.session?.cleanStartSent();
               await opened.write(connectBytes);
             } catch (cause) {
               // A failed CONNECT write must stop accepted input before the exchange unwinds.

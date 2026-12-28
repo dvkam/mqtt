@@ -184,6 +184,8 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
     const { inbound } = inner;
     return {
       epoch: inner.epoch,
+      cleanStartSent: inner.cleanStartSent,
+      cleanStartRefused: inner.cleanStartRefused,
       resume(connection, adopt) {
         const stored = inner.resume(connection, adopt);
         if (stored instanceof MqttError) return stored;
@@ -255,6 +257,7 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
     claim,
     deliveryQos: memory.deliveryQos,
     holdsSession: memory.holdsSession,
+    requiresCleanStart: memory.requiresCleanStart,
     drop() {
       const dropped = memory.drop();
       endLease?.();
