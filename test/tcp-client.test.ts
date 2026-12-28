@@ -314,13 +314,15 @@ test('reserves native TCP bytes for ping without overtaking corked publication d
     const excess = client.publish('a', '').catch((reason: unknown) => reason);
     expect(owner.writableLength).toBe(24);
     await expect(excess).resolves.toMatchObject({ message: 'TCP write budget exceeded' });
+    const waiting = client.publish('b', '', { wait: true });
     const ping = client.ping();
     expect(owner.writableLength).toBe(26);
     expect(peer.commands).toEqual(['connect']);
     owner.uncork();
     await expect(published).resolves.toBeUndefined();
-    await ping;
-    expect(peer.commands).toEqual(['connect', 'publish', 'pingreq']);
+    await Promise.all([ping, waiting]);
+    await client.ping();
+    expect(peer.commands).toEqual(['connect', 'publish', 'pingreq', 'publish', 'pingreq']);
     await client.disconnect();
   } finally {
     writes.mockRestore();

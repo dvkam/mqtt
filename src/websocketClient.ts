@@ -114,7 +114,17 @@ async function openSocket(
     inbound.bytes(data);
   });
 
+  let drained: (() => void) | undefined;
   const writer: ByteWriter = {
+    onDrain(wake) {
+      drained = wake;
+      // Automatic WebSocket replies can leave the queue without a callback on one of our sends.
+      const check = setInterval(wake, 100);
+      return () => {
+        clearInterval(check);
+        drained = undefined;
+      };
+    },
     get bufferedBytes() {
       return socket.bufferedAmount;
     },
@@ -124,7 +134,10 @@ async function openSocket(
       return new Promise((resolve, reject) => {
         socket.send(bytes, (error?: Readonly<Error> | null) => {
           if (error) reject(error);
-          else resolve();
+          else {
+            resolve();
+            drained?.();
+          }
         });
       });
     },

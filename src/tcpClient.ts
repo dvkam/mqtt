@@ -107,8 +107,17 @@ async function openTcpSocket(
     writeBatch = 'first';
     socket.uncork();
   };
+  let drained: (() => void) | undefined;
   const writer: ByteWriterWithFlush = {
     ...(tlsOptions === undefined ? { [flushNativeWrites]: flushPending } : {}),
+    onDrain(wake) {
+      drained = wake;
+      socket.on('drain', wake);
+      return () => {
+        socket.off('drain', wake);
+        drained = undefined;
+      };
+    },
     get bufferedBytes() {
       return socket.writableLength;
     },
@@ -128,7 +137,10 @@ async function openTcpSocket(
       return new Promise((resolve, reject) => {
         socket.write(bytes, (error?: Readonly<Error> | null) => {
           if (error) reject(error);
-          else resolve();
+          else {
+            resolve();
+            drained?.();
+          }
         });
       });
     },
