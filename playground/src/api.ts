@@ -470,6 +470,17 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     return `${describeError(end.error)}; uncertain publications: ${uncertain.length === 0 ? 'none' : uncertain.join(', ')}`;
   };
 
+  // A restore reads `subscribed` before each filter. Taking the entry out before the request keeps a restore from undoing
+  // what the caller asked for in the meantime. A request that fails leaves the earlier subscription in place.
+  const takeSubscribed = (key: string): (() => void) => {
+    const owner = client;
+    const earlier = subscribed.get(key);
+    subscribed.delete(key);
+    return () => {
+      if (client === owner && earlier !== undefined && !subscribed.has(key)) subscribed.set(key, earlier);
+    };
+  };
+
   const subscribeAgain = async (): Promise<void> => {
     const current = session;
     if (current === undefined) return;
@@ -810,6 +821,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
         emit();
         return { ok: false, filter: currentFilter, error: 'Not connected.' };
       }
+      const putBack = takeSubscribed(currentFilter);
       try {
         const result = await active.subscribe(currentFilter, options);
         if (session === active) subscribed.set(currentFilter, options);
@@ -817,6 +829,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
         emit();
         return { ok: true, filter: currentFilter, grantedQos: result.grantedQos };
       } catch (error) {
+        putBack();
         const described = describeError(error);
         appendLog('results', `subscribe ${currentFilter} failed: ${described}`, 'error');
         emit();
@@ -832,6 +845,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
         emit();
         return { ok: false, filter: currentFilter, error: 'Not connected.' };
       }
+      const putBack = takeSubscribed(currentFilter);
       try {
         await active.unsubscribe(currentFilter);
         if (session === active) subscribed.delete(currentFilter);
@@ -839,6 +853,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
         emit();
         return { ok: true, filter: currentFilter };
       } catch (error) {
+        putBack();
         const described = describeError(error);
         appendLog('results', `unsubscribe ${currentFilter} failed: ${described}`, 'error');
         emit();
@@ -876,18 +891,23 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
           active.publish(currentTopic, currentPayload, { qos: level, retain: currentRetain, wait }),
         ),
       );
-      const failures: string[] = [];
-      for (const outcome of outcomes) if (outcome.status === 'rejected') failures.push(describeError(outcome.reason));
-      const [firstFailure] = failures;
-      const part = (count: number): string => (copies === 1 ? '' : ` (${String(count)} of ${String(copies)} copies)`);
-      if (failures.length < copies) {
-        const answer = ['', ': PUBACK', ': PUBCOMP'][level] ?? '';
-        const sent = part(copies - failures.length);
-        appendLog('results', `published ${currentTopic} at QoS ${String(level)}${answer}${sent}`, 'ok');
+      const failures = new Map<string, number>();
+      let sent = copies;
+      for (const outcome of outcomes) {
+        if (outcome.status === 'fulfilled') continue;
+        const described = describeError(outcome.reason);
+        failures.set(described, (failures.get(described) ?? 0) + 1);
+        sent--;
       }
-      if (firstFailure !== undefined)
-        appendLog('results', `publish ${currentTopic} failed${part(failures.length)}: ${firstFailure}`, 'error');
+      const part = (count: number): string => (copies === 1 ? '' : ` (${String(count)} of ${String(copies)} copies)`);
+      if (sent > 0) {
+        const answer = ['', ': PUBACK', ': PUBCOMP'][level] ?? '';
+        appendLog('results', `published ${currentTopic} at QoS ${String(level)}${answer}${part(sent)}`, 'ok');
+      }
+      for (const [described, count] of failures)
+        appendLog('results', `publish ${currentTopic} failed${part(count)}: ${described}`, 'error');
       emit();
+      const [firstFailure] = failures.keys();
       return firstFailure === undefined
         ? { ok: true, topic: currentTopic, qos: level }
         : { ok: false, topic: currentTopic, error: firstFailure };

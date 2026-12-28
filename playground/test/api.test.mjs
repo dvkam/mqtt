@@ -239,9 +239,14 @@ await test('QoS 2, a handler for one filter, the subscription options and unsubs
   await waitForState(api, (state) => state.logs.messages.length > 0);
   assert.deepEqual(messages(), ['own/a [QoS 2, handler of own/#] two']);
 
-  api.drop();
-  api.recover();
-  await waitForState(api, (state) => state.logs.results.some((entry) => entry.text.startsWith('subscribed silent/# again')));
+  const reconnect = async () => {
+    api.drop();
+    await waitForState(api, (state) => state.connectionState === 'waiting');
+    assert.equal(api.recover(), true);
+  };
+  const restored = () => api.getState().logs.results.filter((entry) => entry.text.endsWith(' again after the reconnect')).length;
+  await reconnect();
+  await waitForState(api, () => restored() === 2);
   await api.publish({ topic: 'own/b', payload: 'after' });
   await waitForState(api, (state) => state.logs.messages.length > 1);
   assert.equal(messages()[0], 'own/b [QoS 2, handler of own/#] after', 'a reconnect keeps the handler and the options');
@@ -249,6 +254,26 @@ await test('QoS 2, a handler for one filter, the subscription options and unsubs
   assert.deepEqual(await api.unsubscribe('own/#'), { ok: true, filter: 'own/#' });
   await api.publish({ topic: 'own/c', payload: 'nobody' });
   assert.equal(messages().length, 2);
+
+  await api.unsubscribe('silent/#');
+  // These requests go out in the snapshot that shows the new connection, before the page restores a filter.
+  await api.subscribe({ filter: 'own/#', qos: 2, noLocal: false, ownHandler: true });
+  await api.subscribe({ filter: 'other/#', qos: 0, ownHandler: false });
+  await reconnect();
+  /** @type {Promise<{ ok: boolean }>[]} */
+  const requests = [];
+  const stop = api.onStateChange((state) => {
+    if (state.connectionState !== 'connected') return;
+    stop();
+    requests.push(api.unsubscribe('own/#'), api.subscribe({ filter: 'other/#', qos: 1, ownHandler: true }));
+  });
+  await waitForState(api, () => requests.length > 0);
+  for (const result of await Promise.all(requests)) assert.equal(result.ok, true);
+  await api.publish({ topic: 'own/d', payload: 'nobody' });
+  await api.publish({ topic: 'other/a', payload: 'changed', qos: 1 });
+  await waitForState(api, (state) => state.logs.messages.length > 2);
+  assert.deepEqual(messages().slice(0, -2), ['other/a [QoS 1, handler of other/#] changed']);
+  assert.equal(restored(), 2, 'the page restores neither filter over these requests');
   await api.disconnect();
   assert.deepEqual(await api.unsubscribe('own/#'), { ok: false, filter: 'own/#', error: 'Not connected.' });
 });
@@ -263,7 +288,11 @@ await test('copies over the publication limit fail without wait and all go out w
   const [failed, published] = api.getState().logs.results;
   assert.match(failed.text, /^publish t failed \(8 of 40 copies\): /u);
   assert.equal(published.text, 'published t at QoS 1: PUBACK (32 of 40 copies)');
-  assert.deepEqual(await api.publish({ wait: true }), { ok: true, topic: 't', qos: 1 });
+  assert.equal((await api.publish({ topic: 'playground/refused' })).ok, false);
+  const failures = api.getState().logs.results.slice(0, 2);
+  assert.ok(failures.some((entry) => /failed \(32 of 40 copies\): .*ERR_MQTT_REFUSED/u.test(entry.text)));
+  assert.ok(failures.some((entry) => /failed \(8 of 40 copies\): .*ERR_MQTT_CAPACITY/u.test(entry.text)));
+  assert.deepEqual(await api.publish({ topic: 't', wait: true }), { ok: true, topic: 't', qos: 1 });
   for (const copies of [0, 1001, 1.5, Number.NaN]) assert.equal((await api.publish({ copies })).ok, false);
   await api.disconnect();
 });
