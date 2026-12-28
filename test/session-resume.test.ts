@@ -160,7 +160,7 @@ afterEach(() => {
 
 const client = (
   transport: Readonly<ByteTransport>,
-  options: Readonly<SessionOptions & Pick<ByteClientOptions, 'timeoutMs' | 'onQosTwoMessage'>> = {},
+  options: Readonly<SessionOptions & Pick<ByteClientOptions, 'timeoutMs' | 'onQosTwoMessage' | 'maxPendingPublishBytes'>> = {},
 ) => createTransportClient(transport, { clientId: 'resume', onQosOneMessage() {}, ...options });
 
 test('CONNECT carries Clean Start false and the Session Expiry Interval, and CONNACK may lower the interval', async () => {
@@ -730,7 +730,8 @@ test('a QoS 0 publication waits for the resends, so its write does not share the
   peer.connections[0]?.end();
   await vi.advanceTimersByTimeAsync(0);
   expect(sessionState.inFlight).toHaveLength(2);
-  const second = await client(peer.transport, options).connect();
+  // The stored publications count toward the pending bytes. This test is about the native write budget.
+  const second = await client(peer.transport, { ...options, maxPendingPublishBytes: 2 * 1024 * 1024 }).connect();
   await Promise.all([second.publish('z', new Uint8Array(700_000)), second.publish('n', 'n', { qos: 1 })]);
   expect(peer.sent(1)).toEqual([
     ['a', 1, true],
