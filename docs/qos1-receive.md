@@ -84,7 +84,7 @@ A QoS 0 message without a handler is dropped, because QoS 0 has no acknowledgmen
 
 [`onDiagnostic`](recipes/using-logs-to-debug.md) reports `{ kind: 'refused', qos }` for each refused message. The event has no topic, as diagnostics carry no packet contents. A refusal takes its turn among the handlers, so PUBACK and PUBREC packets still leave in arrival order.
 
-Mosquitto stops sending QoS 1 and QoS 2 messages on a connection that refused as many QoS 2 messages as its Receive Maximum, 16 by default. Section 4.9 of MQTT 5 has the broker free the place of a message when a PUBREC with an error code arrives, and [Mosquitto does not](https://github.com/eclipse-mosquitto/mosquitto/blob/v2.0.22/lib/handle_pubrec.c), up to and including version 2.1.0. Delivery starts again on the next connection. `onUnhandledMessage` avoids it, because the client then refuses nothing. Refusals at QoS 1 are not affected, and EMQX 6.1.1 and HiveMQ CE free the place.
+Mosquitto stops sending QoS 1 and QoS 2 messages on a connection that refused as many QoS 2 messages as its Receive Maximum, 16 by default. Section 4.9 of MQTT 5 has the broker free the place of a message when a PUBREC with an error code arrives, and [Mosquitto does not](https://github.com/eclipse-mosquitto/mosquitto/blob/v2.0.22/lib/handle_pubrec.c), up to and including version 2.1.4. Delivery starts again on the next connection. `onUnhandledMessage` avoids it, because the client then refuses nothing. Refusals at QoS 1 are not affected, and EMQX 6.1.1 and HiveMQ CE free the place.
 
 MQTT.js 5.18.1 acknowledges such a message with success, also when the application has no `message` listener. The publisher and the broker then cannot tell it from a message that was processed.
 
