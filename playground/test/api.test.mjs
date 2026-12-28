@@ -56,12 +56,20 @@ await test('every form field setter updates state and persists only nonsecret fi
   playground.setUsername('secret-user');
   playground.setPassword('secret-pass');
   playground.setWillTopic('api/status');
+  playground.setKeepAlive(30);
+  playground.setReceiveMaximum(16);
   playground.setFilter('api/#');
-  playground.setSubscribeQos(1);
+  playground.setSubscribeQos(2);
+  playground.setNoLocal(true);
+  playground.setRetainAsPublished(true);
+  playground.setRetainHandling(1);
+  playground.setOwnHandler(true);
   playground.setTopic('api/hello');
   playground.setPayload('secret-payload');
   playground.setPublishQos(1);
   playground.setRetain(true);
+  playground.setWait(true);
+  playground.setCopies(3);
   playground.setDrain(false);
   playground.setSendWill(true);
 
@@ -74,12 +82,20 @@ await test('every form field setter updates state and persists only nonsecret fi
     username: 'secret-user',
     password: 'secret-pass',
     willTopic: 'api/status',
+    keepAlive: 30,
+    receiveMaximum: 16,
     filter: 'api/#',
-    subscribeQos: 1,
+    subscribeQos: 2,
+    noLocal: true,
+    retainAsPublished: true,
+    retainHandling: 1,
+    ownHandler: true,
     topic: 'api/hello',
     payload: 'secret-payload',
     publishQos: 1,
     retain: true,
+    wait: true,
+    copies: 3,
     drain: false,
     sendWill: true,
   });
@@ -105,7 +121,9 @@ await test('every form field setter updates state and persists only nonsecret fi
   assert.equal(restored.clientId, 'api-client');
   assert.equal(restored.willTopic, 'api/status');
   assert.equal(restored.filter, 'api/#');
-  assert.equal(restored.subscribeQos, 1);
+  assert.equal(restored.subscribeQos, 2);
+  assert.equal(restored.keepAlive, 30);
+  assert.equal(restored.receiveMaximum, 16);
   assert.equal(restored.topic, 'api/hello');
   assert.equal(restored.publishQos, 1);
   assert.equal(restored.username, '');
@@ -202,6 +220,95 @@ await test('every scripted broker interaction works end to end through Playgroun
   assert.equal(idle.controls.connectDisabled, false);
   assert.equal(idle.controls.disconnectDisabled, true);
   assert.ok(idle.logs.diagnostics.some((entry) => entry.text === 'outbound connect'));
+});
+
+await test('QoS 2, a handler for one filter, the subscription options and unsubscribe work through PlaygroundApi', async () => {
+  const api = createPlayground();
+  api.connect();
+  await waitForState(api, (state) => state.connectionState === 'connected');
+  const messages = () => api.getState().logs.messages.map((entry) => entry.text);
+
+  assert.deepEqual(await api.subscribe({ filter: 'own/#', qos: 2, ownHandler: true }), {
+    ok: true,
+    filter: 'own/#',
+    grantedQos: 2,
+  });
+  assert.equal((await api.subscribe({ filter: 'silent/#', noLocal: true, ownHandler: false })).ok, true);
+  assert.deepEqual(await api.publish({ topic: 'own/a', payload: 'two', qos: 2 }), { ok: true, topic: 'own/a', qos: 2 });
+  assert.equal((await api.publish({ topic: 'silent/a', payload: 'mine' })).ok, true);
+  await waitForState(api, (state) => state.logs.messages.length > 0);
+  assert.deepEqual(messages(), ['own/a [QoS 2, handler of own/#] two']);
+
+  const reconnect = async () => {
+    api.drop();
+    await waitForState(api, (state) => state.connectionState === 'waiting');
+    assert.equal(api.recover(), true);
+  };
+  const restored = () => api.getState().logs.results.filter((entry) => entry.text.endsWith(' again after the reconnect')).length;
+  await reconnect();
+  await waitForState(api, () => restored() === 2);
+  await api.publish({ topic: 'own/b', payload: 'after' });
+  await waitForState(api, (state) => state.logs.messages.length > 1);
+  assert.equal(messages()[0], 'own/b [QoS 2, handler of own/#] after', 'a reconnect keeps the handler and the options');
+
+  assert.deepEqual(await api.unsubscribe('own/#'), { ok: true, filter: 'own/#' });
+  await api.publish({ topic: 'own/c', payload: 'nobody' });
+  assert.equal(messages().length, 2);
+
+  await api.unsubscribe('silent/#');
+  // These requests go out in the snapshot that shows the new connection, before the page restores a filter.
+  await api.subscribe({ filter: 'own/#', qos: 2, noLocal: false, ownHandler: true });
+  await api.subscribe({ filter: 'other/#', qos: 0, ownHandler: false });
+  await reconnect();
+  /** @type {Promise<{ ok: boolean }>[]} */
+  const requests = [];
+  const stop = api.onStateChange((state) => {
+    if (state.connectionState !== 'connected') return;
+    stop();
+    requests.push(api.unsubscribe('own/#'), api.subscribe({ filter: 'other/#', qos: 1, ownHandler: true }));
+  });
+  await waitForState(api, () => requests.length > 0);
+  for (const result of await Promise.all(requests)) assert.equal(result.ok, true);
+  await api.publish({ topic: 'own/d', payload: 'nobody' });
+  await api.publish({ topic: 'other/a', payload: 'changed', qos: 1 });
+  await waitForState(api, (state) => state.logs.messages.length > 2);
+  assert.deepEqual(messages().slice(0, -2), ['other/a [QoS 1, handler of other/#] changed']);
+  assert.equal(restored(), 2, 'the page restores neither filter over these requests');
+  await api.disconnect();
+  assert.deepEqual(await api.unsubscribe('own/#'), { ok: false, filter: 'own/#', error: 'Not connected.' });
+});
+
+await test('copies over the publication limit fail without wait and all go out with it', async () => {
+  const api = createPlayground();
+  api.connect();
+  await waitForState(api, (state) => state.connectionState === 'connected');
+  const full = await api.publish({ topic: 't', qos: 1, copies: 40 });
+  assert.equal(full.ok, false);
+  assert.match(full.error, /ERR_MQTT_CAPACITY.* fatal=false/u);
+  const [failed, published] = api.getState().logs.results;
+  assert.match(failed.text, /^publish t failed \(8 of 40 copies\): /u);
+  assert.equal(published.text, 'published t at QoS 1: PUBACK (32 of 40 copies)');
+  assert.equal((await api.publish({ topic: 'playground/refused' })).ok, false);
+  const failures = api.getState().logs.results.slice(0, 2);
+  assert.ok(failures.some((entry) => /failed \(32 of 40 copies\): .*ERR_MQTT_REFUSED/u.test(entry.text)));
+  assert.ok(failures.some((entry) => /failed \(8 of 40 copies\): .*ERR_MQTT_CAPACITY/u.test(entry.text)));
+  assert.deepEqual(await api.publish({ topic: 't', wait: true }), { ok: true, topic: 't', qos: 1 });
+  for (const copies of [0, 1001, 1.5, Number.NaN]) assert.equal((await api.publish({ copies })).ok, false);
+  await api.disconnect();
+});
+
+await test('an invalid connection option stops the client with a code and leaves the page usable', async () => {
+  const api = createPlayground();
+  for (const patch of [{ receiveMaximum: 0 }, { receiveMaximum: 16, keepAlive: Number.NaN }]) {
+    api.setFields(patch);
+    api.connect();
+    const state = await waitForState(api, ({ connectionState }) => connectionState === 'idle');
+    assert.match(state.logs.reconnects[0]?.text ?? '', /^stopped: fatal ERR_MQTT_INVALID_ARGUMENT/u);
+  }
+  api.setKeepAlive(0);
+  api.connect();
+  await waitForState(api, (state) => state.connectionState === 'connected');
+  await api.disconnect();
 });
 
 await test('subscribe, publish and disconnect report failure without an active session or client', async () => {

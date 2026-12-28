@@ -10,6 +10,8 @@ Use the owner's configured Git identity. If none is configured or the checkout u
 
 Use the pull request's [model-candidate check](.github/workflows/review-policy.yml) to assess whether a change affects a modeled rule.
 
+A pull request that changes the public API also updates the API docs, such as [public types](docs/public-types.md) and the guide of the feature, and the [playground](playground/README.md).
+
 Write whole sentences and use one name for each thing. Use a colon only before a list or example. Comments explain reasons or constraints the code cannot show.
 
 # Performance

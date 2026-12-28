@@ -5,6 +5,7 @@ import {
   type PlaygroundLogName,
   type PlaygroundMode,
   type PlaygroundQos,
+  type PlaygroundRetainHandling,
   type PlaygroundState,
 } from './api.ts';
 
@@ -26,17 +27,26 @@ const clientId = element('client-id', HTMLInputElement);
 const username = element('username', HTMLInputElement);
 const password = element('password', HTMLInputElement);
 const willTopic = element('will-topic', HTMLInputElement);
+const keepAlive = element('keep-alive', HTMLInputElement);
+const receiveMaximum = element('receive-maximum', HTMLInputElement);
 const connectButton = element('connect', HTMLButtonElement);
 const stateText = element('state', HTMLParagraphElement);
 const recoverButton = element('recover', HTMLButtonElement);
 const snapshot = element('snapshot', HTMLPreElement);
 const filter = element('filter', HTMLInputElement);
 const subscribeQos = element('subscribe-qos', HTMLSelectElement);
+const retainHandling = element('retain-handling', HTMLSelectElement);
+const noLocal = element('no-local', HTMLInputElement);
+const retainAsPublished = element('retain-as-published', HTMLInputElement);
+const ownHandler = element('own-handler', HTMLInputElement);
 const subscribeButton = element('subscribe', HTMLButtonElement);
+const unsubscribeButton = element('unsubscribe', HTMLButtonElement);
 const topic = element('topic', HTMLInputElement);
 const payload = element('payload', HTMLInputElement);
 const publishQos = element('publish-qos', HTMLSelectElement);
 const retain = element('retain', HTMLInputElement);
+const copies = element('copies', HTMLInputElement);
+const wait = element('wait', HTMLInputElement);
 const publishButton = element('publish', HTMLButtonElement);
 const drain = element('drain', HTMLInputElement);
 const sendWill = element('send-will', HTMLInputElement);
@@ -66,7 +76,16 @@ function parseMode(value: string): PlaygroundMode {
 }
 
 function parseQos(value: string): PlaygroundQos {
-  return value === '1' ? 1 : 0;
+  return value === '2' ? 2 : value === '1' ? 1 : 0;
+}
+
+function parseRetainHandling(value: string): PlaygroundRetainHandling {
+  return value === '2' ? 2 : value === '1' ? 1 : 0;
+}
+
+/** The text for a number input. An empty or unfinished input reads as NaN. */
+function numberText(value: number): string {
+  return Number.isNaN(value) ? '' : String(value);
 }
 
 function render(state: Readonly<PlaygroundState>): void {
@@ -79,14 +98,23 @@ function render(state: Readonly<PlaygroundState>): void {
   if (username.value !== fields.username) username.value = fields.username;
   if (password.value !== fields.password) password.value = fields.password;
   if (willTopic.value !== fields.willTopic) willTopic.value = fields.willTopic;
+  if (!Object.is(keepAlive.valueAsNumber, fields.keepAlive)) keepAlive.value = numberText(fields.keepAlive);
+  if (!Object.is(receiveMaximum.valueAsNumber, fields.receiveMaximum)) receiveMaximum.value = numberText(fields.receiveMaximum);
   if (filter.value !== fields.filter) filter.value = fields.filter;
   const nextSubQos = String(fields.subscribeQos);
   if (subscribeQos.value !== nextSubQos) subscribeQos.value = nextSubQos;
+  const nextHandling = String(fields.retainHandling);
+  if (retainHandling.value !== nextHandling) retainHandling.value = nextHandling;
+  if (noLocal.checked !== fields.noLocal) noLocal.checked = fields.noLocal;
+  if (retainAsPublished.checked !== fields.retainAsPublished) retainAsPublished.checked = fields.retainAsPublished;
+  if (ownHandler.checked !== fields.ownHandler) ownHandler.checked = fields.ownHandler;
   if (topic.value !== fields.topic) topic.value = fields.topic;
   if (payload.value !== fields.payload) payload.value = fields.payload;
   const nextPubQos = String(fields.publishQos);
   if (publishQos.value !== nextPubQos) publishQos.value = nextPubQos;
   if (retain.checked !== fields.retain) retain.checked = fields.retain;
+  if (wait.checked !== fields.wait) wait.checked = fields.wait;
+  if (!Object.is(copies.valueAsNumber, fields.copies)) copies.value = numberText(fields.copies);
   if (drain.checked !== fields.drain) drain.checked = fields.drain;
   if (sendWill.checked !== fields.sendWill) sendWill.checked = fields.sendWill;
 
@@ -105,6 +133,7 @@ function render(state: Readonly<PlaygroundState>): void {
   url.disabled = controls.urlDisabled;
   connectButton.disabled = controls.connectDisabled;
   subscribeButton.disabled = controls.subscribeDisabled;
+  unsubscribeButton.disabled = controls.subscribeDisabled;
   publishButton.disabled = controls.publishDisabled;
   disconnectButton.disabled = controls.disconnectDisabled;
   dropButton.disabled = controls.dropDisabled;
@@ -177,6 +206,24 @@ password.addEventListener('input', () => {
 willTopic.addEventListener('input', () => {
   playground.setWillTopic(willTopic.value);
 });
+keepAlive.addEventListener('input', () => {
+  playground.setKeepAlive(keepAlive.valueAsNumber);
+});
+receiveMaximum.addEventListener('input', () => {
+  playground.setReceiveMaximum(receiveMaximum.valueAsNumber);
+});
+retainHandling.addEventListener('change', () => {
+  playground.setRetainHandling(parseRetainHandling(retainHandling.value));
+});
+noLocal.addEventListener('change', () => {
+  playground.setNoLocal(noLocal.checked);
+});
+retainAsPublished.addEventListener('change', () => {
+  playground.setRetainAsPublished(retainAsPublished.checked);
+});
+ownHandler.addEventListener('change', () => {
+  playground.setOwnHandler(ownHandler.checked);
+});
 filter.addEventListener('input', () => {
   playground.setFilter(filter.value);
 });
@@ -195,6 +242,12 @@ publishQos.addEventListener('change', () => {
 retain.addEventListener('change', () => {
   playground.setRetain(retain.checked);
 });
+wait.addEventListener('change', () => {
+  playground.setWait(wait.checked);
+});
+copies.addEventListener('input', () => {
+  playground.setCopies(copies.valueAsNumber);
+});
 drain.addEventListener('change', () => {
   playground.setDrain(drain.checked);
 });
@@ -210,6 +263,9 @@ recoverButton.addEventListener('click', () => {
 });
 subscribeButton.addEventListener('click', () => {
   void playground.subscribe();
+});
+unsubscribeButton.addEventListener('click', () => {
+  void playground.unsubscribe();
 });
 publishButton.addEventListener('click', () => {
   void playground.publish();

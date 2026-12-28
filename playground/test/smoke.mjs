@@ -83,16 +83,18 @@ try {
     await page.focus('#connect');
     await page.keyboard.press('Enter');
     await results.getByText('connected as').waitFor();
+    // The log keeps 200 entries, so the first one is checked before the traffic below.
+    await page.getByTestId('diagnostics').getByText('outbound connect', { exact: true }).waitFor();
     assert.equal(await focused(), 'disconnect', 'the focus moves to Disconnect when Connect is disabled');
     assert.match((await page.getByTestId('snapshot').textContent()) ?? '', /"receiveMaximum"/u);
     assert.equal(await state.textContent(), `Connected as playground-smoke-${mode}-${process.pid}, session 1.`);
 
     await page.fill('#filter', `playground/${process.pid}/#`);
-    await page.selectOption('#subscribe-qos', '1');
+    await page.selectOption('#subscribe-qos', '2');
     await page.click('#subscribe');
-    await results.getByText('granted QoS 1').waitFor();
+    await results.getByText('granted QoS 2').waitFor();
 
-    for (const qos of ['0', '1']) {
+    for (const qos of ['0', '2', '1']) {
       await page.fill('#topic', `playground/${process.pid}/qos${qos}`);
       await page.fill('#payload', `hello at QoS ${qos}`);
       await page.selectOption('#publish-qos', qos);
@@ -100,6 +102,7 @@ try {
       await messages.getByText(`playground/${process.pid}/qos${qos} [QoS ${qos}] hello at QoS ${qos}`).waitFor();
     }
     await results.getByText(': PUBACK').waitFor();
+    await results.getByText(': PUBCOMP').waitFor();
 
     // A retained message reaches a subscription made after it. An empty retained payload removes it. The marker arrives
     // after everything the broker sent for the last subscription, so one retained copy then means the message is gone.
@@ -123,6 +126,30 @@ try {
     await page.click('#publish');
     await messages.getByText('after the retained message was removed').waitFor();
     assert.equal(await messages.getByText(', retained] kept').count(), 1, 'an empty retained payload removes the message');
+
+    // A handler for one filter, more copies than the client accepts at once, and the end of the subscription.
+    await page.fill('#filter', `playground-own/${process.pid}`);
+    await page.selectOption('#subscribe-qos', '0');
+    await page.check('#own-handler');
+    await page.click('#subscribe');
+    await results.getByText(`subscribed playground-own/${process.pid}: granted QoS 0`).waitFor();
+    await page.fill('#topic', `playground-own/${process.pid}`);
+    await page.fill('#payload', 'for one filter');
+    await page.fill('#copies', '40');
+    await page.click('#publish');
+    await results.getByText(/^publish playground-own.* failed \(8 of 40 copies\): ERR_MQTT_CAPACITY fatal=false/u).waitFor();
+    await page.check('#wait');
+    await page.click('#publish');
+    await results.getByText(/^published playground-own.*: PUBACK \(40 of 40 copies\)$/u).waitFor();
+    await messages
+      .getByText(`playground-own/${process.pid} [QoS 0, handler of playground-own/${process.pid}] for one filter`)
+      .nth(71)
+      .waitFor();
+    await page.click('#unsubscribe');
+    await results.getByText(`unsubscribed playground-own/${process.pid}`).waitFor();
+    await page.fill('#copies', '1');
+    await page.uncheck('#wait');
+    await page.uncheck('#own-handler');
 
     await reconnects.getByText('connected generation 1 attempt 1, previous end: none').waitFor();
     await page.click('#retry-now');
@@ -216,7 +243,7 @@ try {
     assert.equal(await focused(), 'connect', 'the focus moves to Connect when Disconnect is disabled');
 
     const diagnostics = (await page.getByTestId('diagnostics').textContent()) ?? '';
-    assert.match(diagnostics, /outbound connect/u);
+    assert.match(diagnostics, /outbound disconnect/u);
     assert.doesNotMatch(diagnostics, /hello|kept|offline|playground\//u, 'diagnostics hold no payload and no topic');
     const shown = await page.evaluate(() => document.body.innerText);
     const stored = await page.evaluate(async () =>
@@ -239,7 +266,7 @@ try {
     assert.equal(await page.inputValue('#password'), '', 'a reload drops the password');
     assert.deepEqual((await page.pageErrors()).map(String), []);
     console.log(
-      `Playground ${mode} mode connected, subscribed, published at QoS 0 and 1, received and removed a retained message${scripted ? ', reconnected at once with the recovery button after a drop, received the retained Will' : ''}, reported a page return, kept the session after an invalid topic and disconnected in Chromium`,
+      `Playground ${mode} mode connected, subscribed, published at QoS 0, 1 and 2, used a handler for one filter, waited for a place, unsubscribed, received and removed a retained message${scripted ? ', reconnected at once with the recovery button after a drop, received the retained Will' : ''}, reported a page return, kept the session after an invalid topic and disconnected in Chromium`,
     );
     await context.close();
   }

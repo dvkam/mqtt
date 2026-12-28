@@ -10,6 +10,7 @@ import {
   type ReconnectOptions,
   type ReconnectingClient,
   type SessionEnd,
+  type SubscribeOptions,
 } from 'mqtt/browser';
 import { createTransportClient, type ReadonlyBytes } from 'mqtt/portable';
 import { recovery, urlProblem } from './recovery.ts';
@@ -19,7 +20,10 @@ import { scriptedBroker } from './scripted.ts';
 export type PlaygroundMode = 'scripted' | 'broker';
 
 /** Quality of Service levels supported by the playground. */
-export type PlaygroundQos = 0 | 1;
+export type PlaygroundQos = 0 | 1 | 2;
+
+/** When the broker sends retained messages for a SUBSCRIBE: always, only for a new subscription, or never. */
+export type PlaygroundRetainHandling = 0 | 1 | 2;
 
 /** Visual and semantic severity of a status or log entry. */
 export type PlaygroundLogKind = 'info' | 'ok' | 'error';
@@ -44,12 +48,25 @@ export interface PlaygroundFields {
   readonly username: string;
   readonly password: string;
   readonly willTopic: string;
+  /** Seconds. 0 turns automatic pings off. */
+  readonly keepAlive: number;
+  /** How many QoS 1 and QoS 2 messages the broker may send before it waits for an acknowledgment. */
+  readonly receiveMaximum: number;
   readonly filter: string;
   readonly subscribeQos: PlaygroundQos;
+  readonly noLocal: boolean;
+  readonly retainAsPublished: boolean;
+  readonly retainHandling: PlaygroundRetainHandling;
+  /** Gives the subscription its own `onMessage` handler. */
+  readonly ownHandler: boolean;
   readonly topic: string;
   readonly payload: string;
   readonly publishQos: PlaygroundQos;
   readonly retain: boolean;
+  /** Waits for a place when the publication limit is full, instead of failing with `ERR_MQTT_CAPACITY`. */
+  readonly wait: boolean;
+  /** How many copies one publish sends at once, from 1 to 1,000. */
+  readonly copies: number;
   readonly drain: boolean;
   readonly sendWill: boolean;
 }
@@ -104,11 +121,20 @@ export interface PlaygroundState {
 export interface SubscribeInput {
   readonly filter?: string;
   readonly qos?: PlaygroundQos;
+  readonly noLocal?: boolean;
+  readonly retainAsPublished?: boolean;
+  readonly retainHandling?: PlaygroundRetainHandling;
+  readonly ownHandler?: boolean;
 }
 
 /** Result returned by `subscribe()`. */
 export type SubscribeOutcome =
   | { readonly ok: true; readonly filter: string; readonly grantedQos: 0 | 1 | 2 }
+  | { readonly ok: false; readonly filter: string; readonly error: string };
+
+/** Result returned by `unsubscribe()`. */
+export type UnsubscribeOutcome =
+  | { readonly ok: true; readonly filter: string }
   | { readonly ok: false; readonly filter: string; readonly error: string };
 
 /** Optional overrides passed to `publish()`. */
@@ -117,6 +143,8 @@ export interface PublishInput {
   readonly payload?: string;
   readonly qos?: PlaygroundQos;
   readonly retain?: boolean;
+  readonly wait?: boolean;
+  readonly copies?: number;
 }
 
 /** Result returned by `publish()`. */
@@ -159,17 +187,27 @@ export interface PlaygroundApi {
   setUsername(username: string): void;
   setPassword(password: string): void;
   setWillTopic(willTopic: string): void;
+  setKeepAlive(seconds: number): void;
+  setReceiveMaximum(receiveMaximum: number): void;
   setFilter(filter: string): void;
   setSubscribeQos(qos: PlaygroundQos): void;
+  setNoLocal(noLocal: boolean): void;
+  setRetainAsPublished(retainAsPublished: boolean): void;
+  setRetainHandling(retainHandling: PlaygroundRetainHandling): void;
+  setOwnHandler(ownHandler: boolean): void;
   setTopic(topic: string): void;
   setPayload(payload: string): void;
   setPublishQos(qos: PlaygroundQos): void;
   setRetain(retain: boolean): void;
+  setWait(wait: boolean): void;
+  setCopies(copies: number): void;
   setDrain(drain: boolean): void;
   setSendWill(sendWill: boolean): void;
   connect(): boolean;
   recover(): boolean;
   subscribe(options?: Readonly<SubscribeInput>): Promise<SubscribeOutcome>;
+  /** Ends the subscription of `filter`, or of the filter in the field. */
+  unsubscribe(filter?: string): Promise<UnsubscribeOutcome>;
   publish(options?: Readonly<PublishInput>): Promise<PublishOutcome>;
   disconnect(options?: Readonly<DisconnectInput>): Promise<DisconnectOutcome>;
   drop(): boolean;
@@ -183,23 +221,43 @@ const DEFAULT_FIELDS: PlaygroundFields = {
   username: '',
   password: '',
   willTopic: '',
+  keepAlive: 60,
+  receiveMaximum: 1,
   filter: 'playground/#',
   subscribeQos: 0,
+  noLocal: false,
+  retainAsPublished: false,
+  retainHandling: 0,
+  ownHandler: false,
   topic: 'playground/hello',
   payload: 'Hello',
   publishQos: 0,
   retain: false,
+  wait: false,
+  copies: 1,
   drain: true,
   sendWill: false,
 };
 
-type StoredFieldKey = 'mode' | 'url' | 'clientId' | 'willTopic' | 'filter' | 'subscribeQos' | 'topic' | 'publishQos';
+type StoredFieldKey =
+  | 'mode'
+  | 'url'
+  | 'clientId'
+  | 'willTopic'
+  | 'keepAlive'
+  | 'receiveMaximum'
+  | 'filter'
+  | 'subscribeQos'
+  | 'topic'
+  | 'publishQos';
 
 const STORAGE_KEYS: Readonly<Record<StoredFieldKey, string>> = {
   mode: 'playground.mode',
   url: 'playground.url',
   clientId: 'playground.client-id',
   willTopic: 'playground.will-topic',
+  keepAlive: 'playground.keep-alive',
+  receiveMaximum: 'playground.receive-maximum',
   filter: 'playground.filter',
   subscribeQos: 'playground.subscribe-qos',
   topic: 'playground.topic',
@@ -211,7 +269,11 @@ function parseMode(value: string): PlaygroundMode {
 }
 
 function parseQos(value: string): PlaygroundQos {
-  return value === '1' ? 1 : 0;
+  return value === '2' ? 2 : value === '1' ? 1 : 0;
+}
+
+function parseCount(value: string, fallback: number): number {
+  return /^\d{1,5}$/u.test(value) ? Number(value) : fallback;
 }
 
 function storableUrl(value: string): boolean {
@@ -245,7 +307,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
 
   const scripted = scriptedBroker();
   const decoder = new TextDecoder();
-  const subscribed = new Map<string, PlaygroundQos>();
+  const subscribed = new Map<string, SubscribeOptions>();
   const listeners = new Set<(state: PlaygroundState) => void>();
 
   const fields: {
@@ -255,12 +317,20 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     username: string;
     password: string;
     willTopic: string;
+    keepAlive: number;
+    receiveMaximum: number;
     filter: string;
     subscribeQos: PlaygroundQos;
+    noLocal: boolean;
+    retainAsPublished: boolean;
+    retainHandling: PlaygroundRetainHandling;
+    ownHandler: boolean;
     topic: string;
     payload: string;
     publishQos: PlaygroundQos;
     retain: boolean;
+    wait: boolean;
+    copies: number;
     drain: boolean;
     sendWill: boolean;
   } = { ...DEFAULT_FIELDS };
@@ -296,6 +366,10 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
   if (storedClientId !== null) fields.clientId = storedClientId;
   const storedWillTopic = readStored(STORAGE_KEYS.willTopic);
   if (storedWillTopic !== null) fields.willTopic = storedWillTopic;
+  const storedKeepAlive = readStored(STORAGE_KEYS.keepAlive);
+  if (storedKeepAlive !== null) fields.keepAlive = parseCount(storedKeepAlive, DEFAULT_FIELDS.keepAlive);
+  const storedReceiveMaximum = readStored(STORAGE_KEYS.receiveMaximum);
+  if (storedReceiveMaximum !== null) fields.receiveMaximum = parseCount(storedReceiveMaximum, DEFAULT_FIELDS.receiveMaximum);
   const storedFilter = readStored(STORAGE_KEYS.filter);
   if (storedFilter !== null) fields.filter = storedFilter;
   const storedSubscribeQos = readStored(STORAGE_KEYS.subscribeQos);
@@ -380,8 +454,9 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     emit();
   };
 
-  const showMessage = (message: Readonly<{ topic: string; qos: PlaygroundQos; retain: boolean; payload: ReadonlyBytes }>): void => {
-    const flags = `QoS ${String(message.qos)}${message.retain ? ', retained' : ''}`;
+  type ShownMessage = Readonly<{ topic: string; qos: PlaygroundQos; retain: boolean; payload: ReadonlyBytes }>;
+  const showMessage = (message: ShownMessage, ownFilter?: string): void => {
+    const flags = `QoS ${String(message.qos)}${message.retain ? ', retained' : ''}${ownFilter === undefined ? '' : `, handler of ${ownFilter}`}`;
     appendLog('messages', `${message.topic} [${flags}] ${decoder.decode(message.payload)}`);
     emit();
   };
@@ -395,14 +470,25 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     return `${describeError(end.error)}; uncertain publications: ${uncertain.length === 0 ? 'none' : uncertain.join(', ')}`;
   };
 
+  // A restore reads `subscribed` before each filter. Taking the entry out before the request keeps a restore from undoing
+  // what the caller asked for in the meantime. A request that fails leaves the earlier subscription in place.
+  const takeSubscribed = (key: string): (() => void) => {
+    const owner = client;
+    const earlier = subscribed.get(key);
+    subscribed.delete(key);
+    return () => {
+      if (client === owner && earlier !== undefined && !subscribed.has(key)) subscribed.set(key, earlier);
+    };
+  };
+
   const subscribeAgain = async (): Promise<void> => {
     const current = session;
     if (current === undefined) return;
-    for (const [again, level] of [...subscribed]) {
+    for (const [again, options] of [...subscribed]) {
       if (session !== current) return;
-      if (subscribed.get(again) !== level) continue;
+      if (subscribed.get(again) !== options) continue;
       try {
-        await current.subscribe(again, { qos: level });
+        await current.subscribe(again, options);
         appendLog('results', `subscribed ${again} again after the reconnect`, 'ok');
       } catch (error) {
         appendLog('results', `subscribe ${again} again failed: ${describeError(error)}`, 'error');
@@ -527,9 +613,18 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     withdrawRecovery();
     const shared = {
       clientId: fields.clientId,
+      keepAlive: fields.keepAlive,
+      receiveMaximum: fields.receiveMaximum,
       onDiagnostic,
-      onMessage: showMessage,
-      onQosOneMessage: showMessage,
+      onMessage(message: ShownMessage) {
+        showMessage(message);
+      },
+      onQosOneMessage(message: ShownMessage) {
+        showMessage(message);
+      },
+      onQosTwoMessage(message: ShownMessage) {
+        showMessage(message);
+      },
       onSessionEnd(event: SessionEnd) {
         if (event.kind === 'error') appendLog('results', `session ended: ${describeError(event.error)}`, 'error');
         else appendLog('results', 'session ended: disconnect');
@@ -580,6 +675,14 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
       fields.willTopic = patch.willTopic;
       persistField('willTopic', patch.willTopic);
     }
+    if (patch.keepAlive !== undefined) {
+      fields.keepAlive = patch.keepAlive;
+      persistField('keepAlive', String(patch.keepAlive));
+    }
+    if (patch.receiveMaximum !== undefined) {
+      fields.receiveMaximum = patch.receiveMaximum;
+      persistField('receiveMaximum', String(patch.receiveMaximum));
+    }
     if (patch.filter !== undefined) {
       fields.filter = patch.filter;
       persistField('filter', patch.filter);
@@ -597,7 +700,13 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
       fields.publishQos = patch.publishQos;
       persistField('publishQos', String(patch.publishQos));
     }
+    if (patch.noLocal !== undefined) fields.noLocal = patch.noLocal;
+    if (patch.retainAsPublished !== undefined) fields.retainAsPublished = patch.retainAsPublished;
+    if (patch.retainHandling !== undefined) fields.retainHandling = patch.retainHandling;
+    if (patch.ownHandler !== undefined) fields.ownHandler = patch.ownHandler;
     if (patch.retain !== undefined) fields.retain = patch.retain;
+    if (patch.wait !== undefined) fields.wait = patch.wait;
+    if (patch.copies !== undefined) fields.copies = patch.copies;
     if (patch.drain !== undefined) fields.drain = patch.drain;
     if (patch.sendWill !== undefined) fields.sendWill = patch.sendWill;
     emit();
@@ -631,6 +740,24 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     setWillTopic(willTopic) {
       setFields({ willTopic });
     },
+    setKeepAlive(keepAlive) {
+      setFields({ keepAlive });
+    },
+    setReceiveMaximum(receiveMaximum) {
+      setFields({ receiveMaximum });
+    },
+    setNoLocal(noLocal) {
+      setFields({ noLocal });
+    },
+    setRetainAsPublished(retainAsPublished) {
+      setFields({ retainAsPublished });
+    },
+    setRetainHandling(retainHandling) {
+      setFields({ retainHandling });
+    },
+    setOwnHandler(ownHandler) {
+      setFields({ ownHandler });
+    },
     setFilter(filter) {
       setFields({ filter });
     },
@@ -649,6 +776,12 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     setRetain(retain) {
       setFields({ retain });
     },
+    setWait(wait) {
+      setFields({ wait });
+    },
+    setCopies(copies) {
+      setFields({ copies });
+    },
     setDrain(drain) {
       setFields({ drain });
     },
@@ -662,24 +795,67 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
         setFields({
           ...(subscribeOptions.filter === undefined ? {} : { filter: subscribeOptions.filter }),
           ...(subscribeOptions.qos === undefined ? {} : { subscribeQos: subscribeOptions.qos }),
+          ...(subscribeOptions.noLocal === undefined ? {} : { noLocal: subscribeOptions.noLocal }),
+          ...(subscribeOptions.retainAsPublished === undefined ? {} : { retainAsPublished: subscribeOptions.retainAsPublished }),
+          ...(subscribeOptions.retainHandling === undefined ? {} : { retainHandling: subscribeOptions.retainHandling }),
+          ...(subscribeOptions.ownHandler === undefined ? {} : { ownHandler: subscribeOptions.ownHandler }),
         });
       const currentFilter = fields.filter;
-      const level = fields.subscribeQos;
+      const { subscribeQos: qos, noLocal, retainAsPublished, retainHandling, ownHandler } = fields;
+      const options: SubscribeOptions = {
+        qos,
+        noLocal,
+        retainAsPublished,
+        retainHandling,
+        ...(ownHandler
+          ? {
+              onMessage(message: ShownMessage) {
+                showMessage(message, currentFilter);
+              },
+            }
+          : {}),
+      };
       const active = session;
       if (active === undefined) {
         appendLog('results', `subscribe ${currentFilter} failed: Not connected.`, 'error');
         emit();
         return { ok: false, filter: currentFilter, error: 'Not connected.' };
       }
+      const putBack = takeSubscribed(currentFilter);
       try {
-        const result = await active.subscribe(currentFilter, { qos: level });
-        if (session === active) subscribed.set(currentFilter, level);
+        const result = await active.subscribe(currentFilter, options);
+        if (session === active) subscribed.set(currentFilter, options);
         appendLog('results', `subscribed ${currentFilter}: granted QoS ${String(result.grantedQos)}`, 'ok');
         emit();
         return { ok: true, filter: currentFilter, grantedQos: result.grantedQos };
       } catch (error) {
+        putBack();
         const described = describeError(error);
         appendLog('results', `subscribe ${currentFilter} failed: ${described}`, 'error');
+        emit();
+        return { ok: false, filter: currentFilter, error: described };
+      }
+    },
+    async unsubscribe(filter) {
+      if (filter !== undefined) setFields({ filter });
+      const currentFilter = fields.filter;
+      const active = session;
+      if (active === undefined) {
+        appendLog('results', `unsubscribe ${currentFilter} failed: Not connected.`, 'error');
+        emit();
+        return { ok: false, filter: currentFilter, error: 'Not connected.' };
+      }
+      const putBack = takeSubscribed(currentFilter);
+      try {
+        await active.unsubscribe(currentFilter);
+        if (session === active) subscribed.delete(currentFilter);
+        appendLog('results', `unsubscribed ${currentFilter}`, 'ok');
+        emit();
+        return { ok: true, filter: currentFilter };
+      } catch (error) {
+        putBack();
+        const described = describeError(error);
+        appendLog('results', `unsubscribe ${currentFilter} failed: ${described}`, 'error');
         emit();
         return { ok: false, filter: currentFilter, error: described };
       }
@@ -691,28 +867,50 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
           ...(publishOptions.payload === undefined ? {} : { payload: publishOptions.payload }),
           ...(publishOptions.qos === undefined ? {} : { publishQos: publishOptions.qos }),
           ...(publishOptions.retain === undefined ? {} : { retain: publishOptions.retain }),
+          ...(publishOptions.wait === undefined ? {} : { wait: publishOptions.wait }),
+          ...(publishOptions.copies === undefined ? {} : { copies: publishOptions.copies }),
         });
       const currentTopic = fields.topic;
       const currentPayload = fields.payload;
       const level = fields.publishQos;
-      const currentRetain = fields.retain;
+      const { retain: currentRetain, wait, copies } = fields;
       const active = session;
       if (active === undefined) {
         appendLog('results', `publish ${currentTopic} failed: Not connected.`, 'error');
         emit();
         return { ok: false, topic: currentTopic, error: 'Not connected.' };
       }
-      try {
-        await active.publish(currentTopic, currentPayload, { qos: level, retain: currentRetain });
-        appendLog('results', `published ${currentTopic} at QoS ${String(level)}${level === 1 ? ': PUBACK' : ''}`, 'ok');
+      if (!Number.isInteger(copies) || copies < 1 || copies > 1000) {
+        const error = 'Enter a number of copies from 1 to 1000.';
+        appendLog('results', `publish ${currentTopic} failed: ${error}`, 'error');
         emit();
-        return { ok: true, topic: currentTopic, qos: level };
-      } catch (error) {
-        const described = describeError(error);
-        appendLog('results', `publish ${currentTopic} failed: ${described}`, 'error');
-        emit();
-        return { ok: false, topic: currentTopic, error: described };
+        return { ok: false, topic: currentTopic, error };
       }
+      const outcomes = await Promise.allSettled(
+        Array.from({ length: copies }, async () =>
+          active.publish(currentTopic, currentPayload, { qos: level, retain: currentRetain, wait }),
+        ),
+      );
+      const failures = new Map<string, number>();
+      let sent = copies;
+      for (const outcome of outcomes) {
+        if (outcome.status === 'fulfilled') continue;
+        const described = describeError(outcome.reason);
+        failures.set(described, (failures.get(described) ?? 0) + 1);
+        sent--;
+      }
+      const part = (count: number): string => (copies === 1 ? '' : ` (${String(count)} of ${String(copies)} copies)`);
+      if (sent > 0) {
+        const answer = ['', ': PUBACK', ': PUBCOMP'][level] ?? '';
+        appendLog('results', `published ${currentTopic} at QoS ${String(level)}${answer}${part(sent)}`, 'ok');
+      }
+      for (const [described, count] of failures)
+        appendLog('results', `publish ${currentTopic} failed${part(count)}: ${described}`, 'error');
+      emit();
+      const [firstFailure] = failures.keys();
+      return firstFailure === undefined
+        ? { ok: true, topic: currentTopic, qos: level }
+        : { ok: false, topic: currentTopic, error: firstFailure };
     },
     async disconnect(disconnectOptions) {
       if (disconnectOptions !== undefined)

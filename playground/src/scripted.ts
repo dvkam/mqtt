@@ -25,21 +25,31 @@ export interface ScriptedBroker {
 interface ApplicationMessage {
   readonly topic: string;
   readonly payload: ReadonlyBytes;
-  readonly qos: 0 | 1;
+  readonly qos: 0 | 1 | 2;
   readonly retain: boolean;
+  /** The Client Identifier of the publisher, which No Local compares. */
+  readonly from: string;
+}
+
+interface Subscription {
+  readonly granted: 0 | 1 | 2;
+  readonly noLocal: boolean;
+  readonly retainAsPublished: boolean;
+  readonly identifier: number | undefined;
 }
 
 /**
- * A broker that runs in the page and serves one connection at a time. It accepts CONNECT with Maximum QoS 1, grants ordinary
- * subscriptions, acknowledges QoS 1 PUBLISH, answers PINGREQ and sends each PUBLISH to the subscriptions it matches.
+ * A broker that runs in the page and serves one connection at a time. It accepts CONNECT, grants ordinary subscriptions with
+ * their options and Subscription Identifiers, acknowledges PUBLISH at QoS 1 and 2, answers PINGREQ and sends each PUBLISH to
+ * the subscriptions it matches. It sends no more unacknowledged messages than the client's Receive Maximum allows.
  *
  * It keeps the last retained message of each topic until the page closes, sends it to a new subscription with the retain
  * flag set, and removes it for a retained message with an empty payload. It publishes the Will at once when a connection
  * ends without a DISCONNECT of reason 0x00, and it ignores the Will Delay Interval. Each connection starts with no
  * subscriptions, as a clean session does, so only a retained Will reaches a later subscription.
  *
- * At QoS 1 it refuses the topic `playground/refused` with PUBACK reason 0x87, so the page can show a refusal. It never acknowledges
- * `playground/unacknowledged`, so a drop leaves that publication uncertain.
+ * At QoS 1 and 2 it refuses the topic `playground/refused` with reason 0x87, so the page can show a refusal. It never
+ * acknowledges `playground/unacknowledged`, so a drop leaves that publication uncertain.
  */
 export function scriptedBroker(): ScriptedBroker {
   let end: (() => void) | undefined;
@@ -50,10 +60,15 @@ export function scriptedBroker(): ScriptedBroker {
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Developer experience: ByteInbound.end closes the session input in src/transportCore.ts. A read-only parameter would be false. The adapter would have to wrap the callbacks instead of using the public ByteTransport.open signature.
     async open(inbound: ByteInbound) {
       let closed = false;
-      let waitingFor: number | undefined;
+      let clientId = '';
+      let receiveMaximum = 65_535;
+      /** The deliveries in flight, by Packet Identifier, with the packet that each one waits for. */
+      const inFlight = new Map<number, 'puback' | 'pubrec' | 'pubcomp'>();
+      /** The QoS 2 messages from the client that wait for its PUBREL. */
+      const received = new Set<number>();
       const pending: (() => void)[] = [];
       const decoder = new PacketDecoder();
-      const subscriptions = new Map<string, 0 | 1>();
+      const subscriptions = new Map<string, Subscription>();
       let will: ApplicationMessage | undefined;
       let nextId = 1;
       const send = (bytes: ReadonlyBytes): void => {
@@ -62,27 +77,41 @@ export function scriptedBroker(): ScriptedBroker {
           if (!closed) inbound.bytes(bytes);
         });
       };
-      const deliver = (message: ApplicationMessage, granted: 0 | 1, retain: boolean): void => {
+      const takeId = (): number => {
+        while (inFlight.has(nextId)) nextId = nextId === 65_535 ? 1 : nextId + 1;
+        const taken = nextId;
+        nextId = nextId === 65_535 ? 1 : nextId + 1;
+        return taken;
+      };
+      const deliver = (message: ApplicationMessage, subscription: Subscription, stored: boolean): void => {
         const { topic, payload } = message;
-        if (granted === 0 || message.qos === 0) {
-          send(encodePacket({ cmd: 'publish', topic, payload, retain }));
+        if (subscription.noLocal && message.from === clientId) return;
+        const retain = stored || (subscription.retainAsPublished && message.retain);
+        const identifiers = subscription.identifier === undefined ? {} : { subscriptionIdentifiers: [subscription.identifier] };
+        const qos = message.qos < subscription.granted ? message.qos : subscription.granted;
+        if (qos === 0) {
+          send(encodePacket({ cmd: 'publish', topic, payload, retain, ...identifiers }));
           return;
         }
-        // The playground client advertises Receive Maximum 1, including for retained messages.
         const publish = (): void => {
-          waitingFor = nextId;
-          nextId = nextId === 65_535 ? 1 : nextId + 1;
-          send(encodePacket({ cmd: 'publish', topic, payload, qos: 1, messageId: waitingFor, retain }));
+          const messageId = takeId();
+          inFlight.set(messageId, qos === 1 ? 'puback' : 'pubrec');
+          send(encodePacket({ cmd: 'publish', topic, payload, qos, messageId, retain, ...identifiers }));
         };
-        if (waitingFor === undefined) publish();
+        if (inFlight.size < receiveMaximum) publish();
         else pending.push(publish);
+      };
+      const finish = (messageId: number): void => {
+        inFlight.delete(messageId);
+        pending.shift()?.();
       };
       const accept = (message: ApplicationMessage): void => {
         if (message.retain) {
           if (message.payload.byteLength === 0) retained.delete(message.topic);
           else retained.set(message.topic, { ...message, payload: message.payload.slice() });
         }
-        for (const [filter, granted] of subscriptions) if (matches(filter, message.topic)) deliver(message, granted, false);
+        for (const [filter, subscription] of subscriptions)
+          if (matches(filter, message.topic)) deliver(message, subscription, false);
       };
       const release = (): void => {
         closed = true;
@@ -105,13 +134,11 @@ export function scriptedBroker(): ScriptedBroker {
           for (const packet of decoder.push(bytes)) {
             switch (packet.cmd) {
               case 'connect':
-                if (packet.will?.qos === 2) {
-                  send(encodePacket({ cmd: 'connack', sessionPresent: false, reasonCode: 0x9b }));
-                  break;
-                }
+                clientId = packet.clientId === '' ? 'scripted-client' : packet.clientId;
+                receiveMaximum = packet.receiveMaximum ?? 65_535;
                 if (packet.will !== undefined) {
                   const { topic, payload, qos = 0, retain = false } = packet.will;
-                  will = { topic, payload: payload.slice(), qos, retain };
+                  will = { topic, payload: payload.slice(), qos, retain, from: clientId };
                 }
                 send(
                   encodePacket({
@@ -119,17 +146,21 @@ export function scriptedBroker(): ScriptedBroker {
                     sessionPresent: false,
                     reasonCode: 0,
                     receiveMaximum: 16,
-                    maximumQoS: 1,
-                    ...(packet.clientId === '' ? { assignedClientIdentifier: 'scripted-client' } : {}),
+                    sharedSubscriptionAvailable: false,
+                    ...(packet.clientId === '' ? { assignedClientIdentifier: clientId } : {}),
                   }),
                 );
                 break;
               case 'subscribe': {
-                const granted: 0 | 1 = packet.qos === 0 || packet.qos === undefined ? 0 : 1;
-                for (const filter of packet.topics) subscriptions.set(filter, granted);
+                const { qos: granted = 0, noLocal = false, retainAsPublished = false, retainHandling = 0 } = packet;
+                const subscription = { granted, noLocal, retainAsPublished, identifier: packet.subscriptionIdentifier };
                 send(encodePacket({ cmd: 'suback', messageId: packet.messageId, granted: packet.topics.map(() => granted) }));
-                for (const filter of packet.topics)
-                  for (const message of retained.values()) if (matches(filter, message.topic)) deliver(message, granted, true);
+                for (const filter of packet.topics) {
+                  const wantsRetained = retainHandling === 0 || (retainHandling === 1 && !subscriptions.has(filter));
+                  subscriptions.set(filter, subscription);
+                  if (!wantsRetained) continue;
+                  for (const message of retained.values()) if (matches(filter, message.topic)) deliver(message, subscription, true);
+                }
                 break;
               }
               case 'unsubscribe':
@@ -140,32 +171,44 @@ export function scriptedBroker(): ScriptedBroker {
                 send(encodePacket({ cmd: 'pingresp' }));
                 break;
               case 'publish': {
-                const { topic, payload, qos = 0, retain = false } = packet;
-                if (qos === 2) {
-                  send(encodePacket({ cmd: 'disconnect', reasonCode: 0x9b }));
-                  queueMicrotask(current);
-                  return Promise.resolve();
-                }
+                const { topic, payload, retain = false } = packet;
                 const refused = topic === 'playground/refused';
-                if (packet.qos === 1 && topic === 'playground/unacknowledged') break;
-                if (packet.qos === 1)
-                  send(encodePacket({ cmd: 'puback', messageId: packet.messageId, reasonCode: refused ? 0x87 : 0 }));
-                if (!refused) accept({ topic, payload, qos, retain });
+                if (packet.qos === 1 || packet.qos === 2) {
+                  const { qos, messageId } = packet;
+                  if (topic === 'playground/unacknowledged') break;
+                  send(encodePacket({ cmd: qos === 1 ? 'puback' : 'pubrec', messageId, reasonCode: refused ? 0x87 : 0 }));
+                  // A QoS 2 PUBLISH with a known identifier is the same message again.
+                  if (refused || (qos === 2 && received.has(messageId))) break;
+                  if (qos === 2) received.add(messageId);
+                  accept({ topic, payload, qos, retain, from: clientId });
+                } else if (!refused) accept({ topic, payload, qos: 0, retain, from: clientId });
                 break;
               }
               case 'disconnect':
                 if (packet.reasonCode === undefined || packet.reasonCode === 0) will = undefined;
                 break;
+              case 'pubrel':
+                send(
+                  encodePacket({
+                    cmd: 'pubcomp',
+                    messageId: packet.messageId,
+                    reasonCode: received.delete(packet.messageId) ? 0 : 0x92,
+                  }),
+                );
+                break;
               case 'puback':
-                if (packet.messageId === waitingFor) {
-                  waitingFor = undefined;
-                  pending.shift()?.();
+              case 'pubcomp':
+                if (inFlight.get(packet.messageId) === packet.cmd) finish(packet.messageId);
+                break;
+              case 'pubrec':
+                if (inFlight.get(packet.messageId) !== 'pubrec') break;
+                if (packet.reasonCode >= 0x80) finish(packet.messageId);
+                else {
+                  inFlight.set(packet.messageId, 'pubcomp');
+                  send(encodePacket({ cmd: 'pubrel', messageId: packet.messageId, reasonCode: 0 }));
                 }
                 break;
               case 'connack':
-              case 'pubrec':
-              case 'pubrel':
-              case 'pubcomp':
               case 'suback':
               case 'unsuback':
               case 'pingresp':
