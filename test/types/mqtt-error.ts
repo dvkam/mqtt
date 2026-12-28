@@ -44,3 +44,9 @@ export const guarded = isMqttError(unknownError, 'ERR_MQTT_TIMEOUT') ? unknownEr
 export type GuardNarrowsCode = RequireTrue<Same<NonNullable<typeof guarded>['code'], 'ERR_MQTT_TIMEOUT'>>;
 export const anyMqttError = isMqttError(unknownError) ? unknownError : undefined;
 export type GuardWithoutCodeKeepsUnion = RequireTrue<Same<NonNullable<typeof anyMqttError>['code'], MqttErrorCode>>;
+
+// @ts-expect-error A type argument cannot replace the code check at run time.
+isMqttError<'ERR_MQTT_TIMEOUT'>(unknownError);
+declare const maybeCode: 'ERR_MQTT_TIMEOUT' | undefined;
+export const optionalGuard = isMqttError(unknownError, maybeCode) ? unknownError : undefined;
+export type OptionalCodeKeepsUnion = RequireTrue<Same<NonNullable<typeof optionalGuard>['code'], MqttErrorCode>>;

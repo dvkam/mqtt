@@ -64,10 +64,9 @@ export class MqttError extends Error {
 }
 
 /** Whether `error` is an `MqttError`. With a code, it also narrows `error.code` to that code. */
-export function isMqttError<Code extends MqttErrorCode = MqttErrorCode>(
-  error: unknown,
-  code?: Code,
-): error is MqttError & { readonly code: Code } {
+export function isMqttError<Code extends MqttErrorCode>(error: unknown, code: Code): error is MqttError & { readonly code: Code };
+export function isMqttError(error: unknown, code?: MqttErrorCode): error is MqttError;
+export function isMqttError(error: unknown, code?: MqttErrorCode): error is MqttError {
   return error instanceof MqttError && (code === undefined || error.code === code);
 }
 

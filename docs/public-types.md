@@ -65,9 +65,11 @@ Register `onQosOneMessage` before requesting a QoS 1 subscription. Its message a
 
 Node and browser factories share a session interface. Repeated `connect()` calls return the same promise. Browser declarations compile using DOM libraries with no Node ambient types. Factory options hold the requested client identifier. `session.connection.clientId` exposes the identifier accepted for that connection. `createReconnectingClient` builds a new factory for each attempt, so this promise identity holds for each factory. A one-shot factory resumes a session when it gets `cleanStart: false` and the `SessionState` an earlier factory used. After [an unanswered Clean Start](connack-agreement.md#an-unanswered-clean-start) for a state that held a session, the next connection needs `cleanStart: true`. A session state that survives a process restart remains under #14, and identity continuity under #19.
 
-`ClientFactory.sessionState` and `ClientSession.sessionState` expose the supplied state or the one the client creates for a positive effective Session Expiry Interval. `ReconnectingClient.sessionState` exposes the last accepted state. `SessionState.clientId` is the Client Identifier, including one the broker assigned, or `undefined` when the state holds no session. [Keep the state for a manual resume](reconnect.md#keep-the-state-for-a-manual-resume)
+`ClientFactory.sessionState` and `ClientSession.sessionState` expose the supplied state or the one the client creates for a positive effective Session Expiry Interval. `ReconnectingClient.sessionState` exposes the last accepted state. Check `sessionState !== undefined` on all three. The property can exist before there is any state, even with TypeScript’s `exactOptionalPropertyTypes`. `SessionState.clientId` is the Client Identifier, including one the broker assigned, or `undefined` when the state holds no session. [Keep the state for a manual resume](reconnect.md#keep-the-state-for-a-manual-resume)
 
 The connection options accept `username` and `password`. The client does not support [enhanced authentication](connack-agreement.md). If JavaScript sets `authenticationMethod` or `authenticationData` to any value other than `undefined`, `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before opening the transport.
+
+Each acknowledgment in `ReconnectEvent` has its own `kind`. For example, `Extract<ReconnectEvent, { kind: 'puback' }>` selects the QoS 1 acknowledgment. Use `'pubrec'` or `'pubcomp'` for either step of QoS 2.
 
 ## Broker acknowledgment results
 

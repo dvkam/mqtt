@@ -9,7 +9,7 @@ export interface DecodedProperties {
   assignedClientIdentifier?: string;
   topicAlias?: number;
   receiveMaximum?: number;
-  maximumQoS?: number;
+  maximumQoS?: 0 | 1;
   topicAliasMaximum?: number;
   reasonString?: string;
   payloadFormatIndicator?: 0 | 1;

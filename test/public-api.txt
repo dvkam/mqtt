@@ -414,9 +414,10 @@ export declare class MqttError extends Error {
     readonly cause?: unknown;
     constructor(code: MqttErrorCode, message: string, details?: Readonly<MqttErrorDetails>);
 }
-export declare function isMqttError<Code extends MqttErrorCode = MqttErrorCode>(error: unknown, code?: Code): error is MqttError & {
+export declare function isMqttError<Code extends MqttErrorCode>(error: unknown, code: Code): error is MqttError & {
     readonly code: Code;
 };
+export declare function isMqttError(error: unknown, code?: MqttErrorCode): error is MqttError;
 
 ## nativeWriteBudget.d.ts
 export interface NativeWriteLimits {
@@ -585,6 +586,12 @@ export type SubscriptionRestore = Readonly<{
 } | {
     error: unknown;
 })>;
+type Acknowledgment<Kind extends 'puback' | 'pubrec' | 'pubcomp'> = Readonly<{
+    kind: Kind;
+    topic: string;
+    messageId: number;
+    reasonCode: number;
+}>;
 export type ReconnectEvent<Bytes extends Uint8Array = Uint8Array> = Readonly<{
     kind: 'connected';
     generation: number;
@@ -595,12 +602,7 @@ export type ReconnectEvent<Bytes extends Uint8Array = Uint8Array> = Readonly<{
     resumed: boolean;
     resent?: readonly UncertainPublication[];
     dropped?: readonly UncertainPublication[];
-}> | Readonly<{
-    kind: 'puback' | 'pubrec' | 'pubcomp';
-    topic: string;
-    messageId: number;
-    reasonCode: number;
-}> | Readonly<{
+}> | Acknowledgment<'puback'> | Acknowledgment<'pubrec'> | Acknowledgment<'pubcomp'> | Readonly<{
     kind: 'retrying';
     attempt: number;
     delayMs: number;
@@ -621,13 +623,16 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
     readonly onReconnect?: (this: void, event: ReconnectEvent<Bytes>) => void | Promise<void>;
 }
 export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
-    readonly sessionState?: SessionState;
+    readonly sessionState?: SessionState | undefined;
     session(): Promise<ClientSession<Bytes>>;
     retryNow(): boolean;
     disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
     resetSession(): void;
 }
-export declare function createReconnectingClient<Options extends Reconnectable, Bytes extends Uint8Array = Uint8Array>(create: (options: Options) => ClientFactory<Bytes>, options: Options, reconnect?: Readonly<ReconnectOptions<Bytes>>): ReconnectingClient<Bytes>;
+type AttemptOptions<Options> = {
+    [Key in keyof Options]: Options[Key] | (Key extends 'signal' | 'onSessionEnd' | 'clientId' | 'cleanStart' | 'sessionState' ? Required<Reconnectable>[Key] : never);
+};
+export declare function createReconnectingClient<Options extends Reconnectable, Bytes extends Uint8Array = Uint8Array>(create: (options: AttemptOptions<Options>) => ClientFactory<Bytes>, options: Options, reconnect?: Readonly<ReconnectOptions<Bytes>>): ReconnectingClient<Bytes>;
 
 ## session.d.ts
 import type { SessionState } from './sessionState.js';
@@ -678,7 +683,7 @@ export type QosTwoMessage<Message> = Omit<Message, 'cmd' | 'qos' | 'messageId' |
 };
 export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
     readonly connection: ConnectionInfo;
-    readonly sessionState?: SessionState;
+    readonly sessionState?: SessionState | undefined;
     subscribe(topic: string, options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeResult>;
     unsubscribe(topic: string): Promise<UnsubscribeResult>;
     publish(topic: string, payload: string | Uint8Array, options?: Readonly<PublishOptions>): Promise<void>;
@@ -686,7 +691,7 @@ export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
     disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
 }
 export interface ClientFactory<Bytes extends Uint8Array = Uint8Array> {
-    readonly sessionState?: SessionState;
+    readonly sessionState?: SessionState | undefined;
     connect(): Promise<ClientSession<Bytes>>;
 }
 import type { UserProperty } from './wireProperties.js';
@@ -850,7 +855,7 @@ export type WirePacket = (Properties & {
     sessionPresent: boolean;
     reasonCode: number;
     receiveMaximum?: number;
-    maximumQoS?: number;
+    maximumQoS?: 0 | 1;
     topicAliasMaximum?: number;
     assignedClientIdentifier?: string;
     sessionExpiryInterval?: number;

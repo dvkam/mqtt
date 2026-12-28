@@ -171,7 +171,7 @@ test('exposes the validated assigned identifier and a frozen broker capability s
     sessionPresent: false,
     assignedClientIdentifier: 'assigned-id',
     receiveMaximum: 7,
-    maximumQoS: 1,
+    maximumQoS: 1 as const,
     retainAvailable: false,
     maximumPacketSize: 4096,
     userProperties,

@@ -16,6 +16,7 @@ import type {
 
 type RequireTrue<Value extends true> = Value;
 type RequireFalse<Value extends false> = Value;
+type Same<A, B> = [A, B] extends [B, A] ? true : false;
 type IsAny<Value> = 0 extends 1 & Value ? true : false;
 type CallbackMessage = Parameters<NonNullable<TcpClientOptions['onMessage']>>[0];
 
@@ -155,6 +156,16 @@ export async function subscribeWithHandler(): Promise<void> {
   // @ts-expect-error A handler is a function.
   await session.subscribe('sensor/+', { onMessage: 'handler' });
 }
+
+type TaggedSignal = AbortSignal & { readonly tag: string };
+declare const signal: TaggedSignal;
+declare function needsTag(options: Readonly<{ signal: Pick<TaggedSignal, 'tag'> }>): ClientFactory;
+// @ts-expect-error Each attempt receives a fresh signal without the caller's tag.
+createReconnectingClient<{ signal: TaggedSignal }>(needsTag, { signal });
+declare function alwaysClean(options: Readonly<{ cleanStart: true; sessionExpiryInterval: number }>): ClientFactory;
+// @ts-expect-error After the first connection the supervisor can send Clean Start false.
+createReconnectingClient(alwaysClean, { cleanStart: true, sessionExpiryInterval: 60 }, { resume: true });
+
 export const reconnectingWithHandler = createReconnectingClient(
   createTcpClient,
   { host: 'localhost', clientId: 'reconnecting' },
@@ -185,7 +196,7 @@ export type ReconnectSessionIsClientSession = RequireTrue<
   Awaited<ReturnType<typeof reconnectingTcp.session>> extends ClientSession ? true : false
 >;
 export type ConnectedEventNamesThePreviousEnd = RequireTrue<
-  Extract<ReconnectEvent, { kind: 'connected' }>['previous'] extends SessionEnd | undefined ? true : false
+  Same<SessionEnd | undefined, Extract<ReconnectEvent, { kind: 'connected' }>['previous']>
 >;
 
 export const resumingTcp = createReconnectingClient(
@@ -233,12 +244,10 @@ export type SessionStateIsBranded = RequireFalse<
 export type SessionStateListsUncertainPublications = RequireTrue<
   SessionState['inFlight'] extends readonly { readonly topic: string; readonly messageId: number }[] ? true : false
 >;
-export type ConnectedEventReportsResumption = RequireTrue<
-  Extract<ReconnectEvent, { kind: 'connected' }>['resumed'] extends boolean ? true : false
->;
-export type PubackEventCarriesTheReasonCode = RequireTrue<
-  Extract<ReconnectEvent, { kind: 'puback' }>['reasonCode'] extends number ? true : false
->;
+export type ConnectedEventReportsResumption = RequireTrue<Same<boolean, Extract<ReconnectEvent, { kind: 'connected' }>['resumed']>>;
+type Ack = 'puback' | 'pubrec' | 'pubcomp';
+type AckCodes = { [Kind in Ack]: Extract<ReconnectEvent, { kind: Kind }>['reasonCode'] };
+export type EachAcknowledgmentCarriesAReason = RequireTrue<Same<Record<Ack, number>, AckCodes>>;
 
 declare const nodeFactory: ClientFactory<Buffer>;
 declare const portableFactory: ClientFactory;

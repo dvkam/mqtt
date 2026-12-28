@@ -1,3 +1,4 @@
+import type { WirePacket } from 'mqtt/codec';
 import { createBrowserClient, createReconnectingClient, createSessionState } from 'mqtt/browser';
 import type { BrowserClientOptions, BrowserSession, ClientFactory, ClientSession } from 'mqtt/browser';
 
@@ -103,3 +104,6 @@ export const adoptingBrowser = createReconnectingClient(
 );
 
 export * from '../../packed/browser/consumer.js';
+
+// @ts-expect-error A broker that supports QoS 2 leaves Maximum QoS out of CONNACK.
+export const invalidMaximum: WirePacket = { cmd: 'connack', sessionPresent: false, reasonCode: 0, maximumQoS: 2 };

@@ -68,6 +68,7 @@ export type BrowserQosTwoUsesNamedMessage = RequireTrue<
 export type SubscribeGrantsUpToQosTwo = RequireTrue<0 | 1 | 2 extends SubscribeResult['grantedQos'] ? true : false>;
 type Uncertain = NonNullable<Extract<SessionEnd, { kind: 'error' }>['uncertain']>[number];
 export type UncertainNamesItsQos = RequireTrue<Uncertain['qos'] extends 1 | 2 ? true : false>;
+export type UncertainCoversBothLevels = RequireTrue<1 | 2 extends Uncertain['qos'] ? true : false>;
 export type ReconnectReportsEachAcknowledgment = RequireTrue<
   'puback' | 'pubrec' | 'pubcomp' extends ReconnectEvent['kind'] ? true : false
 >;
