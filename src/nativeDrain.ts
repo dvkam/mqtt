@@ -1,8 +1,10 @@
-import { MqttError } from './mqttError.js';
+import { isMqttError, MqttError } from './mqttError.js';
+import { recordNativeBudgetFailure } from './nativeWriteBudget.js';
 
 interface DelayedWrite {
   next?: DelayedWrite;
   readonly size: number;
+  readonly attempt: object;
   readonly write: () => void;
   readonly reject: (error: Readonly<Error>) => void;
 }
@@ -42,11 +44,12 @@ export class NativeDrain {
    * An admitted publication can wait for broker quota, resends or a durable commit. The native queue can fill in
    * between. Keep its original reservation and submit the write once, after checking the budget again.
    */
-  async defer(size: number, write: () => Promise<void>): Promise<void> {
+  async defer(size: number, attempt: object, write: () => Promise<void>): Promise<void> {
     if (this.stopped) throw this.stopped;
     return new Promise<void>((resolve, reject) => {
       const delayed: DelayedWrite = {
         size,
+        attempt,
         write: () => {
           resolve(write());
         },
@@ -120,8 +123,10 @@ export class NativeDrain {
       // A writer can end the session from inside write. From here on, only the writer releases these bytes.
       this.first = delayed.next;
       if (this.first === undefined) this.last = undefined;
-      if (invalid) delayed.reject(invalid);
-      else delayed.write();
+      if (invalid) {
+        const error = isMqttError(invalid, 'ERR_MQTT_CAPACITY') ? recordNativeBudgetFailure(delayed.attempt, invalid) : invalid;
+        delayed.reject(error);
+      } else delayed.write();
     }
     this.waiting?.();
     this.observe();

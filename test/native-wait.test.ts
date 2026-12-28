@@ -7,11 +7,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function fixture(receiveMaximum = 4) {
+function fixture(receiveMaximum = 4, aliasMaximum = 0) {
   let buffered = 0;
   let wake: (() => void) | undefined;
   const broker = exchangeBroker({
-    connack: () => ({ receiveMaximum }),
+    connack: () => ({ receiveMaximum, topicAliasMaximum: aliasMaximum }),
     buffered: () => buffered,
     onDrain(listener) {
       expect(wake).toBeUndefined();
@@ -23,6 +23,7 @@ function fixture(receiveMaximum = 4) {
   });
   const opening = createTransportClient(broker.transport, {
     clientId: 'native',
+    outboundTopicAliasMaximum: aliasMaximum,
     keepAlive: 0,
     maxBufferedBytes: 64,
     reservedControlBytes: 16,
@@ -124,15 +125,18 @@ test('a writer without a drain event uses one timer while blocked and releases i
     reservedControlBytes: 16,
     keepAlive: 0,
   }).connect();
+  // The shared operation timer stays idle after CONNECT and each exchange.
+  const sessionTimers = 1;
+  expect(vi.getTimerCount()).toBe(sessionTimers);
   buffered = 48;
   const first = client.publish('a', '', { wait: true, qos: 2 });
   const second = client.publish('b', '', { wait: true, qos: 1 });
   await settle();
-  expect(vi.getTimerCount()).toBe(1);
+  expect(vi.getTimerCount()).toBe(sessionTimers + 1);
   buffered = 0;
   await vi.advanceTimersByTimeAsync(10);
   await Promise.all([first, second]);
-  expect(vi.getTimerCount()).toBe(0);
+  expect(vi.getTimerCount()).toBe(sessionTimers);
   buffered = 48;
   const pending = client.publish('c', '', { wait: true });
   broker.connection(0).end();
@@ -268,7 +272,7 @@ test('a session end inside a delayed write leaves that write in charge of its by
   const held = Promise.withResolvers<void>();
   let released = false;
   const write = drain
-    .defer(1, async () => {
+    .defer(1, {}, async () => {
       drain.stop(new Error('closed'));
       await held.promise;
     })
@@ -333,4 +337,27 @@ test('a drop between the last byte count and onDrain registration wakes the wait
   await client.disconnect();
   expect(broker.sent(0)).toEqual(['publish a qos 0 id undefined', 'disconnect']);
   expect(outcome).toBeUndefined();
+});
+
+test.each([1, 2] as const)('a bad counter before a deferred QoS %i write leaves the session usable', async (qos) => {
+  const { opening, broker, set, drain, listening } = fixture(1, qos === 2 ? 1 : 0);
+  const client = await opening;
+  const first = client.publish('a', '', { qos: 1 });
+  const blocked = client.publish('delayed-topic', '', { qos, wait: true });
+  set(48);
+  broker.connection(0).deliver({ cmd: 'puback', messageId: 1, reasonCode: 0 });
+  await first;
+  await settle();
+  expect(listening()).toBe(true);
+  drain(Number.NaN);
+  await expect(blocked).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY', fatal: false });
+  expect(listening()).toBe(false);
+  set(0);
+  await client.ping();
+  const next = client.publish('c', '', { qos: 1 });
+  await settle();
+  expect(broker.sent(0)).toEqual(['publish a qos 1 id 1', 'pingreq', 'publish c qos 1 id 3']);
+  broker.connection(0).deliver({ cmd: 'puback', messageId: 3, reasonCode: 0 });
+  await next;
+  await client.disconnect();
 });

@@ -320,7 +320,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
         if (!allowed || (traffic === 'publication' && nativeDrain.busy)) {
           if (wait === true && traffic === 'publication') {
             const delayed = bytes;
-            await nativeDrain.defer(delayed.length, async () => opened.write(delayed));
+            await nativeDrain.defer(delayed.length, packet, async () => opened.write(delayed));
             return;
           }
           throw recordNativeBudgetFailure(packet, new Error(name + ' write budget exceeded'));
@@ -382,7 +382,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
                   if (nativeDrain.busy || fallback === undefined || !fits(bytes.length)) {
                     if (wait !== true) throw recordNativeBudgetFailure(packet, new Error(name + ' write budget exceeded'));
                     const delayed = bytes;
-                    await nativeDrain.defer(delayed.length, async () => opened.write(delayed));
+                    await nativeDrain.defer(delayed.length, packet, async () => opened.write(delayed));
                     return;
                   }
                 }
