@@ -253,23 +253,21 @@ test.each([
   await session.disconnect();
 });
 
-test('the client checks and uses the same read of a handler option', async () => {
+test('the client checks the handler that it uses, also when an option is a getter that changes', async () => {
   let reads = 0;
-  let calls = 0;
-  const { connection } = await open({
+  const peer = exchangeBroker();
+  const client = createTransportClient(peer.transport, {
+    clientId: 'receiver',
+    cleanStart: false,
+    sessionState: createSessionState(),
+    adoptBrokerSession: true,
     get onUnhandledMessage() {
       reads += 1;
-      return reads === 1
-        ? () => {
-            calls += 1;
-          }
-        : undefined;
+      return reads === 1 ? undefined : noop;
     },
   });
-  connection.deliver(publication(1, 1));
-  await settle();
-  expect(calls).toBe(1);
-  expect(connection.frames).toEqual([[0x40, 2, 0, 1]]);
+  await expect(client.connect()).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+  expect(peer.connections).toHaveLength(0);
 });
 
 // MQTT 5 section 3.3.4: "it uses a DISCONNECT packet with Reason Code 0x9B (QoS not supported)".

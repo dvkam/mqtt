@@ -417,6 +417,35 @@ test('MQTT-4.3.3-9: a refusal makes the end of an earlier record durable before 
   expect(restarted(store).phase(7)).toBeUndefined();
 });
 
+test('a new message whose handler fails leaves no durable record of the message it replaced', async () => {
+  const { store, peer } = await open({}, { onUnhandledMessage() {} });
+  peer.connection(0).deliver(inbound(7));
+  await settle();
+  store.flush();
+  await settle();
+  peer.connection(0).end();
+  await settle();
+  const resumed = connect(
+    store,
+    { connack: () => ({ sessionPresent: true }) },
+    {
+      cleanStart: false,
+      onUnhandledMessage() {
+        throw new Error('the database is down');
+      },
+    },
+  );
+  await settle();
+  await resumed.connecting.promise;
+  resumed.peer.connection(0).deliver(inbound(7));
+  await settle();
+  store.flush();
+  await settle();
+  expect(resumed.peer.connection(0).frames.map(([type]: readonly number[]) => type)).not.toContain(0x50);
+  // The broker sends the new message again with DUP. A record here would make the restarted process discard it.
+  expect(restarted(store).phase(7)).toBeUndefined();
+});
+
 test('MQTT-4.6.0-3: the PUBREC of the next inbound message follows the PUBCOMP before it, also when its commit returns undefined', async () => {
   const handled: number[] = [];
   const { store, peer, sent } = await open(

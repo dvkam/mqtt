@@ -864,9 +864,9 @@ class PortableClient<Bytes extends Uint8Array> {
         if (deliver) {
           const routes = this.inboundRoutes.size === 0 ? undefined : this.takeRoutes(packet);
           accepted = routes !== undefined || this.onQosTwoMessage !== undefined;
-          // MQTT-4.3.3-9: a refusal ends the exchange, so the next PUBLISH with this Packet Identifier is a new message.
-          // The record of an earlier message must not outlive it, and `release` is the step that a store makes durable.
-          if (!accepted) inbound.release(messageId);
+          // A delivered record of an earlier connection is about another message by now. It must not outlive this one when
+          // the client refuses it (MQTT-4.3.3-9) or its handler fails, and `release` is the step that a store makes durable.
+          inbound.release(messageId);
           const delivery = inbound.begin(messageId);
           try {
             await (routes === undefined ? this.onQosTwoMessage?.(packet) : deliverTo(routes, packet));

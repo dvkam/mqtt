@@ -37,9 +37,9 @@ export interface BrowserClientOptions extends PublicationLimits, SubscriptionLim
   keepAlive?: number;
   /**
    * How many QoS 1 and QoS 2 publications the broker may send before the client acknowledged them, an integer from 1 to
-   * 65,535. The client sends it as the CONNECT Receive Maximum when it has a QoS 1 or QoS 2 handler. Handlers run one at
-   * a time in arrival order, and the publications behind the running one wait in memory. They can take
-   * `receiveMaximum` times `maxPacketBytes`, which is 16 MiB with the defaults of both. Defaults to 16.
+   * 65,535. The client sends it as the CONNECT Receive Maximum. Handlers run one at a time in arrival order, and the
+   * publications behind the running one wait in memory. They can take `receiveMaximum` times `maxPacketBytes`, which is
+   * 16 MiB with the defaults of both. Defaults to 16.
    */
   receiveMaximum?: number;
   timeoutMs?: number;

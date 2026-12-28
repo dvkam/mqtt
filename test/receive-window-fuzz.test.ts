@@ -194,8 +194,10 @@ async function walk(
         continue;
       }
       const refused = refuses && packet.cmd === 'pubrec';
-      if (refused && packet.reasonCode === 0x83) refusals += 1;
-      else if (packet.reasonCode === 0x92 && exchange.repeated && packet.cmd === 'pubcomp') forgotten += 1;
+      if (refused) {
+        if (packet.reasonCode === 0x83) refusals += 1;
+        else violations.push(`pubrec with reason ${String(packet.reasonCode)} instead of a refusal`);
+      } else if (packet.reasonCode === 0x92 && exchange.repeated && packet.cmd === 'pubcomp') forgotten += 1;
       else if (packet.reasonCode !== 0) violations.push(`${packet.cmd} with reason ${String(packet.reasonCode)}`);
       if (packet.cmd !== 'pubcomp') {
         // MQTT-4.6.0-2 and MQTT-4.6.0-3 order the PUBACKs and the PUBRECs. One handler at a time orders both together.
