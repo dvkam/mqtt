@@ -1,42 +1,50 @@
 ---------------------------- MODULE QosOneInbound ----------------------------
-\* Rule: The session handles one inbound QoS 1 PUBLISH at a time and holds at most one follower. It keeps a PUBLISH
-\* that arrives between CONNACK and activation. It writes PUBACK only after the handler succeeded and never after a
-\* stop. A handler failure during a graceful close does not retire the session.
-\* Source: src/portable.ts (receiveQosOne, deliverQosOne, advanceInbound, disconnect, fail)
-\* Tests: test/qos1-inbound.test.ts
-\* Mapping: Accept is receiveConnack accepting the CONNACK. Activate is open setting activation to active and
-\* calling advanceInbound. Receive is receiveQosOne. HandlerSuccess is onQosOneMessage settling. AckStart is
-\* deliverQosOne entering the acknowledging phase and writing PUBACK. AckSettled is its finally block. Stop is
-\* disconnect. Fail is fail. HandlerFailure is the catch in deliverQosOne.
-\* Not modeled: Packet Identifier and DUP validation, redelivery after a reconnect, and the handler deadline.
-EXTENDS Naturals
+\* Rule: The session handles one inbound QoS 1 PUBLISH at a time, in arrival order. It holds at most as many
+\* publications as its Receive Maximum allows, and a publication leaves that count when its PUBACK is submitted. It
+\* keeps the PUBLISH packets that arrive between CONNACK and activation. It writes PUBACK only after the handler
+\* succeeded and never after a stop. A handler failure during a graceful close does not retire the session.
+\* Source: src/portable.ts (receiveQosOne, deliver, deliverQosOne, advanceInbound, startInbound, disconnect, fail)
+\* Tests: test/qos1-inbound.test.ts, test/receive-maximum.test.ts
+\* Mapping: Accept is receiveConnack accepting the CONNACK. Activate is open setting activation to active. Receive is
+\* receiveQosOne. Start is deliver, called from receiveQosOne or startInbound. HandlerSuccess is onQosOneMessage
+\* settling. AckStart is deliverQosOne taking the publication out of the count and writing PUBACK. AckSettled is its
+\* finally block. Stop is disconnect. Fail is fail. HandlerFailure is the catch in deliverQosOne. Publications are
+\* numbered in arrival order. limit is the Receive Maximum, and TLC checks each value from 1 to 3.
+\* Not modeled: Packet Identifier and DUP validation, redelivery after a reconnect, and the handler deadline. The
+\* client starts a publication in the same turn that frees its place in the line, and here Start is a step of its own.
+EXTENDS Naturals, Sequences
 CONSTANT Fault
 VARIABLE state
 vars == <<state>>
 
-Init == state = [status |-> "opening", phase |-> "idle", queued |-> 0,
-                 succeeded |-> FALSE, openingReceived |-> FALSE, violation |-> "none"]
+Arrivals == 5
+
+Init == \E limit \in 1..3 :
+  state = [limit |-> limit, status |-> "opening", phase |-> "idle", current |-> 0, queue |-> <<>>, outstanding |-> 0,
+           arrived |-> 0, acked |-> 0, succeeded |-> FALSE, violation |-> "none"]
 
 Accept == /\ state.status = "opening"
           /\ state' = [state EXCEPT !.status = "accepted"]
 
 Activate == /\ state.status = "accepted"
-            /\ state' = [state EXCEPT !.status = "active", !.queued = 0,
-                          !.phase = IF state.queued = 1 THEN "handling" ELSE "idle"]
+            /\ state' = [state EXCEPT !.status = "active", !.queue = IF Fault = "opening" THEN <<>> ELSE @]
 
 Receive ==
-    /\ state.status \in {"accepted", "active"}
-    /\ CASE state.status = "accepted" /\ state.queued = 0 ->
-                state' = [state EXCEPT !.openingReceived = TRUE,
-                          !.queued = IF Fault = "opening" THEN 0 ELSE 1]
-         [] state.status = "active" /\ state.phase = "idle" ->
-                state' = [state EXCEPT !.phase = "handling"]
-         [] state.phase = "acknowledging" /\ state.queued = 0 ->
-                state' = [state EXCEPT !.queued = 1]
-         [] OTHER ->
-                IF Fault = "budget" /\ state.queued = 1
-                THEN state' = [state EXCEPT !.queued = 2]
-                ELSE state' = [state EXCEPT !.status = "retired", !.queued = 0]
+    /\ state.status \in {"accepted", "active"} /\ state.arrived < Arrivals
+    /\ IF state.outstanding >= state.limit /\ Fault # "budget"
+       THEN state' = [state EXCEPT !.status = "retired", !.queue = <<>>]
+       ELSE state' = [state EXCEPT !.arrived = @ + 1, !.outstanding = @ + 1, !.queue = Append(@, state.arrived + 1)]
+
+\* The advance fault starts a publication while the PUBACK before it is still being written. The order fault takes the
+\* newest publication.
+Start ==
+    /\ state.status = "active" /\ state.queue # <<>>
+    /\ state.phase = "idle" \/ (Fault = "advance" /\ state.phase = "acknowledging")
+    /\ LET last == Len(state.queue)
+           taken == IF Fault = "order" THEN last ELSE 1
+       IN state' = [state EXCEPT !.phase = "handling", !.succeeded = FALSE, !.current = state.queue[taken],
+                     !.queue = IF taken = 1 THEN Tail(@) ELSE SubSeq(@, 1, last - 1),
+                     !.violation = IF state.phase = "acknowledging" THEN "advance" ELSE @]
 
 HandlerSuccess == /\ state.phase = "handling" /\ ~state.succeeded
                   /\ state' = [state EXCEPT !.succeeded = TRUE]
@@ -45,40 +53,38 @@ AckStart ==
     /\ state.phase = "handling"
     /\ (state.succeeded \/ Fault = "early")
     /\ (state.status = "active" \/ Fault = "late")
-    /\ state' = [state EXCEPT !.phase = "acknowledging",
+    /\ state' = [state EXCEPT !.phase = "acknowledging", !.outstanding = @ - 1, !.acked = state.current,
                   !.violation = IF state.status # "active" THEN "late"
-                                ELSE IF ~state.succeeded THEN "early" ELSE @]
+                                ELSE IF ~state.succeeded THEN "early"
+                                ELSE IF state.current # state.acked + 1 THEN "order" ELSE @]
 
 AckSettled ==
     /\ state.phase = "acknowledging"
-    /\ state' = [state EXCEPT !.queued = 0, !.succeeded = FALSE,
-                  !.phase = IF state.status = "active" /\ state.queued = 1 THEN "handling" ELSE "idle"]
-
-AdvanceEarly == /\ Fault = "advance" /\ state.status = "active"
-                /\ state.phase = "acknowledging" /\ state.queued = 1
-                /\ state' = [state EXCEPT !.phase = "handling", !.queued = 0,
-                              !.succeeded = FALSE, !.violation = "advance"]
+    /\ state' = [state EXCEPT !.phase = "idle", !.succeeded = FALSE]
 
 Stop == /\ state.status = "active"
-        /\ state' = [state EXCEPT !.status = "stopping", !.queued = IF Fault = "retention" THEN @ ELSE 0]
+        /\ state' = [state EXCEPT !.status = "stopping", !.queue = IF Fault = "retention" THEN @ ELSE <<>>]
 
 Fail == /\ state.status \in {"opening", "accepted", "active", "stopping"}
-        /\ state' = [state EXCEPT !.status = "retired", !.queued = 0]
+        /\ state' = [state EXCEPT !.status = "retired", !.queue = <<>>]
 
 HandlerFailure ==
     /\ state.phase \in {"handling", "acknowledging"}
     /\ (state.status = "active" \/ (state.status = "stopping" /\ Fault = "force"))
-    /\ state' = [state EXCEPT !.status = "retired", !.queued = 0,
+    /\ state' = [state EXCEPT !.status = "retired", !.queue = <<>>,
                   !.violation = IF state.status = "stopping" THEN "force" ELSE @]
 
-Next == Accept \/ Activate \/ Receive \/ HandlerSuccess \/ AckStart \/ AckSettled \/ AdvanceEarly \/ Stop \/ Fail \/ HandlerFailure
+Next == Accept \/ Activate \/ Receive \/ Start \/ HandlerSuccess \/ AckStart \/ AckSettled \/ Stop \/ Fail \/ HandlerFailure
 Spec == Init /\ [][Next]_vars
 
-BoundedFollower == state.queued <= 1
-PreserveOpeningMessage == (state.status = "accepted" /\ state.openingReceived) => state.queued = 1
+BoundedQueue == Len(state.queue) <= state.limit /\ state.outstanding <= state.limit
+\* Every publication that arrived was acknowledged, is with the handler or waits.
+NothingLost == state.status \in {"accepted", "active"} =>
+  state.arrived = state.acked + Len(state.queue) + (IF state.phase = "handling" THEN 1 ELSE 0)
+AckInOrder == state.violation # "order"
 AckAfterHandler == state.violation # "early"
 NoAckAfterStop == state.violation # "late"
 NoDispatchBeforeAckSettles == state.violation # "advance"
-TerminalClearsFollower == (state.status \in {"stopping", "retired"}) => state.queued = 0
+TerminalClearsQueue == (state.status \in {"stopping", "retired"}) => state.queue = <<>>
 GracefulCloseOwnsRetirement == state.violation # "force"
 =============================================================================

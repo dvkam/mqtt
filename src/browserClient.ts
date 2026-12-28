@@ -35,6 +35,13 @@ export interface BrowserClientOptions extends PublicationLimits, SubscriptionLim
    * sends a positive Server Keep Alive in CONNACK. Defaults to 60.
    */
   keepAlive?: number;
+  /**
+   * How many QoS 1 and QoS 2 publications the broker may send before the client acknowledged them, an integer from 1 to
+   * 65,535. The client sends it as the CONNECT Receive Maximum when it has a QoS 1 or QoS 2 handler. Handlers run one at
+   * a time in arrival order, and the publications behind the running one wait in memory. They can take
+   * `receiveMaximum` times `maxPacketBytes`. Defaults to 1.
+   */
+  receiveMaximum?: number;
   timeoutMs?: number;
   maxPacketBytes?: number;
   maxWebSocketMessageBytes?: number;

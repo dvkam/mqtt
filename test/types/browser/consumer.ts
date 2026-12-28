@@ -39,6 +39,9 @@ export type PasswordAcceptsBytes = RequireTrue<Uint8Array extends Password ? tru
 export type PasswordRejectsNumbers = RequireFalse<number extends Password ? true : false>;
 export type KeepAliveAcceptsNumber = RequireTrue<number extends NonNullable<BrowserClientOptions['keepAlive']> ? true : false>;
 export type KeepAliveRejectsText = RequireFalse<string extends NonNullable<BrowserClientOptions['keepAlive']> ? true : false>;
+export type ReceiveMaximumAcceptsNumber = RequireTrue<
+  number extends NonNullable<BrowserClientOptions['receiveMaximum']> ? true : false
+>;
 
 export const textPassword = createBrowserClient({
   url: 'wss://localhost/mqtt',

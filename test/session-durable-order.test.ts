@@ -426,7 +426,7 @@ test('MQTT-4.6.0-3: the PUBREC of the next inbound message follows the PUBCOMP b
 
 test('MQTT-4.6.0-3: the PUBREC for a resent PUBLISH that an earlier connection delivered leaves before the PUBREC of a later message', async () => {
   const store = durableSession({ mode: 'hand' });
-  const options: Options = { cleanStart: false, onQosOneMessage() {}, onQosTwoMessage() {} };
+  const options: Options = { cleanStart: false, receiveMaximum: 2, onQosOneMessage() {}, onQosTwoMessage() {} };
   const script: ExchangeScript = { connack: () => ({ sessionPresent: store.durable().length > 0 }) };
   const first = connect(store, script, options);
   await settle();
@@ -449,10 +449,13 @@ test('MQTT-4.6.0-3: the PUBREC for a resent PUBLISH that an earlier connection d
   second.peer.connection(0).deliver(inbound(7, true));
   await settle();
   expect(second.peer.sent(0)).toEqual([]);
-  // The resent PUBLISH does not take the receive slot, so the next message is delivered at once. The store makes the
-  // waiting batch durable inside the commit of that delivery, which then returns undefined.
-  store.flushInNextCommit();
+  // The next message waits until that PUBREC is written. The store then makes its delivery durable inside its commit,
+  // which returns undefined.
   second.peer.connection(0).deliver(inbound(8));
+  await settle();
+  expect(second.peer.sent(0)).toEqual([]);
+  store.flush();
+  store.flushInNextCommit();
   await settle();
   expect(second.peer.sent(0).filter((packet) => packet.startsWith('pubrec'))).toEqual(['pubrec 7', 'pubrec 8']);
   expect(second.peer.sent(0)).toContain('publish p qos 1 id 1');
@@ -460,7 +463,7 @@ test('MQTT-4.6.0-3: the PUBREC for a resent PUBLISH that an earlier connection d
 
 test('MQTT-4.6.0-3: a PUBREC waits for an earlier wait that is still open when the one before both ended', async () => {
   const store = durableSession({ mode: 'hand' });
-  const options: Options = { cleanStart: false, onQosOneMessage() {}, onQosTwoMessage() {} };
+  const options: Options = { cleanStart: false, receiveMaximum: 2, onQosOneMessage() {}, onQosTwoMessage() {} };
   const script: ExchangeScript = { connack: () => ({ sessionPresent: store.durable().length > 0 }) };
   const first = connect(store, script, options);
   await settle();
@@ -480,8 +483,8 @@ test('MQTT-4.6.0-3: a PUBREC waits for an earlier wait that is still open when t
   const before = store.commits();
   second.peer.connection(0).deliver(inbound(7, true));
   await untilCommits(store, before + 1);
-  // The PUBREC of the resent PUBLISH is fulfilled, and the delivery of the next message goes to the next batch before
-  // that wait ends.
+  // The PUBREC of the resent PUBLISH is fulfilled. The next message is delivered once that PUBREC is written, and its
+  // record goes to the next batch.
   store.flush();
   second.peer.connection(0).deliver(inbound(8));
   await untilCommits(store, before + 2);

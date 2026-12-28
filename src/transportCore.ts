@@ -9,7 +9,14 @@ import {
   resolveNativeWriteLimits,
   type NativeWriteLimits,
 } from './nativeWriteBudget.js';
-import { acknowledgedQos, connectPortable, resolveKeepAlive, type PacketTransport, type PortableOptions } from './portable.js';
+import {
+  acknowledgedQos,
+  connectPortable,
+  resolveKeepAlive,
+  resolveReceiveMaximum,
+  type PacketTransport,
+  type PortableOptions,
+} from './portable.js';
 import { resolvePublicationLimits } from './publicationAdmission.js';
 import type { ClientFactory, ClientSession, ConnectionInfo } from './session.js';
 import { resolveSubscriptionLimits } from './subscriptionExchanges.js';
@@ -194,10 +201,12 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   let will: WillMessage | undefined;
   let password: Uint8Array | undefined;
   let keepAlive: number;
+  let receiveMaximum: number;
   let sessionOptions: ReturnType<typeof captureSessionOptions>;
   let aliasMaximum: number;
   try {
     keepAlive = resolveKeepAlive(options.keepAlive);
+    receiveMaximum = resolveReceiveMaximum(options.receiveMaximum);
     password = supportsPassword ? capturePassword(options.password) : undefined;
     will = captureWill(options.will);
     aliasMaximum = resolveOutboundTopicAliasMaximum(options.outboundTopicAliasMaximum);
@@ -375,6 +384,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
           password,
           will,
           keepAlive,
+          receiveMaximum,
           ...sessionOptions,
           onMessage: options.onMessage,
           onDiagnostic,
