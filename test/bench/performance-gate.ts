@@ -25,6 +25,11 @@ const port = Number(process.env['MQTT_PORT'] ?? '1883');
 const pairs = Number(process.env['MQTT_GATE_PAIRS'] ?? '7');
 assert.ok(Number.isSafeInteger(pairs) && pairs > 0, 'MQTT_GATE_PAIRS must be a positive integer');
 
+// The socket has to respect the same limit of unacknowledged publications as the client.
+const probe = await createTcpClient({ host: '127.0.0.1', port, clientId: 'gate-probe' }).connect();
+const brokerQuota = probe.connection.receiveMaximum;
+await probe.disconnect();
+
 type Qos = 0 | 1;
 interface Peer {
   readonly publish: (payload: ReadonlyBytes) => Promise<void>;
@@ -62,6 +67,9 @@ const openSocket: OpenPeer = async (qos, topic, receive) => {
   const socket = createConnection({ host: '127.0.0.1', port, noDelay: true });
   const name = Buffer.from(topic);
   const answers = new Map<number, () => void>();
+  // MQTT-3.3.4-9: no more unacknowledged QoS 1 publications than the broker allows. The rest wait here.
+  const waiting: (() => void)[] = [];
+  let places = brokerQuota;
   let nextIdentifier = 1;
   let rest = Buffer.alloc(0);
   const failed = new Promise<never>((_, reject) => {
@@ -73,6 +81,12 @@ const openSocket: OpenPeer = async (qos, topic, receive) => {
       answers.set(identifier, resolve);
       socket.write(packet);
     });
+  const acknowledged = (identifier: number): void => {
+    settle(identifier);
+    const start = waiting.shift();
+    if (start === undefined) places++;
+    else start();
+  };
   const settle = (identifier: number): void => {
     const resolve = answers.get(identifier);
     answers.delete(identifier);
@@ -91,7 +105,8 @@ const openSocket: OpenPeer = async (qos, topic, receive) => {
         const properties = header === 0x32 ? identifierAt + 2 : identifierAt;
         receive(data.subarray(properties + 1 + data.readUInt8(properties), end));
         if (header === 0x32) socket.write(Uint8Array.of(0x40, 2, data.readUInt8(identifierAt), data.readUInt8(identifierAt + 1)));
-      } else settle(header === 0x20 ? 0 : data.readUInt16BE(offset + 2));
+      } else if (header === 0x40) acknowledged(data.readUInt16BE(offset + 2));
+      else settle(header === 0x20 ? 0 : data.readUInt16BE(offset + 2));
       offset = end;
     }
     rest = Buffer.from(data.subarray(offset));
@@ -121,6 +136,11 @@ const openSocket: OpenPeer = async (qos, topic, receive) => {
         return;
       }
       nextIdentifier = identifier === 65_535 ? 1 : identifier + 1;
+      if (places > 0) places--;
+      else
+        await new Promise<void>((resolve) => {
+          waiting.push(resolve);
+        });
       await answer(identifier, packet);
     },
     async close() {
@@ -130,6 +150,23 @@ const openSocket: OpenPeer = async (qos, topic, receive) => {
         });
         socket.end(Uint8Array.of(0xe0, 0));
       });
+    },
+  };
+};
+
+/** A client that replaces the first message with one that nobody published. The number of deliveries stays right. */
+const openReplacing: OpenPeer = async (qos, topic, receive) => {
+  const peer = await openClient(qos, topic, receive);
+  let count = 0;
+  return {
+    close: async () => peer.close(),
+    async publish(payload) {
+      if (count++ === 0) return;
+      await peer.publish(payload);
+      if (count !== burst) return;
+      const unexpected = Buffer.from(payload);
+      unexpected.writeUInt32BE(count, 0);
+      await peer.publish(unexpected);
     },
   };
 };
@@ -160,13 +197,14 @@ async function run(open: OpenPeer, qos: Qos, total: number, size: number, record
   let rejected = 0;
   let delivered = 0;
   let misplaced = 0;
-  let last = -1;
+  let next = 0;
   let awaited = -1;
   let arrived = (): void => {};
   const peer = await open(qos, 'gate/' + String(qos), (payload) => {
     const sequence = new DataView(payload.buffer, payload.byteOffset, payload.length).getUint32(0);
-    if (payload.length !== payloadBytes || sequence <= last) misplaced++;
-    last = sequence;
+    // The number of deliveries alone would miss a message that took the place of another one.
+    if (payload.length !== payloadBytes || sequence !== next || sequence >= total) misplaced++;
+    next = sequence + 1;
     delivered++;
     if (sequence === awaited) arrived();
   });
@@ -198,7 +236,8 @@ function deliveryFailures(result: Run): string[] {
   const lost = result.attempted - result.rejected - result.delivered;
   if (result.rejected > 0) failures.push(`${String(result.rejected)} publications were rejected`);
   if (lost !== 0) failures.push(`${String(lost)} of ${String(result.attempted)} accepted messages did not arrive`);
-  if (result.misplaced > 0) failures.push(`${String(result.misplaced)} messages arrived twice, out of order or changed`);
+  if (result.misplaced > 0)
+    failures.push(`${String(result.misplaced)} messages arrived twice, out of order, unexpectedly or with another length`);
   return failures;
 }
 
@@ -298,6 +337,8 @@ for (const { qos, minimumThroughput, maximumP99, maximumBytes } of limits) {
   const lossy = await run(openLossy, qos, messages, burst);
   const [loss] = deliveryFailures(lossy);
   assert.ok(loss !== undefined, 'The gate accepted a client that loses messages');
+  const replacing = await run(openReplacing, qos, burst, burst);
+  assert.notDeepEqual(deliveryFailures(replacing), [], 'The gate accepted a client that replaces a message');
   lines.push(`| ${String(qos)} | client that loses messages, per second | ${lossy.perSecond.toFixed(0)} | | ${loss} | must fail |`);
 }
 for (const { qos, script, maximumBytes } of publishLimits)
