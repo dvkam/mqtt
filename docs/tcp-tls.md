@@ -32,11 +32,13 @@ await client.disconnect();
 
 The adapter forwards these options by name and always verifies the broker's certificate. It drops `rejectUnauthorized`, `checkServerIdentity` and every other field.
 
-`createWebSocketClient` accepts the same options at the top level for `wss:` URLs, except `servername` and `ALPNProtocols`. The host of the URL is the server name, and the WebSocket handshake speaks HTTP/1.1. It verifies the certificate as well, unless you pass an `agent`. Node uses that agent's own options before the client's, so a custom agent must verify the server itself.
+For `wss:`, pass the same `tls` object to `createWebSocketClient`. The URL selects TLS even when you omit `tls`. A TLS setting at the top level or a `tls` object on a plain `ws:` URL makes `connect()` reject with `ERR_MQTT_INVALID_ARGUMENT`. The WebSocket handshake uses HTTP/1.1. If you offer ALPN protocols, the server must select `http/1.1` before the client sends the upgrade request.
+
+The WebSocket client verifies the certificate as well, unless you pass an `agent`. Node uses that agent's own options before the client's, so a custom agent must verify the server itself.
 
 ## Connect to an address
 
-Write an IPv6 address without brackets in `host`, for example `::1`. A URL for `createWebSocketClient` needs them, as in `wss://[::1]:8084`. The certificate must list the address as an IP address in its subject alternative names. A certificate that only has the DNS name of the broker fails with `ERR_TLS_CERT_ALTNAME_INVALID`. For TCP, set `servername` to that DNS name to check the certificate against it.
+Write an IPv6 address without brackets in `host`, for example `::1`. A URL for `createWebSocketClient` needs them, as in `wss://[::1]:8084`. The certificate must list the address as an IP address in its subject alternative names. A certificate that only has the DNS name of the broker fails with `ERR_TLS_CERT_ALTNAME_INVALID`. For TCP or Node WebSocket, set `tls.servername` to that DNS name to check the certificate against it.
 
 An address sends no SNI, because [RFC 6066 section 3](https://www.rfc-editor.org/rfc/rfc6066#section-3) allows only DNS names there. A broker that picks its certificate by server name can then use its default one or refuse the connection.
 
@@ -64,7 +66,7 @@ try {
 console.log('Broker answered the ping over TLS');
 ```
 
-If Node cannot verify the issuer, check the CA file and the chain the broker sends. For `ERR_TLS_CERT_ALTNAME_INVALID`, check the host against the certificate's subject alternative names. Fix the trust or name and create a fresh factory. For Node WebSocket use `wss://` and pass `ca` alongside `url`. In a browser, configure trust in the browser or operating system.
+If Node cannot verify the issuer, check the CA file and the chain the broker sends. For `ERR_TLS_CERT_ALTNAME_INVALID`, check the host against the certificate's subject alternative names. Fix the trust or name and create a fresh factory. For Node WebSocket use `wss://` and pass `tls: { ca: readFileSync('ca.pem') }` alongside `url`. In a browser, configure trust in the browser or operating system.
 
 ## ALPN
 

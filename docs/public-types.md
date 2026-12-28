@@ -28,7 +28,7 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `PublishMessage`, `ReceivedPacket` | `mqtt/portable` | A QoS 0 message and the union of packets a session can receive. |
 | `BrokerPacket`, `ClientPacket` | `mqtt/portable`, `mqtt/codec` | Packets sent by the broker and by the client, respectively. |
 | `PacketDecoder`, `encodePacket`, `WirePacket`, `WillMessage` | `mqtt/codec` | Incremental decoding, packet encoding, the packet union and the Will carried by CONNECT. |
-| `WebSocketClientOptions` | `mqtt/ws` | URL, TLS and agent options, session options and local write budget |
+| `WebSocketClientOptions` | `mqtt/ws` | Pass the URL, optional `tls` and `agent`, session options and local write budget here. |
 | `NodeMessage`, `NodeQosOneMessage`, `NodeQosTwoMessage` | `mqtt` | Received QoS 0, 1 and 2 PUBLISH as a flat object with a mutable Buffer payload |
 | `BrowserClientOptions` | `mqtt/browser` | URL, session options, cancellation and independent byte and packet budgets |
 | `BrowserMessage`, `BrowserQosOneMessage`, `BrowserQosTwoMessage` | `mqtt/browser` | Received QoS 0, 1 and 2 PUBLISH as a flat object with a mutable Uint8Array payload |
@@ -167,4 +167,4 @@ Set `onSessionEnd` on a TCP, Node WebSocket, browser or custom transport client 
 
 The callback is queued once. Its return value never delays socket closure or protocol settlement, and thrown or rejected callbacks leave the first outcome intact. Application cancellation of a message consumer is separate from cancellation of its session.
 
-`TcpTlsOptions` names the native TLS settings accepted by `TcpClientOptions.tls`. See the [TCP TLS guide](tcp-tls.md).
+`TcpTlsOptions` names the native TLS settings accepted by `TcpClientOptions.tls` and `WebSocketClientOptions.tls`. See the [TCP TLS guide](tcp-tls.md).

@@ -784,11 +784,14 @@ export type ReadonlyBytes = Readonly<Uint8Array<Readonly<ArrayBufferLike>>>;
 
 ## websocketClient.d.ts
 import type { Agent } from 'node:http';
-import type { ConnectionOptions } from 'node:tls';
+import type { TcpTlsOptions } from './tcpClient.js';
 import type { ClientFactory } from './session.js';
 import { type ByteClientOptions } from './transportCore.js';
-type WebSocketTlsOptions = Pick<ConnectionOptions, 'ca' | 'cert' | 'key' | 'pfx' | 'passphrase' | 'crl' | 'minVersion' | 'maxVersion' | 'ciphers' | 'sigalgs' | 'ecdhCurve' | 'secureContext'>;
-export interface WebSocketClientOptions extends ByteClientOptions<Buffer>, WebSocketTlsOptions {
+type NoTopLevelTls = {
+    [K in keyof TcpTlsOptions]?: never;
+};
+export interface WebSocketClientOptions extends ByteClientOptions<Buffer>, NoTopLevelTls {
+    tls?: TcpTlsOptions;
     url: string | URL;
     agent?: Agent;
     headers?: Record<string, string>;
