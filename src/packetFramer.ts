@@ -28,12 +28,16 @@ const packetNames = [
 function validateFixedHeader(header: number): void {
   const type = header >>> 4;
   const flags = header & 15;
-  if (type !== 0 && type !== 3) {
+  if (type === 0) throw new ProtocolInputError('Not supported', 0x81);
+  if (type !== 3) {
     const required = type === 6 || type === 8 || type === 10 ? 2 : 0;
     if (flags !== required)
-      throw new Error('Invalid header flag bits, must be 0x' + required + ' for ' + packetNames[type] + ' packet');
+      throw new ProtocolInputError(
+        'Invalid header flag bits, must be 0x' + required + ' for ' + packetNames[type] + ' packet',
+        0x81,
+      );
   }
-  if (((header >>> 1) & 3) === 3) throw new Error('Packet must not have both QoS bits set to 1');
+  if (((header >>> 1) & 3) === 3) throw new ProtocolInputError('Packet must not have both QoS bits set to 1', 0x81);
   // MQTT-3.3.1-2: a QoS 0 PUBLISH has DUP 0. Before the portable parse, mqtt-packet delivered it.
   if (type === 3 && (header & 0x0e) === 0x08) throw new ProtocolInputError('Invalid MQTT PUBLISH DUP flag for QoS 0', 0x81);
   const name = packetNames[type] ?? 'reserved';
@@ -116,11 +120,11 @@ export class PacketFramer {
         this.lengthBytes.push(digit);
         if (digit & 128) {
           if (this.lengthBytes.length === 4) {
-            throw new Error('Malformed MQTT Remaining Length');
+            throw new ProtocolInputError('Malformed MQTT Remaining Length', 0x81);
           }
           continue;
         }
-        if (digit === 0 && this.lengthBytes.length > 1) throw new Error('Non-canonical MQTT Remaining Length');
+        if (digit === 0 && this.lengthBytes.length > 1) throw new ProtocolInputError('Non-canonical MQTT Remaining Length', 0x81);
         let remainingLength = 0;
         let multiplier = 1;
         for (const byte of this.lengthBytes) {
@@ -166,7 +170,6 @@ export class PacketFramer {
     this.header = undefined;
     this.lengthBytes = [];
     if (!this.open) throw this.failure ?? new Error('MQTT decoder has ended');
-    if (header >>> 4 === 0) throw new Error('Not supported');
     this.onPacket(decodeFramedPacket(header, completed));
     this.assertOpen();
   }

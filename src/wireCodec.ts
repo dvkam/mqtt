@@ -614,7 +614,7 @@ class Reader {
     return this.bytes.length - this.offset;
   }
   take(size: number): Uint8Array {
-    if (size > this.remaining) throw new Error('Truncated MQTT field');
+    if (size > this.remaining) throw new ProtocolInputError('Truncated MQTT field', 0x81);
     const value = this.bytes.subarray(this.offset, this.offset + size);
     this.offset += size;
     return value;
@@ -628,7 +628,7 @@ class Reader {
   byte(): number {
     const value = this.bytes[this.offset];
     // A byte view yields undefined only past its end, so this is the bounds check.
-    if (value === undefined) throw new Error('Truncated MQTT field');
+    if (value === undefined) throw new ProtocolInputError('Truncated MQTT field', 0x81);
     this.offset++;
     return value;
   }
@@ -652,7 +652,7 @@ class Reader {
   }
   string(): string {
     const size = this.uint16();
-    if (size > this.remaining) throw new Error('Truncated MQTT field');
+    if (size > this.remaining) throw new ProtocolInputError('Truncated MQTT field', 0x81);
     const value = decodeUtf8(this.bytes, this.offset, this.offset + size);
     if (value === undefined) throw new Error('Invalid MQTT UTF-8 string');
     this.offset += size;
@@ -660,11 +660,11 @@ class Reader {
   }
   /** The PUBLISH Topic Name, with the messages the Node decoder has always reported for it. */
   publishTopic(): string {
-    if (this.remaining < 2) throw new Error('Truncated MQTT PUBLISH topic');
+    if (this.remaining < 2) throw new ProtocolInputError('Truncated MQTT PUBLISH topic', 0x81);
     const size = this.uint16();
-    if (size > this.remaining) throw new Error('Truncated MQTT PUBLISH topic');
+    if (size > this.remaining) throw new ProtocolInputError('Truncated MQTT PUBLISH topic', 0x81);
     const value = decodeUtf8(this.bytes, this.offset, this.offset + size);
-    if (value === undefined) throw new Error('Invalid MQTT PUBLISH topic UTF-8');
+    if (value === undefined) throw new ProtocolInputError('Invalid MQTT PUBLISH topic UTF-8', 0x81);
     this.offset += size;
     return value;
   }
@@ -675,7 +675,7 @@ class Reader {
     return section.properties;
   }
   end(): void {
-    if (this.remaining !== 0) throw new Error('Trailing MQTT bytes');
+    if (this.remaining !== 0) throw new ProtocolInputError('Trailing MQTT bytes', 0x81);
   }
 }
 
@@ -791,7 +791,7 @@ function validateHeader(header: number): void {
 function decodeFrame(frame: Uint8Array): WirePacket {
   const header = frame[0];
   // A byte view yields undefined only past its end, so this is the bounds check.
-  if (header === undefined) throw new Error('Truncated MQTT field');
+  if (header === undefined) throw new ProtocolInputError('Truncated MQTT field', 0x81);
   const packet = decodeBody(header, frame, 1, true);
   // validateHeader already rejects the fixed headers outside the public profile. The guard narrows the type.
   if (!inPublicProfile(packet)) throw new Error('Unsupported MQTT packet or invalid fixed-header flags');
@@ -855,7 +855,8 @@ function decodeBody(header: number, bytes: Uint8Array, start: number, checkInbou
     case 0x20: {
       const flags = reader.byte();
       const reasonCode = reader.byte();
-      if (flags > 1 || !connackCodes.has(reasonCode) || (reasonCode !== 0 && flags !== 0)) throw new Error('Invalid CONNACK');
+      if (flags > 1) throw new ProtocolInputError('Invalid CONNACK', 0x81);
+      if (!connackCodes.has(reasonCode) || (reasonCode !== 0 && flags !== 0)) throw new ProtocolInputError('Invalid CONNACK', 0x82);
       packet = {
         cmd: 'connack',
         sessionPresent: flags === 1,
@@ -893,7 +894,7 @@ function decodeBody(header: number, bytes: Uint8Array, start: number, checkInbou
     case 0x40: {
       const messageId = reader.packetIdentifier();
       const reasonCode = reader.remaining === 0 ? 0 : reader.byte();
-      if (!isAcknowledgmentReason('puback', reasonCode)) throw new Error('Invalid PUBACK reason code');
+      if (!isAcknowledgmentReason('puback', reasonCode)) throw new ProtocolInputError('Invalid PUBACK reason code', 0x82);
       const props = reader.remaining === 0 ? {} : reader.properties('puback');
       packet = { cmd: 'puback', messageId, reasonCode, ...props };
       break;
@@ -947,21 +948,24 @@ function decodeBody(header: number, bytes: Uint8Array, start: number, checkInbou
       const cmd = header === 0x50 ? 'pubrec' : header === 0x62 ? 'pubrel' : 'pubcomp';
       const messageId = reader.packetIdentifier();
       const reasonCode = reader.remaining === 0 ? 0 : reader.byte();
-      if (!isAcknowledgmentReason(cmd, reasonCode)) throw new Error('Invalid ' + cmd.toUpperCase() + ' reason code');
+      if (!isAcknowledgmentReason(cmd, reasonCode))
+        throw new ProtocolInputError('Invalid ' + cmd.toUpperCase() + ' reason code', 0x82);
       const props = reader.remaining === 0 ? {} : reader.properties(cmd);
       packet = { cmd, messageId, reasonCode, ...props };
       break;
     }
     case 0xf0: {
       const reasonCode = reader.remaining === 0 ? 0 : reader.byte();
-      if (reasonCode !== 0 && reasonCode !== 0x18 && reasonCode !== 0x19) throw new Error('Invalid AUTH reason code');
+      if (reasonCode !== 0 && reasonCode !== 0x18 && reasonCode !== 0x19)
+        throw new ProtocolInputError('Invalid AUTH reason code', 0x82);
       reader.take(reader.remaining);
       packet = { cmd: 'auth', reasonCode };
       break;
     }
     case 0xe0: {
       const reasonCode = reader.remaining > 0 ? reader.byte() : 0;
-      if (reasonCode !== 0 && !disconnectReasons.has(reasonCode)) throw new Error('Invalid DISCONNECT reason code');
+      if (reasonCode !== 0 && !disconnectReasons.has(reasonCode))
+        throw new ProtocolInputError('Invalid DISCONNECT reason code', 0x82);
       const props = reader.remaining > 0 ? reader.properties('disconnect') : {};
       packet = reasonCode === 0 ? { cmd: 'disconnect', ...props } : { cmd: 'disconnect', reasonCode, ...props };
       break;

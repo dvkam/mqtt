@@ -138,21 +138,21 @@ class Section {
   }
 
   private need(size: number): void {
-    if (this.offset + size > this.end) throw new Error('Truncated MQTT ' + this.name + ' property');
+    if (this.offset + size > this.end) throw new ProtocolInputError('Truncated MQTT ' + this.name + ' property', 0x81);
   }
 
   byte(): number {
     this.need(1);
     const value = this.bytes[this.offset];
     // need(1) proved that offset is before end, and end never exceeds the length of bytes. A byte view yields undefined only past its end.
-    if (value === undefined) throw new Error('Truncated MQTT ' + this.name + ' property');
+    if (value === undefined) throw new ProtocolInputError('Truncated MQTT ' + this.name + ' property', 0x81);
     this.offset++;
     return value;
   }
 
   flag(): 0 | 1 {
     const value = this.byte();
-    if (value !== 0 && value !== 1) throw new Error('Invalid MQTT property value');
+    if (value !== 0 && value !== 1) throw new ProtocolInputError('Invalid MQTT property value', 0x82);
     return value;
   }
 
@@ -161,7 +161,7 @@ class Section {
     const high = this.bytes[this.offset];
     const low = this.bytes[this.offset + 1];
     // need(2) proved that both offsets are before end, and end never exceeds the length of bytes. A byte view yields undefined only past its end.
-    if (high === undefined || low === undefined) throw new Error('Truncated MQTT ' + this.name + ' property');
+    if (high === undefined || low === undefined) throw new ProtocolInputError('Truncated MQTT ' + this.name + ' property', 0x81);
     this.offset += 2;
     return high * 256 + low;
   }
@@ -176,11 +176,12 @@ class Section {
       const digit = this.byte();
       value += (digit & 127) * 128 ** index;
       if ((digit & 128) === 0) {
-        if (index > 0 && value < 128 ** index) throw new Error('Non-canonical MQTT ' + this.name + ' property integer');
+        if (index > 0 && value < 128 ** index)
+          throw new ProtocolInputError('Non-canonical MQTT ' + this.name + ' property integer', 0x81);
         return value;
       }
     }
-    throw new Error('Malformed MQTT ' + this.name + ' property integer');
+    throw new ProtocolInputError('Malformed MQTT ' + this.name + ' property integer', 0x81);
   }
 
   /** A view of the packet's bytes. It has the type of the input, so the Node decoder gets views of its own allocation. */
@@ -196,18 +197,18 @@ class Section {
     const size = this.uint16();
     this.need(size);
     const value = decodeUtf8(this.bytes, this.offset, this.offset + size);
-    if (value === undefined) throw new Error('Invalid MQTT ' + this.name + ' property UTF-8');
+    if (value === undefined) throw new ProtocolInputError('Invalid MQTT ' + this.name + ' property UTF-8', 0x81);
     this.offset += size;
     return value;
   }
 
   nonzero(value: number): number {
-    if (value < 1) throw new Error('Invalid zero MQTT property value');
+    if (value < 1) throw new ProtocolInputError('Invalid zero MQTT property value', 0x82);
     return value;
   }
 
   duplicate(): Error {
-    return new Error('Duplicate MQTT ' + this.name + ' property');
+    return new ProtocolInputError('Duplicate MQTT ' + this.name + ' property', 0x82);
   }
 }
 
@@ -226,12 +227,13 @@ export function readProperties(bytes: Uint8Array, start: number, kind: PropertyK
   const length = section.variable();
   const end = section.offset + length;
   if (end > bytes.length || ((withPayload & bit) === 0 && end !== bytes.length))
-    throw new Error('Invalid MQTT ' + name + ' property length');
+    throw new ProtocolInputError('Invalid MQTT ' + name + ' property length', 0x81);
   section.end = end;
   const properties: DecodedProperties = {};
   while (section.offset < end) {
     const identifier = section.variable();
-    if (((assignedKinds[identifier] ?? 0) & bit) === 0) throw new Error('Invalid MQTT ' + name + ' property identifier');
+    if (((assignedKinds[identifier] ?? 0) & bit) === 0)
+      throw new ProtocolInputError('Invalid MQTT ' + name + ' property identifier', 0x81);
     switch (identifier) {
       case 0x01:
         if (properties.payloadFormatIndicator !== undefined) throw section.duplicate();
@@ -338,7 +340,7 @@ export function readProperties(bytes: Uint8Array, start: number, kind: PropertyK
         break;
       default:
         // assignedKinds lists exactly the identifiers handled above.
-        throw new Error('Invalid MQTT ' + name + ' property identifier');
+        throw new ProtocolInputError('Invalid MQTT ' + name + ' property identifier', 0x81);
     }
   }
   return { properties, end };
