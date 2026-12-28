@@ -393,7 +393,7 @@ test('MQTT-4.3.3-8 and MQTT-4.3.3-12: an inbound delivery is durable before its 
   expect(restarted(store).phase(7)).toBeUndefined();
 });
 
-test('MQTT-4.3.3-9: a refusal makes the end of an earlier record durable before its PUBREC leaves', async () => {
+test('a dropped message is a durable delivery before its PUBREC leaves', async () => {
   const { store, peer } = await open({}, { onUnhandledMessage() {} });
   peer.connection(0).deliver(inbound(7));
   await settle();
@@ -408,13 +408,13 @@ test('MQTT-4.3.3-9: a refusal makes the end of an earlier record durable before 
   await resumed.connecting.promise;
   resumed.peer.connection(0).deliver(inbound(7));
   await settle();
-  expect(store.changes().slice(2)).toEqual(['released 7']);
+  expect(store.changes().slice(2)).toEqual(['released 7', 'delivered 7']);
   expect(resumed.peer.connection(0).frames).toEqual([]);
   store.flush();
   await settle();
-  expect(resumed.peer.connection(0).frames).toEqual([[0x50, 3, 0, 7, 0x83]]);
-  // A restarted process must not take a later message with this identifier for the delivered one.
-  expect(restarted(store).phase(7)).toBeUndefined();
+  expect(resumed.peer.connection(0).frames).toEqual([[0x50, 2, 0, 7]]);
+  // A restarted process answers the duplicate of this message with PUBREC, as this process would.
+  expect(restarted(store).phase(7)).toBe('delivered');
 });
 
 test('a new message whose handler fails leaves no durable record of the message it replaced', async () => {

@@ -327,7 +327,7 @@ test('sends a PUBLISH with a four-byte Remaining Length at exactly the limit and
   await session.disconnect();
 });
 
-test.each([1, 3, 4])('ends the connection when CONNACK sets Maximum Packet Size %i, below the 5-byte refusal', async (limit) => {
+test.each([1, 3])('ends the connection when CONNACK sets Maximum Packet Size %i, below the 4-byte PUBACK', async (limit) => {
   await expect(broker(limit).connect()).rejects.toMatchObject({
     code: 'ERR_MQTT_PROTOCOL',
     fatal: true,
@@ -335,8 +335,8 @@ test.each([1, 3, 4])('ends the connection when CONNACK sets Maximum Packet Size 
   });
 });
 
-test('accepts a Maximum Packet Size of 5, which fits a refusal', async () => {
-  const peer = broker(5);
+test('accepts a Maximum Packet Size of 4, which fits a PUBACK', async () => {
+  const peer = broker(4);
   const session = await peer.connect();
   await session.ping();
   await expect(session.publish('t', '')).rejects.toMatchObject(oversized);

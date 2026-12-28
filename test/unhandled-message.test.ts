@@ -19,23 +19,23 @@ function publication(qos: 1 | 2, messageId: number, topic = 'a', dup = false): D
 async function open(options: ReadonlyDeep<Partial<ByteClientOptions>>, script: Readonly<ExchangeScript> = {}) {
   const peer = exchangeBroker(script);
   const ends: SessionEnd[] = [];
-  const refused: ClientDiagnostic[] = [];
+  const unhandled: ClientDiagnostic[] = [];
   const session = await createTransportClient(peer.transport, {
     clientId: 'receiver',
     onSessionEnd(event) {
       ends.push(event);
     },
     onDiagnostic(event) {
-      if (event.kind === 'refused') refused.push(event);
+      if (event.kind === 'refused' || event.kind === 'dropped') unhandled.push(event);
     },
     ...options,
   }).connect();
-  return { peer, session, connection: peer.connection(0), ends, refused };
+  return { peer, session, connection: peer.connection(0), ends, unhandled };
 }
 
 test('onUnhandledMessage alone receives every QoS, and the client can subscribe at QoS 2', async () => {
   const messages: string[] = [];
-  const { session, connection, refused } = await open({
+  const { session, connection, unhandled } = await open({
     onUnhandledMessage(message: Readonly<Pick<SubscriptionMessage, 'topic' | 'qos'>>) {
       messages.push(message.topic + String(message.qos));
     },
@@ -50,7 +50,7 @@ test('onUnhandledMessage alone receives every QoS, and the client can subscribe 
     [0x40, 2, 0, 3],
     [0x50, 2, 0, 4],
   ]);
-  expect(refused).toEqual([]);
+  expect(unhandled).toEqual([]);
   await session.disconnect();
 });
 
@@ -95,23 +95,27 @@ test.each([0, 1, 2] as const)(
   },
 );
 
-test('a subscription handler takes a message above the handlers in the options', async () => {
+test('a subscription handler takes messages above the handlers in the options', async () => {
   const topics: string[] = [];
-  const { session, connection, refused } = await open({});
+  const { session, connection, unhandled } = await open({});
   await session.subscribe('a', {
     onMessage({ topic }: Readonly<{ topic: string }>) {
       topics.push(topic);
     },
   });
   connection.deliver(publication(1, 6));
+  connection.deliver(publication(2, 7));
   await settle();
-  expect(topics).toEqual(['a']);
-  expect(connection.frames.at(-1)).toEqual([0x40, 2, 0, 6]);
-  expect(refused).toEqual([]);
+  expect(topics).toEqual(['a', 'a']);
+  expect(connection.frames.slice(-2)).toEqual([
+    [0x40, 2, 0, 6],
+    [0x50, 2, 0, 7],
+  ]);
+  expect(unhandled).toEqual([]);
   await session.disconnect();
 });
 
-test('a refusal waits for the handler of an earlier message and leaves in arrival order', async () => {
+test('the answer to a message without a handler waits for the handler of an earlier message and leaves in arrival order', async () => {
   let finish = noop;
   const { session, connection } = await open({
     async onQosOneMessage({ messageId }: Readonly<{ messageId: number }>) {
@@ -135,27 +139,71 @@ test('a refusal waits for the handler of an earlier message and leaves in arriva
   // MQTT-4.6.0-2 and MQTT-4.6.0-3.
   expect(connection.frames).toEqual([
     [0x40, 2, 0, 1],
-    [0x50, 3, 0, 2, 0x83],
+    [0x50, 2, 0, 2],
     [0x40, 2, 0, 3],
-    [0x50, 3, 0, 4, 0x83],
+    [0x50, 2, 0, 4],
   ]);
   await session.disconnect();
 });
 
-test('a refused PUBREC frees the Packet Identifier and its place in the Receive Maximum', async () => {
-  const { session, connection, refused } = await open({ receiveMaximum: 1 });
-  for (const qos of [2, 2, 1, 2] as const) {
+test('a refused QoS 1 message and a dropped QoS 2 message free their Packet Identifier and their place', async () => {
+  const { session, connection, unhandled } = await open({ receiveMaximum: 1 });
+  for (const qos of [2, 1, 2] as const) {
     connection.deliver(publication(qos, 9));
     await settle();
+    if (qos === 2) connection.deliver({ cmd: 'pubrel', messageId: 9, reasonCode: 0 });
+    await settle();
   }
-  const negative = [0x50, 3, 0, 9, 0x83];
-  expect(connection.frames).toEqual([negative, negative, [0x40, 3, 0, 9, 0x83], negative]);
-  expect(refused.map((event) => 'qos' in event && event.qos)).toEqual([2, 2, 1, 2]);
-  // The exchange ended with the PUBREC, so a PUBREL names nothing (MQTT 5 section 3.7.2.1).
-  connection.deliver({ cmd: 'pubrel', messageId: 9, reasonCode: 0 });
-  await settle();
-  expect(connection.frames.at(-1)).toEqual([0x70, 3, 0, 9, 0x92]);
+  const accepted = [
+    [0x50, 2, 0, 9],
+    [0x70, 2, 0, 9],
+  ];
+  expect(connection.frames).toEqual([...accepted, [0x40, 3, 0, 9, 0x83], ...accepted]);
+  expect(unhandled).toEqual([
+    { kind: 'dropped', qos: 2 },
+    { kind: 'refused', qos: 1 },
+    { kind: 'dropped', qos: 2 },
+  ]);
   await session.disconnect();
+});
+
+test('a duplicate of a dropped message is answered and not reported again', async () => {
+  const peer = exchangeBroker({ connack: (index) => ({ sessionPresent: index > 1 }) });
+  const events: ClientDiagnostic[] = [];
+  const options: ByteClientOptions = {
+    clientId: 'receiver',
+    sessionExpiryInterval: 60,
+    sessionState: createSessionState(),
+    onDiagnostic(event) {
+      if (event.kind === 'dropped') events.push(event);
+    },
+  };
+  await createTransportClient(peer.transport, options).connect();
+  peer.connection(0).deliver(publication(2, 7));
+  await settle();
+  peer.connection(0).deliver(publication(2, 7, 'a', true));
+  await settle();
+  peer.connection(0).end();
+  await settle();
+  const second = await createTransportClient(peer.transport, { ...options, cleanStart: false }).connect();
+  peer.connection(1).deliver(publication(2, 7, 'a', true));
+  await settle();
+  const pubrec = [0x50, 2, 0, 7];
+  expect(peer.connection(0).frames).toEqual([pubrec, pubrec]);
+  expect(peer.connection(1).frames).toEqual([pubrec]);
+  expect(events).toEqual([{ kind: 'dropped', qos: 2 }]);
+  await second.disconnect();
+});
+
+test('a dropped message is reported when its PUBREC cannot be written', async () => {
+  const { connection, ends, unhandled } = await open(
+    {},
+    { fail: ({ cmd }) => (cmd === 'pubrec' ? new Error('write failed') : undefined) },
+  );
+  connection.deliver(publication(2, 1));
+  await settle();
+  expect(ends).toMatchObject([{ kind: 'error' }]);
+  expect(unhandled).toEqual([{ kind: 'dropped', qos: 2 }]);
 });
 
 test('a client that refuses sends its Receive Maximum and enforces it', async () => {
@@ -172,30 +220,31 @@ test('a client that refuses sends its Receive Maximum and enforces it', async ()
   await expect(session.ping()).rejects.toMatchObject({ code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x93 });
 });
 
-test('a refusal replaces the record of an earlier message with the same Packet Identifier', async () => {
+test('a dropped message replaces the record of an earlier message with the same Packet Identifier', async () => {
   const peer = exchangeBroker({ connack: (index) => ({ sessionPresent: index > 1 }) });
+  const dropped: ClientDiagnostic[] = [];
   const options = { clientId: 'receiver', sessionExpiryInterval: 60, sessionState: createSessionState() };
-  const first = createTransportClient(peer.transport, { ...options, onUnhandledMessage: noop });
-  await first.connect();
+  await createTransportClient(peer.transport, { ...options, onUnhandledMessage: noop }).connect();
   peer.connection(0).deliver(publication(2, 7));
   await settle();
-  expect(peer.connection(0).frames).toEqual([[0x50, 2, 0, 7]]);
   peer.connection(0).end();
   await settle();
-  const second = await createTransportClient(peer.transport, { ...options, cleanStart: false }).connect();
-  // Without DUP it is a new message (MQTT-3.3.1-1). The second PUBLISH is another new one whose first copy was lost.
+  const second = await createTransportClient(peer.transport, {
+    ...options,
+    cleanStart: false,
+    onDiagnostic(event) {
+      if (event.kind === 'dropped') dropped.push(event);
+    },
+  }).connect();
+  // Without DUP it is a new message (MQTT-3.3.1-1).
   peer.connection(1).deliver(publication(2, 7, 'new'));
   await settle();
-  peer.connection(1).deliver(publication(2, 7, 'newer', true));
-  await settle();
-  expect(peer.connection(1).frames).toEqual([
-    [0x50, 3, 0, 7, 0x83],
-    [0x50, 3, 0, 7, 0x83],
-  ]);
+  expect(peer.connection(1).frames).toEqual([[0x50, 2, 0, 7]]);
+  expect(dropped).toHaveLength(1);
   await second.disconnect();
 });
 
-test('a refusal keeps the success of a message that an earlier connection delivered', async () => {
+test('a client without a handler answers the duplicate of a message that an earlier connection delivered', async () => {
   const peer = exchangeBroker({ connack: (index) => ({ sessionPresent: index > 1 }) });
   const options = { clientId: 'receiver', sessionExpiryInterval: 60, sessionState: createSessionState() };
   await createTransportClient(peer.transport, { ...options, onUnhandledMessage: noop }).connect();
@@ -213,36 +262,35 @@ test('a refusal keeps the success of a message that an earlier connection delive
 
 test('a refusal whose write fails ends the session and is not reported', async () => {
   const failure = new Error('write failed');
-  const { connection, ends, refused } = await open({}, { fail: ({ cmd }) => (cmd === 'puback' ? failure : undefined) });
+  const { connection, ends, unhandled } = await open({}, { fail: ({ cmd }) => (cmd === 'puback' ? failure : undefined) });
   connection.deliver(publication(1, 1));
   await settle();
   expect(ends).toMatchObject([{ kind: 'error' }]);
-  expect(refused).toEqual([]);
+  expect(unhandled).toEqual([]);
 });
 
-test('disconnect() refuses nothing more', async () => {
+test('disconnect() answers nothing more', async () => {
   const { session, connection } = await open({});
   connection.deliver(publication(2, 1));
   await session.disconnect();
   expect(connection.frames).toEqual([[0xe0, 0]]);
 });
 
-test.each([
-  ['no handler', {}],
-  ['onQosOneMessage', { onQosOneMessage: noop }],
-])(
-  'a client with %s declines a broker that cannot receive the 5 bytes of a refusal',
-  async (_name, handlers: Readonly<Pick<ByteClientOptions, 'onQosOneMessage'>>) => {
-    const connack = { connack: () => ({ maximumPacketSize: 4 }) };
-    await expect(open(handlers, connack)).rejects.toMatchObject({ message: 'Unsupported broker Maximum Packet Size' });
-    // This client never refuses a message, and its answers take 4 bytes.
-    const { session, connection } = await open({ ...handlers, onUnhandledMessage: noop }, connack);
-    connection.deliver(publication(1, 1));
-    await settle();
-    expect(connection.frames).toEqual([[0x40, 2, 0, 1]]);
-    await session.disconnect();
-  },
-);
+test('a client without a handler for QoS 1 declines a broker that cannot receive the 5 bytes of a refusal', async () => {
+  const connack = { connack: () => ({ maximumPacketSize: 4 }) };
+  await expect(open({}, connack)).rejects.toMatchObject({ message: 'Unsupported broker Maximum Packet Size' });
+  // This client never refuses a message, and its answers take 4 bytes.
+  const { session, connection } = await open({ onQosOneMessage: noop }, connack);
+  connection.deliver(publication(1, 1));
+  await settle();
+  connection.deliver(publication(2, 2));
+  await settle();
+  expect(connection.frames).toEqual([
+    [0x40, 2, 0, 1],
+    [0x50, 2, 0, 2],
+  ]);
+  await session.disconnect();
+});
 
 test.each([
   { maximumQoS: 0, handlers: {} },

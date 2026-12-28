@@ -24,7 +24,9 @@ export type ClientDiagnostic =
   | Readonly<{ kind: 'packet'; direction: Direction; command: Command }>
   | Readonly<{ kind: 'connection'; state: 'active' | 'retired' }>
   /** The client refused a message with reason code 0x83, because no handler took it. */
-  | Readonly<{ kind: 'refused'; qos: 1 | 2 }>;
+  | Readonly<{ kind: 'refused'; qos: 1 }>
+  /** The client accepted a message and dropped it, because no handler took it. */
+  | Readonly<{ kind: 'dropped'; qos: 2 }>;
 
 export type DiagnosticObserver = (this: void, event: ClientDiagnostic) => void | Promise<void>;
 

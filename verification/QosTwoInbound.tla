@@ -30,10 +30,9 @@
 \* tells it from a PUBLISH that is sent again. The transit configuration removes no guard of the client. It drops the
 \* assumption that this first PUBLISH arrives, and its violation of AcknowledgedIsDelivered is the known limit that
 \* docs/qos2.md describes.
-\* Not modeled: A publication that no handler takes. deliverQosTwo refuses it with a PUBREC that ends its exchange and
-\* leaves no record, so the rule about a fulfilled handler covers only the publications that a handler takes. Also the
-\* opening and accepted phases, QoS 1 publications in the same queue, the PUBCOMP for an unknown
-\* identifier, a session that continues after a protocol error or a failed handler, more than one handler that
+\* Not modeled: A publication that no handler takes. deliverQosTwo drops it and records it as delivered, as if a
+\* handler had fulfilled at once. Also the opening and accepted phases, QoS 1 publications in the same queue, the
+\* PUBCOMP for an unknown identifier, a session that continues after a protocol error or a failed handler, more than one handler that
 \* outlives its connection, the operation deadline of a handler and of a wait, the microtask turns between a failed
 \* handler of an earlier connection and the handler call that follows it, and a broker that sends a PUBLISH again
 \* without the DUP flag against MQTT-3.3.1-1. The client starts a publication in the same turn that frees its place in

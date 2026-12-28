@@ -353,6 +353,27 @@ Consequences, added by the pull request author:
 - The diagnostic event names the QoS and not the topic, because diagnostics carry no packet contents.
 - Mosquitto 2.0.22 and 2.1.0 do not free the place in the Receive Maximum after a refusing PUBREC, against section 4.9. A test found that after the owner had chosen. After 16 refused QoS 2 messages Mosquitto delivers no further QoS 1 or QoS 2 message on that connection. [Inbound QoS 1](qos1-receive.md#a-message-without-a-handler) states the limit.
 
+Update, later on 28 December 2026: the entry "Accept and drop a QoS 2 message that no handler takes" replaces this choice for QoS 2.
+
+## Accept and drop a QoS 2 message that no handler takes
+
+Decided on 28 December 2026 (UTC). The owner chose the recommended option after the Mosquitto bug below was found.
+
+Question: what does a client do with a QoS 2 message that no handler takes, when a refusal can stop the delivery of other messages?
+
+| Option | Trade-off |
+| --- | --- |
+| Accept it, drop it and report a `dropped` event, and keep the refusal at QoS 1 (chosen, recommended) | Delivery goes on with every broker. The broker takes the message for delivered, and only the diagnostic event says that it was not processed. |
+| Refuse it with 0x83 in PUBREC, as before | The acknowledgment is honest, and the message is lost all the same (MQTT-4.4.0-2). Mosquitto up to version 2.1.4 does not free the place in the Receive Maximum after such a PUBREC ([issue 3879](https://github.com/eclipse-mosquitto/mosquitto/issues/3879)). After 16 refusals it delivers no further QoS 1 or QoS 2 message on that connection. |
+
+Reason given: the loss of one message that nobody asked for is smaller than the silent stop of all messages. MQTT.js 5.18.1, Paho and the HiveMQ client for Java accept such a message too.
+
+Consequences, added by the pull request author:
+
+- The client never sends a PUBREC with an error code, so MQTT-4.3.3-9 is out of profile again.
+- The `refused` event carries QoS 1 only, and the new `dropped` event QoS 2.
+- A client with a handler for QoS 1 accepts a Maximum Packet Size of 4 again, because only a refusing PUBACK takes 5 bytes.
+
 ## The session journal is a segment of checksummed commit frames
 
 Written on 28 November 2026 (UTC), for [#14](https://github.com/dvkam/mqtt/issues/14). A design for the session journal was written in a working session, with options and a recommendation for each choice, and the pull requests for #14 follow it. The options below were not put to the owner as a question. The pull request author chose among them, and the owner has not accepted them yet. Status: in the pull request for `feat/journal-format`, not merged when this entry was written. That pull request adds the format and its recovery rules as functions over bytes. Nothing reads or writes a file yet, and no entry point exports the module.

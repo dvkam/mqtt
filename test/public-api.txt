@@ -315,7 +315,10 @@ export type ClientDiagnostic = Readonly<{
     state: 'active' | 'retired';
 }> | Readonly<{
     kind: 'refused';
-    qos: 1 | 2;
+    qos: 1;
+}> | Readonly<{
+    kind: 'dropped';
+    qos: 2;
 }>;
 export type DiagnosticObserver = (this: void, event: ClientDiagnostic) => void | Promise<void>;
 
