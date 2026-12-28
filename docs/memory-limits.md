@@ -15,7 +15,7 @@ Every place where the client can hold data for a peer or an application that is 
 | Topic names behind outgoing Topic Aliases | `outboundTopicAliasMaximum`, 0, and at most the broker's Topic Alias Maximum | 65,535 for each name | The client sends the full topic name. |
 | Bytes that the socket has not sent | None | `maxBufferedBytes`, 1 MiB, of which `reservedControlBytes` are for packets other than PUBLISH: 128 KiB, or a quarter of the total when that is less | `publish()` rejects with `ERR_MQTT_CAPACITY`. With `wait: true` it waits when the packet can fit later. A control packet that does not fit ends the session with `ERR_MQTT_TRANSPORT`. |
 
-[Outgoing publication admission](outgoing-admission.md) and [native write admission](native-write-reserve.md) describe how the client counts. A session state holds a copy of each unfinished QoS 1 and QoS 2 publication of the first row, and only the topic once a QoS 2 publication has its PUBREC. A client that resumes sends them again before new ones, and they keep their place until the broker acknowledges them.
+[Outgoing publication admission](outgoing-admission.md) and [native write admission](native-write-reserve.md) describe how the client counts. A session state holds a copy of each unfinished QoS 1 and QoS 2 publication of the first row, and only the topic once a QoS 2 publication has its PUBREC. A client that resumes sends them again before new ones, and they keep their place until the broker acknowledges them. When the new client has lower limits than the old one, the stored publications can exceed them. They still go out (MQTT-4.4.0-1), and new publications wait or reject until there is room.
 
 ## Incoming data
 
@@ -53,7 +53,7 @@ The [benchmark](../test/bench/sustained-pressure.ts) runs the packed Node TCP cl
 - Slow link: the application offers 10 MiB per second and the link takes 2. This client refused about 75% of the QoS 0 and 84% of the QoS 1 publications with `ERR_MQTT_CAPACITY`. MQTT.js accepted all of them and held up to 46,000 at once. An application that uses MQTT.js has to count its unfinished calls itself.
 - Slow link with `wait: true`: the waiting publications hold 1 MiB of payload. The limits count encoded bytes and leave out the promises and objects of each call, so the peak is higher.
 - Slow reader: the handler takes 0.5 ms of CPU time at QoS 0 and waits 1 ms at QoS 1. Neither client collects messages in its own memory. The benchmark does not show where the rest waited or whether the broker dropped any.
-- Cut link: the link stops, the application publishes 8,000 messages, and the connection drops. After 30 cuts every one of the 240,000 calls of this client had settled. With MQTT.js at QoS 0, 7,740 of the 8,000 calls of each connection were still open at the end of the run. Its memory ended 4 MiB below the start, so the cuts leave nothing that this benchmark can see in either client.
+- Cut link: the link stops, the application publishes 8,000 messages, and the connection drops. After 30 cuts every one of the 240,000 calls of this client had settled. With MQTT.js at QoS 0, 232,200 of the 240,000 calls were still open at the end of the run. This client kept at most 0.6 MiB after the cuts. The memory of MQTT.js ended 4 MiB below the start, so this benchmark cannot tell how much its open calls hold.
 
 With `wait: true` at QoS 0, a run of 12 seconds left as much memory behind as a run of 3 seconds, 0.6 MiB.
 
