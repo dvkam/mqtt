@@ -32,7 +32,7 @@ QoS 0 messages do not wait in the client. It calls `onMessage` while it reads an
 ## What the client cannot limit
 
 - The operating system buffers bytes that the socket accepted. On Linux that can be several megabytes for a loopback connection. A ping waits behind these bytes, so a full buffer on a slow link delays its answer. On the slow QoS 0 link below, the slowest answer took about 2 seconds.
-- A browser has no way to stop reading a WebSocket. Messages that arrive while the page is busy wait in the browser.
+- A page has no way to stop reading a WebSocket while it is idle. While its thread is busy, messages wait in the browser. Chromium 159 took [4 MiB in that case](websocket-comparison.md#websocketstream) and then made the server wait.
 - Promises, `AbortSignal` objects and the strings of the application take memory beside the bytes in the tables.
 
 ## Sustained pressure

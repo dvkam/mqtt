@@ -18,7 +18,7 @@ const count = Number(process.env['MQTT_TEST_ITERATIONS'] ?? 8000);
 const stallMs = 1500;
 const kinds = ['WebSocket', 'WebSocketStream'] as const;
 const connack = Uint8Array.of(0x20, 3, 0, 0, 0);
-const flood = new Uint8Array(65_536);
+const frame = new Uint8Array(65_536);
 
 const work = mkdtempSync(resolve(consumer, '.mqtt-stream-bench-'));
 let code = '';
@@ -40,8 +40,8 @@ try {
   rmSync(work, { recursive: true });
 }
 
-/** The bytes that the operating system took from the server during the last flood. */
-let floodBytes = 0;
+/** The bytes of each flood that ws handed to the operating system within `stallMs` of the connection. */
+const floods: number[] = [];
 const scripts = new WebSocketServer({
   host: '127.0.0.1',
   port: 0,
@@ -55,11 +55,12 @@ await once(scripts, 'listening');
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The script sends on `socket` and closes it, so the read-only type that the rule accepts would be false.
 scripts.on('connection', (socket, { url }: Readonly<{ url?: string }>) => {
   if (url === '/flood') {
-    floodBytes = 0;
+    const flood = floods.push(0) - 1;
+    const deadline = performance.now() + stallMs;
     const send = (): void => {
-      socket.send(flood, (error?: Readonly<Error>) => {
-        if (error) return;
-        floodBytes += flood.byteLength;
+      socket.send(frame, (error?: Readonly<Error>) => {
+        if (error || performance.now() > deadline) return;
+        floods[flood] = (floods[flood] ?? 0) + frame.byteLength;
         send();
       });
     };
@@ -70,6 +71,8 @@ scripts.on('connection', (socket, { url }: Readonly<{ url?: string }>) => {
     if (url === '/split') for (const byte of connack) socket.send(Uint8Array.of(byte));
     else socket.send(connack);
     if (url === '/text') socket.send('text');
+    if (url === '/large') socket.send(new Uint8Array(2 * 1_048_576 + 1));
+    if (url === '/pause') socket.pause();
     if (url === '/drop')
       setTimeout(() => {
         socket.terminate();
@@ -123,12 +126,14 @@ for (let round = 0; round < rounds; round++) {
       );
       console.log(JSON.stringify({ round, ...echo }));
     }
-    await page.evaluate(
-      async (input: Readonly<{ kind: (typeof kinds)[number]; url: string; stallMs: number }>) =>
-        (await import('/websocket-stream.js')).stall(input.kind, input.url, input.stallMs),
-      { kind, url: server + '/flood', stallMs },
-    );
-    console.log(JSON.stringify({ round, kind, stallMs, floodBytes }));
+    for (const isBusy of [false, true]) {
+      await page.evaluate(
+        async (input: Readonly<{ kind: (typeof kinds)[number]; url: string; milliseconds: number; isBusy: boolean }>) =>
+          (await import('/websocket-stream.js')).stall(input.kind, input.url, input.milliseconds, input.isBusy),
+        { kind, url: server + '/flood', milliseconds: stallMs + 200, isBusy },
+      );
+      console.log(JSON.stringify({ round, kind, isBusy, stallMs, floodBytes: floods.at(-1) }));
+    }
   }
 }
 await browser.close();

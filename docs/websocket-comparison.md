@@ -23,17 +23,19 @@ Use the same MQTT bytes and failure schedules for callback, AsyncIterable and We
 
 | Check | `WebSocket` | `WebSocketStream` |
 | --- | --- | --- |
-| Eight scripted sessions, such as a missing subprotocol, a silent handshake and a dropped connection | The expected outcome each time | The same outcome each time |
-| Echoes per second at QoS 0, 32 at a time | 9,525 (6,932 to 10,133) | 7,942 (6,570 to 9,142) |
-| Echoes per second at QoS 1, 32 at a time | 3,991 (3,746 to 4,231) | 3,657 (3,608 to 3,787) |
-| Median echo at QoS 0, one at a time | 0.21 ms | 0.23 ms |
-| Median echo at QoS 1, one at a time | 0.38 ms | 0.41 ms |
-| Sent in 1.5 s to a page that takes no message | 87 to 113 MiB | 4 MiB |
+| Ten scripted sessions, such as a missing subprotocol, a silent handshake and a server that never answers the close | The expected outcome each time | The same outcome each time |
+| Echoes per second at QoS 0, 32 at a time | 6,494 (5,767 to 7,935) | 6,427 (6,186 to 8,171) |
+| Echoes per second at QoS 1, 32 at a time | 3,975 (3,200 to 4,112) | 3,623 (3,437 to 3,726) |
+| Median echo at QoS 0, one at a time | 0.21 ms | 0.25 ms |
+| Median echo at QoS 1, one at a time | 0.46 ms | 0.42 ms |
+| Sent in 1.5 s to a page that is idle and takes no message | 81 to 116 MiB | 4 MiB |
+| Sent in 1.5 s to a page whose thread is busy | 4 MiB | 4 MiB |
 
-Each number for echoes is the median of five runs, with the lowest and highest rate in parentheses. The payload has 64 bytes, and the broker is Mosquitto 2.0.22 on the same laptop with an i7-7500U.
+Each number for echoes is the median of five runs, with the lowest and highest rate in parentheses. The payload has 64 bytes, and the broker is Mosquitto 2.0.22 on the same laptop with an i7-7500U. The last two rows count the bytes of 64 KiB messages that the scripted server handed to its operating system within 1.5 seconds of the connection. They do not measure the memory of the browser.
 
-- The last row is the reason to look at WebSocketStream. A page cannot stop a `WebSocket`, so the browser keeps what the page has not taken. A stream that nobody reads makes the server wait after 4 MiB here.
-- The client cannot use that today. It hands each QoS 0 message to `onMessage` and does not wait, and the Receive Maximum limits QoS 1 and QoS 2 already. A transport also has no call that tells it to stop reading.
+- The ranges of the echo rates overlap, so the runs show no clear difference in speed.
+- A page that is too busy to read slows the server down over both. Chromium took 4 MiB and then made the server wait.
+- An idle page can hold a stream back by not reading. A `WebSocket` without a listener keeps accepting data. The client could not use that difference today. It hands each QoS 0 message to `onMessage` and does not wait, the Receive Maximum limits QoS 1 and QoS 2 already, and a transport has no call that tells it to stop reading.
 - Firefox and Safari do not have the interface, according to the [compatibility data of MDN](https://github.com/mdn/browser-compat-data/blob/main/api/WebSocketStream.json), which lists it as experimental and outside the standards track.
 - The interface has no counterpart of `bufferedAmount`. The transport counts the writes that have not settled, and the write budget uses that number.
 

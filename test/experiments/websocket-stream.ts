@@ -29,13 +29,14 @@ export function streamTransport(url: string): ByteTransport {
     name: 'WebSocketStream',
     supportsSharedSubscriptions: false,
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The rule accepts only a deep read-only type for the AbortSignal, and the package does not export one.
-    async open(inbound: Readonly<ByteInbound>, { signal, timeoutMs }: Readonly<OpenContext>) {
+    async open(inbound: Readonly<ByteInbound>, { signal, timeoutMs, maxPacketBytes = 1_048_576 }: Readonly<OpenContext>) {
       const timeout = AbortSignal.timeout(timeoutMs);
       const socket = new WebSocketStream(url, { protocols: ['mqtt'], signal: AbortSignal.any([signal, timeout]) });
-      const closed = socket.closed.then(
-        () => {},
-        () => {},
-      );
+      let settleClose = (): void => {};
+      const closed = new Promise<void>((resolve) => {
+        settleClose = resolve;
+      });
+      socket.closed.then(settleClose, settleClose);
       const { protocol, readable, writable } = await socket.opened.catch((error: unknown) => {
         signal.throwIfAborted();
         if (timeout.aborted) throw new MqttError('ERR_MQTT_TIMEOUT', 'MQTT WebSocketStream handshake timed out');
@@ -53,12 +54,16 @@ export function streamTransport(url: string): ByteTransport {
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
-          if (value instanceof ArrayBuffer) inbound.bytes(new Uint8Array(value));
-          else if (value instanceof Uint8Array) inbound.bytes(value);
-          else {
+          if (!(value instanceof ArrayBuffer || value instanceof Uint8Array)) {
             inbound.fail(new MqttError('ERR_MQTT_TRANSPORT', 'MQTT WebSocketStream requires binary messages'));
             return;
           }
+          // The browser client has the same default limit for one message.
+          if (value.byteLength > 2 * maxPacketBytes) {
+            inbound.fail(new MqttError('ERR_MQTT_RECEIVE_LIMIT', 'WebSocketStream receive message limit exceeded'));
+            return;
+          }
+          inbound.bytes(value instanceof ArrayBuffer ? new Uint8Array(value) : value);
         }
         inbound.end(new MqttError('ERR_MQTT_TRANSPORT', 'MQTT WebSocketStream closed'));
       };
@@ -82,11 +87,12 @@ export function streamTransport(url: string): ByteTransport {
         },
         async close(force: boolean) {
           isClosing = true;
+          // The peer can leave the close handshake without an answer. writer.close() would wait for that answer.
+          socket.close();
           if (force) {
-            socket.close();
+            settleClose();
             return;
           }
-          await writer.close().catch(() => {});
           let deadline: ReturnType<typeof setTimeout> | undefined;
           await Promise.race([
             closed,
@@ -134,6 +140,18 @@ async function connectOutcome(kind: Kind, url: string, observers: Observers = {}
   }
 }
 
+/** Whether a graceful disconnect settles although the server reads nothing. */
+async function pausedOutcome(kind: Kind, url: string): Promise<string> {
+  const timeoutMs = 200;
+  const session = await clientOf(kind, url, { timeoutMs }).connect();
+  const start = performance.now();
+  const late = new Promise<string>((resolve) => {
+    setTimeout(resolve, 5 * timeoutMs, 'still pending');
+  });
+  const settled = session.disconnect().then(() => (performance.now() - start < 2 * timeoutMs ? 'in time' : 'late'), outcomeOf);
+  return Promise.race([settled, late]);
+}
+
 async function endOutcome(kind: Kind, url: string): Promise<string> {
   return new Promise((resolve, reject) => {
     clientOf(kind, url, { ended: resolve }).connect().catch(reject);
@@ -151,6 +169,8 @@ export async function protocolCases(kind: Kind, server: string): Promise<Record<
     'text message': await endOutcome(kind, server + '/text'),
     'connection dropped': await endOutcome(kind, server + '/drop'),
     'close by the server': await endOutcome(kind, server + '/close'),
+    'message above the limit': await endOutcome(kind, server + '/large'),
+    'disconnect from a paused server': await pausedOutcome(kind, server + '/pause'),
   };
 }
 
@@ -162,7 +182,8 @@ export async function measureEcho(kind: Kind, url: string, qos: 0 | 1, count: nu
       arrived();
     },
   }).connect();
-  const topic = 'bench/stream/' + kind;
+  // One topic for both, so the packets have the same length.
+  const topic = 'bench/stream/echo';
   await session.subscribe(topic, { qos });
   const payload = new Uint8Array(64);
   const burst = async (size: number): Promise<void> => {
@@ -189,20 +210,30 @@ export async function measureEcho(kind: Kind, url: string, qos: 0 | 1, count: nu
   return { kind, qos, perSecond: Math.round(perSecond), echoMs: summarizeLatencies(samples) };
 }
 
-/** Open a connection and take nothing from it, as far as the interface allows. */
-export async function stall(kind: Kind, url: string, milliseconds: number): Promise<void> {
-  const wait = new Promise<void>((resolve) => {
-    setTimeout(resolve, milliseconds);
-  });
+/**
+ * Open a connection and take no message from it. A `WebSocket` has no listener then, and a stream has no reader. With
+ * `isBusy` the page also blocks its thread, as a page with much work does.
+ */
+export async function stall(kind: Kind, url: string, milliseconds: number, isBusy: boolean): Promise<void> {
+  const pause = async (): Promise<void> => {
+    if (isBusy) for (const end = performance.now() + milliseconds; performance.now() < end;);
+    else
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, milliseconds);
+      });
+  };
   if (kind === 'WebSocket') {
     const socket = new WebSocket(url, 'mqtt');
-    await wait;
+    await new Promise((resolve) => {
+      socket.onopen = resolve;
+    });
+    await pause();
     socket.close();
     return;
   }
   const socket = new WebSocketStream(url, { protocols: ['mqtt'], signal: AbortSignal.timeout(milliseconds) });
   await socket.opened;
-  await wait;
+  await pause();
   socket.closed.catch(() => {});
   socket.close();
 }
