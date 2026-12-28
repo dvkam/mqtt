@@ -196,6 +196,19 @@ The packed benches sampled 3,063 bytes per QoS 0 publish before and 1,758 after,
 
 A prototype changed one thing at a time and measured QoS 0 publishes in the same way. The linked list took 0.887 of the time, `send` without `async` 0.921, `publish` without `async` 0.941 and the field check 1.009. The field check stays because it saves an array per packet.
 
+A second change on the same day covers QoS 1 and QoS 2. The operations that wait for an answer form a linked list instead of a `Map`, and a publication goes out without entering the queue when nothing waits and the broker's Receive Maximum has room. The same measurement against the build with the first change:
+
+| Message | New against old | Old against old |
+| --- | --- | --- |
+| Publish QoS 0 | 1.004 (0.989 to 1.022) | 0.970 (0.923 to 1.012) |
+| Publish QoS 1 | 0.879 (0.852 to 0.907) | 1.012 (0.975 to 1.055) |
+| Publish QoS 2 | 0.922 (0.910 to 0.937) | 1.016 (0.997 to 1.034) |
+| Receive QoS 0 | 0.999 (0.992 to 1.007) | 0.999 (0.993 to 1.006) |
+| Receive QoS 1 | 0.904 (0.883 to 0.923) | 0.986 (0.957 to 1.018) |
+| Receive QoS 2 | 0.948 (0.921 to 0.972) | 0.996 (0.974 to 1.022) |
+
+The packed benches sampled 6,582 bytes per QoS 1 publish before and 5,200 after, and 12,754 and 11,202 at QoS 2. [Pending operations](../src/operations.ts), [QoS 1 and QoS 2 queue](../src/outboundQosOne.ts)
+
 ### Forwarded and async promises
 
 `promise-function-async` asks for an `async` function wherever a function returns a promise, and `require-await` asks an `async` function to wait for something or to return a promise. [The benchmark](../test/bench/promise-forwarding.ts) measures what each form costs for a call that returns a promise it was given, which is what the QoS 0 publish path and a transport writer do. It has no client and no I/O. Three runs under Node 26.13.0 on Linux x64, 4,000,000 calls per timing and 100,000 calls per allocation reading:
