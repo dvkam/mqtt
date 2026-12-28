@@ -43,16 +43,12 @@ test.each(['authenticationMethod', 'authenticationData'])('rejects %s before ope
   expect(opening).not.toHaveBeenCalled();
 });
 
-test('the client rejects authentication data without reading it', async () => {
+test('a configuration with undefined authentication options connects normally', async () => {
   const peer = broker();
-  const options = {
-    clientId: 'auth',
-    get authenticationData(): never {
-      throw new Error('Read authentication data');
-    },
-  };
-  await expect(createTransportClient(peer.transport, options).connect()).rejects.toMatchObject(unsupported);
-  expect(peer.connections).toHaveLength(0);
+  const configuration = { authenticationMethod: undefined, authenticationData: undefined };
+  const session = await createTransportClient(peer.transport, { clientId: 'auth', ...configuration }).connect();
+  await session.disconnect();
+  expect(peer.connections).toHaveLength(1);
 });
 
 test('a reconnecting client stops before opening when authentication data is set', async () => {

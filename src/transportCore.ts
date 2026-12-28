@@ -107,10 +107,13 @@ export interface SessionOptions {
   adoptBrokerSession?: boolean;
 }
 
-// A JavaScript caller can request enhanced authentication even though the types omit it. Never silently send a
-// CONNECT without the requested method or read the authentication data to explain the rejection.
+// A JavaScript caller can request enhanced authentication even though the types omit it. Sending CONNECT
+// without the requested method would silently change how the client authenticates.
 function checkAuthentication(options: object): void {
-  if ('authenticationMethod' in options || 'authenticationData' in options)
+  if (
+    ('authenticationMethod' in options && options.authenticationMethod !== undefined) ||
+    ('authenticationData' in options && options.authenticationData !== undefined)
+  )
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT enhanced authentication is not supported');
 }
 

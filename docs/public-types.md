@@ -59,7 +59,7 @@ Check `isMqttError(error, 'ERR_MQTT_RECEIVE_LIMIT')` for a packet or WebSocket m
 
 Node and browser factories share a session interface. Repeated `connect()` calls return the same promise. Browser declarations compile using DOM libraries with no Node ambient types. Factory options hold the requested client identifier. `session.connection.clientId` exposes the identifier accepted for that connection. `createReconnectingClient` builds a new factory for each attempt, so this promise identity holds for each factory. A one-shot factory resumes a session when it gets `cleanStart: false` and the `SessionState` an earlier factory used. A session state that survives a process restart remains under #14, and identity continuity under #19.
 
-The connection options accept `username` and `password`. The client does not support [enhanced authentication](connack-agreement.md). If JavaScript supplies `authenticationMethod` or `authenticationData`, `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before opening the transport.
+The connection options accept `username` and `password`. The client does not support [enhanced authentication](connack-agreement.md). If JavaScript sets `authenticationMethod` or `authenticationData` to any value other than `undefined`, `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before opening the transport.
 
 ## Broker acknowledgment results
 
