@@ -12,6 +12,8 @@ export class QosZeroWrites {
   private readonly onTimeout: () => void;
   private timer?: WriteTimer;
   private stopped?: Error;
+  /** Whether a write completed since the last Keep Alive check, which clears it. */
+  wrote = false;
 
   constructor(timeoutMs: number, onTimeout: () => void) {
     this.timeoutMs = timeoutMs;
@@ -53,6 +55,7 @@ export class QosZeroWrites {
       };
       try {
         void write().then(() => {
+          this.wrote = true;
           if (finish()) resolve();
         }, failed);
       } catch (reason) {

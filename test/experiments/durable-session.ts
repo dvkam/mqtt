@@ -63,6 +63,7 @@ export function connectionInfo(fields: Readonly<Partial<ConnectionInfo>> = {}): 
     receiveMaximum: 65_535,
     maximumQos: 2,
     retainAvailable: true,
+    keepAlive: 0,
     serverKeepAlive: 0,
     topicAliasMaximum: 0,
     wildcardSubscriptionAvailable: true,
