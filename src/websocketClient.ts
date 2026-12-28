@@ -35,7 +35,7 @@ export interface WebSocketClientOptions extends ByteClientOptions<Buffer>, WebSo
 }
 
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `WebSocketClientOptions` holds the caller's `agent` and its `ca`, `cert` and `key` buffers. `ReadonlyDeep<WebSocketClientOptions>` turns the agent into a read-only structure and the buffers into `ReadonlyBytes`, which the `ws` constructor in `openSocket` rejects (TS2322), so the adapter would have to copy each of them before it connects.
-export function createWebSocketClient(options: Readonly<WebSocketClientOptions>): ClientFactory {
+export function createWebSocketClient(options: Readonly<WebSocketClientOptions>): ClientFactory<Buffer> {
   return createByteClient(
     {
       name: 'WebSocket',

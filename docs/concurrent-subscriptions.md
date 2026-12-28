@@ -34,7 +34,7 @@ An excess request rejects with an `MqttError` whose code is `ERR_MQTT_CAPACITY` 
 
 Ordinary filter validation runs first. An established terminal failure or an already-started disconnect retains its existing precedence. Validation can allocate temporary encoded strings and filter levels. These limits describe retained encoded request bytes and exchange count, not JavaScript heap usage or total allocation.
 
-For the one-filter SUBSCRIBE profile, Remaining Length is six plus the filter's UTF-8 byte length. For UNSUBSCRIBE it is five plus the filter's UTF-8 byte length because it has no subscription options byte. The complete charge adds the first header byte and Remaining Length encoding. It includes the packet identifier, zero Property Length, Topic Filter length and subscription options byte. The accounting excludes TLS/WS framing, broker properties, native queues and application-held data. Those resources have separate limits.
+For the one-filter SUBSCRIBE profile, Remaining Length is six plus the filter's UTF-8 byte length. For UNSUBSCRIBE it is five plus the filter's UTF-8 byte length because it has no subscription options byte. The complete charge adds the first header byte and Remaining Length encoding. It includes the packet identifier, Property Length, Topic Filter length and subscription options byte. A subscription with a [handler](subscription-handlers.md) adds a Subscription Identifier of two to five bytes. The accounting excludes TLS/WS framing, broker properties, native queues and application-held data. Those resources have separate limits.
 
 ## Completion and failure
 

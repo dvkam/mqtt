@@ -28,6 +28,8 @@ Use `import type` for the named contracts. TypeScript 7.0.2 is the supported com
 | `MqttError`, `isMqttError`, `MqttErrorCode`, `MqttErrorDetails` | `mqtt`, `mqtt/browser`, `mqtt/portable` | Session rejection with a stable `code`, a `fatal` flag and the MQTT `reasonCode`. See [error codes](errors.md). |
 | `ProtocolInputError`, `ProtocolInputCode`                                         | `mqtt/portable`                         | Decoder rejection. An `MqttError` with code `ERR_MQTT_PROTOCOL` and `reasonCode` 0x81, 0x82, 0x94 or 0x9B |
 
+`subscribe()` accepts an `onMessage` handler for one filter. `SubscriptionHandler` and `SubscriptionMessage` name its type and its message. See [handlers for one subscription](subscription-handlers.md). The rest of this section is about the handlers in the client options.
+
 `onMessage` handles QoS 0. Register `onQosOneMessage` before requesting a QoS 1 subscription. Its message adds a packet identifier and a DUP flag, with the same platform-specific payload type. The client acknowledges the delivery after that handler succeeds. See [inbound QoS 1 delivery](qos1-receive.md). A QoS 2 subscription needs `onQosTwoMessage` and `onQosOneMessage`, and `connect()` rejects a client that has `onQosTwoMessage` alone. The client calls `onQosTwoMessage` for each QoS 2 publication and sends PUBREC after the handler succeeds. A duplicate PUBLISH of the same exchange calls it again only when the earlier call failed. See [QoS 2](qos2.md#receive-at-qos-2).
 
 Node and browser factories share a session interface. Repeated `connect()` calls return the same promise. Browser declarations compile using DOM libraries with no Node ambient types. Factory options hold the requested client identifier. `session.connection.clientId` exposes the identifier accepted for that connection. `createReconnectingClient` builds a new factory for each attempt, so this promise identity holds for each factory. A one-shot factory resumes a session when it gets `cleanStart: false` and the `SessionState` an earlier factory used. A session state that survives a process restart remains under #14, and identity continuity under #19.
@@ -65,7 +67,7 @@ The Promise types change from `Promise<void>` to `Promise<SubscribeResult>` and 
 
 The last seven fields are the PUBLISH properties, and `MessageProperties` names them. Its type parameter is the byte type. `NodeMessage` and `BrowserMessage` are the same received-message type with `Buffer` and `Uint8Array` bytes, so the two platforms cannot drift apart. A property the broker left out is an absent key. Both client entries export `MessageProperties` and `UserProperty`.
 
-On Node, `payload` and `correlationData` are views of the one allocation the decoder made for the packet. Keeping either one keeps the whole packet in memory. Copy the bytes with `Buffer.from(message.payload)` to keep a payload for a long time.
+On Node, `payload` and `correlationData` are views of the one allocation the decoder made for the packet. Keeping either one keeps the whole packet in memory. When a message has several [subscription handlers](subscription-handlers.md#several-handlers-for-one-message), all but the last get copies instead. Copy the bytes with `Buffer.from(message.payload)` to keep a payload for a long time.
 
 The client does not check a received payload as UTF-8 when `payloadFormatIndicator` is 1. MQTT 5 section 3.3.2.3.2 makes that check optional for a receiver.
 

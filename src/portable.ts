@@ -3,6 +3,7 @@ import { endingFailure, invalidOption, MqttError, transportFailure } from './mqt
 import { ProtocolInputError } from './protocolInputError.js';
 import type { PublishMessage } from './messageProperties.js';
 import type { BrokerPacket, ClientPacket } from './wireCodec.js';
+import type { BytePlatform } from './bytePlatform.js';
 import type {
   ClientSession,
   ConnectionInfo,
@@ -14,6 +15,7 @@ import type {
   SessionEndObserver,
   SubscribeOptions,
   SubscribeResult,
+  SubscriptionHandler,
   UncertainPublication,
   UnsubscribeResult,
 } from './session.js';
@@ -35,6 +37,14 @@ import { takeNativeBudgetFailure } from './nativeWriteBudget.js';
 import type { WillMessage } from './will.js';
 import { copyUserProperties } from './userProperties.js';
 import type { SessionLease, StoredExchange } from './sessionState.js';
+import {
+  deliverTo,
+  routeTarget,
+  SubscriptionRoutes,
+  type Route,
+  type RouteTarget,
+  type SessionRoutes,
+} from './subscriptionRoutes.js';
 import type { ReadonlyDeep } from './util/bytes.js';
 
 export type { ClientDiagnostic, DiagnosticObserver } from './diagnostics.js';
@@ -104,6 +114,8 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
   session?: SessionLease;
   /** Whether `session` takes a session that the broker kept and it does not hold. Defaults to false. */
   adoptBrokerSession?: boolean;
+  /** How this platform hands bytes to the application. Subscription handlers need it. */
+  toBytes?: BytePlatform<Bytes>['bytes'];
   timeoutMs?: number;
   onDiagnostic?: DiagnosticObserver;
   onSessionEnd?: SessionEndObserver;
@@ -250,6 +262,11 @@ class PortableClient<Bytes extends Uint8Array> {
   private inboundUnsettled = 0;
   // The publications that wait for their handler, in arrival order.
   private readonly inboundQueue = new FifoQueue<AcknowledgedMessage<Bytes>>();
+  // The subscription handlers of the publications that wait or whose delivery has not started, chosen when they arrived.
+  private readonly inboundRoutes = new Map<object, readonly Route[]>();
+  // The subscription handlers of the session. A session state shares its own, so they outlive the connection.
+  private readonly routes: SessionRoutes;
+  private subscriptionIdentifiers = true;
   // The QoS 2 publications of this connection that hold a place in the Receive Maximum, by Packet Identifier.
   private readonly inboundExchanges = new Map<number, InboundExchange>();
   // The inbound QoS 2 publications whose exchange has not ended. A session state shares its own, so they outlive the
@@ -291,6 +308,7 @@ class PortableClient<Bytes extends Uint8Array> {
     this.onQosTwoMessage = options.onQosTwoMessage;
     this.acknowledgedQos = acknowledgedQos(options);
     this.inbound = options.session?.inbound;
+    this.routes = options.session?.routes ?? new SubscriptionRoutes();
     this.unlisten = transport.listen(
       packetReceiver(
         // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The receiver of `packet` becomes its owner and delivers it to the application, which may write its fields (`PacketTopicIsWritable` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
@@ -361,7 +379,8 @@ class PortableClient<Bytes extends Uint8Array> {
           if (this.closing) return;
           if (packet.qos === 0) {
             if (this.activation === 'opening') this.rejectBeforeConnack(packet.cmd);
-            else options.onMessage?.(packet);
+            else if (this.routes.empty) options.onMessage?.(packet);
+            else this.routeQosZero(packet);
             return;
           }
           if (packet.qos > this.inboundQos) {
@@ -392,6 +411,22 @@ class PortableClient<Bytes extends Uint8Array> {
         // A synchronous close already owns the opening result.
       }
     }
+  }
+
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This method hands `packet` to the application's handler, which owns the message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
+  private routeQosZero(packet: PublishMessage<Bytes>): void {
+    const routes = this.routes.match(packet, this.subscriptionIdentifiers);
+    if (routes === undefined) {
+      this.options.onMessage?.(packet);
+      return;
+    }
+    // A handler that throws ends the session as `onMessage` in the options does.
+    const delivery: unknown = deliverTo(routes, packet);
+    // A handler can return a value that is not a promise, such as the result of `(message) => list.push(message)`.
+    if (delivery !== undefined)
+      Promise.resolve(delivery).catch((reason: unknown) => {
+        this.failInbound(reason);
+      });
   }
 
   private receiveConnack(packet: ReadonlyDeep<Connack>): void {
@@ -462,6 +497,7 @@ class PortableClient<Bytes extends Uint8Array> {
     const userProperties = copyUserProperties(properties);
     // oxlint-disable-next-line typescript/no-unnecessary-condition, typescript/strict-boolean-expressions -- Removing it would cost developer experience. The compiler narrowed `this.failure` to undefined at the check above, but a property read between the two checks can run a getter of a custom transport's packet, and that getter can retire the session. Without this check a retired session would report a connection. Reading every property before one check would remove it, which changes `receiveConnack`.
     if (this.failure) return;
+    this.subscriptionIdentifiers = subscriptionIdentifiersAvailable;
     const connection = Object.freeze({
       clientId: assignedClientIdentifier ?? this.clientId,
       sessionPresent,
@@ -555,12 +591,18 @@ class PortableClient<Bytes extends Uint8Array> {
     return connection;
   }
 
-  changeSubscription(topic: string, command: 'subscribe', qos?: number): Promise<SubscribeResult>;
+  changeSubscription(
+    topic: string,
+    command: 'subscribe',
+    qos?: number,
+    onMessage?: SubscriptionHandler<Bytes>,
+  ): Promise<SubscribeResult>;
   changeSubscription(topic: string, command: 'unsubscribe'): Promise<UnsubscribeResult>;
   async changeSubscription(
     topic: string,
     command: 'subscribe' | 'unsubscribe',
     qos = 0,
+    onMessage?: SubscriptionHandler<Bytes>,
   ): Promise<SubscribeResult | UnsubscribeResult> {
     if (this.closing) throw closingError();
     if (this.failure) throw this.failure;
@@ -574,11 +616,23 @@ class PortableClient<Bytes extends Uint8Array> {
     if (qos === 2 && this.acknowledgedQos < 2)
       throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'QoS 2 subscription requires onQosTwoMessage and onQosOneMessage');
     const subscribing = command === 'subscribe';
-    const reservation = this.subscriptions.reserve(topic, subscribing ? 'suback' : 'unsuback', qos);
+    const target = onMessage === undefined ? undefined : this.target(onMessage);
+    const change = subscribing
+      ? this.routes.subscribe(topic, target, this.subscriptionIdentifiers)
+      : this.routes.unsubscribe(topic);
+    let reservation: ReturnType<SubscriptionExchanges['reserve']>;
+    try {
+      reservation = this.subscriptions.reserve(topic, subscribing ? 'suback' : 'unsuback', qos, change);
+    } catch (error) {
+      change?.settle(false);
+      throw error;
+    }
     const { messageId } = reservation;
     const packet: ClientPacket = subscribing
       ? { cmd: 'subscribe', messageId, topics: [topic], qos }
       : { cmd: 'unsubscribe', messageId, topics: [topic] };
+    if (packet.cmd === 'subscribe' && change !== undefined && change.identifier !== 0)
+      packet.subscriptionIdentifier = change.identifier;
     return this.operations.run(async () => {
       try {
         const sent = this.sendIdentified(packet, subscribing ? 'MQTT subscription send failed' : 'MQTT unsubscribe send failed');
@@ -594,6 +648,22 @@ class PortableClient<Bytes extends Uint8Array> {
         reservation.release();
       }
     });
+  }
+
+  private target(onMessage: SubscriptionHandler<Bytes>): RouteTarget {
+    const { toBytes } = this.options;
+    if (!hasHandler('onMessage', onMessage) || toBytes === undefined)
+      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported MQTT subscription handler');
+    return routeTarget(onMessage, toBytes);
+  }
+
+  /** The active routes that `packet` got when it arrived. Undefined leaves it to the handler in the options. */
+  private takeRoutes(packet: object): readonly Route[] | undefined {
+    const routes = this.inboundRoutes.get(packet);
+    if (routes === undefined) return undefined;
+    this.inboundRoutes.delete(packet);
+    const active = routes.filter(({ active: current }: Readonly<Pick<Route, 'active'>>) => current);
+    return active.length === 0 ? undefined : active;
   }
 
   /** Take a QoS 1 or QoS 2 PUBLISH within the Receive Maximum. The name is from its first use. */
@@ -621,6 +691,11 @@ class PortableClient<Bytes extends Uint8Array> {
     }
     this.inboundOutstanding += 1;
     if (packet.qos === 2) this.inboundExchanges.set(packet.messageId, 'received');
+    if (!this.routes.empty) {
+      // Chosen now, because a route that starts while the message waits must not get it.
+      const routes = this.routes.match(packet, this.subscriptionIdentifiers);
+      if (routes !== undefined) this.inboundRoutes.set(packet, routes);
+    }
     if (this.activation === 'active' && this.inboundUnsettled === 0) this.deliver(packet);
     else this.inboundQueue.push(packet);
   }
@@ -635,9 +710,10 @@ class PortableClient<Bytes extends Uint8Array> {
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This method hands `packet` to the application's handler, which owns the message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
   private async deliverQosOne(packet: QosOneMessage<PublishMessage<Bytes>>): Promise<void> {
     const { messageId } = packet;
+    const routes = this.inboundRoutes.size === 0 ? undefined : this.takeRoutes(packet);
     try {
       await this.operations.run(async () => {
-        await this.onQosOneMessage?.(packet);
+        await (routes === undefined ? this.onQosOneMessage?.(packet) : deliverTo(routes, packet));
         if (this.failure || this.closing) return;
         this.inboundOutstanding -= 1;
         await this.sendPacket({ cmd: 'puback', messageId, reasonCode: 0 });
@@ -680,7 +756,8 @@ class PortableClient<Bytes extends Uint8Array> {
         if (deliver) {
           const delivery = inbound.begin(messageId);
           try {
-            await this.onQosTwoMessage?.(packet);
+            const routes = this.inboundRoutes.size === 0 ? undefined : this.takeRoutes(packet);
+            await (routes === undefined ? this.onQosTwoMessage?.(packet) : deliverTo(routes, packet));
           } catch (reason) {
             inbound.failed(messageId, delivery);
             throw reason;
@@ -689,6 +766,7 @@ class PortableClient<Bytes extends Uint8Array> {
           // this delivery, whatever became of this operation.
           inbound.delivered(messageId, delivery);
         } else {
+          this.inboundRoutes.delete(packet);
           // `answer` says why a write does not start while the client handles the packet that causes it.
           await Promise.resolve();
         }
@@ -1313,6 +1391,7 @@ class PortableClient<Bytes extends Uint8Array> {
     this.publications.stop(error);
     this.dropResends(this.outbound?.stop(error) ?? 0);
     this.inboundQueue.clear();
+    this.inboundRoutes.clear();
     void Promise.resolve()
       .then(async () => this.end(timeout, reasonCode))
       .then(resolveClose, rejectClose);
@@ -1480,6 +1559,7 @@ class PortableClient<Bytes extends Uint8Array> {
     this.drainingPublications = false;
     this.stopKeepAlive();
     this.inboundQueue.clear();
+    this.inboundRoutes.clear();
     this.subscriptions.retire(error);
     const uncertain = this.outbound?.retire(error, uncertainPublication);
     this.qosZeroWrites.retire(error);
@@ -1581,7 +1661,7 @@ export async function connectPortable<Bytes extends Uint8Array = Uint8Array>(
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The client calls the methods of `options.session`, which change the stored session. A read-only parameter type would be false.
   options: PortableOptions<Bytes>,
   acceptConnection?: (connection: ReadonlyDeep<ConnectionInfo>) => void,
-): Promise<ClientSession> {
+): Promise<ClientSession<Bytes>> {
   const client = new PortableClient(transport, options);
   let connection: ConnectionInfo;
   try {
@@ -1591,10 +1671,10 @@ export async function connectPortable<Bytes extends Uint8Array = Uint8Array>(
     await client.abort(failure).catch(() => {});
     throw failure;
   }
-  const session: ClientSession = {
+  const session: ClientSession<Bytes> = {
     connection,
-    subscribe: async (topic: string, options?: Readonly<SubscribeOptions>) =>
-      client.changeSubscription(topic, 'subscribe', options?.qos),
+    subscribe: async (topic: string, options?: Readonly<SubscribeOptions<Bytes>>) =>
+      client.changeSubscription(topic, 'subscribe', options?.qos, options?.onMessage),
     unsubscribe: async (topic: string) => client.changeSubscription(topic, 'unsubscribe'),
     publish: client.publish.bind(client),
     ping: client.ping.bind(client),

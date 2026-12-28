@@ -1,3 +1,4 @@
+import type { PublishMessage } from './messageProperties.js';
 import type { PublishProperties } from './publication.js';
 /**
  * A QoS 1 or QoS 2 publication the session had written when it ended before its publish promise settled. The publish
@@ -46,13 +47,35 @@ export interface PublishOptions extends PublishProperties {
   signal?: AbortSignal;
 }
 
+/** A message for a subscription handler. It has the QoS the broker delivered it with. */
+export type SubscriptionMessage<Bytes extends Uint8Array = Uint8Array> =
+  | PublishMessage<Bytes>
+  | QosOneMessage<PublishMessage<Bytes>>
+  | QosTwoMessage<PublishMessage<Bytes>>;
+
+/**
+ * Receives the messages of one subscription. Every handler gets its own message, so it may change the fields and the
+ * bytes. At QoS 1 and QoS 2 the client acknowledges the message after every handler of it returned or its promise
+ * fulfilled. A handler that throws or rejects ends the session at every QoS.
+ */
+export type SubscriptionHandler<Bytes extends Uint8Array = Uint8Array> = (
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The application's handler receives `message` as its own message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type in this declaration would be false.
+  message: SubscriptionMessage<Bytes>,
+) => void | Promise<void>;
+
 /** Subscribe options. */
-export type SubscribeOptions = {
+export type SubscribeOptions<Bytes extends Uint8Array = Uint8Array> = {
   /**
    * The highest QoS the broker may deliver at. 1 needs an `onQosOneMessage` handler. 2 needs `onQosTwoMessage` and
    * `onQosOneMessage`, because the broker delivers a QoS 1 publication on a QoS 2 subscription at QoS 1. Defaults to 0.
    */
   qos?: 0 | 1 | 2;
+  /**
+   * Receives the messages of this subscription instead of the handlers in the client options, from the SUBACK until the
+   * UNSUBACK. Those handlers receive every message that no subscription handler takes. A later `subscribe()` with the
+   * same filter replaces the handler, or removes it when it names none.
+   */
+  onMessage?: SubscriptionHandler<Bytes>;
 };
 export interface DisconnectOptions {
   /** Wait for active QoS 1 and QoS 2 exchanges before writing DISCONNECT. Defaults to true. */
@@ -80,9 +103,14 @@ export type QosTwoMessage<Message> = Omit<Message, 'cmd' | 'qos' | 'messageId' |
   dup: boolean;
 };
 
-export interface ClientSession {
+/**
+ * `Bytes` is the payload type that subscription handlers receive, `Buffer` for the Node clients. `out` keeps a browser
+ * session from passing for one that hands out a `Buffer`. The compiler compares the parameters of a method too loosely to
+ * see that without it.
+ */
+export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
   readonly connection: ConnectionInfo;
-  subscribe(topic: string, options?: Readonly<SubscribeOptions>): Promise<SubscribeResult>;
+  subscribe(topic: string, options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeResult>;
   unsubscribe(topic: string): Promise<UnsubscribeResult>;
   /**
    * Send a PUBLISH. A string payload is sent as UTF-8. A Uint8Array payload and Correlation Data are written as given, so
@@ -94,8 +122,8 @@ export interface ClientSession {
   disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
 }
 
-export interface ClientFactory {
-  connect(): Promise<ClientSession>;
+export interface ClientFactory<Bytes extends Uint8Array = Uint8Array> {
+  connect(): Promise<ClientSession<Bytes>>;
 }
 import type { UserProperty } from './wireProperties.js';
 

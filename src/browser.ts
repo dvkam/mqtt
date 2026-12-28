@@ -22,6 +22,8 @@ export type {
   SessionEndObserver,
   SubscribeOptions,
   SubscribeResult,
+  SubscriptionHandler,
+  SubscriptionMessage,
   UncertainPublication,
   UnsubscribeResult,
 } from './session.js';

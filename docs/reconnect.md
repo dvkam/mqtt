@@ -23,6 +23,8 @@ await session.publish('telemetry/sensor-7', '21.5');
 await client.disconnect();
 ```
 
+Each entry of `subscriptions` can have an `onMessage` [handler of its own](subscription-handlers.md#handlers-and-reconnecting).
+
 The first argument can be `createTcpClient`, `createWebSocketClient`, `createBrowserClient` or a function such as `(options) => createTransportClient(transport, options)`. The client passes the options to it on every attempt. It replaces `onSessionEnd` and `signal` with its own. It calls the `onSessionEnd` you set after it has handled each session end. Each attempt receives `AbortSignal.any` of the `signal` you set and the client's own signal. An invalid number in the reconnect options throws a `RangeError` from `createReconnectingClient` itself.
 
 ## Sessions

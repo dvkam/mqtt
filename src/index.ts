@@ -29,6 +29,8 @@ export type {
   SessionEndObserver,
   SubscribeOptions,
   SubscribeResult,
+  SubscriptionHandler,
+  SubscriptionMessage,
   UncertainPublication,
   UnsubscribeResult,
 } from './session.js';
@@ -55,6 +57,6 @@ export function createTransportClient(
   transport: Readonly<ByteTransport>,
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The only type the rule accepts here is `ReadonlyDeep<ByteClientOptions<Buffer>>`, and `ReadonlyDeep` is not exported. A consumer who reads the declaration of `createTransportClient`, or types a variable for its options, would meet a type they cannot import and would have to copy its definition.
   options: Readonly<ByteClientOptions<Buffer>>,
-): ClientFactory {
+): ClientFactory<Buffer> {
   return createByteClient(transport, options, nodePlatform);
 }

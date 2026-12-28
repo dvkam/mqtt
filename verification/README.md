@@ -57,4 +57,5 @@ No module covers these rules. Only tests check them.
 - The page lifecycle adapter in `src/pageLifecycle.ts`.
 - Maximum Packet Size: the CONNACK value below 4 that `receiveConnack` rejects, and the size checks in `PublicationAdmission.reserve` and `SubscriptionExchanges.reserve`.
 - The Server Keep Alive schedule in `startKeepAlive` and `scheduleKeepAlive` in `src/portable.ts`. `PingFence` covers the ping exchange only.
+- Which handler gets a message: `SubscriptionRoutes` in `src/subscriptionRoutes.ts` and the choice at arrival in `src/portable.ts`. `test/subscription-handlers-fuzz.test.ts` runs seeded sequences of subscriptions and publications against three ways in which a broker copies overlapping messages.
 - The encoder, `encodePacket` in `src/wireCodec.ts`. The codec models cover decoding only.

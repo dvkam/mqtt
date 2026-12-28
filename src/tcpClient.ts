@@ -32,7 +32,7 @@ export interface TcpClientOptions extends ByteClientOptions<Buffer> {
 }
 
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `TcpClientOptions.tls` holds the caller's `ca`, `cert` and `key` as `Buffer` values. `ReadonlyDeep<TcpClientOptions>` turns them into `ReadonlyBytes`, which `tls.connect` in `openTcpSocket` rejects (TS2769), so the adapter would have to copy each TLS buffer before the handshake.
-export function createTcpClient(options: Readonly<TcpClientOptions>): ClientFactory {
+export function createTcpClient(options: Readonly<TcpClientOptions>): ClientFactory<Buffer> {
   return createByteClient(
     {
       name: 'TCP',

@@ -4,6 +4,7 @@ import { MqttError } from './mqttError.js';
 import { maxMqttPacketBytes, oversizedPacket } from './publicationAdmission.js';
 import { copyUserProperties } from './userProperties.js';
 import { utf8Length } from './util/utf8.js';
+import type { RouteChange } from './subscriptionRoutes.js';
 import type { UserProperty } from './wireProperties.js';
 
 export interface SubscriptionLimits {
@@ -30,8 +31,16 @@ interface Entry {
   kind: SubscriptionAckKind;
   requestedQos: 0 | 1 | 2;
   accepted: boolean;
+  /** Called once the broker answered or the command ended without an answer. */
+  settled: ((accepted: boolean) => void) | undefined;
   resolve: (acknowledgment: Acknowledgment) => void;
   reject: (reason: Readonly<Error>) => void;
+}
+
+/** The bytes of a Subscription Identifier property, or 0 for the identifier 0, which means none. */
+function identifierBytes(identifier: number): number {
+  if (identifier === 0) return 0;
+  return identifier < 128 ? 2 : identifier < 16_384 ? 3 : identifier < 2_097_152 ? 4 : 5;
 }
 
 type Metadata = Readonly<{ reasonString?: string; userProperties?: readonly UserProperty[] }>;
@@ -55,10 +64,11 @@ export class SubscriptionExchanges {
     this.maximumPacketSize = Math.min(maximumPacketSize, maxMqttPacketBytes);
   }
 
-  reserve(topic: string, kind: SubscriptionAckKind = 'suback', requestedQos: 0 | 1 | 2 = 0) {
+  /** `change` is the route change of the command. It settles while the client reads the acknowledgment. */
+  reserve(topic: string, kind: SubscriptionAckKind = 'suback', requestedQos: 0 | 1 | 2 = 0, change?: Readonly<RouteChange>) {
     if (this.failure) throw this.failure;
     // Validation has already established valid Unicode and the MQTT string limit of 65,535 bytes.
-    const remaining = (kind === 'suback' ? 6 : 5) + utf8Length(topic);
+    const remaining = (kind === 'suback' ? 6 : 5) + utf8Length(topic) + identifierBytes(change?.identifier ?? 0);
     let lengthBytes = 1;
     for (let value = remaining; value >= 128; value = Math.floor(value / 128)) lengthBytes++;
     const bytes = 1 + lengthBytes + remaining;
@@ -68,7 +78,7 @@ export class SubscriptionExchanges {
     const identifier = this.identifiers.reserve();
     const { messageId } = identifier;
     const { promise: acknowledged, resolve, reject } = Promise.withResolvers<Acknowledgment>();
-    const entry: Entry = { bytes, identifier, kind, requestedQos, accepted: false, resolve, reject };
+    const entry: Entry = { bytes, identifier, kind, requestedQos, accepted: false, settled: change?.settle, resolve, reject };
     this.entries.set(messageId, entry);
     this.bytes += bytes;
     return {
@@ -79,6 +89,7 @@ export class SubscriptionExchanges {
         this.entries.delete(messageId);
         this.bytes -= entry.bytes;
         identifier.release();
+        entry.settled?.(false);
       },
     };
   }
@@ -97,9 +108,11 @@ export class SubscriptionExchanges {
     if (typeof code !== 'number' || !Number.isInteger(code) || code < 0 || code > 255) return 0x81;
     if (!isSubscriptionReason(kind, code) || (kind === 'suback' && code <= 2 && code > entry.requestedQos)) return 0x82;
     if (code >= 128) {
+      entry.settled?.(false);
       entry.resolve({ reasonCode: code });
       return undefined;
     }
+    entry.settled?.(true);
     entry.resolve({
       reasonCode: code,
       reasonString: packet.reasonString,
@@ -113,6 +126,7 @@ export class SubscriptionExchanges {
     for (const entry of this.entries.values()) {
       entry.reject(this.failure);
       entry.identifier.release();
+      entry.settled?.(false);
     }
     this.entries.clear();
     this.bytes = 0;

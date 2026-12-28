@@ -21,7 +21,7 @@ Open a native WebSocket with the `mqtt` subprotocol and set `binaryType` to `arr
 | PUBLISH              | QoS 0, 1 or 2, nonempty topic name, binary payload, retain, Payload Format Indicator, Message Expiry Interval, Content Type, Response Topic, Correlation Data, Subscription Identifiers, User Properties. QoS 1 and QoS 2 also carry a nonzero packet identifier and DUP. |
 | PUBACK and PUBREC    | Nonzero packet identifier, reason code, Reason String and ordered User Properties                                                               |
 | PUBREL and PUBCOMP   | Nonzero packet identifier, reason code 0 or 0x92, Reason String and ordered User Properties                                                     |
-| SUBSCRIBE            | Packet identifier, ordinary topic filters with a uniform requested QoS of 0, 1 or 2, User Properties                                            |
+| SUBSCRIBE | Packet identifier, ordinary topic filters with a uniform requested QoS of 0, 1 or 2, one Subscription Identifier, User Properties |
 | SUBACK               | Packet identifier, reason codes, Reason String, User Properties                                                                                 |
 | UNSUBSCRIBE          | Packet identifier, ordinary topic filters, User Properties                                                                                      |
 | UNSUBACK             | Packet identifier, reason codes, Reason String, User Properties                                                                                 |

@@ -79,7 +79,14 @@ export type WirePacket =
   | Acknowledgment<'pubrec'>
   | Acknowledgment<'pubrel'>
   | Acknowledgment<'pubcomp'>
-  | (Properties & { cmd: 'subscribe'; messageId: number; topics: readonly string[]; qos?: 0 | 1 | 2 })
+  | (Properties & {
+      cmd: 'subscribe';
+      messageId: number;
+      topics: readonly string[];
+      qos?: 0 | 1 | 2;
+      /** From 1 to 268,435,455. The broker adds it to every PUBLISH it sends for these filters. */
+      subscriptionIdentifier?: number;
+    })
   | (Properties & {
       cmd: 'suback';
       messageId: number;
@@ -200,7 +207,7 @@ const packetFields: Partial<Record<string, readonly string[]>> = {
   pubrec: acknowledgmentFields,
   pubrel: acknowledgmentFields,
   pubcomp: acknowledgmentFields,
-  subscribe: ['cmd', 'messageId', 'topics', 'qos', 'userProperties'],
+  subscribe: ['cmd', 'messageId', 'topics', 'qos', 'subscriptionIdentifier', 'userProperties'],
   suback: ['cmd', 'messageId', 'granted', 'reasonString', 'userProperties'],
   unsubscribe: ['cmd', 'messageId', 'topics', 'userProperties'],
   unsuback: ['cmd', 'messageId', 'granted', 'reasonString', 'userProperties'],
@@ -403,6 +410,8 @@ function properties(packet: ReadonlyDeep<Exclude<WirePacket, { cmd: 'pingreq' | 
     if (packet.sharedSubscriptionAvailable !== undefined)
       parts.push(Uint8Array.of(0x2a, packet.sharedSubscriptionAvailable ? 1 : 0));
   }
+  if (packet.cmd === 'subscribe' && packet.subscriptionIdentifier !== undefined)
+    parts.push(Uint8Array.of(0x0b), variable(integer(packet.subscriptionIdentifier, 268_435_455, 1)));
   if ((packet.cmd === 'connack' || packet.cmd === 'disconnect') && packet.serverReference !== undefined)
     parts.push(Uint8Array.of(0x1c), utf8(packet.serverReference));
   if (

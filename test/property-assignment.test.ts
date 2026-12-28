@@ -30,7 +30,7 @@ const properties: readonly Readonly<{ identifier: number; value: readonly number
   { identifier: 0x03, value: [0, 1, 0x61], packets: ['publish'] },
   { identifier: 0x08, value: [0, 1, 0x61], packets: ['publish'] },
   { identifier: 0x09, value: [0, 1, 1], packets: ['publish'] },
-  { identifier: 0x0b, value: [1], packets: ['publish'] },
+  { identifier: 0x0b, value: [1], packets: ['publish', 'subscribe'] },
   { identifier: 0x11, value: [0, 0, 0, 1], packets: ['connect', 'connack'] },
   { identifier: 0x12, value: [0, 1, 0x61], packets: ['connack'] },
   { identifier: 0x13, value: [0, 1], packets: ['connack'] },
