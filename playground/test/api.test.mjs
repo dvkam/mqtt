@@ -241,3 +241,86 @@ await test('disconnect called during the Connecting notification cancels the att
     stop();
   }
 });
+
+await test('the playground never stores a fragment, a query, credentials or a non-WebSocket URL', () => {
+  const saved = new Map();
+  const api = createPlayground({
+    writeStored(key, value) {
+      if (value === null) saved.delete(key);
+      else saved.set(key, value);
+    },
+  });
+  for (const url of [
+    'ws://host/#token=private',
+    'wss://host/?token=private',
+    'ws://user:private@host/',
+    'data:text/plain,private',
+  ]) {
+    api.setUrl('ws://host/');
+    api.setFields({ url });
+    assert.equal(saved.has('playground.url'), false);
+  }
+});
+
+await test('the recovery button never shows a token or connects to a broker the caller replaced', () => {
+  const api = createPlayground();
+  api.setFields({ mode: 'broker', url: 'https://first.example/mqtt?token=private' });
+  assert.equal(api.connect(), false);
+  assert.doesNotMatch(JSON.stringify(api.getState().recovery), /private/u);
+  api.setUrl('http://first.example/mqtt');
+  assert.equal(api.connect(), false);
+  api.setFields({ url: 'wss://second.example/mqtt' });
+  assert.equal(api.getState().urlInvalid, false);
+  assert.equal(api.recover(), false);
+  assert.equal(api.getState().fields.url, 'wss://second.example/mqtt');
+  api.setUrl('invalid private');
+  assert.equal(api.connect(), false);
+  assert.doesNotMatch(JSON.stringify(api.getState().logs), /private/u);
+});
+
+await test('the scripted broker delivers all retained QoS 1 messages at Receive Maximum 1', async () => {
+  const api = createPlayground();
+  api.connect();
+  await waitForState(api, (state) => state.connectionState === 'connected');
+  for (const topic of ['a/1', 'a/2', 'a/3']) await api.publish({ topic, qos: 1, retain: true });
+  await api.subscribe({ filter: 'a/#', qos: 1 });
+  const result = await waitForState(api, (state) => state.logs.messages.length === 3 || state.connectionState !== 'connected');
+  assert.equal(result.connectionState, 'connected');
+  assert.deepEqual(
+    result.logs.messages.map((entry) => entry.text),
+    ['a/3 [QoS 1, retained] Hello', 'a/2 [QoS 1, retained] Hello', 'a/1 [QoS 1, retained] Hello'],
+  );
+  await api.disconnect();
+});
+
+await test('the scripted broker rejects shared filters it cannot match', async () => {
+  const api = createPlayground();
+  api.connect();
+  await waitForState(api, (state) => state.connectionState === 'connected');
+  const result = await api.subscribe({ filter: '$share/group/a' });
+  await api.disconnect();
+  assert.equal(result.ok, false);
+  assert.match(result.error, /ERR_MQTT_INVALID_ARGUMENT/u);
+});
+
+await test('a disconnect in a listener cannot leave later listeners showing the old state', () => {
+  const api = createPlayground();
+  let last;
+  api.onStateChange((state) => {
+    if (state.status.text === 'Connecting.') void api.disconnect();
+  });
+  api.onStateChange((state) => {
+    last = state.connectionState;
+  });
+  api.connect();
+  assert.equal(last, api.getState().connectionState);
+});
+
+await test('each playground log keeps only its 200 most recent entries', async () => {
+  const api = createPlayground();
+  for (let count = 0; count <= 200; count++) await api.publish({ topic: String(count) });
+  const { results } = api.getState().logs;
+  assert.equal(results.length, 200);
+  assert.match(results[0].text, /^publish 200 /u);
+  assert.match(results.at(-1).text, /^publish 1 /u);
+});

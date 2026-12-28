@@ -61,8 +61,10 @@ await test('a topic filter matches as MQTT 4.7 defines', () => {
 await test('the Packet Identifier of a delivery runs from 1 to 65,535 and then starts at 1 again', async () => {
   const { writer, received } = await harness().connect();
   await writer.write(encodePacket({ cmd: 'subscribe', messageId: 1, topics: ['t'], qos: 1 }));
-  for (let count = 0; count < 65_537; count++)
+  for (let count = 0; count < 65_537; count++) {
     await writer.write(encodePacket({ cmd: 'publish', topic: 't', payload: empty, qos: 1, messageId: 1 }));
+    await writer.write(encodePacket({ cmd: 'puback', messageId: (count % 65_535) + 1, reasonCode: 0 }));
+  }
   await macrotask();
   const identifiers = [];
   for (const packet of received) if (packet.cmd === 'publish' && packet.qos === 1) identifiers.push(packet.messageId);
@@ -148,4 +150,14 @@ await test('a blank Client Identifier receives an Assigned Client Identifier in 
   assert.ok(connack !== undefined);
   assert.equal(connack.reasonCode, 0);
   assert.equal(connack.assignedClientIdentifier, 'scripted-client');
+});
+
+await test('a closed scripted writer rejects further packets and drops queued deliveries', async () => {
+  const { writer, received } = await harness().connect();
+  const ping = encodePacket({ cmd: 'pingreq' });
+  const pending = writer.write(ping);
+  await writer.close(true);
+  await pending;
+  assert.equal(received.length, 1, 'only CONNACK reached the client');
+  await assert.rejects(writer.write(ping), /closed/u);
 });

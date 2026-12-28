@@ -335,6 +335,14 @@ try {
   assert.equal(await apiPage.getByRole('status').textContent(), 'Not connected.');
   assert.deepEqual((await apiPage.pageErrors()).map(String), []);
   console.log('Playground window.mqttPlayground drove connect, subscribe, publish, drop, recover and disconnect with DOM parity');
+  await apiPage.evaluate(async () => {
+    const api = window.mqttPlayground;
+    if (api === undefined) throw new Error('window.mqttPlayground is missing');
+    for (let count = 0; count <= 200; count++) await api.publish({ topic: String(count) });
+  });
+  const entries = apiPage.getByTestId('results').getByRole('listitem');
+  assert.equal(await entries.count(), 200);
+  assert.match((await entries.first().textContent()) ?? '', /^publish 200 /u);
   await apiPage.close();
 } finally {
   await browser.close();

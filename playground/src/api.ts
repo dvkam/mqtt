@@ -3,8 +3,6 @@ import {
   createReconnectingClient,
   isMqttError,
   watchPageLifecycle,
-  type BrowserMessage,
-  type BrowserQosOneMessage,
   type ClientDiagnostic,
   type ClientSession,
   type PageReturn,
@@ -13,7 +11,7 @@ import {
   type ReconnectingClient,
   type SessionEnd,
 } from 'mqtt/browser';
-import { createTransportClient } from 'mqtt/portable';
+import { createTransportClient, type ReadonlyBytes } from 'mqtt/portable';
 import { recovery, urlProblem } from './recovery.ts';
 import { scriptedBroker } from './scripted.ts';
 
@@ -219,7 +217,13 @@ function parseQos(value: string): PlaygroundQos {
 function storableUrl(value: string): boolean {
   if (!URL.canParse(value)) return false;
   const parsed = new URL(value);
-  return parsed.username === '' && parsed.password === '' && parsed.search === '';
+  return (
+    (parsed.protocol === 'ws:' || parsed.protocol === 'wss:') &&
+    parsed.username === '' &&
+    parsed.password === '' &&
+    !value.includes('?') &&
+    !value.includes('#')
+  );
 }
 
 /** A rejection as the playground shows it: the stable code and whether the session ended, or the message for other errors. */
@@ -284,7 +288,10 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
   const storedMode = readStored(STORAGE_KEYS.mode);
   if (storedMode !== null) fields.mode = parseMode(storedMode);
   const storedUrl = readStored(STORAGE_KEYS.url);
-  if (storedUrl !== null) fields.url = storedUrl;
+  if (storedUrl !== null) {
+    if (storableUrl(storedUrl)) fields.url = storedUrl;
+    else persistField('url', storedUrl);
+  }
   const storedClientId = readStored(STORAGE_KEYS.clientId);
   if (storedClientId !== null) fields.clientId = storedClientId;
   const storedWillTopic = readStored(STORAGE_KEYS.willTopic);
@@ -341,13 +348,21 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     },
   });
 
+  let revision = 0;
   const emit = (): void => {
     const current = getState();
-    for (const listener of listeners) listener(current);
+    const version = ++revision;
+    for (const listener of listeners) {
+      listener(current);
+      // A listener can disconnect or change a field and send a newer snapshot to every listener.
+      if (revision !== version) break;
+    }
   };
 
   const appendLog = (list: PlaygroundLogName, text: string, kind: PlaygroundLogKind = 'info'): void => {
     logs[list].unshift({ text, kind });
+    // Every state snapshot copies these lists, including on each incoming packet.
+    if (logs[list].length > 200) logs[list].pop();
   };
 
   const offerRecovery = (label: string, action: () => void): void => {
@@ -365,8 +380,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     emit();
   };
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Performance: onMessage and onQosOneMessage in browserClient.d.ts of the packed client deliver a PublishMessage whose payload is a native Uint8Array, which has no read-only form without copying the payload.
-  const showMessage = (message: BrowserMessage | BrowserQosOneMessage): void => {
+  const showMessage = (message: Readonly<{ topic: string; qos: PlaygroundQos; retain: boolean; payload: ReadonlyBytes }>): void => {
     const flags = `QoS ${String(message.qos)}${message.retain ? ', retained' : ''}`;
     appendLog('messages', `${message.topic} [${flags}] ${decoder.decode(message.payload)}`);
     emit();
@@ -381,8 +395,12 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     return `${describeError(end.error)}; uncertain publications: ${uncertain.length === 0 ? 'none' : uncertain.join(', ')}`;
   };
 
-  const subscribeAgain = async (current: Readonly<ClientSession>): Promise<void> => {
-    for (const [again, level] of subscribed) {
+  const subscribeAgain = async (): Promise<void> => {
+    const current = session;
+    if (current === undefined) return;
+    for (const [again, level] of [...subscribed]) {
+      if (session !== current) return;
+      if (subscribed.get(again) !== level) continue;
       try {
         await current.subscribe(again, { qos: level });
         appendLog('results', `subscribed ${again} again after the reconnect`, 'ok');
@@ -406,12 +424,6 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     return retried;
   };
 
-  const setUrl = (next: string): void => {
-    fields.url = next;
-    persistField('url', next);
-    emit();
-  };
-
   const onReconnect = (event: ReconnectEvent): void => {
     switch (event.kind) {
       case 'connected':
@@ -427,7 +439,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
         connectionState = 'connected';
         withdrawRecovery();
         emit();
-        if (event.generation > 1) void subscribeAgain(event.session);
+        if (event.generation > 1) void subscribeAgain();
         break;
       case 'puback':
       case 'pubrec':
@@ -501,8 +513,8 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
         emit();
         onFocusUrl?.();
       } else {
-        offerRecovery(`Use ${suggestion}`, () => {
-          setUrl(suggestion);
+        offerRecovery(`Use ${suggestion.split('?')[0]}`, () => {
+          setFields({ url: suggestion });
           connect();
         });
         emit();
@@ -529,12 +541,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     };
     const reconnect: ReconnectOptions = { initialDelayMs, onReconnect };
     const created = scriptedSession
-      ? createReconnectingClient(
-          // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Developer experience: createReconnectingClient in reconnect.d.ts of the packed client passes factory options holding a native AbortSignal and Uint8Array message callbacks; createTransportClient takes the same contract.
-          (transportOptions) => createTransportClient(scripted.transport, transportOptions),
-          shared,
-          reconnect,
-        )
+      ? createReconnectingClient(createTransportClient.bind(undefined, scripted.transport), shared, reconnect)
       : createReconnectingClient(createBrowserClient, { ...shared, url: fields.url }, reconnect);
     client = created;
     stopWatching = watchPageLifecycle(created, { onReturn });
@@ -550,6 +557,11 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
   };
 
   const setFields = (patch: Readonly<PlaygroundFieldPatch>): PlaygroundFields => {
+    if (urlInvalid && (patch.mode !== undefined || patch.url !== undefined)) {
+      urlInvalid = false;
+      withdrawRecovery();
+      status = { text: 'Not connected.', kind: 'info' };
+    }
     if (patch.mode !== undefined) {
       fields.mode = patch.mode;
       persistField('mode', patch.mode);
@@ -604,7 +616,9 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     setMode(mode) {
       setFields({ mode });
     },
-    setUrl,
+    setUrl(url) {
+      setFields({ url });
+    },
     setClientId(clientId) {
       setFields({ clientId });
     },
@@ -659,7 +673,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
       }
       try {
         const result = await active.subscribe(currentFilter, { qos: level });
-        subscribed.set(currentFilter, level);
+        if (session === active) subscribed.set(currentFilter, level);
         appendLog('results', `subscribed ${currentFilter}: granted QoS ${String(result.grantedQos)}`, 'ok');
         emit();
         return { ok: true, filter: currentFilter, grantedQos: result.grantedQos };

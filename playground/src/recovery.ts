@@ -23,10 +23,12 @@ const busyRefusals: ReadonlySet<number | undefined> = new Set([0x88, 0x89, 0x97,
 /** The reason a browser client cannot connect to `value`, or undefined for a `ws://` or `wss://` URL. */
 export function urlProblem(value: string): UrlProblem | undefined {
   if (!URL.canParse(value))
-    return { message: `"${value}" is not a URL. Enter the broker's WebSocket URL, such as ${localBroker}.` };
+    return { message: `The broker URL is invalid. Enter the broker's WebSocket URL, such as ${localBroker}.` };
   const parsed = new URL(value);
+  if (parsed.username !== '' || parsed.password !== '')
+    return { message: 'Remove credentials from the URL. Use the user name and password fields for MQTT credentials.' };
   if (parsed.protocol === 'ws:' || parsed.protocol === 'wss:') {
-    if (parsed.hash !== '') {
+    if (value.includes('#')) {
       return {
         message: 'A WebSocket URL cannot include a fragment. Remove the fragment.',
         suggestion: `${parsed.protocol}//${parsed.host}${parsed.pathname}${parsed.search}`,
@@ -42,7 +44,7 @@ export function urlProblem(value: string): UrlProblem | undefined {
     };
   }
   return {
-    message: `A browser cannot open a ${parsed.protocol}// connection. Use the ws:// or wss:// listener of the broker, such as ${localBroker}.`,
+    message: `A browser cannot open this type of connection. Use the ws:// or wss:// listener of the broker, such as ${localBroker}.`,
   };
 }
 

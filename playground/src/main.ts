@@ -1,6 +1,7 @@
 import {
   createPlayground,
   type PlaygroundApi,
+  type PlaygroundLogEntry,
   type PlaygroundLogName,
   type PlaygroundMode,
   type PlaygroundQos,
@@ -49,12 +50,7 @@ const lists: Readonly<Record<PlaygroundLogName, HTMLOListElement>> = {
   diagnostics: element('diagnostics', HTMLOListElement),
 };
 
-const renderedLogs: Record<PlaygroundLogName, number> = {
-  reconnects: 0,
-  results: 0,
-  messages: 0,
-  diagnostics: 0,
-};
+const newest: Partial<Record<PlaygroundLogName, PlaygroundLogEntry>> = {};
 
 function readSessionStorage(key: string): string | null {
   return sessionStorage.getItem(key);
@@ -130,9 +126,11 @@ function render(state: Readonly<PlaygroundState>): void {
   const logNames: readonly PlaygroundLogName[] = ['reconnects', 'results', 'messages', 'diagnostics'];
   for (const name of logNames) {
     const entries = state.logs[name];
-    const added = entries.length - renderedLogs[name];
+    const previous = newest[name];
+    const indexOfPrevious = previous === undefined ? -1 : entries.indexOf(previous);
+    const added = indexOfPrevious === -1 ? entries.length : indexOfPrevious;
     if (added > 0) {
-      // Entries are stored newest-first; prepend from oldest-new to newest-new so the DOM order matches.
+      // Prepend the oldest addition first so the newest entry ends up at the top.
       for (let index = added - 1; index >= 0; index--) {
         const entry = entries[index];
         if (entry === undefined) continue;
@@ -141,7 +139,9 @@ function render(state: Readonly<PlaygroundState>): void {
         item.dataset.kind = entry.kind;
         lists[name].prepend(item);
       }
-      renderedLogs[name] = entries.length;
+      newest[name] = entries[0];
+      const list = lists[name];
+      while (list.childElementCount > entries.length) list.lastElementChild?.remove();
     }
   }
 }

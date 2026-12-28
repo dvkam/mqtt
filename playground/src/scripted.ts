@@ -1,5 +1,5 @@
 import { encodePacket, PacketDecoder } from 'mqtt/codec';
-import type { ByteInbound, ByteTransport } from 'mqtt/portable';
+import type { ByteInbound, ByteTransport, ReadonlyBytes } from 'mqtt/portable';
 
 /** Whether an MQTT topic filter matches a topic name. A filter that starts with a wildcard matches no `$` topic. */
 export function matches(filter: string, topic: string): boolean {
@@ -24,21 +24,21 @@ export interface ScriptedBroker {
 
 interface ApplicationMessage {
   readonly topic: string;
-  readonly payload: Uint8Array;
+  readonly payload: ReadonlyBytes;
   readonly qos: 0 | 1;
   readonly retain: boolean;
 }
 
 /**
- * A broker that runs in the page and serves one connection at a time. It accepts CONNECT with Maximum QoS 1, grants every
- * SUBSCRIBE, acknowledges QoS 1 PUBLISH, answers PINGREQ and sends each PUBLISH to the subscriptions it matches.
+ * A broker that runs in the page and serves one connection at a time. It accepts CONNECT with Maximum QoS 1, grants ordinary
+ * subscriptions, acknowledges QoS 1 PUBLISH, answers PINGREQ and sends each PUBLISH to the subscriptions it matches.
  *
  * It keeps the last retained message of each topic until the page closes, sends it to a new subscription with the retain
  * flag set, and removes it for a retained message with an empty payload. It publishes the Will at once when a connection
  * ends without a DISCONNECT of reason 0x00, and it ignores the Will Delay Interval. Each connection starts with no
  * subscriptions, as a clean session does, so only a retained Will reaches a later subscription.
  *
- * It refuses the topic `playground/refused` with PUBACK reason 0x87, so the page can show a refusal. It never acknowledges
+ * At QoS 1 it refuses the topic `playground/refused` with PUBACK reason 0x87, so the page can show a refusal. It never acknowledges
  * `playground/unacknowledged`, so a drop leaves that publication uncertain.
  */
 export function scriptedBroker(): ScriptedBroker {
@@ -46,30 +46,37 @@ export function scriptedBroker(): ScriptedBroker {
   const retained = new Map<string, ApplicationMessage>();
   const transport: ByteTransport = {
     name: 'Scripted broker',
-    async open(inbound: Readonly<ByteInbound>) {
+    supportsSharedSubscriptions: false,
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Developer experience: ByteInbound.end closes the session input in src/transportCore.ts. A read-only parameter would be false. The adapter would have to wrap the callbacks instead of using the public ByteTransport.open signature.
+    async open(inbound: ByteInbound) {
+      let closed = false;
+      let waitingFor: number | undefined;
+      const pending: (() => void)[] = [];
       const decoder = new PacketDecoder();
       const subscriptions = new Map<string, 0 | 1>();
       let will: ApplicationMessage | undefined;
       let nextId = 1;
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Performance: encodePacket in wireCodec.d.ts of the packed client returns a native Uint8Array, which has no read-only form without copying the bytes, and ByteInbound.bytes takes it.
-      const send = (bytes: Uint8Array): void => {
+      const send = (bytes: ReadonlyBytes): void => {
         // A socket delivers a reply after the write that caused it has returned.
         queueMicrotask(() => {
-          inbound.bytes(bytes);
+          if (!closed) inbound.bytes(bytes);
         });
       };
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Performance: ApplicationMessage holds a native Uint8Array payload for encodePacket in wireCodec.d.ts of the packed client, and a read-only copy would duplicate every payload.
       const deliver = (message: ApplicationMessage, granted: 0 | 1, retain: boolean): void => {
         const { topic, payload } = message;
         if (granted === 0 || message.qos === 0) {
           send(encodePacket({ cmd: 'publish', topic, payload, retain }));
           return;
         }
-        const messageId = nextId;
-        nextId = nextId === 65_535 ? 1 : nextId + 1;
-        send(encodePacket({ cmd: 'publish', topic, payload, qos: 1, messageId, retain }));
+        // The playground client advertises Receive Maximum 1, including for retained messages.
+        const publish = (): void => {
+          waitingFor = nextId;
+          nextId = nextId === 65_535 ? 1 : nextId + 1;
+          send(encodePacket({ cmd: 'publish', topic, payload, qos: 1, messageId: waitingFor, retain }));
+        };
+        if (waitingFor === undefined) publish();
+        else pending.push(publish);
       };
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Performance: ApplicationMessage holds a native Uint8Array payload passed to deliver and encodePacket in wireCodec.d.ts of the packed client without copying.
       const accept = (message: ApplicationMessage): void => {
         if (message.retain) {
           if (message.payload.byteLength === 0) retained.delete(message.topic);
@@ -78,19 +85,23 @@ export function scriptedBroker(): ScriptedBroker {
         for (const [filter, granted] of subscriptions) if (matches(filter, message.topic)) deliver(message, granted, false);
       };
       const release = (): void => {
+        closed = true;
+        pending.length = 0;
         subscriptions.clear();
         if (will !== undefined) accept(will);
         will = undefined;
       };
       const current = (): void => {
-        inbound.end();
+        if (closed) return;
+        if (end === current) end = undefined;
         release();
+        inbound.end();
       };
       end = current;
       return Promise.resolve({
         bufferedBytes: 0,
-        // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Performance: ByteWriter.write in byteTransport.d.ts of the packed client takes the encoded native Uint8Array without copying.
-        async write(bytes: Uint8Array) {
+        async write(bytes: ReadonlyBytes) {
+          if (closed) throw new Error('The scripted connection is closed.');
           for (const packet of decoder.push(bytes)) {
             switch (packet.cmd) {
               case 'connect':
@@ -132,7 +143,7 @@ export function scriptedBroker(): ScriptedBroker {
                 const { topic, payload, qos = 0, retain = false } = packet;
                 if (qos === 2) {
                   send(encodePacket({ cmd: 'disconnect', reasonCode: 0x9b }));
-                  current();
+                  queueMicrotask(current);
                   return Promise.resolve();
                 }
                 const refused = topic === 'playground/refused';
@@ -145,8 +156,13 @@ export function scriptedBroker(): ScriptedBroker {
               case 'disconnect':
                 if (packet.reasonCode === undefined || packet.reasonCode === 0) will = undefined;
                 break;
-              case 'connack':
               case 'puback':
+                if (packet.messageId === waitingFor) {
+                  waitingFor = undefined;
+                  pending.shift()?.();
+                }
+                break;
+              case 'connack':
               case 'pubrec':
               case 'pubrel':
               case 'pubcomp':

@@ -1,23 +1,23 @@
 # MQTT playground
 
-A browser page for trying the packed client. It has two modes:
+Use this page to try the packed client in either mode.
 
-- **Scripted broker in the page.** A small broker runs inside the page through `createTransportClient` from `mqtt/portable`. No server is needed. It grants every subscription, acknowledges QoS 1 and sends each publication to the subscriptions it matches. It keeps retained messages until the page closes and publishes the Will when a connection ends without a normal DISCONNECT. It refuses the topic `playground/refused` with PUBACK reason 0x87 and never acknowledges `playground/unacknowledged`.
+- **Scripted broker in the page.** A small broker runs inside the page through `createTransportClient` from `mqtt/portable`. No server is needed. It rejects shared subscriptions, as the browser client does. It grants other valid subscriptions and waits for PUBACK before sending another QoS 1 message. It keeps retained messages until the page closes and publishes the Will when a connection ends without a normal DISCONNECT. At QoS 1 it refuses `playground/refused` with PUBACK reason 0x87 and never acknowledges `playground/unacknowledged`.
 - **Local broker over WebSocket.** The page connects with `createBrowserClient` from `mqtt/browser`. `mosquitto.conf` here starts a WebSocket listener on 127.0.0.1:18900.
 
-In this page: connect over WebSocket, text password, a retained Will, subscribe and publish text at QoS 0 and 1 with retain, reconnect after a lost connection, a check when the page comes back, drained disconnect and stable error codes. The `mqtt` client library also supports [QoS 2](../docs/qos2.md) and session `resume`, as [the reconnect guide](../docs/reconnect.md#resuming-the-session) describes. This page exposes QoS 0 and 1 only and does not use `resume`, so each connection starts a new session and the page subscribes again to the filters it subscribed before.
+The `mqtt` client library also supports [QoS 2](../docs/qos2.md) and session `resume`, as [the reconnect guide](../docs/reconnect.md#resuming-the-session) describes. This page exposes QoS 0 and 1 only and does not use `resume`, so each connection starts a new session. An automatic reconnect restores the filters. An explicit disconnect clears them.
 
 ## Panels
 
-- **Connection.** The status line shows the state of the connection. After a failure it names the likely cause and what to do, and a button beside it does that: "Retry now" while the client waits, "Connect again" after it stopped, or "Use ws://..." for a URL that starts with `http://`. The page sends the Will with the payload "offline" and retain, so a subscription made after the connection ended still receives it.
+- **Connection.** The status line shows the state of the connection. After a failure it names the likely cause and what to do, and a button beside it does that: "Retry now" while the client waits, "Connect again" after it stopped, or "Use ws://..." for a URL that starts with `http://`. If you enter a Will topic, the client registers a retained Will with the payload "offline". The broker publishes it on a drop or when you ask for it on disconnect. A normal disconnect cancels it.
 - **Subscribe and publish.** Results show each grant, each QoS 0 or QoS 1 outcome and each rejection with its stable code, reason code and `fatal` flag. A message that arrives for a new subscription from the broker's store is marked "retained".
 - **Disconnect.** A disconnect can wait for the QoS 1 acknowledgments, and it can ask the broker to publish the Will.
 - **Reconnect.** Both modes connect through `createReconnectingClient`. The list shows each `connected` event with its generation, attempt and the end of the previous session, including the QoS 1 publications whose outcome is unknown, each `retrying` event with its delay, error and recovery, and the `stopped` event. In scripted mode, "Drop connection" ends the broker's connection. The first retry waits 2.5 to 5 seconds. "Retry now" calls `retryNow()` and lists what it returned: true when it started the attempt at once, false while a session is connected or an attempt opens. The page also runs `watchPageLifecycle`, and the list shows each return of the page with its trigger, the time away and the outcome of the check. Publish to `playground/unacknowledged` at QoS 1 and then drop the connection to see an uncertain publication.
 - **Diagnostics.** The client's diagnostics hold packet commands and connection states, never topics, payloads or credentials.
 
-Each list is a `log` region that a screen reader announces and the keyboard can scroll. The focus moves to "Disconnect" when "Connect" becomes unavailable, and back.
+Each list keeps its 200 most recent entries in a `log` region that a screen reader announces and the keyboard can scroll. The focus moves to "Disconnect" when "Connect" becomes unavailable, and back.
 
-The page keeps the mode, the URL, the client identifier, the Will topic, the filter, the topic and the QoS choices in `sessionStorage`, so a reload restores them. It never stores the user name, the password or the payload, and it stores no URL that carries credentials or a query. The user name and the password stay in their form fields until the page reloads or closes.
+The page keeps the mode, the URL, the client identifier, the Will topic, the filter, the topic and the QoS choices in `sessionStorage`, so a reload restores them. It never stores the user name, the password or the payload, and it stores only WebSocket URLs without credentials, a query or a fragment. Keep secrets out of the URL path. The user name and the password stay in their form fields until the page reloads or closes.
 
 ## Programmatic API
 
