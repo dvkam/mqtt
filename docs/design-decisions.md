@@ -792,6 +792,8 @@ Update, 16 November 2026: step 3 added `mqtt/ws` and made `ws` an optional peer 
 
 Update, 26 November 2026: the dependency update raises the optional peer minimum to `8.23.0`. [ws 8.23.0](https://github.com/websockets/ws/releases/tag/8.23.0) fixes a remote memory exhaustion denial of service: a peer that floods Ping frames while reads are paused makes ws buffer Pong replies until the process runs out of memory.
 
+Update, 28 December 2026: the [dependency audit](dependency-audit.md) raises the optional peer minimum and the tested version to `ws` 8.23.4. The [8.23.2](https://github.com/websockets/ws/releases/tag/8.23.2) and [8.23.4](https://github.com/websockets/ws/releases/tag/8.23.4) releases include denial of service fixes. Applications that import `mqtt/ws` need to update `ws`. The other entries do not load it.
+
 ## One byte-level transport replaces the packet-level seams
 
 Decided on 16 November 2026 (UTC), for [#171](https://github.com/dvkam/mqtt/issues/171). Status: step 5 of the #171 plan, not merged when this entry was written.
