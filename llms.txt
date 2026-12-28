@@ -32,6 +32,7 @@ There is no `connect()` export. Create a factory with `createTcpClient` from `mq
 - [Connection and operation deadlines](docs/deadlines.md): timeouts and Keep Alive
 - [Outgoing publication admission](docs/outgoing-admission.md): limits on unfinished publications and `wait: true`
 - [Native write admission and control reserve](docs/native-write-reserve.md): limits on bytes that the socket has not sent
+- [Memory limits](docs/memory-limits.md): every queue with its limit in items and bytes, and what the client cannot limit
 - [Outbound Topic Aliases](docs/outbound-topic-aliases.md): shorter packets for repeated topics
 - [Inbound publication validation](docs/inbound-publication-validation.md): topic checks and incoming Topic Aliases
 - [Packet and session diagnostics](docs/recipes/using-logs-to-debug.md): logging with `onDiagnostic`
