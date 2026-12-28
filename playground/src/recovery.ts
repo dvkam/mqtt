@@ -64,6 +64,7 @@ function cause(error: unknown, context: FailureContext): string {
   }
   if (isMqttError(error, 'ERR_MQTT_TIMEOUT'))
     return 'The broker did not answer in time. Check that the URL is a listener for MQTT over WebSocket.';
+  if (isMqttError(error, 'ERR_MQTT_RECEIVE_LIMIT')) return 'The broker sent a message that is larger than the client accepts.';
   if (isMqttError(error, 'ERR_MQTT_INVALID_ARGUMENT')) return 'Correct the field that the message names.';
   return '';
 }
