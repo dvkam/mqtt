@@ -7,7 +7,7 @@ import { exchangeBroker, settle } from './experiments/exchange-broker.js';
 // PUBLISH and PUBREL packets again in the order of the messages, or it says that it lost the session and forgets them.
 // A resumed connection can have a smaller Receive Maximum, and the broker then holds back what exceeds it. A PUBREL can
 // follow its PUBREC later, together with others.
-// A client without a QoS 2 handler refuses each QoS 2 publication, which ends its exchange at the PUBREC.
+// A client without a QoS 2 handler drops each QoS 2 publication and finishes its exchange.
 // Handlers return at once or settle at a random later step, writes stay pending for a while, and connections drop and
 // disconnect at random steps.
 
@@ -57,19 +57,13 @@ interface Outcome {
   readonly widest: number;
   /** The PUBCOMP packets with reason 0x92, for a PUBREL whose first PUBCOMP was lost. */
   readonly forgotten: number;
-  /** The PUBREC packets with reason 0x83. */
-  readonly refusals: number;
+  /** The QoS 2 publications that the client reported as dropped. */
+  readonly dropped: number;
   /** The connections after the first. */
   readonly resumed: number;
 }
 
-async function walk(
-  seed: number,
-  steps: number,
-  receiveMaximum: number,
-  losesSession: boolean,
-  refuses: boolean,
-): Promise<Outcome> {
+async function walk(seed: number, steps: number, receiveMaximum: number, losesSession: boolean, drops: boolean): Promise<Outcome> {
   const next = random(seed);
   const trace: string[] = [];
   const violations: string[] = [];
@@ -101,7 +95,7 @@ async function walk(
   let resends: Exchange[] = [];
   let owed: Exchange[] = [];
   let forgotten = 0;
-  let refusals = 0;
+  let dropped = 0;
   const has = (message: number, ...states: readonly Call['state'][]): boolean =>
     calls.some((call: Readonly<Call>) => call.message === message && states.includes(call.state));
 
@@ -193,20 +187,16 @@ async function walk(
         violations.push(`${packet.cmd} ${String(packet.messageId)} answers nothing`);
         continue;
       }
-      const refused = refuses && packet.cmd === 'pubrec';
-      if (refused) {
-        if (packet.reasonCode === 0x83) refusals += 1;
-        else violations.push(`pubrec with reason ${String(packet.reasonCode)} instead of a refusal`);
-      } else if (packet.reasonCode === 0x92 && exchange.repeated && packet.cmd === 'pubcomp') forgotten += 1;
+      if (packet.reasonCode === 0x92 && exchange.repeated && packet.cmd === 'pubcomp') forgotten += 1;
       else if (packet.reasonCode !== 0) violations.push(`${packet.cmd} with reason ${String(packet.reasonCode)}`);
       if (packet.cmd !== 'pubcomp') {
         // MQTT-4.6.0-2 and MQTT-4.6.0-3 order the PUBACKs and the PUBRECs. One handler at a time orders both together.
         if (unanswered[0] !== exchange) violations.push(`${packet.cmd} ${String(packet.messageId)} left out of order`);
         unanswered = unanswered.filter((other: Readonly<Exchange>) => other !== exchange);
-        if (!refused && !has(exchange.message, 'fulfilled'))
+        if (!(drops && packet.cmd === 'pubrec') && !has(exchange.message, 'fulfilled'))
           violations.push(`${packet.cmd} for m${String(exchange.message)} unhandled`);
       }
-      if (packet.cmd === 'pubrec' && !refused) {
+      if (packet.cmd === 'pubrec') {
         exchange.awaits = 'pubcomp';
         owed.push(exchange);
         if (next() < 0.6) releaseOwed();
@@ -230,9 +220,12 @@ async function walk(
       sessionExpiryInterval: 60,
       sessionState,
       onQosOneMessage: async ({ topic }: Readonly<{ topic: string }>) => handler(topic, 1),
-      ...(refuses ? {} : { onQosTwoMessage: async ({ topic }: Readonly<{ topic: string }>) => handler(topic, 2) }),
+      ...(drops ? {} : { onQosTwoMessage: async ({ topic }: Readonly<{ topic: string }>) => handler(topic, 2) }),
       onSessionEnd(event) {
         ends.push(event);
+      },
+      onDiagnostic(event) {
+        if (event.kind === 'dropped') dropped += 1;
       },
     }).connect();
     trace.push(`c${String(connection)} connected, Session Present ${String(sessionPresent)}`);
@@ -318,7 +311,7 @@ async function walk(
     if (end.kind === 'error' && !/handler failed|closed|ended/iv.test(end.error.message))
       violations.push(`a session ended with ${end.error.message}`);
   await session?.disconnect().catch(() => {});
-  return { violations, trace, completed, widest, forgotten, refusals, resumed: connection };
+  return { violations, trace, completed, widest, forgotten, dropped, resumed: connection };
 }
 
 test.each([
@@ -331,11 +324,11 @@ test.each([
   [1, false, true],
   [8, true, true],
 ] as const)(
-  'a client with Receive Maximum %i delivers in order and finishes every exchange, broker loses sessions: %s, client refuses QoS 2: %s',
-  async (receiveMaximum, losesSession, refuses) => {
+  'a client with Receive Maximum %i delivers in order and finishes every exchange, broker loses sessions: %s, client drops QoS 2: %s',
+  async (receiveMaximum, losesSession, drops) => {
     const outcomes: Outcome[] = [];
     for (let seed = 1; seed <= 150; seed++)
-      outcomes.push(await walk(seed * 7919 + receiveMaximum, 80, receiveMaximum, losesSession, refuses));
+      outcomes.push(await walk(seed * 7919 + receiveMaximum, 80, receiveMaximum, losesSession, drops));
     expect(
       outcomes
         .filter((outcome: Readonly<Outcome>) => outcome.violations.length > 0)
@@ -344,10 +337,9 @@ test.each([
     const total = (count: (outcome: Readonly<Outcome>) => number): number =>
       outcomes.reduce((sum: number, outcome: Readonly<Outcome>) => sum + count(outcome), 0);
     // The walks finish exchanges, resume sessions, lose a PUBCOMP and fill the window.
-    // A refusal leaves no PUBCOMP to lose.
-    expect(total((outcome: Readonly<Outcome>) => (refuses ? outcome.refusals : outcome.forgotten))).toBeGreaterThan(
-      refuses ? 1000 : 10,
-    );
+    expect(total((outcome: Readonly<Outcome>) => outcome.forgotten)).toBeGreaterThan(10);
+    const allDropped = total((outcome: Readonly<Outcome>) => outcome.dropped);
+    expect(drops ? allDropped > 1000 : allDropped === 0).toBe(true);
     expect(total((outcome: Readonly<Outcome>) => outcome.completed)).toBeGreaterThan(1000);
     expect(total((outcome: Readonly<Outcome>) => outcome.resumed)).toBeGreaterThan(500);
     expect(Math.max(...outcomes.map((outcome: Readonly<Outcome>) => outcome.widest))).toBe(receiveMaximum);

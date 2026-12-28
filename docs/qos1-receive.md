@@ -49,9 +49,14 @@ QoS 1 delivers at least once. The client keeps no record of inbound QoS 1 messag
 
 A QoS 1 or QoS 2 message can arrive that no handler takes. It then comes from a subscription that this client did not make, because `subscribe()` rejects a QoS above the handlers. The broker assigned that subscription, or another program made it under the same Client Identifier.
 
-MQTT-4.5.0-2 reads "The Client MUST acknowledge any Publish packet it receives according to the applicable QoS rules regardless of whether it elects to process the Application Message that it contains". The client answers a message without a handler with PUBACK or PUBREC and reason code 0x83, Implementation specific error. MQTT 5 section 3.4.2.1 describes that code as "The PUBLISH is valid but the receiver is not willing to accept it." The session goes on, and the place in the Receive Maximum is free again.
+MQTT-4.5.0-2 reads "The Client MUST acknowledge any Publish packet it receives according to the applicable QoS rules regardless of whether it elects to process the Application Message that it contains". The session goes on in both cases, and the client answers as follows.
 
-A refused message is lost for this client, because MQTT-4.4.0-2 forbids the broker to send it again. No answer in MQTT 5 makes a broker keep one message for later. Set `onUnhandledMessage` to receive these messages instead of refusing them.
+| Message without a handler | Answer | Event for `onDiagnostic` |
+| --- | --- | --- |
+| QoS 1 | The client refuses it with PUBACK and reason code 0x83, Implementation specific error. MQTT 5 section 3.4.2.1 describes that code as "The PUBLISH is valid but the receiver is not willing to accept it." | `{ kind: 'refused', qos: 1 }` |
+| QoS 2 | The client accepts it with PUBREC, finishes the exchange and drops the message. | `{ kind: 'dropped', qos: 2 }` |
+
+Either message is lost for this client. MQTT-4.4.0-2 forbids the broker to send a refused one again, and an accepted one is finished. No answer in MQTT 5 makes a broker keep one message for later. Set `onUnhandledMessage` to receive these messages. If you do not set it, set [`onDiagnostic`](recipes/using-logs-to-debug.md) to learn that messages were lost.
 
 ```ts
 import { createTcpClient } from 'mqtt';
@@ -73,8 +78,8 @@ The handlers also set the highest QoS that `subscribe()` accepts.
 
 | Handlers in the client options | Highest QoS of `subscribe()` | A message that no subscription handler takes |
 | --- | --- | --- |
-| None, or only `onMessage` | 0 | QoS 1 and QoS 2 are refused |
-| `onQosOneMessage` | 1 | QoS 2 is refused |
+| None, or only `onMessage` | 0 | QoS 1 is refused, and QoS 2 is accepted and dropped |
+| `onQosOneMessage` | 1 | QoS 2 is accepted and dropped |
 | `onQosOneMessage` and `onQosTwoMessage` | 2 | Goes to the handler for its QoS |
 | `onUnhandledMessage`, alone or with others | 2 | Goes to the handler for its QoS, or else to `onUnhandledMessage` |
 | `onQosTwoMessage` without `onQosOneMessage` and without `onUnhandledMessage` | None. `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens, because a QoS 2 subscription also delivers QoS 1 publications. | |
@@ -82,9 +87,9 @@ The handlers also set the highest QoS that `subscribe()` accepts.
 
 A QoS 0 message without a handler is dropped, because QoS 0 has no acknowledgment.
 
-[`onDiagnostic`](recipes/using-logs-to-debug.md) reports `{ kind: 'refused', qos }` for each refused message. The event has no topic, as diagnostics carry no packet contents. A refusal takes its turn among the handlers, so PUBACK and PUBREC packets still leave in arrival order.
+The client reports one event for each message. The event has no topic, as diagnostics carry no packet contents. A message without a handler takes its turn among the handlers, so PUBACK and PUBREC packets still leave in arrival order.
 
-Mosquitto stops sending QoS 1 and QoS 2 messages on a connection that refused as many QoS 2 messages as its Receive Maximum, 16 by default. Section 4.9 of MQTT 5 has the broker free the place of a message when a PUBREC with an error code arrives, and [Mosquitto does not](https://github.com/eclipse-mosquitto/mosquitto/blob/v2.0.22/lib/handle_pubrec.c), up to and including version 2.1.4. Delivery starts again on the next connection. `onUnhandledMessage` avoids it, because the client then refuses nothing. Refusals at QoS 1 are not affected, and EMQX 6.1.1 and HiveMQ CE free the place.
+The client does not refuse at QoS 2 because of [a bug in Mosquitto](https://github.com/eclipse-mosquitto/mosquitto/issues/3879) up to and including version 2.1.4. Section 4.9 of MQTT 5 has the broker free the place of a message in the Receive Maximum when a PUBREC with an error code arrives, and Mosquitto does not. After as many refused QoS 2 messages as the Receive Maximum, 16 by default, it would deliver no further QoS 1 or QoS 2 message on that connection. Mosquitto handles a refusal at QoS 1 correctly.
 
 MQTT.js 5.18.1 acknowledges such a message with success, also when the application has no `message` listener. The publisher and the broker then cannot tell it from a message that was processed.
 
@@ -100,9 +105,9 @@ A broker session that resumes still has its subscriptions, so the broker deliver
 
 A client that continues the session of an earlier process with [`adoptBrokerSession`](reconnect.md#a-session-that-the-state-does-not-hold) needs `onUnhandledMessage`, or both `onQosOneMessage` and `onQosTwoMessage`, because no packet tells it which subscriptions that session holds. `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens without them. The record of an adopted session starts at QoS 2, so a later connection with the same state needs them too.
 
-The client asks for the handlers before it connects because a message that it refuses does not come again.
+The client asks for the handlers before it connects because a message that it refuses or drops does not come again.
 
-Two kinds of subscription stay unknown to the state. One is made by another program under the same Client Identifier while the state holds the session. The other is assigned by the broker itself. The client refuses a message of such a subscription when it has [no handler for it](#a-message-without-a-handler). Give each program its own Client Identifier, and set `onUnhandledMessage` when the broker assigns subscriptions.
+Two kinds of subscription stay unknown to the state. One is made by another program under the same Client Identifier while the state holds the session. The other is assigned by the broker itself. When the client has [no handler](#a-message-without-a-handler) for a message of such a subscription, it refuses the message at QoS 1 and drops it at QoS 2. Give each program its own Client Identifier, and set `onUnhandledMessage` when the broker assigns subscriptions.
 
 ## Verification
 

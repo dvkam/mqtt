@@ -50,22 +50,22 @@ const aboveHandlers = configurations.flatMap(({ name, handlers, acknowledges }) 
   ([1, 2] as const).filter((qos) => qos > acknowledges).map((qos) => ({ name, handlers, qos })),
 );
 
-// MQTT-4.5.0-2: the client acknowledges a PUBLISH also when it does not process the message. 0x83 tells the broker that
-// nothing took it.
+// MQTT-4.5.0-2: the client acknowledges a PUBLISH also when it does not process the message. At QoS 1 reason 0x83 tells
+// the broker that nothing took it.
 test.each(aboveHandlers)(
-  'a client with $name refuses a QoS $qos PUBLISH with reason 0x83 and keeps the session',
+  'a client with $name refuses or drops a QoS $qos PUBLISH, reports it and keeps the session',
   async ({ handlers, qos }: Readonly<{ handlers: Handlers; qos: 1 | 2 }>) => {
     const events: ClientDiagnostic[] = [];
     const { session, connection, ends } = await open({
       ...handlers,
       onDiagnostic(event) {
-        if (event.kind === 'refused') events.push(event);
+        if (event.kind === 'refused' || event.kind === 'dropped') events.push(event);
       },
     });
     connection.deliver(publication(qos));
     await settle();
-    expect(connection.frames).toEqual([[qos === 1 ? 0x40 : 0x50, 3, 0, 7, 0x83]]);
-    expect(events).toEqual([{ kind: 'refused', qos }]);
+    expect(connection.frames).toEqual([qos === 1 ? [0x40, 3, 0, 7, 0x83] : [0x50, 2, 0, 7]]);
+    expect(events).toEqual([{ kind: qos === 1 ? 'refused' : 'dropped', qos }]);
     await session.ping();
     expect(ends).toEqual([]);
     await session.disconnect();
@@ -291,11 +291,11 @@ type Adapter = (typeof adapters)[number];
 test.each(
   adapters.flatMap((adapter) => aboveHandlers.map((vector: Readonly<(typeof aboveHandlers)[number]>) => ({ adapter, ...vector }))),
 )(
-  '$adapter refuses a QoS $qos PUBLISH to a client with $name and delivers the next message',
+  '$adapter refuses or drops a QoS $qos PUBLISH to a client with $name and delivers the next message',
   async ({ adapter, handlers, qos }: Readonly<{ adapter: Adapter; handlers: Handlers; qos: 1 | 2 }>) => {
     const reply = [qos === 1 ? 0x32 : 0x34, 7, 0, 1, 0x61, 0, 7, 0, 0x68, 0x30, 4, 0, 1, 0x62, 0, 0xd0, 0];
     const topics: string[] = [];
-    const refused: ClientDiagnostic[] = [];
+    const unhandled: ClientDiagnostic[] = [];
     const options = {
       clientId: 'receiver',
       timeoutMs: 1000,
@@ -304,7 +304,7 @@ test.each(
         topics.push(topic);
       },
       onDiagnostic(event: ClientDiagnostic) {
-        if (event.kind === 'refused') refused.push(event);
+        if (event.kind === 'refused' || event.kind === 'dropped') unhandled.push(event);
       },
     };
     const peer =
@@ -319,10 +319,11 @@ test.each(
       ).connect();
       await client.ping();
       expect(topics).toEqual(['b']);
-      // The event follows the write of the PUBACK or PUBREC.
-      await expect.poll(() => refused).toEqual([{ kind: 'refused', qos }]);
+      // The event of a refusal follows the write of its PUBACK.
+      await expect.poll(() => unhandled).toEqual([{ kind: qos === 1 ? 'refused' : 'dropped', qos }]);
       await client.disconnect();
-      expect(peer.disconnectReasons).toEqual([0]);
+      // The peer can read the DISCONNECT after the client closed its side.
+      await expect.poll(() => peer.disconnectReasons).toEqual([0]);
     } finally {
       await peer.close();
     }
