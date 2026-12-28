@@ -59,7 +59,7 @@ const openThis: OpenPeer = async (topic, qos, _noDelay, receive) => {
   const onMessage = (message: Readonly<{ payload: ReadonlyBytes }>): void => {
     receive(message.payload);
   };
-  const session = await createTcpClient({
+  const session: unknown = await createTcpClient({
     host: '127.0.0.1',
     port,
     clientId: 'comparison',
@@ -68,13 +68,14 @@ const openThis: OpenPeer = async (topic, qos, _noDelay, receive) => {
     onQosOneMessage: onMessage,
     onQosTwoMessage: onMessage,
   }).connect();
-  await session.subscribe(topic, { qos });
+  // Through `call` like the other clients, so that the cost of the adapter is the same.
+  await call(session, 'subscribe', topic, { qos });
   return {
     publish: async (payload) => {
-      await session.publish(topic, payload, { qos });
+      await call(session, 'publish', topic, payload, { qos });
     },
     close: async () => {
-      await session.disconnect();
+      await call(session, 'disconnect');
     },
   };
 };
@@ -106,7 +107,7 @@ const openMqttJs: OpenPeer = async (topic, qos, noDelay, receive) => {
 const openU8: OpenPeer = async (topic, qos, noDelay, receive) => {
   const client = call(await load('u8-mqtt'), 'mqtt_v5');
   await call(client, 'with_tcp', port, '127.0.0.1', { noDelay });
-  await call(client, 'connect', { client_id: 'comparison', props: { receive_maximum: burst } });
+  await call(client, 'connect', { client_id: 'comparison', flags: { clean_start: true }, props: { receive_maximum: burst } });
   call(client, 'on_topic', topic, false, (packet: unknown) => {
     receive(payloadOf(packet));
   });
@@ -298,7 +299,7 @@ function median(values: readonly number[]): number {
 
 function compare(): void {
   const lines = [
-    '| QoS | Client | Messages per second | CPU time per message | p50 | p99 | Allocated per message |',
+    '| QoS | Client | Messages per second | CPU time per message | p50 | p99 | Sampled bytes per message |',
     '| --- | --- | ---: | ---: | ---: | ---: | ---: |',
   ];
   for (const qos of [0, 1, 2] as const) {
@@ -308,22 +309,29 @@ function compare(): void {
     for (let round = 0; round < rounds; round++)
       for (const { name, noDelay, results } of round % 2 === 0 ? runs : runs.toReversed()) {
         const parameters = [fileURLToPath(import.meta.url), name, String(qos), String(noDelay)];
-        results.push(parseResult(execFileSync(process.execPath, parameters, { encoding: 'utf8', timeout: 20_000 })));
+        const result = parseResult(execFileSync(process.execPath, parameters, { encoding: 'utf8', timeout: 20_000 }));
+        results.push(result);
+        console.error(JSON.stringify({ round, qos, name, noDelay, ...result }));
       }
     for (const { name, noDelay, results } of runs) {
-      const rates = results.map(({ perSecond }) => perSecond);
       const cell = (pick: (result: Result) => number, digits: number, unit: string): string =>
         `${median(results.map(pick)).toLocaleString('en', { maximumFractionDigits: digits, minimumFractionDigits: digits })} ${unit}`;
-      const rate = [median(rates), Math.min(...rates), Math.max(...rates)].map((value) => Math.round(value).toLocaleString('en'));
+      const range = (pick: (result: Result) => number): string => {
+        const values = results.map(pick);
+        const [middle, low, high] = [median(values), Math.min(...values), Math.max(...values)].map((value) =>
+          Math.round(value).toLocaleString('en'),
+        );
+        return `${String(middle)} (${String(low)} to ${String(high)})`;
+      };
       lines.push(
         `| ${[
           String(qos),
-          noDelay ? name : `${name} as installed`,
-          `${String(rate[0])} (${String(rate[1])} to ${String(rate[2])})`,
+          noDelay ? name : `${name}, Nagle on`,
+          range(({ perSecond }) => perSecond),
           cell(({ cpuMicroseconds }) => cpuMicroseconds, 1, 'µs'),
           cell(({ p50 }) => p50, 3, 'ms'),
           cell(({ p99 }) => p99, 3, 'ms'),
-          cell(({ bytes }) => bytes, 0, 'B'),
+          range(({ bytes }) => bytes),
         ].join(' | ')} |`,
       );
     }
