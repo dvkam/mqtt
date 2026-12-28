@@ -86,7 +86,7 @@ function handlers(
   topic: string,
   ...identifiers: readonly number[]
 ): unknown[] {
-  const found = routes.match({ topic, ...(identifiers.length === 0 ? {} : { subscriptionIdentifiers: identifiers }) });
+  const found = routes.match({ topic, ...(identifiers.length === 0 ? {} : { subscriptionIdentifiers: identifiers }) }, true);
   return (found ?? []).map(({ handler }: Readonly<{ handler: unknown }>) => handler);
 }
 
@@ -177,7 +177,14 @@ describe('the routes of a session', () => {
         const changes = steps.map((step) =>
           step === undefined ? routes.unsubscribe('a') : routes.subscribe('a', target(step), true),
         );
-        for (const step of order) changes[step]?.settle(step !== refused);
+        let latest = -1;
+        for (const step of order) {
+          changes[step]?.settle(step !== refused);
+          if (step !== refused) latest = Math.max(latest, step);
+          // The broker handled the commands before an accepted one, so none of their handlers gets another message.
+          const reachable = handlers(routes, 'a', 1, 2, 3, 4);
+          for (const earlier of ['zero', ...steps].slice(0, latest + 1)) expect(reachable).not.toContain(earlier ?? 'unsubscribed');
+        }
         // Without the third subscription, the unsubscribe before it is the last accepted command.
         expect(handlers(routes, 'a', 1, 2, 3, 4)).toEqual(refused === 3 ? [] : ['third']);
         expect(routes.empty).toBe(refused === 3);
@@ -207,7 +214,7 @@ describe('the routes of a session', () => {
   test('a cleared session has no handlers, and an answer of the old session changes nothing', () => {
     const routes = new SubscriptionRoutes();
     routes.subscribe('a', target('old'), true)?.settle(true);
-    const [route] = routes.match({ topic: 'a' }) ?? [];
+    const [route] = routes.match({ topic: 'a' }, true) ?? [];
     const pending = routes.subscribe('a', target('pending'), true);
     routes.clear();
     expect(route?.active).toBe(false);
@@ -219,10 +226,27 @@ describe('the routes of a session', () => {
 
   test('an adopted broker session can hold subscriptions without identifiers', () => {
     const routes = new SubscriptionRoutes();
-    routes.adopt();
+    routes.adopt(() => 0);
     routes.subscribe('a', target('own'), true)?.settle(true);
     expect(handlers(routes, 'a')).toEqual([]);
     expect(handlers(routes, 'a', 1)).toEqual(['own']);
+  });
+
+  test('an adopted broker session gets identifiers that an earlier process hardly used', () => {
+    const routes = new SubscriptionRoutes();
+    routes.adopt(() => 0.5);
+    expect(routes.subscribe('a', target('own'), true)?.identifier).toBe(134_217_728);
+    routes.adopt(() => 1 - Number.EPSILON);
+    expect(routes.subscribe('a', target('own'), true)?.identifier).toBe(268_435_455);
+    expect(routes.subscribe('b', target('own'), true)?.identifier).toBe(1);
+  });
+
+  test('on a connection without identifiers the filter finds a handler that has one', () => {
+    const routes = new SubscriptionRoutes();
+    routes.subscribe('a', target('earlier'), true)?.settle(true);
+    routes.subscribe('b', undefined, true);
+    expect(routes.match({ topic: 'a' }, true)).toBeUndefined();
+    expect(routes.match({ topic: 'a' }, false)).toMatchObject([{ handler: 'earlier' }]);
   });
 });
 
@@ -241,7 +265,7 @@ describe('a message for several handlers', () => {
     const routes = new SubscriptionRoutes();
     for (const [index, callback] of callbacks.entries())
       routes.subscribe(['a', '+', '#'][index] ?? '', routeTarget(callback, portablePlatform.bytes), true)?.settle(true);
-    return { routes, matched: routes.match({ topic: 'a', subscriptionIdentifiers: [1, 2, 3] }) ?? [] };
+    return { routes, matched: routes.match({ topic: 'a', subscriptionIdentifiers: [1, 2, 3] }, true) ?? [] };
   }
 
   test('no handler sees what another one wrote', async () => {

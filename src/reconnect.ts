@@ -324,7 +324,12 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
   if (!(maxAttempts >= 0)) throw new RangeError('maxAttempts must be a number of 0 or more');
   const stableAfterMs = milliseconds(reconnect.stableAfterMs, maxDelayMs, 'stableAfterMs');
   const random = reconnect.random ?? Math.random;
-  const intents = [...(reconnect.subscriptions ?? [])];
+  // Each field is read once. A getter that throws later would otherwise leave an attempt that never ends.
+  const intents = (reconnect.subscriptions ?? []).map(({ topic, qos, onMessage }: Readonly<SubscriptionIntent<Bytes>>) => ({
+    topic,
+    qos,
+    onMessage,
+  }));
   for (const intent of intents) {
     const { topic, qos, onMessage }: Readonly<Partial<Record<'topic' | 'qos' | 'onMessage', unknown>>> = intent;
     if (typeof topic !== 'string' || !validateTopic(topic)) throw new RangeError('Invalid MQTT subscription topic filter');

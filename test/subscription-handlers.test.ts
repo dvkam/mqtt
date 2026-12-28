@@ -132,6 +132,21 @@ describe('messages for a subscription handler', () => {
     await expect(session.ping()).rejects.toThrow('handler failed');
   });
 
+  test('a QoS 0 handler can return a value that is not a promise', async () => {
+    const { remote, session, onSessionEnd } = await connect();
+    const topics: string[] = [];
+    // A function type that returns void accepts this handler, but the lint rules of this repository do not.
+    const onMessage: unknown = () => topics.push('a');
+    const subscribe: unknown = session.subscribe.bind(session);
+    if (typeof subscribe !== 'function') throw new Error('Expected a function');
+    await Reflect.apply(subscribe, undefined, ['a', { onMessage }]);
+    remote.deliverBytes(publish('a', { identifiers: [1] }));
+    remote.deliverBytes(publish('a', { identifiers: [1] }));
+    await session.subscribe('b');
+    expect(topics).toEqual(['a', 'a']);
+    expect(onSessionEnd).not.toHaveBeenCalled();
+  });
+
   test('a value that is not a function rejects before anything is sent', async () => {
     const { remote, session } = await connect();
     const subscribe: unknown = session.subscribe.bind(session);
@@ -203,6 +218,28 @@ describe('acknowledged messages for subscription handlers', () => {
     expect(peer.sent(0)).toEqual(['subscribe', 'unsubscribe', 'puback 11', 'puback 12']);
   });
 
+  test('a message that waits does not reach a handler after its unsubscribe() resolved', async () => {
+    const { remote, session, calls, record } = await connect({ receiveMaximum: 3 }, { withholdSuback: (topic) => topic === 'a' });
+    const slow = Promise.withResolvers<void>();
+    await session.subscribe('slow', { qos: 1, onMessage: async () => slow.promise });
+    remote.deliverBytes(publish('slow', { qos: 1, messageId: 11, identifiers: [1] }));
+    const subscribing = session.subscribe('a', { qos: 1, onMessage: record('handler') });
+    const removing = session.unsubscribe('a');
+    await settle();
+    remote.deliverBytes(publish('a', { qos: 1, messageId: 12, identifiers: [2] }));
+    // The UNSUBACK arrives before the SUBACK of the earlier command.
+    remote.deliverBytes(unsuback(3));
+    await removing;
+    slow.resolve();
+    await settle();
+    expect(calls).toEqual(['options a 1']);
+    remote.deliverBytes([...encodePacket({ cmd: 'suback', messageId: 2, granted: [1] })]);
+    await subscribing;
+    remote.deliverBytes(publish('a', { qos: 1, messageId: 13, identifiers: [2] }));
+    await settle();
+    expect(calls).toEqual(['options a 1', 'options a 1']);
+  });
+
   test('a message that waits never goes to a handler that came later', async () => {
     const { remote, session, calls, record } = await connect({ receiveMaximum: 3 });
     const first = Promise.withResolvers<void>();
@@ -232,6 +269,20 @@ describe('the size of a SUBSCRIBE with an identifier', () => {
     await session.subscribe('ab');
     await session.subscribe('a', { onMessage() {} });
     expect(remote.frames.map(({ length }: readonly number[]) => length)).toEqual([10, 11]);
+  });
+
+  test('a SUBSCRIBE that found no room leaves the handler of the one before it', async () => {
+    const { remote, session, calls, record } = await connect(
+      { maxPendingSubscriptions: 1 },
+      { connack: () => ({ subscriptionIdentifiersAvailable: false }), withholdSuback: () => true },
+    );
+    const first = session.subscribe('a', { onMessage: record('first') });
+    await expect(session.subscribe('a', { onMessage: record('second') })).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+    remote.deliverBytes(publish('a'));
+    remote.deliverBytes([...encodePacket({ cmd: 'suback', messageId: 1, granted: [0] })]);
+    await first;
+    remote.deliverBytes(publish('a'));
+    expect(calls).toEqual(['first a 0', 'first a 0']);
   });
 
   test('a SUBSCRIBE that found no room leaves no handler', async () => {
@@ -307,6 +358,41 @@ describe('subscription handlers of a session that outlives its connection', () =
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  test('the reconnecting client reads each subscription once', async () => {
+    const { calls, record } = recorder();
+    const reads: string[] = [];
+    const once = <Value>(name: string, value: Value): Value => {
+      if (reads.includes(name)) throw new Error('Read ' + name + ' twice');
+      reads.push(name);
+      return value;
+    };
+    const peer = exchangeBroker();
+    const client = createReconnectingClient(
+      (options: ReadonlyDeep<ByteClientOptions>) => createTransportClient(peer.transport, options),
+      { clientId: 'handlers' },
+      {
+        subscriptions: [
+          {
+            get topic() {
+              return once('topic', 'a');
+            },
+            get qos() {
+              return once('qos', 0 as const);
+            },
+            get onMessage() {
+              return once('onMessage', record('handler'));
+            },
+          },
+        ],
+      },
+    );
+    await client.session();
+    peer.connection(0).deliverBytes(publish('a', { identifiers: [1] }));
+    expect(calls).toEqual(['handler a 0']);
+    expect(reads.toSorted()).toEqual(['onMessage', 'qos', 'topic']);
+    await client.disconnect();
   });
 
   test('the reconnecting client rejects a handler that is not a function', () => {

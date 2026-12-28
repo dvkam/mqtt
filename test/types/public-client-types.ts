@@ -1,6 +1,7 @@
 import { createReconnectingClient, createSessionState, createTcpClient, type ReconnectEvent } from '../../dist/index.js';
 import { createWebSocketClient, type WebSocketClientOptions } from '../../dist/ws.js';
 import type {
+  SubscriptionHandler,
   ClientFactory,
   ClientSession,
   MessageProperties,
@@ -224,3 +225,17 @@ export type ConnectedEventReportsResumption = RequireTrue<
 export type PubackEventCarriesTheReasonCode = RequireTrue<
   Extract<ReconnectEvent, { kind: 'puback' }>['reasonCode'] extends number ? true : false
 >;
+
+declare const nodeFactory: ClientFactory<Buffer>;
+declare const portableFactory: ClientFactory;
+// A session that hands out a Buffer also hands out a Uint8Array, so code for every client accepts the Node clients.
+export const anyFactory: ClientFactory = nodeFactory;
+// @ts-expect-error The handlers of a browser or portable client receive no Buffer.
+export const bufferFactory: ClientFactory<Buffer> = portableFactory;
+declare const bufferHandler: SubscriptionHandler<Buffer>;
+export const portableReconnecting = createReconnectingClient(
+  // @ts-expect-error The handler below asks for a Buffer, and this factory delivers a Uint8Array.
+  () => portableFactory,
+  { clientId: 'portable' },
+  { subscriptions: [{ topic: 'a', onMessage: bufferHandler }] },
+);

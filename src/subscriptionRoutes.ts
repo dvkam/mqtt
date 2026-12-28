@@ -1,5 +1,7 @@
+import type { BytePlatform } from './bytePlatform.js';
 import type { PublishMessage } from './messageProperties.js';
 import type { SubscriptionHandler, SubscriptionMessage } from './session.js';
+import type { ReadonlyDeep } from './util/bytes.js';
 
 const plus = 0x2b;
 const hash = 0x23;
@@ -48,10 +50,8 @@ export interface RouteTarget {
 
 /** Whether the bytes of `message` already have the type that `toBytes` makes, as in every message of the same platform. */
 function hasBytes<Bytes extends Uint8Array>(
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The function says whether `message` is the message that the handler owns and may write. A type predicate must name a type that its parameter accepts, so a read-only parameter type is an error here.
-  message: SubscriptionMessage,
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `toBytes` returns the memory of `value` as `Bytes`, and the application receives it as its own writable payload (the handlers in test/types/public-client-types.ts fill it). A read-only parameter type would be false for bytes that are handed on as writable.
-  toBytes: (value: Uint8Array) => Bytes,
+  message: ReadonlyDeep<SubscriptionMessage>,
+  toBytes: BytePlatform<Bytes>['bytes'],
 ): message is SubscriptionMessage<Bytes> {
   const { payload, correlationData } = message;
   return toBytes(payload) === payload && (correlationData === undefined || toBytes(correlationData) === correlationData);
@@ -60,8 +60,7 @@ function hasBytes<Bytes extends Uint8Array>(
 /** Give every call of `onMessage` its own message, with bytes that no other handler can change. */
 export function routeTarget<Bytes extends Uint8Array>(
   onMessage: SubscriptionHandler<Bytes>,
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `toBytes` returns the memory of `value` as `Bytes`, and the application receives it as its own writable payload (the handlers in test/types/public-client-types.ts fill it). A read-only parameter type would be false for bytes that are handed on as writable.
-  toBytes: (value: Uint8Array) => Bytes,
+  toBytes: BytePlatform<Bytes>['bytes'],
 ): RouteTarget {
   return {
     handler: onMessage,
@@ -90,10 +89,10 @@ export interface Route extends RouteTarget {
 interface FilterState {
   /** The handler that the broker accepted. */
   route?: Route;
-  /** The handler of the last SUBSCRIBE without an answer. */
-  candidate?: Route;
-  /** The number of commands without an answer. */
-  pending: number;
+  /** The handler of the last SUBSCRIBE without an answer that can still take effect. */
+  candidate: Route | undefined;
+  /** The commands without an answer by their number, each with the handler it brings. */
+  readonly pending: Map<number, Route | undefined>;
   /** The last command that the broker accepted. */
   applied: number;
 }
@@ -134,10 +133,10 @@ export class SubscriptionRoutes {
     if (target === undefined || !identifiers) this.unidentified = true;
     let state = this.filters.get(filter);
     if (target === undefined) return state === undefined ? undefined : this.change(filter, state);
-    if (state === undefined) this.filters.set(filter, (state = { pending: 0, applied: 0 }));
+    if (state === undefined) this.filters.set(filter, (state = { candidate: undefined, pending: new Map(), applied: 0 }));
     const { route, pending } = state;
     // The broker can still hold messages with the identifier of the subscription, so the same handler keeps it.
-    if (route !== undefined && pending === 0 && route.handler === target.handler && (route.identifier !== 0) === identifiers)
+    if (route !== undefined && pending.size === 0 && route.handler === target.handler && (route.identifier !== 0) === identifiers)
       return this.change(filter, state, route);
     const candidate: Route = {
       handler: target.handler,
@@ -158,11 +157,14 @@ export class SubscriptionRoutes {
     return state === undefined ? undefined : this.change(filter, state);
   }
 
-  /** The handlers that a message is for, each once, or undefined when it has none. */
-  match({
-    topic,
-    subscriptionIdentifiers,
-  }: Readonly<Pick<PublishMessage, 'topic' | 'subscriptionIdentifiers'>>): readonly Route[] | undefined {
+  /**
+   * The handlers that a message is for, each once, or undefined when it has none. `identifiers` says whether the broker of
+   * this connection supports Subscription Identifiers. A resumed session can have handlers from a connection that differed.
+   */
+  match(
+    { topic, subscriptionIdentifiers }: Readonly<Pick<PublishMessage, 'topic' | 'subscriptionIdentifiers'>>,
+    identifiers: boolean,
+  ): readonly Route[] | undefined {
     let routes: Route[] | undefined;
     if (subscriptionIdentifiers !== undefined) {
       for (const identifier of subscriptionIdentifiers) {
@@ -174,9 +176,10 @@ export class SubscriptionRoutes {
       }
       return routes;
     }
+    const onlyUnidentified = identifiers && this.unidentified;
     for (const { route: accepted, candidate } of this.filters.values()) {
       const route = accepted ?? candidate;
-      if (route === undefined || (route.identifier !== 0 && this.unidentified) || !matchesTopic(route.pattern, topic)) continue;
+      if (route === undefined || (onlyUnidentified && route.identifier !== 0) || !matchesTopic(route.pattern, topic)) continue;
       if (routes === undefined) routes = [route];
       else routes.push(route);
     }
@@ -185,39 +188,44 @@ export class SubscriptionRoutes {
 
   /** The broker started a session without subscriptions. */
   clear(): void {
-    for (const { route, candidate } of this.filters.values()) {
-      if (route !== undefined) route.active = false;
-      if (candidate !== undefined) candidate.active = false;
+    for (const { route, pending } of this.filters.values()) {
+      this.retire(route);
+      for (const candidate of pending.values()) this.retire(candidate);
     }
     this.filters.clear();
     this.identified.clear();
     this.unidentified = false;
   }
 
-  /** The client continues a broker session whose subscriptions it does not know. */
-  adopt(): void {
+  /**
+   * The client continues a broker session whose subscriptions it does not know. An earlier process probably counted its
+   * identifiers from 1, and the broker can still send messages with them. This process therefore starts at a random one.
+   */
+  adopt(random: () => number = Math.random): void {
     this.clear();
     this.unidentified = true;
+    this.lastIdentifier = Math.floor(random() * maxIdentifier);
   }
 
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `change` counts the command in `state`, which the table shares between the commands of a filter. The rule accepts only a read-only type, and that would be false for this parameter.
   private change(filter: string, state: FilterState, target?: Route): RouteChange {
     const command = ++this.commands;
-    state.pending++;
-    let settled = false;
+    state.pending.set(command, target);
     return {
       identifier: target?.identifier ?? 0,
       settle: (accepted) => {
-        if (settled) return;
-        settled = true;
-        state.pending--;
-        if (state.candidate === target) state.candidate = undefined;
+        if (!state.pending.delete(command)) return;
         if (accepted && command > state.applied) {
           state.applied = command;
           if (state.route !== target) this.retire(state.route);
           state.route = target;
+          // The broker handled the earlier commands before this one, so their handlers never take effect.
+          for (const [earlier, candidate] of state.pending) if (earlier < command && candidate !== target) this.retire(candidate);
         } else if (state.route !== target) this.retire(target);
-        if (state.route === undefined && state.pending === 0 && this.filters.get(filter) === state) this.filters.delete(filter);
+        state.candidate = undefined;
+        for (const candidate of state.pending.values()) if (candidate?.active === true) state.candidate = candidate;
+        if (state.route === undefined && state.pending.size === 0 && this.filters.get(filter) === state)
+          this.filters.delete(filter);
       },
     };
   }

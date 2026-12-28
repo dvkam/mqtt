@@ -34,7 +34,7 @@ One handler receives the messages of every QoS, and `message.qos` says which one
 
 ## Several handlers for one message
 
-When filters overlap, every matching handler gets the message. Each one gets its own object with its own bytes, so it can change them.
+When filters overlap, every matching handler gets the message. Each one gets its own object with its own `payload` and `correlationData`, so it can change them. The arrays in `userProperties` and `subscriptionIdentifiers` are read-only, and the handlers share them.
 
 At QoS 1 and QoS 2 the client sends the acknowledgment after all of them succeeded. They run at the same time. When one fails, the client waits for the others and then ends the session without the acknowledgment. The broker can deliver the message again after a resumed session, also to the handlers that succeeded. A QoS 0 handler that throws or rejects ends the session too.
 
@@ -62,7 +62,7 @@ The client keeps the handler with its filter, whatever the number of subscriptio
 
 ## Handlers and reconnecting
 
-The handlers belong to the MQTT session. A session that the broker resumed delivers to its subscriptions without a new SUBSCRIBE, so a [`sessionState`](reconnect.md#resuming-the-session) keeps the handlers for the next connection. They end when the broker starts a new session. A process that restarts has none, and its messages go to the handlers in the client options until it subscribes again.
+The handlers belong to the MQTT session. A session that the broker resumed delivers to its subscriptions without a new SUBSCRIBE, so a [`sessionState`](reconnect.md#resuming-the-session) keeps the handlers for the next connection. They end when the broker starts a new session. A process that restarts has none, and its messages go to the handlers in the client options until it subscribes again. With `adoptBrokerSession`, the broker can still hold messages with the identifiers of the earlier process. The client then starts its own identifiers at a random number between 1 and 268,435,455, so it is very unlikely that such a message reaches a new handler.
 
 `createReconnectingClient` takes the handler in its subscription list:
 
@@ -72,4 +72,6 @@ const client = createReconnectingClient(createTcpClient, options, {
 });
 ```
 
-When a client subscribes again with the same filter and the same function, it keeps the identifier. Messages that the broker stored for the earlier subscription then still reach the handler. With another function, those messages go to the handler in the client options.
+When a client subscribes again with the same filter and the same function, it keeps the identifier. Messages that the broker stored for the earlier subscription then still reach the handler. With another function, a message that still has the old identifier goes to the handler in the client options. MQTT also allows the broker to send such a message with the new identifier (section 3.8.4), and then the new handler gets it.
+
+The broker can change its support for identifiers between two connections of one session. When it had none before, the subscriptions of the earlier connection have no identifier. If such a filter overlaps with a newer one, the broker can send one copy that names only the newer subscription. The client then calls only the newer handler, because it cannot know whether another copy follows. Subscribe to the older filters again to give them an identifier.

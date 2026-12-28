@@ -418,15 +418,18 @@ class PortableClient<Bytes extends Uint8Array> {
 
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This method hands `packet` to the application's handler, which owns the message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
   private routeQosZero(packet: PublishMessage<Bytes>): void {
-    const routes = this.routes.match(packet);
+    const routes = this.routes.match(packet, this.subscriptionIdentifiers);
     if (routes === undefined) {
       this.options.onMessage?.(packet);
       return;
     }
     // A handler that throws ends the session as `onMessage` in the options does.
-    deliverTo(routes, packet)?.catch((reason: unknown) => {
-      this.failInbound(reason);
-    });
+    const delivery: unknown = deliverTo(routes, packet);
+    // A handler can return a value that is not a promise, such as the result of `(message) => list.push(message)`.
+    if (delivery !== undefined)
+      Promise.resolve(delivery).catch((reason: unknown) => {
+        this.failInbound(reason);
+      });
   }
 
   private receiveConnack(packet: ReadonlyDeep<Connack>): void {
@@ -704,7 +707,7 @@ class PortableClient<Bytes extends Uint8Array> {
     if (packet.qos === 2) this.inboundExchanges.set(packet.messageId, 'received');
     if (!this.routes.empty) {
       // Chosen now, because a route that starts while the message waits must not get it.
-      const routes = this.routes.match(packet);
+      const routes = this.routes.match(packet, this.subscriptionIdentifiers);
       if (routes !== undefined) this.inboundRoutes.set(packet, routes);
     }
     if (this.activation === 'active' && this.inboundUnsettled === 0) this.deliver(packet);

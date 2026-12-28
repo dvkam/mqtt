@@ -104,8 +104,12 @@ export type QosTwoMessage<Message> = Omit<Message, 'cmd' | 'qos' | 'messageId' |
   dup: boolean;
 };
 
-/** `Bytes` is the payload type that subscription handlers receive, `Buffer` for the Node clients. */
-export interface ClientSession<Bytes extends Uint8Array = Uint8Array> {
+/**
+ * `Bytes` is the payload type that subscription handlers receive, `Buffer` for the Node clients. `out` keeps a browser
+ * session from passing for one that hands out a `Buffer`. The compiler compares the parameters of a method too loosely to
+ * see that without it.
+ */
+export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
   readonly connection: ConnectionInfo;
   subscribe(topic: string, options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeResult>;
   unsubscribe(topic: string): Promise<UnsubscribeResult>;

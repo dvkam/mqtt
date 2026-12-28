@@ -46,6 +46,8 @@ export interface ExchangeScript {
   early?: readonly number[];
   /** The SUBACK reason for a filter. Defaults to the requested QoS. */
   suback?: (topic: string, requestedQos: number) => number;
+  /** Whether a SUBSCRIBE for a filter stays without a SUBACK, so a test can send it later. Defaults to false. */
+  withholdSuback?: (topic: string) => boolean;
   /**
    * The packets the broker sends in answer to a packet it read on the nth connection. Defaults to none. The answers to
    * CONNECT arrive in one chunk with the CONNACK, as the first packets of a resumed session can.
@@ -161,7 +163,8 @@ export function exchangeBroker(script: Readonly<ExchangeScript> = {}) {
               const [topic = ''] = packet.topics;
               const requested = packet.qos ?? 0;
               const granted = script.suback?.(topic, requested) ?? requested;
-              reply(encodePacket({ cmd: 'suback', messageId: packet.messageId, granted: [granted] }));
+              if (script.withholdSuback?.(topic) !== true)
+                reply(encodePacket({ cmd: 'suback', messageId: packet.messageId, granted: [granted] }));
             }
             if (packet.cmd === 'pingreq') reply(encodePacket({ cmd: 'pingresp' }));
             for (const answer of answers) reply(encode(answer));
