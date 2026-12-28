@@ -205,7 +205,7 @@ In Node, the retry timer keeps the process alive until the client connects or st
 With the defaults, an application that keeps publishing can lose data in two ways when the link is down for a while.
 
 - Too many calls wait. Calls that wait for `client.session()` all publish when the session returns. With `wait: true` the client then holds 32 pending and 1,024 waiting publications, or 1 MiB of each. It rejects the rest with `ERR_MQTT_CAPACITY`, and the application has to keep or drop those messages.
-- The client stops. Ten failed attempts take between 1.3 and 2.5 minutes when each one fails at once. After that, `session()` rejects.
+- The client stops. After a stable session, ten failed attempts take about 1.3 to 2.5 minutes when each one fails at once. After that, `session()` rejects.
 
 A gateway that must outlast an outage sets three options. This one holds up to 4,096 waiting readings and waits at most 1 second between two attempts, for as long as it runs.
 
@@ -233,9 +233,9 @@ To choose `maxWaitingPublishes`, multiply the publish rate by the longest outage
 | No byte passes | mqtt with the options above | 0 | 4 to 19 | 0.2 to 0.3 s |
 | No byte passes | MQTT.js | 0 | 0 | 0.1 to 0.2 s |
 
-- Every reading that the client did not refuse arrived.
+- In every run, the number of missing readings equaled the number of refused ones.
 - After dropped connections, most of the time to catch up is the delay before the next attempt. With the defaults, its ceiling doubles after each failure. MQTT.js waits 1 second each time.
-- When no byte passes, this client ends the session after `timeoutMs`, 3 seconds by default, because the PUBACK is missing. The application then publishes the unfinished readings again, at most `maxPendingPublishes` of them, and the first copies also arrive once the link works. MQTT.js kept its connection for these few seconds, so it had nothing to repeat. A `timeoutMs` above the length of such a pause avoids the second copies, but the client then takes longer to notice a dead connection.
+- When no byte passes, this client ends the session after `timeoutMs`, 3 seconds by default, because the PUBACK is missing. The application then publishes every unfinished reading again, including those that still waited for a place. Up to `maxPendingPublishes` of them may already have been sent. In these runs, some of those first copies arrived too when the link worked again. MQTT.js kept its connection for these few seconds, so it had nothing to repeat. A `timeoutMs` above the length of such a pause avoids the second copies, but the client then takes longer to notice a dead connection.
 
 Run it next to an installed package:
 
