@@ -8,6 +8,7 @@ Keep workload, environment, tool versions, individual observations, summary and 
 | Packed bundle sizes | [Measurements and limits](bundle-size.md) | Minified and gzip bytes for the browser clients, codec and Node TCP client |
 | Performance gate | [Method and limits](performance-gate.md) | Throughput, p99 latency, allocation and delivery against a bare socket in CI |
 | Portable codec                         | [Codec measurements](codec.md#initial-measurements)                                                       | Encoding and decoding a 256-byte payload; three-run medians                                          |
+| Four MQTT 5 codecs | [Fixed packets, runner and observations](codec-comparison.md) | Node and Chromium throughput, adapter cost, sampled allocations and retained bytes |
 | Application consumption                | [Queue comparison](message-stream-comparison.md)                                                          | Callback, iterator and Web Streams delivery; queue accounting and ownership                          |
 | Fixed-rate delivery allocation         | [Burst profiles](fixed-rate-delivery-allocation.md)                                                       | Node and Chromium allocation stacks and separate unprofiled queue age                                |
 | Ready message batches                  | [Batch comparison](ready-message-batches.md)                                                              | Iterator dispatch counts, allocation samples and oldest delivered age                                |
