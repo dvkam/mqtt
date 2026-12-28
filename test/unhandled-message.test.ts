@@ -5,7 +5,7 @@ import {
   type ByteClientOptions,
   type ClientDiagnostic,
   type SessionEnd,
-  type SubscriptionMessage,
+  type ReceivedMessage,
 } from '../src/portableClient.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
 import { exchangeBroker, settle, type Delivery, type ExchangeScript } from './experiments/exchange-broker.js';
@@ -33,10 +33,10 @@ async function open(options: ReadonlyDeep<Partial<ByteClientOptions>>, script: R
   return { peer, session, connection: peer.connection(0), ends, unhandled };
 }
 
-test('onUnhandledMessage alone receives every QoS, and the client can subscribe at QoS 2', async () => {
+test('onMessage receives every QoS, and the client can subscribe at QoS 2', async () => {
   const messages: string[] = [];
   const { session, connection, unhandled } = await open({
-    onUnhandledMessage(message: Readonly<Pick<SubscriptionMessage, 'topic' | 'qos'>>) {
+    onMessage(message: Readonly<Pick<ReceivedMessage, 'topic' | 'qos'>>) {
       messages.push(message.topic + String(message.qos));
     },
   });
@@ -54,14 +54,14 @@ test('onUnhandledMessage alone receives every QoS, and the client can subscribe 
   await session.disconnect();
 });
 
-test('onUnhandledMessage gets only what no other handler takes', async () => {
+test('onMessage in the options gets only what no subscription handler takes', async () => {
   const calls: string[] = [];
   const record =
     (name: string) =>
-    ({ topic, qos }: Readonly<Pick<SubscriptionMessage, 'topic' | 'qos'>>): void => {
+    ({ topic, qos }: Readonly<Pick<ReceivedMessage, 'topic' | 'qos'>>): void => {
       calls.push(`${name} ${topic}${String(qos)}`);
     };
-  const { session, connection } = await open({ onQosOneMessage: record('one'), onUnhandledMessage: record('unhandled') });
+  const { session, connection } = await open({ onMessage: record('options') });
   await session.subscribe('sub', { qos: 2, onMessage: record('subscription') });
   for (const topic of ['sub', 'other']) {
     connection.deliver({ cmd: 'publish', topic, payload: 'x' });
@@ -74,26 +74,23 @@ test('onUnhandledMessage gets only what no other handler takes', async () => {
   }
   expect(calls).toEqual([
     ...['subscription sub0', 'subscription sub1', 'subscription sub2'],
-    ...['unhandled other0', 'one other1', 'unhandled other2'],
+    ...['options other0', 'options other1', 'options other2'],
   ]);
   await session.disconnect();
 });
 
-test.each([0, 1, 2] as const)(
-  'a rejecting onUnhandledMessage ends the session at QoS %i without an acknowledgment',
-  async (qos) => {
-    const failure = new Error('not stored');
-    const { connection, ends } = await open({
-      async onUnhandledMessage() {
-        await Promise.reject(failure);
-      },
-    });
-    connection.deliver(qos === 0 ? { cmd: 'publish', topic: 'a', payload: 'x' } : publication(qos, 5));
-    await settle();
-    expect(connection.frames).toEqual([]);
-    expect(ends).toEqual([{ kind: 'error', error: failure }]);
-  },
-);
+test.each([0, 1, 2] as const)('a rejecting onMessage ends the session at QoS %i without an acknowledgment', async (qos) => {
+  const failure = new Error('not stored');
+  const { connection, ends } = await open({
+    async onMessage() {
+      await Promise.reject(failure);
+    },
+  });
+  connection.deliver(qos === 0 ? { cmd: 'publish', topic: 'a', payload: 'x' } : publication(qos, 5));
+  await settle();
+  expect(connection.frames).toEqual([]);
+  expect(ends).toEqual([{ kind: 'error', error: failure }]);
+});
 
 test('a subscription handler takes messages above the handlers in the options', async () => {
   const topics: string[] = [];
@@ -118,7 +115,7 @@ test('a subscription handler takes messages above the handlers in the options', 
 test('the answer to a message without a handler waits for the handler of an earlier message and leaves in arrival order', async () => {
   let finish = noop;
   const { session, connection } = await open({
-    async onQosOneMessage({ messageId }: Readonly<{ messageId: number }>) {
+    async onMessage({ messageId }: Readonly<{ messageId?: number }>) {
       if (messageId !== 1) return;
       await new Promise<void>((resolve) => {
         finish = resolve;
@@ -224,7 +221,7 @@ test('a dropped message replaces the record of an earlier message with the same 
   const peer = exchangeBroker({ connack: (index) => ({ sessionPresent: index > 1 }) });
   const dropped: ClientDiagnostic[] = [];
   const options = { clientId: 'receiver', sessionExpiryInterval: 60, sessionState: createSessionState() };
-  await createTransportClient(peer.transport, { ...options, onUnhandledMessage: noop }).connect();
+  await createTransportClient(peer.transport, { ...options, onMessage: noop }).connect();
   peer.connection(0).deliver(publication(2, 7));
   await settle();
   peer.connection(0).end();
@@ -247,7 +244,7 @@ test('a dropped message replaces the record of an earlier message with the same 
 test('a client without a handler answers the duplicate of a message that an earlier connection delivered', async () => {
   const peer = exchangeBroker({ connack: (index) => ({ sessionPresent: index > 1 }) });
   const options = { clientId: 'receiver', sessionExpiryInterval: 60, sessionState: createSessionState() };
-  await createTransportClient(peer.transport, { ...options, onUnhandledMessage: noop }).connect();
+  await createTransportClient(peer.transport, { ...options, onMessage: noop }).connect();
   peer.connection(0).deliver(publication(2, 7));
   await settle();
   peer.connection(0).end();
@@ -276,11 +273,11 @@ test('disconnect() answers nothing more', async () => {
   expect(connection.frames).toEqual([[0xe0, 0]]);
 });
 
-test('a client without a handler for QoS 1 declines a broker that cannot receive the 5 bytes of a refusal', async () => {
+test('a client without onMessage declines a broker that cannot receive the 5 bytes of a refusal', async () => {
   const connack = { connack: () => ({ maximumPacketSize: 4 }) };
   await expect(open({}, connack)).rejects.toMatchObject({ message: 'Unsupported broker Maximum Packet Size' });
   // This client never refuses a message, and its answers take 4 bytes.
-  const { session, connection } = await open({ onQosOneMessage: noop }, connack);
+  const { session, connection } = await open({ onMessage: noop }, connack);
   connection.deliver(publication(1, 1));
   await settle();
   connection.deliver(publication(2, 2));
@@ -294,8 +291,8 @@ test('a client without a handler for QoS 1 declines a broker that cannot receive
 
 test.each([
   { maximumQoS: 0, handlers: {} },
-  { maximumQoS: 1, handlers: { onQosOneMessage: noop } },
-] as const)('a broker with Maximum QoS $maximumQoS and a 4-byte limit is fine with handlers up to that QoS', async (row) => {
+  { maximumQoS: 1, handlers: { onMessage: noop } },
+] as const)('a broker with Maximum QoS $maximumQoS and a 4-byte limit is fine for a client that never refuses', async (row) => {
   const { session } = await open(row.handlers, { connack: () => ({ maximumQoS: row.maximumQoS, maximumPacketSize: 4 }) });
   expect(session.connection).toMatchObject({ maximumQos: row.maximumQoS, maximumPacketSize: 4 });
   await session.disconnect();
@@ -309,7 +306,7 @@ test('the client checks the handler that it uses, also when an option is a gette
     cleanStart: false,
     sessionState: createSessionState(),
     adoptBrokerSession: true,
-    get onUnhandledMessage() {
+    get onMessage() {
       reads += 1;
       return reads === 1 ? undefined : noop;
     },
@@ -329,7 +326,7 @@ test.each([
     let calls = 0;
     const { connection, ends } = await open(
       {
-        onUnhandledMessage() {
+        onMessage() {
           calls += 1;
         },
       },
@@ -350,7 +347,7 @@ test.each([
 
 test('the Maximum QoS counts for a PUBLISH in the same read as the CONNACK', async () => {
   const connecting = open(
-    { onUnhandledMessage: noop },
+    { onMessage: noop },
     { connack: () => ({ maximumQoS: 1 }), answer: ({ cmd }) => (cmd === 'connect' ? [publication(2, 1)] : undefined) },
   );
   await expect(connecting).rejects.toMatchObject({ code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x9b });

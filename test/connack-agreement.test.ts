@@ -273,16 +273,16 @@ test('uses one client ID snapshot for CONNECT and agreement despite mutable opti
 
 test('coalesced success and QoS 1 followed by AUTH cannot activate or deliver', async () => {
   const peer = decodedPeer();
-  const onQosOneMessage = vi.fn<() => Promise<void>>(async () => {
+  const onMessage = vi.fn<() => Promise<void>>(async () => {
     await Promise.resolve();
   });
-  const opening = connectPortable(peer.transport, { clientId: '', onQosOneMessage }).catch((reason: unknown) => reason);
+  const opening = connectPortable(peer.transport, { clientId: '', onMessage }).catch((reason: unknown) => reason);
   peer.receive()?.({ cmd: 'connack', reasonCode: 0, sessionPresent: false, assignedClientIdentifier: 'assigned' });
   peer.receive()?.({ cmd: 'publish', qos: 1, messageId: 1, topic: 'a', payload: Buffer.alloc(0), dup: false, retain: false });
   peer.rejectAuth();
   const failure = await opening;
   expect(failure).toMatchObject({ message: 'Unexpected MQTT AUTH', reasonCode: 0x82 });
-  expect(onQosOneMessage).not.toHaveBeenCalled();
+  expect(onMessage).not.toHaveBeenCalled();
   expect(peer.sent).toEqual(['connect', 'disconnect']);
 });
 

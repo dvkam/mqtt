@@ -16,10 +16,7 @@ async function connect(role: 'first' | 'publisher' | 'resumed') {
           cleanStart: role === 'first',
           sessionState,
           sessionExpiryInterval: 60,
-          onQosOneMessage() {
-            assert.fail('The broker lowered the delivery QoS to 1');
-          },
-          onQosTwoMessage() {
+          onMessage() {
             assert.fail('The publication missed the subscription handler');
           },
         };

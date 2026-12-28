@@ -38,19 +38,10 @@ export const packetTransport: PacketTransport = {
 export const browserFactory = createBrowserClient({
   url: 'wss://localhost/mqtt',
   clientId: 'mutable-consumer',
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This fixture writes `the topic and the payload of `message`` on purpose, to check that the published types keep it writable for a consumer. A read-only parameter type would be false and would remove that check.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This fixture writes `the topic, the payload and the Packet Identifier of `message`` on purpose, to check that the published types keep it writable for a consumer. A read-only parameter type would be false and would remove that check.
   onMessage(message) {
     message.topic = 'consumer-normalized';
     message.payload = new Uint8Array();
-  },
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This fixture writes `the payload of `message`` on purpose, to check that the published types keep it writable for a consumer. A read-only parameter type would be false and would remove that check.
-  onQosTwoMessage(message) {
-    message.payload = new Uint8Array();
-    message.messageId = 0;
-  },
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This fixture writes `the topic and the payload of `message`` on purpose, to check that the published types keep it writable for a consumer. A read-only parameter type would be false and would remove that check.
-  onUnhandledMessage(message) {
-    message.topic = 'consumer-normalized';
-    message.payload = new Uint8Array();
+    if (message.qos !== 0) message.messageId = 0;
   },
 });

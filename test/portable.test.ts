@@ -399,7 +399,7 @@ test.each([false, true])('keeps the opening QoS 1 retirement with diagnostics en
   const connecting = connectPortable(broker.transport, {
     clientId: 'opening-handler',
     onDiagnostic: enabled ? () => {} : undefined,
-    onQosOneMessage() {
+    onMessage() {
       broker.close(failure);
     },
   });

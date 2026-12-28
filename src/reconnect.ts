@@ -9,7 +9,7 @@ import type {
   SessionEnd,
   SessionEndObserver,
   SubscribeResult,
-  SubscriptionHandler,
+  MessageHandler,
   UncertainPublication,
 } from './session.js';
 import { subscriptionFlagsProblem, type SubscriptionFlags } from './subscriptionFlags.js';
@@ -58,7 +58,7 @@ export interface SubscriptionIntent<Bytes extends Uint8Array = Uint8Array> exten
    * Receives the messages of this subscription, as the `onMessage` option of `subscribe()` does. On a resumed session it
    * also receives the messages that arrive before the `connected` event.
    */
-  readonly onMessage?: SubscriptionHandler<Bytes>;
+  readonly onMessage?: MessageHandler<Bytes>;
 }
 
 /** The outcome of one subscription after a CONNACK. A refused SUBACK keeps the session. */

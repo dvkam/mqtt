@@ -87,8 +87,7 @@ async function walk(seed: number, steps: number, loss: Loss, firstCopyMayBeLost 
       sessionExpiryInterval: 60,
       sessionState,
       receiveMaximum: 1,
-      onQosOneMessage() {},
-      async onQosTwoMessage({ topic, dup }: Readonly<{ topic: string; dup: boolean }>) {
+      async onMessage({ topic, dup }: Readonly<{ topic: string; dup: boolean }>) {
         const message = Number(topic.slice(1));
         // No handler may run twice at once for the same delivery, and none may run again after it fulfilled.
         if (has(message, 'pending', 'fulfilled'))

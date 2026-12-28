@@ -224,8 +224,8 @@ async function run(label: string, shape: readonly Shape[]) {
     outboundTopicAliasMaximum: cap,
     inboundTopicAliasMaximum: inboundCap,
     onMessage,
-    ...(maxQos > 0 ? { onQosOneMessage: onMessage } : {}),
-    ...(maxQos > 1 ? { onQosTwoMessage: onMessage } : {}),
+    ...(maxQos > 0 ? { onMessage: onMessage } : {}),
+    ...(maxQos > 1 ? { onMessage: onMessage } : {}),
   });
   const totals = [0, 0, 0];
   let brokerAliasMaximum = 0;

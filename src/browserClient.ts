@@ -1,11 +1,9 @@
 import type { ByteInbound, ByteWriter, OpenContext } from './byteTransport.js';
 import type { DiagnosticObserver } from './diagnostics.js';
-import type { PublishMessage } from './messageProperties.js';
 import type { NativeWriteLimits } from './nativeWriteBudget.js';
-import type { PortableOptions } from './portable.js';
 import { portablePlatform } from './portablePlatform.js';
 import type { PublicationLimits } from './publicationAdmission.js';
-import type { ClientFactory, ClientSession, QosOneMessage, QosTwoMessage, SessionEndObserver } from './session.js';
+import type { ClientFactory, ClientSession, MessageHandler, ReceivedMessage, SessionEndObserver } from './session.js';
 import type { SubscriptionLimits } from './subscriptionExchanges.js';
 import { createByteClient, type SessionOptions } from './transportCore.js';
 import { openMqttWebSocket } from './websocket.js';
@@ -14,12 +12,8 @@ import { MqttError } from './mqttError.js';
 import type { WillOptions } from './will.js';
 import type { ReadonlyDeep } from './util/bytes.js';
 
-export type BrowserMessage = PublishMessage;
-
-export type BrowserQosOneMessage = QosOneMessage<BrowserMessage>;
-
-/** A received QoS 2 PUBLISH in the browser, with a Uint8Array payload. */
-export type BrowserQosTwoMessage = QosTwoMessage<BrowserMessage>;
+/** A received PUBLISH in the browser, at any QoS, with a Uint8Array payload. */
+export type BrowserMessage = ReceivedMessage;
 
 export type BrowserSession = ClientSession;
 
@@ -57,28 +51,17 @@ export interface BrowserClientOptions extends PublicationLimits, SubscriptionLim
   will?: WillOptions;
   onDiagnostic?: DiagnosticObserver;
   onSessionEnd?: SessionEndObserver;
-  /** Receives QoS 0 messages without waiting for the result. A throw or a rejected promise ends the session. */
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler receives `message` as its own, and the application owns the message and may write its fields and its payload, which `browserFactory` in test/types/mutable-contracts.ts checks. A read-only parameter type in this declaration would be false.
-  onMessage?: (this: void, message: BrowserMessage) => void;
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler receives `message` as its own, and the application owns the message and may write its fields and its payload, which `browserFactory` in test/types/mutable-contracts.ts checks. A read-only parameter type in this declaration would be false.
-  onQosOneMessage?: (this: void, message: BrowserQosOneMessage) => void | Promise<void>;
   /**
-   * Receives each inbound QoS 2 publication once. The client sends PUBREC after the handler returns or its promise
-   * fulfills. A handler that throws or rejects ends the session without PUBREC. It needs `onQosOneMessage` too, because a
-   * QoS 2 subscription also delivers QoS 1 publications. `onUnhandledMessage` can take those instead. Without either
-   * `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT`.
-   */
-  onQosTwoMessage?: NonNullable<PortableOptions['onQosTwoMessage']>;
-  /**
-   * Receives each message that no other handler takes, at every QoS. It stands in for `onMessage`, `onQosOneMessage` and
-   * `onQosTwoMessage` where they are absent, so with it alone the client can subscribe at QoS 2. The client acknowledges
-   * the message after the handler returns or its promise fulfills. A handler that throws or rejects ends the session.
+   * Receives each message that no subscription handler takes, at every QoS. A subscription at QoS 1 or QoS 2 needs it. At
+   * those levels the client acknowledges the message after the handler returned or its promise fulfilled, and it calls the
+   * handler for one message at a time. It does not wait for the handler at QoS 0. A handler that throws or rejects ends
+   * the session at every QoS.
    *
-   * Without a handler for a QoS 1 message, the client refuses it with reason code 0x83 in PUBACK. It accepts and drops a
-   * QoS 2 message without a handler. `onDiagnostic` reports both, the session goes on, and the broker does not send the
-   * message again. A QoS 0 message without a handler is dropped too.
+   * Without the handler, the client refuses a QoS 1 message with reason code 0x83 in PUBACK, and it accepts and drops a
+   * QoS 2 message. `onDiagnostic` reports both, the session goes on, and the broker does not send the message again. A
+   * QoS 0 message is dropped too.
    */
-  onUnhandledMessage?: NonNullable<PortableOptions['onUnhandledMessage']>;
+  onMessage?: MessageHandler;
 }
 
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The only type the rule accepts here is `ReadonlyDeep<BrowserClientOptions>`, and `ReadonlyDeep` is not exported. A consumer who reads the declaration of `createBrowserClient`, or types a variable for its options, would meet a type they cannot import and would have to copy its definition.

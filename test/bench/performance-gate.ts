@@ -53,7 +53,6 @@ const openClient: OpenPeer = async (qos, topic, receive) => {
     clientId: 'gate-client',
     receiveMaximum: burst,
     onMessage,
-    onQosOneMessage: onMessage,
   }).connect();
   await session.subscribe(topic, { qos });
   return {

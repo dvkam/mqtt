@@ -19,6 +19,8 @@ export interface Script {
   sessionPresent?: (connection: number) => boolean;
   /** Whether the write of a SUBSCRIBE rejects on the nth connection, starting at 1. The broker does not read that packet. */
   failSubscribeWrite?: (connection: number) => boolean;
+  /** Whether the CONNACK allows shared subscriptions. Defaults to true. */
+  sharedSubscriptions?: boolean;
   /** The packets the broker sends right after the CONNACK of the nth connection, starting at 1. Defaults to none. */
   afterConnack?: (connection: number) => readonly BrokerPacket[];
   /** The SUBACK reason for a filter on the nth connection, starting at 1. Undefined withholds the SUBACK. Defaults to 0. */
@@ -86,6 +88,7 @@ export function broker(script: Readonly<Script> = {}) {
                   reasonCode,
                   ...(script.receiveMaximum === undefined ? {} : { receiveMaximum: script.receiveMaximum }),
                   ...(maximumPacketSize === undefined ? {} : { maximumPacketSize }),
+                  ...(script.sharedSubscriptions === false ? { sharedSubscriptionAvailable: false } : {}),
                 });
               if (reasonCode !== undefined) for (const next of script.afterConnack?.(index) ?? []) reply(next);
             } else if (packet.cmd === 'subscribe') {

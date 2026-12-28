@@ -623,7 +623,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
       keepAlive: fields.keepAlive,
       receiveMaximum: fields.receiveMaximum,
       onDiagnostic,
-      onUnhandledMessage(message: ShownMessage) {
+      onMessage(message: ShownMessage) {
         showMessage(message);
       },
       onSessionEnd(event: SessionEnd) {

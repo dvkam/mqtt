@@ -38,11 +38,11 @@ export async function mqttClientSession(url) {
     url,
     clientId: 'browser-client-ci',
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` is the message the client delivers, whose payload is a writable byte view, so `Readonly<...>` of its type still fails the rule. The deep read-only type is internal and this file imports only the published package, so the accepted type would be a hand-written copy of the message type with a read-only payload.
-    onMessage(packet) {
-      receive?.({ topic: packet.topic, payload: Array.from(packet.payload) });
-    },
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` is the message the client delivers, whose payload is a writable byte view, so `Readonly<...>` of its type still fails the rule. The deep read-only type is internal and this file imports only the published package, so the accepted type would be a hand-written copy of the message type with a read-only payload.
-    async onQosOneMessage(packet) {
+    async onMessage(packet) {
+      if (packet.qos === 0) {
+        receive?.({ topic: packet.topic, payload: Array.from(packet.payload) });
+        return;
+      }
       if (!(packet.payload instanceof Uint8Array) || packet.messageId <= 0) throw new Error('Unexpected browser QoS 1 message');
       inbound.push(new TextDecoder().decode(packet.payload));
       if (inbound.length === 1) {

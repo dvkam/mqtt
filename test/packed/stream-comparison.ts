@@ -277,9 +277,13 @@ async function probeStalledQosOne(url: string) {
   const client = await createBrowserClient({
     url,
     clientId: 'stream-stalled-qos-one',
-    onMessage: queue.push,
     onSessionEnd: bindQueueEnd(queue),
-    async onQosOneMessage(packet: Readonly<{ topic: string; messageId: number; payload: Readonly<{ byteLength: number }> }>) {
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The queue takes ownership of `packet`, whose payload is a writable byte view. A read-only parameter type would be false.
+    async onMessage(packet) {
+      if (packet.qos === 0) {
+        queue.push(packet);
+        return;
+      }
       received.push(packet.topic === 'control/inbound' && packet.messageId === 23 && packet.payload.byteLength === 3);
       entered.finish();
       await release.promise;

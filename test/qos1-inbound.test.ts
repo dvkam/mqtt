@@ -105,7 +105,7 @@ function publication(messageId: number, dup = false): QosOneMessage<PublishMessa
 }
 
 test.each([0, 1])('advertises one inbound slot and accepts SUBACK grant %i', async (grant) => {
-  const broker = await peer({ onQosOneMessage() {} }, undefined, grant);
+  const broker = await peer({ onMessage() {} }, undefined, grant);
   expect(broker.sent[0]).toMatchObject({ cmd: 'connect', receiveMaximum: 1 });
   await broker.client.subscribe('a', { qos: 1 });
   expect(broker.sent[1]).toMatchObject({
@@ -119,7 +119,7 @@ test.each([0, 1])('advertises one inbound slot and accepts SUBACK grant %i', asy
 test('rejects a QoS 1 subscription locally without a handler', async () => {
   const broker = await peer({}, undefined, 0);
   await expect(broker.client.subscribe('a', { qos: 1 })).rejects.toMatchObject({
-    message: 'QoS 1 subscription requires onQosOneMessage or onUnhandledMessage',
+    message: 'QoS 1 subscription requires onMessage in the client options',
     code: 'ERR_MQTT_INVALID_ARGUMENT',
   });
   expect(broker.sent).toHaveLength(1);
@@ -136,14 +136,15 @@ test('rejects a QoS 1 subscription locally without a handler', async () => {
 
 test('keeps inbound ownership separate and waits for application success before PUBACK', async () => {
   const handler = gate();
-  const delivered: number[] = [];
+  const delivered: (number | undefined)[] = [];
   const qosZero: string[] = [];
   const broker = await peer({
-    onMessage(message: Readonly<{ topic: string }>) {
-      qosZero.push(message.topic);
-    },
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This function writes to `message` (Cannot assign to 'messageId' because it is a read-only property), and the rule accepts no parameter that is written, so the code would have to copy the value first. `QosOneMessage` is declared in `src/session.ts`.
-    async onQosOneMessage(message) {
+    async onMessage(message) {
+      if (message.qos === 0) {
+        qosZero.push(message.topic);
+        return;
+      }
       delivered.push(message.messageId);
       message.messageId = 99;
       expect(message.payload).toEqual(Buffer.from('hello'));
@@ -177,7 +178,7 @@ test('holds one next PUBLISH during ACK write settlement and delivers a reused I
   const delivered: boolean[] = [];
   const broker = await peer(
     {
-      onQosOneMessage(message: Readonly<{ dup: boolean }>) {
+      onMessage(message: Readonly<{ dup: boolean }>) {
         delivered.push(message.dup);
       },
     },
@@ -198,10 +199,10 @@ test('holds one next PUBLISH during ACK write settlement and delivers a reused I
 
 test.each(['handling', 'acknowledging'] as const)('bounds retained inbound messages while %s', async (phase) => {
   const held = gate();
-  const received: number[] = [];
+  const received: (number | undefined)[] = [];
   const broker = await peer(
     {
-      async onQosOneMessage(message: Readonly<{ messageId: number }>) {
+      async onMessage(message: Readonly<{ messageId?: number }>) {
         received.push(message.messageId);
         if (phase === 'handling') await held.promise;
       },
@@ -228,7 +229,7 @@ test.each(['handling', 'acknowledging'] as const)('bounds retained inbound messa
 test('retires on handler rejection and does not send a successful PUBACK', async () => {
   const failure = new Error('handler failed');
   const broker = await peer({
-    onQosOneMessage() {
+    onMessage() {
       throw failure;
     },
   });
@@ -242,7 +243,7 @@ test('retires on handler rejection and does not send a successful PUBACK', async
 test('a handler that rethrows a non-fatal rejection ends the session with a fatal copy', async () => {
   const rethrown = new MqttError('ERR_MQTT_CAPACITY', 'MQTT publication capacity exceeded', { fatal: false });
   const broker = await peer({
-    onQosOneMessage() {
+    onMessage() {
       throw rethrown;
     },
   });
@@ -258,7 +259,7 @@ test.each(['disconnect', 'timeout'] as const)('fences handler completion after %
   const held = gate();
   const broker = await peer({
     timeoutMs: 30,
-    async onQosOneMessage() {
+    async onMessage() {
       await held.promise;
     },
   });
@@ -274,7 +275,7 @@ test.each(['disconnect', 'timeout'] as const)('fences handler completion after %
 test('retains the first QoS 1 PUBLISH arriving with CONNACK while CONNECT send settles', async () => {
   const sent = gate();
   const acks: number[] = [];
-  const delivered: number[] = [];
+  const delivered: (number | undefined)[] = [];
   let receive: Parameters<PacketTransport['listen']>[0] = () => {
     throw new Error('The session has not listened yet');
   };
@@ -296,7 +297,7 @@ test('retains the first QoS 1 PUBLISH arriving with CONNACK while CONNECT send s
     },
     {
       clientId: 'coalesced',
-      onQosOneMessage(message: Readonly<{ messageId: number }>) {
+      onMessage(message: Readonly<{ messageId?: number }>) {
         delivered.push(message.messageId);
       },
     },
@@ -316,7 +317,7 @@ test('bounds the protocol-error report if its transport write stays pending', as
   const broker = await peer(
     {
       timeoutMs: 50,
-      async onQosOneMessage() {
+      async onMessage() {
         await held.promise;
       },
     },
@@ -343,7 +344,7 @@ test('the inbound deadline does not supersede an in-progress graceful disconnect
     const broker = await peer(
       {
         timeoutMs: 50,
-        async onQosOneMessage() {
+        async onMessage() {
           await handler.promise;
         },
       },
@@ -377,10 +378,10 @@ test('the inbound deadline does not supersede an in-progress graceful disconnect
 test('the incoming ACK write failure owns retirement and discards its waiting follower', async () => {
   const failure = new Error('PUBACK send failed');
   const { promise: write, reject: rejectWrite } = Promise.withResolvers<void>();
-  const delivered: number[] = [];
+  const delivered: (number | undefined)[] = [];
   const broker = await peer(
     {
-      onQosOneMessage(message: Readonly<{ messageId: number }>) {
+      onMessage(message: Readonly<{ messageId?: number }>) {
         delivered.push(message.messageId);
       },
     },

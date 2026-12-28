@@ -1,11 +1,5 @@
 export { createBrowserClient } from './browserClient.js';
-export type {
-  BrowserClientOptions,
-  BrowserMessage,
-  BrowserQosOneMessage,
-  BrowserQosTwoMessage,
-  BrowserSession,
-} from './browserClient.js';
+export type { BrowserClientOptions, BrowserMessage, BrowserSession } from './browserClient.js';
 export type { MessageProperties } from './messageProperties.js';
 export type { UserProperty } from './codec.js';
 export type { WillOptions } from './will.js';
@@ -23,8 +17,8 @@ export type {
   SessionEndObserver,
   SubscribeOptions,
   SubscribeResult,
-  SubscriptionHandler,
-  SubscriptionMessage,
+  MessageHandler,
+  ReceivedMessage,
   UncertainPublication,
   UnsubscribeResult,
 } from './session.js';

@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import { encodePacket } from '../src/codec.js';
-import { createTransportClient, type ByteClientOptions, type SubscriptionMessage } from '../src/portableClient.js';
+import { createTransportClient, type ByteClientOptions, type ReceivedMessage } from '../src/portableClient.js';
 import { createReconnectingClient, type ReconnectEvent } from '../src/reconnect.js';
 import { createSessionState } from '../src/sessionState.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
@@ -29,7 +29,7 @@ function publish(topic: string, { qos = 0, messageId = 1, identifiers }: Publica
 /** Record `<name> <topic> <QoS>` for each message. */
 function recorder() {
   const calls: string[] = [];
-  const record = (name: string) => (message: Readonly<Pick<SubscriptionMessage, 'topic' | 'qos'>>) => {
+  const record = (name: string) => (message: Readonly<Pick<ReceivedMessage, 'topic' | 'qos'>>) => {
     calls.push(name + ' ' + message.topic + ' ' + String(message.qos));
   };
   return { calls, record };
@@ -42,8 +42,6 @@ async function connect(options: ReadonlyDeep<Partial<ByteClientOptions>> = {}, s
   const session = await createTransportClient(peer.transport, {
     clientId: 'handlers',
     onMessage: record('options'),
-    onQosOneMessage: record('options'),
-    onQosTwoMessage: record('options'),
     onSessionEnd,
     ...options,
   }).connect();
@@ -199,7 +197,7 @@ describe('acknowledged messages for subscription handlers', () => {
     const finished: string[] = [];
     await session.subscribe('a', {
       qos: 1,
-      onMessage: async (message: ReadonlyDeep<SubscriptionMessage>) => {
+      onMessage: async (message: ReadonlyDeep<ReceivedMessage>) => {
         record('handler')(message);
         await session.unsubscribe('a');
         finished.push('unsubscribed');
@@ -306,7 +304,7 @@ describe('subscription handlers of a session that outlives its connection', () =
         cleanStart,
         sessionExpiryInterval: 60,
         sessionState,
-        onQosOneMessage: record('options'),
+        onMessage: record('options'),
       }).connect();
     const first = await open(true);
     await first.subscribe('a', { qos: 1, onMessage: record('handler') });
@@ -330,7 +328,7 @@ describe('subscription handlers of a session that outlives its connection', () =
     const peer = exchangeBroker({ connack: (index) => ({ sessionPresent: resume && index > 1 }) });
     const client = createReconnectingClient(
       (options: ReadonlyDeep<ByteClientOptions>) => createTransportClient(peer.transport, options),
-      { clientId: 'handlers', sessionExpiryInterval: 60, onQosOneMessage: record('options') },
+      { clientId: 'handlers', sessionExpiryInterval: 60, onMessage: record('options') },
       {
         resume,
         subscriptions: [{ topic: 'a', qos: 1, onMessage: record('handler') }],
@@ -407,7 +405,7 @@ describe('subscription handlers of a session that outlives its connection', () =
 });
 
 test('a session without subscription handlers delivers its messages unchanged', async () => {
-  const onMessage = vi.fn<(message: ReadonlyDeep<SubscriptionMessage>) => void>();
+  const onMessage = vi.fn<(message: ReadonlyDeep<ReceivedMessage>) => void>();
   const { remote, session } = await connect({ onMessage });
   await session.subscribe('a');
   remote.deliverBytes(publish('a', { identifiers: [5] }));

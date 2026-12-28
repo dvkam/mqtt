@@ -95,11 +95,11 @@ test.each([1, 2])('counts %i registration-time CONNACK replies before an exchang
 
 test('a duplicate retires a held CONNECT and queued QoS 1 without waiting for send settlement', async () => {
   const peer = decodedPeer(0, true);
-  const onQosOneMessage = vi.fn<() => Promise<void>>(async () => {
+  const onMessage = vi.fn<() => Promise<void>>(async () => {
     await Promise.resolve();
   });
   try {
-    const opening = connectPortable(peer.transport, { clientId: 'held-duplicate', timeoutMs: 1000, onQosOneMessage }).catch(
+    const opening = connectPortable(peer.transport, { clientId: 'held-duplicate', timeoutMs: 1000, onMessage }).catch(
       (reason: unknown) => reason,
     );
     peer.receive()?.({ cmd: 'connack', sessionPresent: false, reasonCode: 0 });
@@ -114,7 +114,7 @@ test('a duplicate retires a held CONNECT and queued QoS 1 without waiting for se
     });
     peer.receive()?.({ cmd: 'connack', sessionPresent: false, reasonCode: 0 });
     expect(await opening).toMatchObject({ message: 'Duplicate MQTT CONNACK', reasonCode: 0x82 });
-    expect(onQosOneMessage).not.toHaveBeenCalled();
+    expect(onMessage).not.toHaveBeenCalled();
     expect(peer.commands).toEqual(['connect', 'disconnect']);
     expect(peer.close).toHaveBeenCalledExactlyOnceWith(true);
   } finally {

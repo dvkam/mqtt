@@ -58,7 +58,7 @@ function broker(maximumPacketSize: number | undefined, withhold = false) {
       maxBufferedBytes?: number;
       maxPacketBytes?: number;
     }> = {},
-  ) => createTransportClient(transport, { clientId: 'limited', onQosOneMessage() {}, ...limits }).connect();
+  ) => createTransportClient(transport, { clientId: 'limited', onMessage() {}, ...limits }).connect();
   const commands = (): string[] => {
     const list: string[] = [];
     for (const { cmd } of writes) list.push(cmd);

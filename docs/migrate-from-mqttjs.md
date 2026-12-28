@@ -30,7 +30,7 @@ MQTT.js gives you one client object that hides the connection. It queues your ca
 | Calls while offline | Queued, also at QoS 0 | Rejected. `await client.session()` waits for the next session |
 | QoS 1 and QoS 2 publishes that a lost connection interrupts | With the default `clean: true`, a publish without its PUBACK or PUBREC is sent again after the reconnect, in a new broker session, so the message can arrive twice. With `clean: false` and MQTT 5, a publish that was sent fails when the broker lost the session | Rejected by default. The next `connected` event lists those that were written as [uncertain](reconnect.md#lost-publications). With `resume: true`, the client continues them when the broker kept the session |
 | Connection errors | `error` and `close` events | The promise of the call rejects, and `onSessionEnd` or `onReconnect` reports the end |
-| Received messages | One `message` event | [`onUnhandledMessage`](qos1-receive.md#a-message-without-a-handler) for every message, a handler for each QoS, or [a handler for one subscription](subscription-handlers.md) |
+| Received messages | One `message` event | [`onMessage`](qos1-receive.md) in the client options for every message, or [a handler for one subscription](subscription-handlers.md) |
 | A QoS 1 message without a listener | Acknowledged with success | Refused with reason code 0x83, with a `refused` event for `onDiagnostic` |
 | A QoS 2 message without a listener | Acknowledged with success | Acknowledged with success, with a `dropped` event for `onDiagnostic` |
 | Acknowledgment of a QoS 1 message | Sent after the `message` listeners returned | Sent after the promise of your handler fulfilled |
@@ -114,7 +114,7 @@ const session = await createTcpClient({
   host: 'localhost',
   port: 1883,
   clientId: 'guide-orders',
-  async onQosOneMessage(message) {
+  async onMessage(message) {
     // Await your database here. The broker gets its acknowledgment afterwards.
     stored(`${message.payload} at QoS ${message.qos}`);
   },

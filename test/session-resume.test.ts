@@ -10,8 +10,7 @@ import {
   type SessionState,
 } from '../src/portableClient.js';
 import { createReconnectingClient, type ReconnectEvent, type ReconnectOptions } from '../src/reconnect.js';
-import type { PublishMessage } from '../src/messageProperties.js';
-import type { QosOneMessage } from '../src/session.js';
+import type { ReceivedMessage } from '../src/session.js';
 import type { ReadonlyBytes, ReadonlyDeep } from '../src/util/bytes.js';
 import { exchangeBroker, settle } from './experiments/exchange-broker.js';
 
@@ -160,8 +159,8 @@ afterEach(() => {
 
 const client = (
   transport: Readonly<ByteTransport>,
-  options: Readonly<SessionOptions & Pick<ByteClientOptions, 'timeoutMs' | 'onQosTwoMessage' | 'maxPendingPublishBytes'>> = {},
-) => createTransportClient(transport, { clientId: 'resume', onQosOneMessage() {}, ...options });
+  options: Readonly<SessionOptions & Pick<ByteClientOptions, 'timeoutMs' | 'onMessage' | 'maxPendingPublishBytes'>> = {},
+) => createTransportClient(transport, { clientId: 'resume', onMessage() {}, ...options });
 
 test('CONNECT carries Clean Start false and the Session Expiry Interval, and CONNACK may lower the interval', async () => {
   const peer = broker({
@@ -172,7 +171,7 @@ test('CONNECT carries Clean Start false and the Session Expiry Interval, and CON
     sessionExpiryInterval: 600,
     sessionState: createSessionState(),
     adoptBrokerSession: true,
-    onQosTwoMessage() {},
+    onMessage() {},
   }).connect();
   expect(peer.connect(0)).toMatchObject({ cleanStart: false, sessionExpiryInterval: 600 });
   expect(first.connection).toMatchObject({ sessionPresent: true, sessionExpiryInterval: 600 });
@@ -371,7 +370,7 @@ test('a session state holds a session from its first CONNACK on, also when it st
 test('adoptBrokerSession continues a session that the broker kept and the session state does not hold', async () => {
   const peer = broker({ connack: () => ({ sessionPresent: true }) });
   const sessionState = createSessionState();
-  const options = { cleanStart: false, sessionExpiryInterval: 600, sessionState, onQosTwoMessage() {} };
+  const options = { cleanStart: false, sessionExpiryInterval: 600, sessionState, onMessage() {} };
   const first = await client(peer.transport, { ...options, adoptBrokerSession: true }).connect();
   expect(first.connection.sessionPresent).toBe(true);
   expect(peer.commands(0)).toEqual(['connect']);
@@ -445,7 +444,7 @@ test.each([
     const adopting = await client(peer.transport, {
       cleanStart: false,
       adoptBrokerSession: true,
-      onQosTwoMessage() {},
+      onMessage() {},
       sessionState,
       ...expiry,
     }).connect();
@@ -454,7 +453,7 @@ test.each([
     const holding = await client(peer.transport, {
       cleanStart: false,
       sessionState,
-      onQosTwoMessage() {},
+      onMessage() {},
       ...expiry,
     }).connect();
     expect(holding.connection.sessionPresent).toBe(true);
@@ -562,7 +561,7 @@ test('a resend that the write budget refuses ends the connection with a conflict
   const ends: unknown[] = [];
   const second = await createTransportClient(peer.transport, {
     clientId: 'resume',
-    onQosOneMessage() {},
+    onMessage() {},
     ...options,
     maxBufferedBytes: 600,
     reservedControlBytes: 0,
@@ -605,7 +604,7 @@ test('resends wait for the earlier resend writes, so a writer that drains on set
   // Three 300,000-byte resends written back to back would exceed this 700,000-byte budget.
   const second = await createTransportClient(peer.transport, {
     clientId: 'resume',
-    onQosOneMessage() {},
+    onMessage() {},
     ...options,
     maxBufferedBytes: 700_000,
     reservedControlBytes: 0,
@@ -695,7 +694,7 @@ test('a new QoS 1 publication waits in the queue, cancelable and unstored, until
   const ends: unknown[] = [];
   const second = await createTransportClient(peer.transport, {
     clientId: 'resume',
-    onQosOneMessage() {},
+    onMessage() {},
     ...options,
     timeoutMs: 200,
     onSessionEnd(end) {
@@ -907,7 +906,7 @@ interface Supervised {
 function supervise(
   transport: Readonly<ByteTransport>,
   reconnect: Readonly<ReconnectOptions> = {},
-  factory: Readonly<SessionOptions & Pick<ByteClientOptions, 'onQosOneMessage' | 'onQosTwoMessage'>> = {
+  factory: Readonly<SessionOptions & Pick<ByteClientOptions, 'onMessage'>> = {
     sessionExpiryInterval: 600,
   },
 ): Supervised {
@@ -917,7 +916,7 @@ function supervise(
     (options: ReadonlyDeep<ByteClientOptions>) => createTransportClient(transport, options),
     {
       clientId: 'resume',
-      onQosOneMessage(message: ReadonlyDeep<QosOneMessage<PublishMessage>>) {
+      onMessage(message: ReadonlyDeep<ReceivedMessage>) {
         messages.push({ topic: message.topic, dup: message.dup });
       },
       ...factory,
@@ -1179,7 +1178,7 @@ test('an error with the code ERR_MQTT_SESSION_MISSING from a handler stops the c
     {
       sessionExpiryInterval: 600,
       // The handler passes the message on to that client and lets its error escape.
-      onQosOneMessage() {
+      onMessage() {
         throw foreign;
       },
     },
@@ -1212,7 +1211,7 @@ test('the reconnecting client continues a session of an earlier process when ado
   const { client: reconnecting, events } = supervise(
     peer.transport,
     {},
-    { cleanStart: false, sessionExpiryInterval: 600, adoptBrokerSession: true, onQosTwoMessage() {} },
+    { cleanStart: false, sessionExpiryInterval: 600, adoptBrokerSession: true, onMessage() {} },
   );
   const session = await reconnecting.session();
   expect(session.connection.sessionPresent).toBe(true);
@@ -1292,7 +1291,7 @@ test.each([true, false])('a lost CONNACK after Clean Start prevents replay with 
   };
   await expect(resume()).rejects.toMatchObject(blocked);
   await expect(
-    client(peer.transport, { ...options, cleanStart: false, adoptBrokerSession: true, onQosTwoMessage() {} }).connect(),
+    client(peer.transport, { ...options, cleanStart: false, adoptBrokerSession: true, onMessage() {} }).connect(),
   ).rejects.toMatchObject(blocked);
   expect(peer.connections).toHaveLength(2);
   // A refusal says nothing about the previous CONNECT.
@@ -1391,7 +1390,7 @@ test('a lost first Clean Start leaves a new state free to refuse or adopt a sess
     ...options,
     cleanStart: false,
     adoptBrokerSession: true,
-    onQosTwoMessage() {},
+    onMessage() {},
   }).connect();
   expect(adopted.connection.sessionPresent).toBe(true);
   await adopted.disconnect();
@@ -1478,14 +1477,14 @@ test('a disconnect in the CONNACK chunk leaves the accepted state available even
   await second.disconnect();
 });
 
-test('resuming an automatic state needs handlers for its subscriptions before the transport opens', async () => {
+test('resuming an automatic state needs onMessage for its subscriptions before the transport opens', async () => {
   const peer = exchangeBroker();
-  const first = await client(peer.transport, { sessionExpiryInterval: 60, onQosTwoMessage() {} }).connect();
+  const first = await client(peer.transport, { sessionExpiryInterval: 60, onMessage() {} }).connect();
   await first.subscribe('reading', { qos: 2 });
   await first.disconnect();
-  await expect(client(peer.transport, { sessionState: first.sessionState, cleanStart: false }).connect()).rejects.toThrow(
-    'onQosTwoMessage',
-  );
+  await expect(
+    client(peer.transport, { sessionState: first.sessionState, cleanStart: false, onMessage: undefined }).connect(),
+  ).rejects.toThrow('onMessage');
   expect(peer.connections).toHaveLength(1);
 });
 

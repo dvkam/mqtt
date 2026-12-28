@@ -65,8 +65,6 @@ const openThis: OpenPeer = async (topic, qos, _noDelay, receive) => {
     clientId: 'comparison',
     receiveMaximum: burst,
     onMessage,
-    onQosOneMessage: onMessage,
-    onQosTwoMessage: onMessage,
   }).connect();
   // Through `call` like the other clients, so that the cost of the adapter is the same.
   await call(session, 'subscribe', topic, { qos });

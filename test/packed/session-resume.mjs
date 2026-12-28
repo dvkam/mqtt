@@ -46,9 +46,9 @@ async function waitFor(condition) {
   }
 }
 
-/** @type {NonNullable<import('mqtt').TcpClientOptions['onQosOneMessage']>} */
+/** @type {NonNullable<import('mqtt').TcpClientOptions['onMessage']>} */
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `message` is the message the client delivers, whose payload is a writable byte view, so `Readonly<...>` of its type still fails the rule. The deep read-only type is internal and this file imports only the published package, so the accepted type would be a hand-written copy of the message type with a read-only payload.
-const onQosOneMessage = (message) => {
+const onMessage = (message) => {
   received.push({ payload: message.payload.toString(), dup: message.dup });
 };
 
@@ -59,7 +59,7 @@ const client = createReconnectingClient(
     port: address.port,
     clientId: `packed-resume-${process.pid}`,
     sessionExpiryInterval: 60,
-    onQosOneMessage,
+    onMessage,
   },
   {
     resume: true,
@@ -104,7 +104,7 @@ try {
   await second.publish(`${topic}/3`, 'resumed', { qos: 1 });
   await waitFor(() => arrived('resumed'));
 
-  const options = { host, port: brokerPort, onQosOneMessage };
+  const options = { host, port: brokerPort, onMessage };
   const factory = createTcpClient({ ...options, clientId: '', sessionExpiryInterval: 60 });
   const named = await factory.connect();
   await named.subscribe(`${topic}-assigned`, { qos: 1 });

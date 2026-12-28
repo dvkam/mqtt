@@ -37,7 +37,7 @@ function supervise(
         peer.connections[attempt]?.end();
       });
     },
-    { clientId: 'intents', sessionExpiryInterval: 600, onQosOneMessage() {}, ...mode.factory },
+    { clientId: 'intents', sessionExpiryInterval: 600, onMessage() {}, ...mode.factory },
     {
       // Every retry delay is 50 ms.
       random: () => 0,
@@ -226,13 +226,13 @@ test.each(modes)(
   'ERR_MQTT_INVALID_ARGUMENT settles its intent, so a resumed session gets no second SUBSCRIBE, with %s',
   async (_name, mode) => {
     const { peer, client, events, reconnectAfter } = supervise(
-      { sessionPresent: (connection) => connection > 1, suback: () => 1 },
+      { sessionPresent: (connection) => connection > 1, suback: () => 1, sharedSubscriptions: false },
       mode(),
       {
-        // The factory options have no onQosTwoMessage handler, so the client rejects the second intent on every connection.
+        // The broker allows no shared subscriptions, so the client rejects the second intent on every connection.
         subscriptions: [
           { topic: 'commands/#', qos: 1 },
-          { topic: 'exact/#', qos: 2 },
+          { topic: '$share/group/exact', qos: 1 },
         ],
       },
     );
@@ -241,7 +241,7 @@ test.each(modes)(
     expect(events.at(-1)).toMatchObject({
       kind: 'connected',
       resumed: false,
-      subscriptions: [granted, { topic: 'exact/#', qos: 2, error: { code: 'ERR_MQTT_INVALID_ARGUMENT', fatal: false } }],
+      subscriptions: [granted, { topic: '$share/group/exact', qos: 1, error: { code: 'ERR_MQTT_INVALID_ARGUMENT', fatal: false } }],
     });
     await reconnectAfter(0);
     await client.session();
@@ -297,7 +297,7 @@ test.each(modes)('subscribes on a session that it adopts from an earlier client,
   const { reconnect, factory } = mode();
   const { peer, client, events } = supervise(
     { sessionPresent: () => true, suback: () => 1 },
-    { reconnect, factory: { ...factory, cleanStart: false, adoptBrokerSession: true, onQosTwoMessage() {} } },
+    { reconnect, factory: { ...factory, cleanStart: false, adoptBrokerSession: true, onMessage() {} } },
   );
   await client.session();
   expect(peer.received(0).topics).toEqual(['commands/#']);

@@ -30,8 +30,8 @@ export type {
   SessionEndObserver,
   SubscribeOptions,
   SubscribeResult,
-  SubscriptionHandler,
-  SubscriptionMessage,
+  MessageHandler,
+  ReceivedMessage,
   UncertainPublication,
   UnsubscribeResult,
 } from './session.js';

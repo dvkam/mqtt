@@ -7,7 +7,7 @@ import { exchangeBroker, settle } from './experiments/exchange-broker.js';
 // PUBLISH and PUBREL packets again in the order of the messages, or it says that it lost the session and forgets them.
 // A resumed connection can have a smaller Receive Maximum, and the broker then holds back what exceeds it. A PUBREL can
 // follow its PUBREC later, together with others.
-// A client without a QoS 2 handler drops each QoS 2 publication and finishes its exchange.
+// A client without onMessage refuses each QoS 1 publication, drops each QoS 2 publication and finishes its exchange.
 // Handlers return at once or settle at a random later step, writes stay pending for a while, and connections drop and
 // disconnect at random steps.
 
@@ -99,7 +99,7 @@ async function walk(seed: number, steps: number, receiveMaximum: number, losesSe
   const has = (message: number, ...states: readonly Call['state'][]): boolean =>
     calls.some((call: Readonly<Call>) => call.message === message && states.includes(call.state));
 
-  const handler = async (topic: string, qos: 1 | 2): Promise<void> => {
+  const handler = async (topic: string, qos: number): Promise<void> => {
     const message = Number(topic.slice(1));
     const mine = connection;
     trace.push(`c${String(mine)} handler ${topic}`);
@@ -188,12 +188,13 @@ async function walk(seed: number, steps: number, receiveMaximum: number, losesSe
         continue;
       }
       if (packet.reasonCode === 0x92 && exchange.repeated && packet.cmd === 'pubcomp') forgotten += 1;
-      else if (packet.reasonCode !== 0) violations.push(`${packet.cmd} with reason ${String(packet.reasonCode)}`);
+      else if (packet.reasonCode !== (drops && packet.cmd === 'puback' ? 0x83 : 0))
+        violations.push(`${packet.cmd} with reason ${String(packet.reasonCode)}`);
       if (packet.cmd !== 'pubcomp') {
         // MQTT-4.6.0-2 and MQTT-4.6.0-3 order the PUBACKs and the PUBRECs. One handler at a time orders both together.
         if (unanswered[0] !== exchange) violations.push(`${packet.cmd} ${String(packet.messageId)} left out of order`);
         unanswered = unanswered.filter((other: Readonly<Exchange>) => other !== exchange);
-        if (!(drops && packet.cmd === 'pubrec') && !has(exchange.message, 'fulfilled'))
+        if (!drops && !has(exchange.message, 'fulfilled'))
           violations.push(`${packet.cmd} for m${String(exchange.message)} unhandled`);
       }
       if (packet.cmd === 'pubrec') {
@@ -219,8 +220,7 @@ async function walk(seed: number, steps: number, receiveMaximum: number, losesSe
       receiveMaximum: limit,
       sessionExpiryInterval: 60,
       sessionState,
-      onQosOneMessage: async ({ topic }: Readonly<{ topic: string }>) => handler(topic, 1),
-      ...(drops ? {} : { onQosTwoMessage: async ({ topic }: Readonly<{ topic: string }>) => handler(topic, 2) }),
+      ...(drops ? {} : { onMessage: async ({ topic, qos }: Readonly<{ topic: string; qos: number }>) => handler(topic, qos) }),
       onSessionEnd(event) {
         ends.push(event);
       },
@@ -324,7 +324,7 @@ test.each([
   [1, false, true],
   [8, true, true],
 ] as const)(
-  'a client with Receive Maximum %i delivers in order and finishes every exchange, broker loses sessions: %s, client drops QoS 2: %s',
+  'a client with Receive Maximum %i delivers in order and finishes every exchange, broker loses sessions: %s, client has no handler: %s',
   async (receiveMaximum, losesSession, drops) => {
     const outcomes: Outcome[] = [];
     for (let seed = 1; seed <= 150; seed++)

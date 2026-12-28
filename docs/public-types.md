@@ -22,16 +22,16 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `createWebSocketClient` | `mqtt/ws` | Connect over a Node WebSocket with the optional `ws` peer. |
 | `createBrowserClient` | `mqtt/browser` | Connect over a browser WebSocket. |
 | `createTransportClient` | `mqtt`, `mqtt/portable` | Connect over a custom byte transport. The Node entry delivers `Buffer` payloads and the portable entry delivers `Uint8Array` payloads. |
-| `SubscriptionHandler`, `SubscriptionMessage` | `mqtt`, `mqtt/browser`, `mqtt/portable`, `mqtt/ws` | The handler for one subscription and the message it receives. |
+| `MessageHandler`, `ReceivedMessage` | `mqtt`, `mqtt/browser`, `mqtt/portable`, `mqtt/ws` | The type of `onMessage`, in the client options and for one subscription, and the message it receives. |
 | `MessageProperties` | `mqtt`, `mqtt/browser`, `mqtt/portable` | MQTT 5 properties of a received message. |
 | `UserProperty` | `mqtt`, `mqtt/browser`, `mqtt/codec` | One name and value pair in the order sent. |
 | `PublishMessage`, `ReceivedPacket` | `mqtt/portable` | A QoS 0 message and the union of packets a session can receive. |
 | `BrokerPacket`, `ClientPacket` | `mqtt/portable`, `mqtt/codec` | Packets sent by the broker and by the client, respectively. |
 | `PacketDecoder`, `encodePacket`, `WirePacket`, `WillMessage` | `mqtt/codec` | Incremental decoding, packet encoding, the packet union and the Will carried by CONNECT. |
 | `WebSocketClientOptions` | `mqtt/ws` | Pass the URL, optional `tls` and `agent`, session options and local write budget here. |
-| `NodeMessage`, `NodeQosOneMessage`, `NodeQosTwoMessage` | `mqtt` | Received QoS 0, 1 and 2 PUBLISH as a flat object with a mutable Buffer payload |
+| `NodeMessage` | `mqtt` | A received message of any QoS with a mutable Buffer payload, short for `ReceivedMessage<Buffer>` |
 | `BrowserClientOptions` | `mqtt/browser` | URL, session options, cancellation and independent byte and packet budgets |
-| `BrowserMessage`, `BrowserQosOneMessage`, `BrowserQosTwoMessage` | `mqtt/browser` | Received QoS 0, 1 and 2 PUBLISH as a flat object with a mutable Uint8Array payload |
+| `BrowserMessage` | `mqtt/browser` | A received message of any QoS with a mutable Uint8Array payload, short for `ReceivedMessage` |
 | `QosOneMessage`, `QosTwoMessage` | `mqtt`, `mqtt/browser`, `mqtt/portable` | A received message type with `qos` 1 or 2, a `messageId` and a `dup` flag |
 | `ClientDiagnostic`, `DiagnosticObserver` | `mqtt`, `mqtt/browser`, `mqtt/portable` | Optional packet command, connection state and refusal metadata |
 | `SessionEnd`, `SessionEndObserver`, `UncertainPublication` | `mqtt`, `mqtt/browser`, `mqtt/portable` | First logical retirement, the QoS 1 and QoS 2 publications in flight at that point with their `qos` and `acknowledged` flag, and its optional observer |
@@ -54,15 +54,19 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 
 Check `isMqttError(error, 'ERR_MQTT_RECEIVE_LIMIT')` for a packet or WebSocket message over the receive limit. Only the packet case carries reason code `0x95`. Errors that come from [outside the client](errors.md#errors-from-outside-the-client) can have a different type.
 
-`subscribe()` accepts an `onMessage` handler for one filter. `SubscriptionHandler` and `SubscriptionMessage` name its type and its message. See [handlers for one subscription](subscription-handlers.md). The rest of this section is about the handlers in the client options.
+`subscribe()` accepts an `onMessage` handler for one filter. `MessageHandler` and `ReceivedMessage` name its type and its message. See [handlers for one subscription](subscription-handlers.md). The rest of this section is about `onMessage` in the client options.
 
 The client calls message handlers and observers without a receiver. If a method uses `this`, bind it first, for example `onMessage: inbox.receive.bind(inbox)`.
 
-`onMessage` handles QoS 0. The client keeps reading while a returned promise is pending. A throw or rejection ends the session. The return type stays `void` so TypeScript accepts callbacks such as `message => list.push(message)`, whose numeric result the client ignores.
+`onMessage` receives each message that no subscription handler takes, at every QoS. A subscription at QoS 1 or QoS 2 needs it. A throw or a rejected promise ends the session.
 
-Register `onQosOneMessage` before requesting a QoS 1 subscription. Its message adds a packet identifier and a DUP flag, with the same platform-specific payload type. The client acknowledges the delivery after that handler succeeds. See [inbound QoS 1 delivery](qos1-receive.md). A QoS 2 subscription needs `onQosTwoMessage` and `onQosOneMessage`, and `connect()` rejects a client that has `onQosTwoMessage` alone. The client calls `onQosTwoMessage` for each QoS 2 publication and sends PUBREC after the handler succeeds. A duplicate PUBLISH of the same exchange calls it again only when the earlier call failed. See [QoS 2](qos2.md#receive-at-qos-2).
+| QoS | When the client goes on |
+| --- | --- |
+| 0 | At once. It keeps reading while a returned promise is pending. |
+| 1 | It sends PUBACK after the handler returned or its promise fulfilled. See [inbound QoS 1 delivery](qos1-receive.md). |
+| 2 | It sends PUBREC after the handler returned or its promise fulfilled. A duplicate PUBLISH of the same exchange calls the handler again only when the earlier call failed. See [QoS 2](qos2.md#receive-at-qos-2). |
 
-`onUnhandledMessage` receives each message that no other handler takes, at every QoS, and its type is `SubscriptionHandler`. It can replace any of the other three handlers or all of them. A message that [no handler takes](qos1-receive.md#a-message-without-a-handler) is refused at QoS 1 and dropped at QoS 2, and `ClientDiagnostic` has a `refused` and a `dropped` event for the two cases.
+`MessageHandler` also accepts a function that returns another value, such as `message => list.push(message)`, whose numeric result the client ignores. A message that [no handler takes](qos1-receive.md#a-message-without-a-handler) is refused at QoS 1 and dropped at QoS 2, and `ClientDiagnostic` has a `refused` and a `dropped` event for the two cases.
 
 Node and browser factories share a session interface. Repeated `connect()` calls return the same promise. Browser declarations compile using DOM libraries with no Node ambient types. Factory options hold the requested client identifier. `session.connection.clientId` exposes the identifier accepted for that connection. `createReconnectingClient` builds a new factory for each attempt, so this promise identity holds for each factory. A one-shot factory resumes a session when it gets `cleanStart: false` and the `SessionState` an earlier factory used. After [an unanswered Clean Start](connack-agreement.md#an-unanswered-clean-start) for a state that held a session, the next connection needs `cleanStart: true`. A session state that survives a process restart remains under #14, and identity continuity under #19.
 
@@ -93,10 +97,10 @@ Every handler receives one flat object on every platform. The Node and browser m
 | `cmd`                     | `'publish'`                                   |                                                       |
 | `topic`                   | `string`                                      |                                                       |
 | `payload`                 | `Buffer` on Node, `Uint8Array` in the browser |                                                       |
-| `qos` | `0`, `1` or `2` | `onMessage`, `onQosOneMessage` and `onQosTwoMessage` each receive one of them |
+| `qos` | `0`, `1` or `2` | The QoS the broker delivered the message with. It tells the members of `ReceivedMessage` apart |
 | `dup` | `boolean` | `false` at QoS 0 |
 | `retain`                  | `boolean`                                     |                                                       |
-| `messageId` | `number` | Absent at QoS 0 |
+| `messageId` | `number` | Absent at QoS 0. `if (message.qos !== 0)` narrows it to a number |
 | `payloadFormatIndicator`  | `0` or `1`                                    |                                                       |
 | `messageExpiryInterval`   | `number`                                      | Seconds                                               |
 | `contentType`             | `string`                                      |                                                       |

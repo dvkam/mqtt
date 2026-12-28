@@ -1,14 +1,13 @@
 import { createReconnectingClient, createSessionState, createTcpClient, type ReconnectEvent } from '../../dist/index.js';
 import { createWebSocketClient, type WebSocketClientOptions } from '../../dist/ws.js';
 import type {
-  SubscriptionHandler,
+  MessageHandler,
   ClientFactory,
   ClientSession,
   MessageProperties,
   PublishProperties,
   PublishResult,
   NodeMessage,
-  NodeQosOneMessage,
   SessionEnd,
   SessionState,
   TcpClientOptions,
@@ -23,7 +22,8 @@ type CallbackMessage = Parameters<NonNullable<TcpClientOptions['onMessage']>>[0]
 
 export type PayloadIsSpecific = RequireFalse<IsAny<CallbackMessage['payload']>>;
 export type PayloadIsBuffer = RequireTrue<CallbackMessage['payload'] extends Buffer ? true : false>;
-export type MessageIsQosZero = RequireTrue<CallbackMessage['qos'] extends 0 ? true : false>;
+export type MessageCoversEveryQos = RequireTrue<0 | 1 | 2 extends CallbackMessage['qos'] ? true : false>;
+export type MessageIdIsReadableAtEveryQos = RequireTrue<Same<CallbackMessage['messageId'], number | undefined>>;
 export type NodeMessageHasBuffer = RequireTrue<NodeMessage['payload'] extends Buffer ? true : false>;
 export type NodeMessageIsFlat = RequireFalse<'properties' extends keyof NodeMessage ? true : false>;
 export type NodeMessageHasNoLength = RequireFalse<'length' extends keyof NodeMessage ? true : false>;
@@ -41,7 +41,6 @@ export type NodeSubscriptionIdentifiersAreAList = RequireTrue<
 export type NodePayloadFormatIsNumeric = RequireTrue<
   NonNullable<NodeMessage['payloadFormatIndicator']> extends 0 | 1 ? true : false
 >;
-export type NodeQosOneKeepsProperties = RequireTrue<NodeQosOneMessage extends MessageProperties ? true : false>;
 export type NodeContentTypeIsOptionalText = RequireTrue<CallbackMessage['contentType'] extends string | undefined ? true : false>;
 export type PortRejectsText = RequireFalse<string extends NonNullable<TcpClientOptions['port']> ? true : false>;
 export type TcpKeepAliveAcceptsNumber = RequireTrue<number extends NonNullable<TcpClientOptions['keepAlive']> ? true : false>;
@@ -63,10 +62,10 @@ export type SessionIsNamed = RequireTrue<Awaited<ReturnType<ClientFactory['conne
 const tcpOptions: TcpClientOptions = {
   host: '127.0.0.1',
   clientId: 'named-tcp-types',
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler assigns the payload to a `Buffer` constant and the QoS to `0` to pin the types the TCP client delivers. A parameter type written here would replace the delivered type, and the assignments would check nothing.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler assigns the payload to a `Buffer` constant and the QoS to `0 | 1 | 2` to pin the types the TCP client delivers. A parameter type written here would replace the delivered type, and the assignments would check nothing.
   onMessage(message) {
     const payload: Buffer = message.payload;
-    const qualityOfService: 0 = message.qos;
+    const qualityOfService: 0 | 1 | 2 = message.qos;
     payload[0] = qualityOfService;
   },
 };
@@ -223,13 +222,9 @@ export const adoptingTcp = createTcpClient({
   sessionExpiryInterval: 3600,
   sessionState: createSessionState(),
   adoptBrokerSession: true,
-  onQosOneMessage() {},
-  onQosTwoMessage() {},
+  onMessage() {},
 });
-export const oneHandler = createTcpClient({ host: 'localhost', clientId: 'one-handler', async onUnhandledMessage() {} });
-type UnhandledMessage = Parameters<NonNullable<TcpClientOptions['onUnhandledMessage']>>[0];
-export type UnhandledMessageHasNodePayload = RequireTrue<UnhandledMessage['payload'] extends Buffer ? true : false>;
-export type UnhandledMessageCoversEveryQos = RequireTrue<0 | 1 | 2 extends UnhandledMessage['qos'] ? true : false>;
+export const oneHandler = createTcpClient({ host: 'localhost', clientId: 'one-handler', async onMessage() {} });
 export const adoptingResume = createReconnectingClient(
   createTcpClient,
   {
@@ -238,8 +233,7 @@ export const adoptingResume = createReconnectingClient(
     cleanStart: false,
     sessionExpiryInterval: 3600,
     adoptBrokerSession: true,
-    onQosOneMessage() {},
-    onQosTwoMessage() {},
+    onMessage() {},
   },
   { resume: true },
 );
@@ -260,7 +254,7 @@ declare const portableFactory: ClientFactory;
 export const anyFactory: ClientFactory = nodeFactory;
 // @ts-expect-error The handlers of a browser or portable client receive no Buffer.
 export const bufferFactory: ClientFactory<Buffer> = portableFactory;
-declare const bufferHandler: SubscriptionHandler<Buffer>;
+declare const bufferHandler: MessageHandler<Buffer>;
 export const portableReconnecting = createReconnectingClient(
   // @ts-expect-error The handler below asks for a Buffer, and this factory delivers a Uint8Array.
   () => portableFactory,

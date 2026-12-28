@@ -15,7 +15,7 @@
 \* Mapping: Publish is receiveQosOne. held is the key set of inboundExchanges. received and released hold the keys whose
 \* value is acknowledged and released. limit is the Receive Maximum, and TLC checks 1 and 2. Turn is deliver, called
 \* from receiveQosOne or startInbound, and the start of deliverQosTwo, which reads phase. Start is deliverQosTwo calling
-\* begin and onQosTwoMessage. Hold is deliverQosTwo waiting for outcome. HandlerSuccess is delivered and the start of
+\* begin and onMessage. Hold is deliverQosTwo waiting for outcome. HandlerSuccess is delivered and the start of
 \* the PUBREC write, and HandlerFailure is failed, both in deliverQosTwo. ReceivedSettled is its finally block. Release
 \* is receiveRelease, which calls release. Complete is advanceExchange and the start of the PUBCOMP write, and
 \* CompleteSettled is that write settled in answer. Stop is disconnect. Drop ends the connection while a handler may

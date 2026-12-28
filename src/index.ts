@@ -30,8 +30,8 @@ export type {
   SessionEndObserver,
   SubscribeOptions,
   SubscribeResult,
-  SubscriptionHandler,
-  SubscriptionMessage,
+  MessageHandler,
+  ReceivedMessage,
   UncertainPublication,
   UnsubscribeResult,
 } from './session.js';
@@ -44,7 +44,7 @@ export type {
   SubscriptionIntent,
   SubscriptionRestore,
 } from './reconnect.js';
-export type { NodeMessage, NodeQosOneMessage, NodeQosTwoMessage } from './nodeMessage.js';
+export type { NodeMessage } from './nodeMessage.js';
 export type { MessageProperties } from './messageProperties.js';
 export type { UserProperty } from './codec.js';
 export type { WillOptions } from './will.js';

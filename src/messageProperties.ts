@@ -19,6 +19,8 @@ export interface PublishMessage<Bytes extends Uint8Array = Uint8Array> extends M
   topic: string;
   payload: Bytes;
   qos: 0;
+  /** QoS 0 has no Packet Identifier. The key is absent, and this lets a handler for every QoS read it. */
+  messageId?: never;
   dup: false;
   retain: boolean;
 }

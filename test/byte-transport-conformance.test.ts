@@ -14,7 +14,7 @@ import { portablePlatform } from '../src/portablePlatform.js';
 import { createByteClient, type ByteClientOptions } from '../src/transportCore.js';
 import { createTransportClient } from '../src/index.js';
 import type { ClientSession } from '../src/session.js';
-import type { PublishMessage } from '../src/messageProperties.js';
+import type { ReceivedMessage } from '../src/session.js';
 import type { ReadonlyBytes, ReadonlyDeep } from '../src/util/bytes.js';
 import { entryAt } from './experiments/entry.js';
 
@@ -231,7 +231,7 @@ describe.each(platforms)('the core over %s', (_name, makePeer, platform, buffers
     const payloadsAreBuffers: boolean[] = [];
     const client = await connectWith(peer.transport, {
       clientId: 'conformance',
-      onMessage(message: ReadonlyDeep<PublishMessage>) {
+      onMessage(message: ReadonlyDeep<ReceivedMessage>) {
         messages.push(message.topic + '=' + Buffer.from(message.payload).toString());
         payloadsAreBuffers.push(Buffer.isBuffer(message.payload));
       },

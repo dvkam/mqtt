@@ -65,7 +65,7 @@ function watched(
   const returns: PageReturn[] = [];
   const client = createReconnectingClient<ByteClientOptions>(
     (options: ReadonlyDeep<ByteClientOptions>) => createTransportClient(peer.transport, options),
-    { clientId: 'lifecycle', onQosOneMessage() {}, ...factory },
+    { clientId: 'lifecycle', onMessage() {}, ...factory },
     {
       initialDelayMs: 1000,
       maxDelayMs: 1000,

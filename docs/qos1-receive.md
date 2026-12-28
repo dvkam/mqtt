@@ -1,6 +1,6 @@
 # Inbound QoS 1 delivery
 
-Set `onQosOneMessage` when creating a supported TCP, Node WebSocket, browser or portable packet client, or [one handler for every message](#a-message-without-a-handler). Request QoS 1 with `subscribe(topic, { qos: 1 })`. The broker can grant QoS 0. Set `onMessage` too if the application handles those deliveries. Both handlers receive their respective QoS even if they share a topic.
+Set `onMessage` when creating a TCP, Node WebSocket, browser or custom transport client, and request QoS 1 with `subscribe(topic, { qos: 1 })`. The handler receives the messages of every QoS, and `message.qos` says which one it was. The broker can grant QoS 0, and a publisher can send at QoS 0, so expect both.
 
 ```ts
 import { createTcpClient } from 'mqtt';
@@ -8,7 +8,7 @@ import { createTcpClient } from 'mqtt';
 const client = await createTcpClient({
   host: 'localhost',
   clientId: 'reader',
-  async onQosOneMessage(message) {
+  async onMessage(message) {
     await saveReading(message.topic, message.payload);
   },
 }).connect();
@@ -16,11 +16,11 @@ const client = await createTcpClient({
 await client.subscribe('sensors/+/temperature', { qos: 1 });
 ```
 
-Node handlers receive a `Buffer`. Browser handlers receive a `Uint8Array`. The QoS 1 callback also receives a numeric `messageId` and boolean `dup`. `QosOneMessage` and `SubscribeOptions` are exported types. The QoS 0 callback keeps its existing payload and QoS types. Both callbacks receive the [flat message fields](public-types.md#received-message-fields).
+Node handlers receive a `Buffer`. Browser handlers receive a `Uint8Array`. The message has the [flat message fields](public-types.md#received-message-fields). At QoS 1 and QoS 2 `messageId` is a number, and `dup` is true when the broker sent the message again. At QoS 0 `messageId` is absent and `dup` is false. `if (message.qos !== 0)` tells TypeScript that `messageId` is there.
 
 ## Flow control
 
-The client sends a Receive Maximum in CONNECT, 16 by default. The broker sends up to that many publications before it waits for an acknowledgment. Set `receiveMaximum`, an integer from 1 to 65,535, to change it. The client sends PUBACK after the handler returns or fulfills. The operation deadline covers the handler and PUBACK write. Control packets and QoS 0 callbacks can proceed while the handler waits. Incoming IDs are scoped to the broker-to-client direction, so an outgoing exchange may hold the same number. The broker can reuse an ID after PUBACK. The new delivery still reaches the handler when its DUP flag is set. [MQTT 5 sections 2.2.1, 3.1.2.11, 4.3.2, 4.6 and 4.9](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)
+The client sends a Receive Maximum in CONNECT, 16 by default. The broker sends up to that many publications before it waits for an acknowledgment. Set `receiveMaximum`, an integer from 1 to 65,535, to change it. The client sends PUBACK after the handler returns or fulfills. The operation deadline covers the handler and PUBACK write. Control packets and QoS 0 messages can proceed while the handler waits, so `onMessage` can run for a QoS 0 message at that time. Incoming IDs are scoped to the broker-to-client direction, so an outgoing exchange may hold the same number. The broker can reuse an ID after PUBACK. The new delivery still reaches the handler when its DUP flag is set. [MQTT 5 sections 2.2.1, 3.1.2.11, 4.3.2, 4.6 and 4.9](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)
 
 A QoS 1 publication can arrive with successful CONNACK while the local CONNECT write is settling. The session keeps such publications, up to the Receive Maximum, and delivers them at activation. The handler can run before the connection promise resolves.
 
@@ -47,7 +47,7 @@ QoS 1 delivers at least once. The client keeps no record of inbound QoS 1 messag
 
 ## A message without a handler
 
-A QoS 1 or QoS 2 message can arrive that no handler takes. It then comes from a subscription that this client did not make, because `subscribe()` rejects a QoS above the handlers. The broker assigned that subscription, or another program made it under the same Client Identifier.
+A QoS 1 or QoS 2 message can arrive that no handler takes. It then comes from a subscription that this client did not make, because `subscribe()` at QoS 1 or QoS 2 needs `onMessage` in the client options. The broker assigned that subscription, or another program made it under the same Client Identifier.
 
 MQTT-4.5.0-2 reads "The Client MUST acknowledge any Publish packet it receives according to the applicable QoS rules regardless of whether it elects to process the Application Message that it contains". The session goes on in both cases, and the client answers as follows.
 
@@ -56,34 +56,17 @@ MQTT-4.5.0-2 reads "The Client MUST acknowledge any Publish packet it receives a
 | QoS 1 | The client refuses it with PUBACK and reason code 0x83, Implementation specific error. MQTT 5 section 3.4.2.1 describes that code as "The PUBLISH is valid but the receiver is not willing to accept it." | `{ kind: 'refused', qos: 1 }` |
 | QoS 2 | The client accepts it with PUBREC, finishes the exchange and drops the message. | `{ kind: 'dropped', qos: 2 }` |
 
-Either message is lost for this client. MQTT-4.4.0-2 forbids the broker to send a refused one again, and an accepted one is finished. No answer in MQTT 5 makes a broker keep one message for later. Set `onUnhandledMessage` to receive these messages. If you do not set it, set [`onDiagnostic`](recipes/using-logs-to-debug.md) to learn that messages were lost.
+Either message is lost for this client. MQTT-4.4.0-2 forbids the broker to send a refused one again, and an accepted one is finished. No answer in MQTT 5 makes a broker keep one message for later. Set `onMessage` to receive these messages. If you do not set it, set [`onDiagnostic`](recipes/using-logs-to-debug.md) to learn that messages were lost.
 
-```ts
-import { createTcpClient } from 'mqtt';
+`onMessage` in the client options receives each message that no [subscription handler](subscription-handlers.md) takes. The option also decides what the client can subscribe to.
 
-const client = await createTcpClient({
-  host: 'localhost',
-  clientId: 'reader',
-  async onUnhandledMessage(message) {
-    await saveReading(message.topic, message.payload);
-  },
-}).connect();
-
-await client.subscribe('sensors/+/temperature', { qos: 2 });
-```
-
-`onUnhandledMessage` receives each message that no other handler takes, at every QoS, and `message.qos` says which one it was. It takes the place of each of `onMessage`, `onQosOneMessage` and `onQosTwoMessage` that you leave out, so it can also be the only handler of a client. The client acknowledges a message after the handler returned or its promise fulfilled, as it does for the other handlers.
-
-The handlers also set the highest QoS that `subscribe()` accepts.
-
-| Handlers in the client options | Highest QoS of `subscribe()` | A message that no subscription handler takes |
+| `onMessage` in the client options | Highest QoS of `subscribe()` | A message that no subscription handler takes |
 | --- | --- | --- |
-| None, or only `onMessage` | 0 | QoS 1 is refused, and QoS 2 is accepted and dropped |
-| `onQosOneMessage` | 1 | QoS 2 is accepted and dropped |
-| `onQosOneMessage` and `onQosTwoMessage` | 2 | Goes to the handler for its QoS |
-| `onUnhandledMessage`, alone or with others | 2 | Goes to the handler for its QoS, or else to `onUnhandledMessage` |
-| `onQosTwoMessage` without `onQosOneMessage` and without `onUnhandledMessage` | None. `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens, because a QoS 2 subscription also delivers QoS 1 publications. | |
-| A QoS 1, QoS 2 or `onUnhandledMessage` option that is neither a function nor undefined, such as `null` | None. `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. | |
+| Set | 2 | Goes to `onMessage` |
+| Absent | 0 | QoS 1 is refused, and QoS 2 is accepted and dropped |
+| Neither a function nor undefined, such as `null` | None. `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. | |
+
+A subscription at QoS 1 or QoS 2 needs the option also when it has a handler of its own. The broker can send a message before SUBACK and after UNSUBSCRIBE (MQTT 5 sections 3.8.4 and 3.10.4), when the subscription handler does not take it.
 
 A QoS 0 message without a handler is dropped, because QoS 0 has no acknowledgment.
 
@@ -101,14 +84,14 @@ MQTT-3.2.0-1 reads "The Server MUST send a CONNACK with a 0x00 (Success) Reason 
 
 ### Resumed sessions
 
-A broker session that resumes still has its subscriptions, so the broker delivers at their granted QoS as soon as it sent CONNACK. The [session state](reconnect.md#resuming-the-session) records the highest QoS at which the broker can deliver to the session. That is the highest QoS that a SUBACK granted or that a SUBSCRIBE without a SUBACK requested. A connection with `cleanStart: false` whose handlers are below that QoS rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. A CONNACK with Session Present false resets the record. A connection with Clean Start true skips the check, because the broker then discards the subscriptions. An unsubscribe does not lower the record.
+A broker session that resumes still has its subscriptions, so the broker delivers at their granted QoS as soon as it sent CONNACK. The [session state](reconnect.md#resuming-the-session) records the highest QoS at which the broker can deliver to the session. That is the highest QoS that a SUBACK granted or that a SUBSCRIBE without a SUBACK requested. When it is above 0, a connection with `cleanStart: false` and without `onMessage` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. A CONNACK with Session Present false resets the record. A connection with Clean Start true skips the check, because the broker then discards the subscriptions. An unsubscribe does not lower the record.
 
-A client that continues the session of an earlier process with [`adoptBrokerSession`](reconnect.md#a-session-that-the-state-does-not-hold) needs `onUnhandledMessage`, or both `onQosOneMessage` and `onQosTwoMessage`, because no packet tells it which subscriptions that session holds. `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens without them. The record of an adopted session starts at QoS 2, so a later connection with the same state needs them too.
+A client that continues the session of an earlier process with [`adoptBrokerSession`](reconnect.md#a-session-that-the-state-does-not-hold) needs `onMessage`, because no packet tells it which subscriptions that session holds. `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens without it. The record of an adopted session starts at QoS 2, so a later connection with the same state needs it too.
 
-The client asks for the handlers before it connects because a message that it refuses or drops does not come again.
+The client asks for the handler before it connects because a message that it refuses or drops does not come again.
 
-Two kinds of subscription stay unknown to the state. One is made by another program under the same Client Identifier while the state holds the session. The other is assigned by the broker itself. When the client has [no handler](#a-message-without-a-handler) for a message of such a subscription, it refuses the message at QoS 1 and drops it at QoS 2. Give each program its own Client Identifier, and set `onUnhandledMessage` when the broker assigns subscriptions.
+Two kinds of subscription stay unknown to the state. One is made by another program under the same Client Identifier while the state holds the session. The other is assigned by the broker itself. When the client has [no handler](#a-message-without-a-handler) for a message of such a subscription, it refuses the message at QoS 1 and drops it at QoS 2. Give each program its own Client Identifier, and set `onMessage` when the broker assigns subscriptions.
 
 ## Verification
 
-Fixed wire vectors cover CONNECT Receive Maximum, QoS 1 SUBSCRIBE and DISCONNECT 0x93. Scripted peers cover separate ID directions, opening delivery, held handlers and writes, overflow, failures and the graceful-close fence. `test/receive-maximum.test.ts` covers the option, the order of handlers and acknowledgments, the limit and the waiting publications at a close, for QoS 1, QoS 2 and both together. Packed Mosquitto fixtures verify that ping still succeeds with the first handler held, then confirm the second QoS 1 delivery after release. The DOM-only type fixture checks that the browser callback and subscription types compile without Node declarations. `test/unhandled-message.test.ts` covers `onUnhandledMessage` and refused messages. `test/inbound-acknowledgement.test.ts` covers a message without a handler for each handler set, over a scripted transport and over the TCP, Node WebSocket and browser clients. It also covers each packet before CONNACK and the granted QoS in the session state.
+Fixed wire vectors cover CONNECT Receive Maximum, QoS 1 SUBSCRIBE and DISCONNECT 0x93. Scripted peers cover separate ID directions, opening delivery, held handlers and writes, overflow, failures and the graceful-close fence. `test/receive-maximum.test.ts` covers the option, the order of handlers and acknowledgments, the limit and the waiting publications at a close, for QoS 1, QoS 2 and both together. Packed Mosquitto fixtures verify that ping still succeeds with the first handler held, then confirm the second QoS 1 delivery after release. The DOM-only type fixture checks that the browser callback and subscription types compile without Node declarations. `test/unhandled-message.test.ts` covers `onMessage` at every QoS and refused messages. `test/inbound-acknowledgement.test.ts` covers a message without a handler over a scripted transport and over the TCP, Node WebSocket and browser clients. It also covers each packet before CONNACK and the granted QoS in the session state.

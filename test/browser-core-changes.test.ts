@@ -86,16 +86,17 @@ test('a QoS 0 PUBLISH with DUP set is a protocol error answered with DISCONNECT 
   });
 });
 
-test('a QoS 2 PUBLISH without a QoS 1 or QoS 2 handler gets PUBREC and the next message arrives', async () => {
+test('a QoS 2 PUBLISH without onMessage gets PUBREC and the session continues', async () => {
   vi.stubGlobal('WebSocket', ScriptedSocket);
-  const onMessage = vi.fn<(message: unknown) => void>();
-  const client = await createBrowserClient({ ...options, onMessage }).connect();
+  const client = await createBrowserClient(options).connect();
   ScriptedSocket.instance.receive([0x34, 6, 0, 1, 97, 0, 1, 0, 0x30, 5, 0, 1, 97, 0, 98]);
   await vi.waitFor(() => {
     expect(ScriptedSocket.instance.sent[ScriptedSocket.instance.sent.length - 1]).toEqual([0x50, 2, 0, 1]);
   });
   expect(client.connection.maximumQos).toBe(2);
-  expect(onMessage).toHaveBeenCalledTimes(1);
+  const ping = client.ping();
+  ScriptedSocket.instance.receive([0xd0, 0]);
+  await expect(ping).resolves.toBeUndefined();
 });
 
 test.each([
