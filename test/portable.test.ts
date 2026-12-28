@@ -351,27 +351,16 @@ test('retirement during the active diagnostic rejects the connection with its fi
 
 test.each([1, 2] as const)('a transport that throws from send for a QoS %i publication ends the session once', async (qos) => {
   const broker = peer();
-  const writes: string[] = [];
+  const client = await connectPortable(broker.transport, { clientId: 'throwing-send' });
   const fault = new Error('writer fault');
-  let closes = 0;
-  const transport: PacketTransport = {
-    ...broker.transport,
-    // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost developer experience. The test needs a send that throws in the call, and an async function would return a rejected promise.
-    send(packet) {
-      writes.push(packet.cmd);
-      if (packet.cmd === 'publish') throw fault;
-      return broker.transport.send(packet);
-    },
-    async close(force) {
-      closes++;
-      await broker.transport.close(force);
-    },
-  };
-  const client = await connectPortable(transport, { clientId: 'throwing-send' });
+  const close = vi.spyOn(broker.transport, 'close');
+  const send = vi.spyOn(broker.transport, 'send').mockImplementation(() => {
+    throw fault;
+  });
   await expect(client.publish('a', '', { qos })).rejects.toBe(fault);
   await expect(client.publish('b', '', { qos })).rejects.toBe(fault);
-  expect(writes.filter((cmd) => cmd === 'publish')).toHaveLength(1);
-  expect(closes).toBe(1);
+  expect(send.mock.calls).toMatchObject([[{ cmd: 'publish', topic: 'a' }]]);
+  expect(close).toHaveBeenCalledTimes(1);
 });
 
 test('a synchronous send failure reaches the session before diagnostics', async () => {
