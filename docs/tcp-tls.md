@@ -38,7 +38,7 @@ The adapter forwards these options by name and always verifies the broker's cert
 
 Write an IPv6 address without brackets in `host`, for example `::1`. A URL for `createWebSocketClient` needs them, as in `wss://[::1]:8084`. The certificate must list the address as an IP address in its subject alternative names. A certificate that only has the DNS name of the broker fails with `ERR_TLS_CERT_ALTNAME_INVALID`. For TCP, set `servername` to that DNS name to check the certificate against it.
 
-An address sends no SNI, because [RFC 6066 section 3](https://www.rfc-editor.org/rfc/rfc6066#section-3) allows only DNS names there. A broker that picks its certificate by server name then uses its default one.
+An address sends no SNI, because [RFC 6066 section 3](https://www.rfc-editor.org/rfc/rfc6066#section-3) allows only DNS names there. A broker that picks its certificate by server name can then use its default one or refuse the connection.
 
 ## Trust a private CA
 

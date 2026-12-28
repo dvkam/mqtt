@@ -1,3 +1,4 @@
+import { once } from 'node:events';
 import { createServer as createHttpsServer } from 'node:https';
 import tls from 'node:tls';
 import { describe, expect, test } from 'vitest';
@@ -26,10 +27,7 @@ function describeArrival(socket: Readonly<Pick<tls.TLSSocket, 'remoteAddress'>>)
   return { address: socket.remoteAddress, serverName: 'servername' in socket ? socket.servername : undefined };
 }
 
-async function listen(server: Readonly<Pick<tls.Server, 'listen' | 'address'>>, host: string): Promise<number> {
-  await new Promise<void>((resolve) => {
-    server.listen(0, host, resolve);
-  });
+function portOf(server: Readonly<Pick<tls.Server, 'address'>>): number {
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('Expected a TCP address');
   return address.port;
@@ -48,7 +46,9 @@ async function tcpBroker(certificate: Certificate, address: string) {
       socket.write(connack);
     });
   });
-  const port = await listen(server, address);
+  server.listen(0, address);
+  await once(server, 'listening');
+  const port = portOf(server);
   return {
     arrivals,
     connect: async (host: string, servername?: string) =>
@@ -73,7 +73,9 @@ async function webSocketBroker(certificate: Certificate, address: string) {
       socket.send(connack);
     });
   });
-  const port = await listen(server, address);
+  server.listen(0, address);
+  await once(server, 'listening');
+  const port = portOf(server);
   return {
     arrivals,
     connect: async (host: string) =>
