@@ -11,11 +11,12 @@ The client keeps a reference to a `Uint8Array` payload and to Correlation Data, 
 
 ## Options
 
-`PublishOptions` holds the QoS, a cancellation signal, the retain flag and the MQTT 5 PUBLISH properties. An omitted property is not sent.
+`PublishOptions` holds the QoS, the admission policy, a cancellation signal, the retain flag and the MQTT 5 PUBLISH properties. An omitted property is not sent.
 
 | Option | Type | Sent as |
 | --- | --- | --- |
-| `qos` | `0` or `1` | The PUBLISH QoS. Defaults to 0. |
+| `qos` | `0`, `1` or `2` | The PUBLISH QoS. Defaults to 0. |
+| `wait` | `boolean` | A local option. Set it to true to [wait for publication capacity](outgoing-admission.md#waiting-for-admission). Defaults to false. |
 | `signal` | `AbortSignal` | Not sent. See [cancellation](#cancellation). |
 | `retain` | `boolean` | The RETAIN flag. The broker keeps the message for later subscribers. |
 | `payloadFormatIndicator` | `0` or `1` | 1 marks the payload as UTF-8 text. |
@@ -68,4 +69,4 @@ The publication byte limit, `maxPendingPublishBytes`, counts the whole PUBLISH, 
 
 ## Cancellation
 
-The signal must be an AbortSignal, from any realm. A signal that is already aborted rejects the call with the signal's reason, and nothing is sent. At QoS 1, a later abort withdraws a publication that is still queued. At QoS 0, the client writes the PUBLISH at once, so a later abort has no effect. [QoS 1 publishing](qos1-publish.md)
+The signal must be an AbortSignal, from any realm. A signal that is already aborted rejects the call with the signal's reason, and nothing is sent. At any QoS, a later abort withdraws a call waiting for admission. Once admitted, a QoS 0 write ignores later aborts. At QoS 1 and 2, an abort withdraws a queued publication. After dispatch, the exchange continues and only the caller stops waiting. [QoS 1 publishing](qos1-publish.md)

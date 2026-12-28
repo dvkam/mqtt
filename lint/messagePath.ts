@@ -15,7 +15,7 @@ export const messagePath: Readonly<Record<string, readonly string[]>> = {
     'answer',
   ],
   'src/publication.ts': ['capturePublication'],
-  'src/publicationAdmission.ts': ['reserve'],
+  'src/publicationAdmission.ts': ['reserve', 'fits', 'admit', 'queue', 'wake', 'remove'],
   'src/qosZeroWrites.ts': ['run'],
   'src/outboundQosOne.ts': [
     'enqueue',

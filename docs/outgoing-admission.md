@@ -1,17 +1,31 @@
 # Outgoing publication admission
 
-The supported TCP, Node WebSocket, browser and custom byte transport clients limit outstanding QoS 0 sends and queued or active QoS 1 publications in one pool. They reject excess work before calling the packet transport, encoding the payload or creating an operation timer. A QoS 1 request that fits the pool can wait for broker quota.
+The TCP, Node WebSocket, browser and custom byte transport clients share one pool for QoS 0 writes and queued or active QoS 1 and QoS 2 publications. By default, `publish()` rejects with `ERR_MQTT_CAPACITY` when the pool has no room. Pass `wait: true` to wait for room instead.
+
+```ts
+await session.publish('meter/1', '42', { qos: 1, wait: true, signal });
+```
 
 | Option | Default | Meaning |
 | --- | ---: | --- |
-| maxPendingPublishes | 32 | Maximum pending publications |
-| maxPendingPublishBytes | 1048576 | Sum of their complete MQTT 5 PUBLISH wire sizes |
+| `maxPendingPublishes` | 32 | Maximum admitted publications |
+| `maxPendingPublishBytes` | 1,048,576 | Sum of their complete MQTT 5 PUBLISH wire sizes in bytes |
+| `maxWaitingPublishes` | 1,024 | Maximum calls waiting to enter the pool |
+| `maxWaitingPublishBytes` | 1,048,576 | Sum of the waiting calls' PUBLISH wire sizes in bytes |
 
-Both options must be positive safe integers. Each factory validates and captures them when connect starts, before acquiring a socket. The custom client validates before registering its transport listener. Later changes to the caller's options do not change admission.
+Each limit must be a positive safe integer. Each factory validates and captures the limits when connecting, before opening the transport. Later changes to the caller's options have no effect.
 
-For example, pass `maxPendingPublishes: 8` and `maxPendingPublishBytes: 262144` alongside the existing factory options to permit up to eight unsettled sends within 256 KiB. Each publication must fit both limits. A capacity rejection is an `MqttError` with code `ERR_MQTT_CAPACITY` and `fatal: false`. It leaves the session active. An established terminal failure or an already-started disconnect keeps its existing precedence.
+## Waiting for admission
 
-The byte count includes the first header byte, Remaining Length encoding, two-byte Topic Name length, UTF-8 Topic Name, the property section with its length and the payload. QoS 1 adds two identifier bytes. The client encodes a string payload once, before admission, and counts the encoded bytes. A string with more code units than the byte limit is rejected with `ERR_MQTT_CAPACITY` without encoding it. A string with an unpaired surrogate is rejected with `ERR_MQTT_INVALID_ARGUMENT`. Ordinary topic validation still occurs first.
+When a place and enough bytes are available, both modes reserve them in the calling turn. Otherwise a call with `wait: true` joins a queue. Only the oldest waiter can take the next place. Even a smaller call waits behind it. A call without `wait: true` rejects while anyone is waiting. The order is the order of admission. Broker quota and [resends](qos1-publish.md) can still delay a write. The [native write budget](native-write-reserve.md) can still reject it.
+
+A waiting call holds no publication slot, broker quota, Packet Identifier or operation timer. Aborting its signal removes it and rejects with the signal's reason. Use `AbortSignal.timeout(ms)` to bound the wait. Once admitted, the usual [cancellation rules](publishing.md#cancellation) apply. A valid `disconnect()` rejects waiters with `ERR_MQTT_CLOSING` even when it drains active exchanges. A session failure rejects them with the session's error. A reconnecting client does not transfer them to a new connection.
+
+If either waiting limit would be exceeded, the call rejects with `ERR_MQTT_CAPACITY` and `fatal: false`. A packet larger than the pending byte limit or the broker's Maximum Packet Size rejects at once even with `wait: true`. The waiting limits apply only when the call needs to queue.
+
+The two pools together hold at most `maxPendingPublishes + maxWaitingPublishes` publications and `maxPendingPublishBytes + maxWaitingPublishBytes` bytes of PUBLISH data measured on the wire. The defaults give 1,056 publications and 2 MiB. This bounds the encoded data. Promises, signals, property objects, application strings and the backing buffers of byte views also take memory. A small view can keep a larger buffer alive. Keep the payload and Correlation Data unchanged until the promise settles.
+
+The byte count includes the first header byte, Remaining Length encoding, two-byte Topic Name length, UTF-8 Topic Name, the property section with its length and the payload. QoS 1 and 2 add two identifier bytes. The client encodes a string payload once, before admission, and counts the encoded bytes. A string with more code units than the byte limit is rejected with `ERR_MQTT_CAPACITY` without encoding it. A string with an unpaired surrogate is rejected with `ERR_MQTT_INVALID_ARGUMENT`. Ordinary topic validation still occurs first.
 
 ## Maximum Packet Size
 
@@ -21,10 +35,8 @@ The client sends CONNECT before CONNACK arrives, so the limit does not apply to 
 
 [Outbound Topic Aliases](outbound-topic-aliases.md) do not change publication admission. The client still counts a PUBLISH with its full topic and no alias. The native write budget counts the actual encoded frame.
 
-A reservation starts synchronously before transport work, including reentrant callbacks. For QoS 0 it ends when that actual send promise settles or the send throws. QoS 1 retains its reservation through queueing, actual send and matching acknowledgment. The [QoS 1 guide](qos1-publish.md) covers cancellation and teardown. A timeout retires the session while a still-pending send keeps its reservation. A late completion releases only its original reservation. Applications can retry after capacity returns and create a new factory after terminal failure.
+A reservation starts synchronously before transport work, including reentrant callbacks. For QoS 0 it ends when that actual send promise settles or the send throws. QoS 1 and 2 retain their reservations through queueing, the actual send and the acknowledgment exchange. The [QoS 1 guide](qos1-publish.md) covers cancellation and teardown. A timeout retires the session while a still-pending send keeps its reservation. A late completion releases only its original reservation. Applications can retry after capacity returns and create a new factory after terminal failure.
 
-Publication reservations do not consume the client's subscription registry, unnumbered ping slot or disconnect path. A full publication pool therefore permits core control work. Native TCP and WebSocket writes retain their existing ordering; this change adds no scheduler and lets no control packet overtake a partial native write.
+Publication reservations do not consume the client's subscription registry, unnumbered ping slot or disconnect path. A full publication pool therefore permits core control work. A control packet cannot overtake a partial native write.
 
 Browser sends settle after native admission, so browser-owned queued bytes can outlive their publication reservations. The separate [native write budget and control reserve](native-write-reserve.md) uses each supported adapter's observed queue. TCP callbacks, custom transport promises, native buffers, application-held strings and total process memory are distinct quantities. Custom adapters must report send settlement at their documented boundary.
-
-Native admission now preserves control headroom for the supported clients. Broader QoS ordering and the sustained mixed-packet soak remain under [#11](https://github.com/dvkam/mqtt/issues/11). Existing 8 MiB packed EOF validation opts into 16 MiB publication and native budgets to preserve that workload. It still asserts truncation and teardown rather than exercising the default admission limits. No performance claim or new benchmark measurement accompanies this change.

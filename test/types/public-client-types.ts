@@ -86,6 +86,8 @@ export type WebSocketPasswordMatchesTcp = RequireTrue<
 export const textPasswordTcp = createTcpClient({
   host: 'broker.example',
   clientId: 'text-password',
+  maxWaitingPublishes: 16,
+  maxWaitingPublishBytes: 32_768,
   username: 'u',
   password: 'secret',
 });
@@ -105,7 +107,9 @@ export type PublishOptionsCarryProperties = RequireTrue<
 >;
 
 export async function publishWithProperties(session: Readonly<ClientSession>, signal: Readonly<AbortSignal>): Promise<void> {
-  await session.publish('bytes', Buffer.from([1, 2]), { signal });
+  await session.publish('bytes', Buffer.from([1, 2]), { signal, wait: true });
+  // @ts-expect-error Waiting is a boolean choice.
+  await session.publish('bytes', '', { wait: 1 });
   await session.publish('reply', 'text', {
     qos: 1,
     retain: true,

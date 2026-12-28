@@ -466,10 +466,14 @@ test('holds actual-send bytes through terminal cleanup and removes the cancellat
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The spy calls the original `PublicationAdmission.reserve` on `this` with `reserve.call(this)`, and `reserve` changes the object it is called on, which is the state this test fills. The rule accepts only a read-only type, and that would be false for this parameter.
     this: PublicationAdmission,
     topic,
-    payload,
+    payloadBytes,
+    propertyBytes,
     qos,
+    wait,
+    signal,
   ) {
-    const release = reserve.call(this, topic, payload, qos);
+    const release = reserve.call(this, topic, payloadBytes, propertyBytes, qos, wait, signal);
+    if (typeof release !== 'function') throw new Error('Expected immediate admission');
     return () => {
       released();
       release();
