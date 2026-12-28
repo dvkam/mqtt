@@ -171,6 +171,8 @@ See the [browser client profile](https://github.com/dvkam/mqtt/blob/main/docs/br
 
 ## Supported profile and limits
 
+[Supported platforms](https://github.com/dvkam/mqtt/blob/main/docs/support.md) lists the versions of Node, browsers, brokers and tools that CI checks. The [changelog](https://github.com/dvkam/mqtt/blob/main/CHANGELOG.md) lists what each release changes.
+
 The [implemented MQTT 5 profile and requirements ledger](https://github.com/dvkam/mqtt/blob/main/docs/mqtt5-profile.md) lists supported transports, options, error responses, pre-CONNACK and MQTT 3.1.1 refusal matrices, and clause-by-clause test owners.
 
 The [deadline guide](https://github.com/dvkam/mqtt/blob/main/docs/deadlines.md) defines timeout validation, captured settings and the limits of relative operation budgets.

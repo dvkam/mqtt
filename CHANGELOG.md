@@ -1,0 +1,22 @@
+# Changelog
+
+Each release lists what an application notices: new features, changed behavior and fixed bugs. While the version starts with 0, a minor release can change the public API. An entry then says what to change in the application.
+
+## Unreleased
+
+Nothing is on npm yet. The first release will contain the following.
+
+- MQTT 5 over TCP, TLS and WebSocket in Node, over WebSocket in browsers, and over a custom byte transport.
+- Publishing and subscribing at QoS 0, 1 and 2, with retain, a Will, User Properties, Topic Aliases and the other PUBLISH properties.
+- A handler for each subscription, with the subscription options of MQTT 5.
+- Automatic Keep Alive, reconnecting with restored subscriptions, and resuming an MQTT session within one process.
+- Limits in items and bytes for every queue, and `publish(..., { wait: true })` to wait for a free place.
+- `MqttError` with a stable `code` for every error that the client creates.
+- An encoder and a decoder for MQTT 5 packets without a client.
+- No runtime dependency. `mqtt/ws` needs the optional peer `ws`.
+
+Known limits:
+
+- MQTT 3.1.1, enhanced authentication and automatic server redirects are not supported.
+- A session does not survive a process restart. [#14](https://github.com/dvkam/mqtt/issues/14) tracks that.
+- [The profile](docs/mqtt5-profile.md) lists each rule of MQTT 5 with its status.

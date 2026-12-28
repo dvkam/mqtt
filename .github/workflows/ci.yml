@@ -139,6 +139,9 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/mqtt-artifact"
           pnpm pack --pack-destination "$RUNNER_TEMP/mqtt-artifact"
+      # Shows what a release would contain. A dry run needs no account and uploads nothing.
+      - name: Dry-run the npm release
+        run: npm publish --dry-run --tag next "$RUNNER_TEMP"/mqtt-artifact/*.tgz
       - uses: actions/upload-artifact@v7
         with:
           name: mqtt-tarball
