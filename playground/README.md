@@ -5,6 +5,8 @@ Use this page to try the packed client in either mode.
 - **Scripted broker in the page.** A small broker runs inside the page through `createTransportClient` from `mqtt/portable`. No server is needed. It rejects shared subscriptions, as the browser client does. It grants other valid subscriptions with their MQTT 5 options and sends no more unacknowledged messages than the Receive Maximum of the page allows. It keeps retained messages until the page closes and publishes the Will when a connection ends without a normal DISCONNECT. At QoS 1 and 2 it refuses `playground/refused` with reason 0x87 and never acknowledges `playground/unacknowledged`.
 - **Local broker over WebSocket.** The page connects with `createBrowserClient` from `mqtt/browser`. `mosquitto.conf` here starts a WebSocket listener on 127.0.0.1:18900.
 
+For a broker that requires a login, use the user name and password fields. The client does not support [enhanced authentication](../docs/connack-agreement.md).
+
 The `mqtt` client library also supports session `resume`, as [the reconnect guide](../docs/reconnect.md#resuming-the-session) describes. This page does not use it, so each connection starts a new session. An automatic reconnect restores the filters. An explicit disconnect clears them.
 
 ## Panels

@@ -109,6 +109,16 @@ export interface SessionOptions {
   adoptBrokerSession?: boolean;
 }
 
+// A JavaScript caller can request enhanced authentication even though the types omit it. Sending CONNECT
+// without the requested method would silently change how the client authenticates.
+function checkAuthentication(options: object): void {
+  if (
+    ('authenticationMethod' in options && options.authenticationMethod !== undefined) ||
+    ('authenticationData' in options && options.authenticationData !== undefined)
+  )
+    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT enhanced authentication is not supported');
+}
+
 /** A value that MQTT cannot encode fails here, before the transport opens, because no later attempt can send it either. */
 function checkConnectString(value: unknown, name: 'clientId' | 'username'): void {
   if (typeof value !== 'string' || !validateMqttString(value))
@@ -243,6 +253,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   let sessionOptions: ReturnType<typeof captureSessionOptions>;
   let aliasMaximum: number;
   try {
+    checkAuthentication(options);
     keepAlive = resolveKeepAlive(options.keepAlive);
     receiveMaximum = resolveReceiveMaximum(options.receiveMaximum);
     checkConnectString(clientId, 'clientId');

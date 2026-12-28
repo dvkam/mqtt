@@ -141,6 +141,19 @@ test('active AUTH retires a pending ping and blocks the suffix with one error', 
   expect(peer.sent).toEqual(['connect', 'pingreq', 'disconnect']);
 });
 
+test('a late AUTH after disconnect cannot replace the session outcome', async () => {
+  const peer = decodedPeer();
+  const onSessionEnd = vi.fn<() => void>();
+  const opening = connectPortable(peer.transport, { clientId: 'named', onSessionEnd });
+  peer.receive()?.({ cmd: 'connack', reasonCode: 0, sessionPresent: false });
+  const client = await opening;
+  await client.disconnect();
+  peer.rejectAuth();
+  await Promise.resolve();
+  expect(onSessionEnd).toHaveBeenCalledExactlyOnceWith({ kind: 'disconnect' });
+  expect(peer.sent).toEqual(['connect', 'disconnect']);
+});
+
 test('an empty requested ID preserves a refusal instead of requiring assignment', async () => {
   const peer = decodedPeer();
   const opening = connectPortable(peer.transport, { clientId: '' }).catch((reason: unknown) => reason);
