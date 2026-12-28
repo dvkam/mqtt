@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, globSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
@@ -164,8 +164,9 @@ test('reports a missing file, a missing heading and a path outside the repositor
   ]);
 });
 
+const root = fileURLToPath(new URL('..', import.meta.url));
+
 test('every Markdown link into the repository resolves', () => {
-  const root = fileURLToPath(new URL('..', import.meta.url));
   const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard'], {
     cwd: root,
     encoding: 'utf8',
@@ -176,7 +177,9 @@ test('every Markdown link into the repository resolves', () => {
   for (const path of files)
     for (let folder = posix.dirname(path); folder !== '.'; folder = posix.dirname(folder)) paths.add(folder);
   const documents = new Map(
-    files.filter((path) => path.endsWith('.md')).map((path) => [path, readFileSync(join(root, path), 'utf8')]),
+    files
+      .filter((path) => path.endsWith('.md') || path === 'llms.txt')
+      .map((path) => [path, readFileSync(join(root, path), 'utf8')]),
   );
   expect(documents.has('README.md')).toBe(true);
   expect(brokenLinks(documents, (path) => paths.has(path))).toEqual([]);
@@ -185,4 +188,15 @@ test('every Markdown link into the repository resolves', () => {
     for (const line of emDashLines(contents)) punctuation.push(`${path}:${line} Use a period or a comma.`);
   }
   expect(punctuation).toEqual([]);
+});
+
+test('llms.txt lists the README, the playground and every guide once with its title', () => {
+  const pages = ['README.md', 'playground/README.md', ...globSync('docs/{*,recipes/*}.md', { cwd: root })];
+  const titles = pages.map((page) => {
+    const [, title] = /^# (.+)$/mu.exec(readFileSync(join(root, page), 'utf8')) ?? [];
+    return `[${title ?? 'no title'}](${page.replaceAll('\\', '/')})`;
+  });
+  const index = readFileSync(join(root, 'llms.txt'), 'utf8');
+  const listed = [...index.matchAll(/^- (\[.+?\]\(.+?\.md\))/gmu)].map((match) => match[1]);
+  expect(listed.toSorted()).toEqual(titles.toSorted());
 });

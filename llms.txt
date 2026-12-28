@@ -1,0 +1,76 @@
+# mqtt
+
+> An MQTT 5 client for Node and browsers, written in TypeScript. It is ESM only and has no runtime dependency. The package is a preview and is not on npm under this name: `npm install mqtt` installs MQTT.js, which has a different API.
+
+There is no `connect()` export. Create a factory with `createTcpClient` from `mqtt`, `createWebSocketClient` from `mqtt/ws` or `createBrowserClient` from `mqtt/browser`, and call its `connect()` once. It resolves to a session with `publish`, `subscribe`, `unsubscribe`, `ping` and `disconnect`. `createReconnectingClient` wraps a factory and keeps a connection. Errors that the client creates are `MqttError` values with a stable `code`.
+
+## Start
+
+- [MQTT 5 client rewrite](README.md): installation, one complete example for each platform, defaults and entry points
+- [Running the sample](docs/running-the-sample.md): a local Mosquitto for the examples
+- [First connection and recovery](docs/recipes/first-connection.md): what each failure means and what to do
+- [Moving from MQTT.js](docs/migrate-from-mqttjs.md): the same work in both clients, option by option
+- [MQTT playground](playground/README.md): a browser page with a scripted broker or a local one
+
+## API reference
+
+- [Public client types](docs/public-types.md): every export with its entry points and contract
+- [Public API record](test/public-api.txt): the exact declarations that a consumer can reach
+- [Error codes](docs/errors.md): each `MqttError` code, whether it is fatal, and errors from outside the client
+- [Implemented MQTT 5 profile and requirements ledger](docs/mqtt5-profile.md): supported clauses of the specification with their tests
+
+## Guides
+
+- [Publishing](docs/publishing.md): payloads, retain and the PUBLISH properties
+- [Outbound QoS 1 publishing](docs/qos1-publish.md): acknowledgments, cancellation and disconnecting
+- [Inbound QoS 1 delivery](docs/qos1-receive.md): handlers, acknowledgments and the Receive Maximum
+- [QoS 2 publishing and delivery](docs/qos2.md): both directions
+- [Handlers for one subscription](docs/subscription-handlers.md): a handler for each topic filter
+- [Bounded concurrent subscriptions](docs/concurrent-subscriptions.md): subscription options, limits and results
+- [Reconnecting](docs/reconnect.md): retries, restored subscriptions and resuming the MQTT session
+- [Will messages](docs/will-message.md): a message the broker sends when the connection is lost
+- [Connection and operation deadlines](docs/deadlines.md): timeouts and Keep Alive
+- [Outgoing publication admission](docs/outgoing-admission.md): limits on unfinished publications and `wait: true`
+- [Native write admission and control reserve](docs/native-write-reserve.md): limits on bytes that the socket has not sent
+- [Outbound Topic Aliases](docs/outbound-topic-aliases.md): shorter packets for repeated topics
+- [Inbound publication validation](docs/inbound-publication-validation.md): topic checks and incoming Topic Aliases
+- [Packet and session diagnostics](docs/recipes/using-logs-to-debug.md): logging with `onDiagnostic`
+
+## Transports
+
+- [MQTT over TCP with TLS](docs/tcp-tls.md): private authorities, client certificates, server names and ALPN
+- [TCP packet admission](docs/tcp-packet-input.md): the incoming packet limit over TCP
+- [Node WebSocket packet input](docs/websocket-packet-input.md): message and packet limits over WebSocket
+- [WebSocket comparison](docs/websocket-comparison.md): TLS and proxy checks in Node and browsers
+- [Browser MQTT client preview](docs/browser-client.md): options and limits in a browser
+- [Page lifecycle in the browser](docs/page-lifecycle.md): hidden, frozen and restored pages
+- [Using a custom transport](docs/recipes/using-custom-transports.md): a complete adapter for a Node stream
+- [Byte transport and transport core](docs/byte-transport.md): the contract of a custom transport
+- [Portable MQTT 5 codec preview](docs/codec.md): encoding and decoding packets without a client
+
+## Design
+
+- [Design decisions](docs/design-decisions.md): choices about the public API with the options weighed
+- [Transport and session ownership](docs/transport-ownership.md): which module owns each resource
+- [Authentication and assigned identity agreement](docs/connack-agreement.md): checks on CONNACK
+- [Property decoding](docs/property-decoding.md): how packets are checked while they are read
+- [Session journal](docs/journal.md): planned storage for a process restart
+- [Type policy](docs/type-policy.md): compiler-backed rules for this repository
+- [Test fixture layout](docs/test-fixture-layout.md): where test code lives
+- [Base decision and extraction check](docs/base-decision.md): why this fork starts from mqttjs-v5
+- [Baseline for the Node 26 migration](docs/toolchain-baseline.md): historical toolchain measurements
+
+## Measurements
+
+- [Measurement records](docs/measurements.md): the index of workloads and commands
+- [Performance gate](docs/performance-gate.md): the speed and allocation limits in CI
+- [Packed bundle sizes](docs/bundle-size.md): sizes of small applications with a limit for each
+- [Packed broker checks](docs/packed-broker.md): checks against Mosquitto, EMQX and scripted peers
+- [Fixed-wire codec comparison](docs/codec-comparison.md)
+- [PUBLISH encoding allocation and throughput](docs/publish-encoding-measurements.md)
+- [Mixed traffic preview probe](docs/mixed-traffic-probe.md)
+- [Bounded Node decoding experiment](docs/node-framing-experiment.md)
+- [Bounded message consumption experiment](docs/message-stream-comparison.md)
+- [Fixed-rate message delivery allocations](docs/fixed-rate-delivery-allocation.md)
+- [Ready message batches](docs/ready-message-batches.md)
+- [Ready batches on the packed browser client](docs/packed-batch-network.md)

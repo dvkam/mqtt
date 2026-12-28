@@ -96,6 +96,8 @@ When a session ends, every pending publish rejects with the session's error. A Q
 Set `resume: true` and a `sessionExpiryInterval` of at least 1 second in the factory options to keep one MQTT session across connections.
 
 ```ts
+import { createReconnectingClient, createTcpClient } from 'mqtt';
+
 const client = createReconnectingClient(
   createTcpClient,
   { host: 'broker.example', clientId: 'sensor-7', sessionExpiryInterval: 3600, onQosOneMessage: handle },

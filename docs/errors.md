@@ -26,6 +26,8 @@ MQTT reason codes are in `error.reasonCode`, not `error.code`. `ProtocolInputErr
 A broker DISCONNECT and a refused CONNACK can name one or more other servers. The error has that text unchanged in `serverReference`, with a space between two references, usually with reason 0x9C (Use another server) or 0x9D (Server moved). The client never connects to it, and a [reconnecting client](reconnect.md) stops for both reasons. The value is broker input. Compare it with the servers you trust before you connect to it, because your credentials go to the server you choose.
 
 ```ts
+import { isMqttError } from 'mqtt';
+
 if (isMqttError(error) && error.serverReference !== undefined && trustedServers.has(error.serverReference)) {
   // Create a new client for that server.
 }

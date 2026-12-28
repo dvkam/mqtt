@@ -1,0 +1,4 @@
+{
+  "extends": "../browser/tsconfig.json",
+  "include": ["context.d.ts", "../../../.type-fixtures/examples/browser/**/*.ts"]
+}
