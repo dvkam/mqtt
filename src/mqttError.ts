@@ -69,8 +69,10 @@ export function isMqttError<Code extends MqttErrorCode = MqttErrorCode>(
  * Broker input over a receive limit, such as a packet over `maxPacketBytes`. It stays a RangeError for callers, and the
  * reconnecting client retries on it while it stops on the RangeError of an invalid option.
  */
-export class ReceiveLimitError extends RangeError {
-  /** Packet too large, the DISCONNECT reason when CONNECT announced the limit. */
+export class ReceiveLimitError extends RangeError {}
+
+/** A packet over `maxPacketBytes`. `reasonCode` is the DISCONNECT reason when CONNECT announced the limit: Packet too large. */
+export class PacketLimitError extends ReceiveLimitError {
   readonly reasonCode = 0x95;
 }
 

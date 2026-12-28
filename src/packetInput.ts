@@ -4,7 +4,7 @@ import { validateInboundTopic } from './inboundTopic.js';
 import { createInboundTopicResolver } from './inboundTopicAliases.js';
 import type { PacketFramer } from './packetFramer.js';
 import type { PacketTransport } from './portable.js';
-import { endingFailure, ReceiveLimitError } from './mqttError.js';
+import { endingFailure, PacketLimitError } from './mqttError.js';
 import { ProtocolInputError } from './protocolInputError.js';
 import type { ReadonlyBytes } from './util/bytes.js';
 
@@ -95,7 +95,7 @@ export class PacketInput<Bytes extends Uint8Array> {
     } catch (reason) {
       const protocolError = this.registration?.protocolError;
       // Only a broker that knows the packet limit broke a rule by exceeding it.
-      const notifiable = reason instanceof ProtocolInputError || (this.packetLimitAnnounced && reason instanceof ReceiveLimitError);
+      const notifiable = reason instanceof ProtocolInputError || (this.packetLimitAnnounced && reason instanceof PacketLimitError);
       if (notifiable && protocolError) {
         this.detachCore();
         protocolError(reason);
