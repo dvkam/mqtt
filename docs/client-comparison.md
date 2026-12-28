@@ -6,7 +6,7 @@ This page compares the speed and memory use of four JavaScript clients over TCP:
 
 The speeds of this client, MQTT.js and Opifex overlap at every QoS, so none of the three is clearly the fastest. u8-mqtt had the lowest median at QoS 0 and QoS 1.
 
-This client had the lowest sampled bytes per message at every QoS, and its highest run stayed below the lowest run of each other client. At QoS 1 it needed more CPU time per message than MQTT.js in seven of the eight rounds and more than Opifex in six. [#178](https://github.com/dvkam/mqtt/issues/178) tracks that work.
+This client had the lowest sampled bytes per message at every QoS, and its highest run stayed below the lowest run of each other client. At QoS 1 it needed more CPU time per message than MQTT.js in seven of the eight rounds and more than Opifex in six. Most of that is warm-up. In three longer runs, measured for 2.5 seconds after 700 ms of warm-up, this client needed 49 to 52 µs, MQTT.js 45 to 51 µs and Opifex 48 to 49 µs. [#178](https://github.com/dvkam/mqtt/issues/178) tracks work on the time per message.
 
 The rows with Nagle's algorithm on show how the other three clients open their socket when the application changes nothing. The algorithm holds a small packet back until the broker's delayed TCP acknowledgment arrives, which takes about 41 ms on Linux. With this workload they then exchange only about 700 messages per second at QoS 1 and 650 at QoS 2, because each burst waits for the one before it. MQTT.js and u8-mqtt let the application turn the algorithm off. Opifex has no option for it, so the script replaces its `connectMQTT` method to reach the socket. This client always turns it off.
 
@@ -32,7 +32,7 @@ The rows with Nagle's algorithm on show how the other three clients open their s
 | 2 | Opifex | 12,274 (8,553 to 14,775) | 98.4 µs | 0.186 ms | 0.339 ms | 33,536 (33,221 to 35,384) |
 | 2 | Opifex, Nagle on | 647 (630 to 651) | 536.3 µs | 42.238 ms | 42.851 ms | 39,653 (36,724 to 41,103) |
 
-Each client publishes messages of 64 bytes to a topic that it subscribes to. The messages per second and the CPU time come from bursts of 32 messages. The next burst starts when every publish of the last one finished and every message came back. The latencies come from one message at a time. Every cell is a median, and the parentheses hold the lowest and the highest run. The rows with Nagle's algorithm on have three runs and the others eight.
+Each client publishes messages of 64 bytes to a topic that it subscribes to. The messages per second and the CPU time come from bursts of 32 messages. The next burst starts when every publish of the last one finished and every message came back. The latencies come from one message at a time. Every cell is a median, the lower of the two middle runs when there are eight, and the parentheses hold the lowest and the highest run. The rows with Nagle's algorithm on have three runs and the others eight.
 
 The V8 heap sampler gives the last column during further bursts. It covers the whole process: the client, the socket, both directions and the small adapter that gives every client the same interface. It can miss the storage behind byte arrays, so the column does not show the total memory of a client. [Memory limits](memory-limits.md) measures heap and buffers together.
 
