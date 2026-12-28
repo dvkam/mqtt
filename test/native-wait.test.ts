@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events';
 import { afterEach, expect, test, vi } from 'vitest';
 import { createTransportClient } from '../src/portableClient.js';
 import { NativeDrain } from '../src/nativeDrain.js';
@@ -361,3 +362,40 @@ test.each([1, 2] as const)('a bad counter before a deferred QoS %i write leaves 
   await next;
   await client.disconnect();
 });
+
+test.each(['any', 'addEventListener'] as const)(
+  'a session end during AbortSignal %s leaves no waiter behind a held write',
+  async (step) => {
+    const broker = exchangeBroker({ hold: (packet) => packet.cmd === 'publish' });
+    const client = await createTransportClient(broker.transport, {
+      clientId: 'native-end-registration',
+      maxPendingPublishes: 1,
+    }).connect();
+    const first = client.publish('a', '', { qos: 1 }).catch((reason: unknown) => reason);
+    const controller = new AbortController();
+    const register = controller.signal.addEventListener.bind(controller.signal);
+    if (step === 'addEventListener')
+      Object.defineProperty(controller.signal, 'addEventListener', {
+        get() {
+          broker.connection(0).end();
+          return register;
+        },
+      });
+    const observe = vi.spyOn(AbortSignal, 'any').mockImplementationOnce(() => {
+      if (step === 'any') broker.connection(0).end();
+      return controller.signal;
+    });
+    let result: unknown;
+    try {
+      const waiting = client.publish('b', '', { wait: true, signal: controller.signal }).catch((reason: unknown) => reason);
+      await settle();
+      result = await Promise.race([waiting, Promise.resolve('pending')]);
+    } finally {
+      observe.mockRestore();
+      broker.releaseWrites();
+      await first;
+    }
+    expect(result).toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+    expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
+  },
+);
