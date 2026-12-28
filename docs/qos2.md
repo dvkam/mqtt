@@ -134,6 +134,18 @@ After `disconnect()` the client answers no PUBLISH and no PUBREL. An identifier 
 
 MQTT-4.3.3-4 asks for a PUBREL after each accepting PUBREC, and MQTT-4.3.3-11 for a PUBCOMP after each PUBREL. The client does not answer once `disconnect()` was called, also while it still waits for outbound exchanges before it writes DISCONNECT. A PUBREL that arrives in that time gets no PUBCOMP, and a PUBREC for an identifier without an exchange gets no PUBREL. The PUBREC of an exchange that the drain waits for still gets its PUBREL. A resumed session answers the packets when the broker sends them again. Without a resumed session the broker drops its state with the session.
 
+### A message that Mosquitto delivers twice
+
+Mosquitto up to and including version 2.1.4 can send a QoS 2 message again after its exchange is over, and the handler then gets it twice. MQTT-4.3.3-6 forbids the broker to send the PUBLISH again once it has sent PUBREL. It happens in this order.
+
+1. A connection ends after the client has sent PUBCOMP and before Mosquitto has read it.
+2. The client resumes the session, and that connection ends before Mosquitto has sent the PUBREL again.
+3. On the next connection [Mosquitto has forgotten](https://github.com/eclipse-mosquitto/mosquitto/blob/v2.1.4/src/database.c) that only the PUBREL was left. It sends the PUBLISH with DUP.
+
+The client cannot tell this PUBLISH from a new message whose first copy was lost. MQTT-4.3.3-12 makes the client treat a PUBLISH as a new message once it has sent PUBCOMP for that Packet Identifier. We saw the repeats when connections broke several times a second and thousands of messages waited in the broker. [A commit on the master branch of Mosquitto](https://github.com/eclipse-mosquitto/mosquitto/commit/45a934ba) fixes this, but version 2.1.4, the newest on 28 December 2026, does not contain it.
+
+If your application must never process a message twice, have the publisher put its own identifier in each message, for example in a User Property. Store the identifiers you have processed. Do not use `messageId` or `dup` for this, because a broker reuses Packet Identifiers for other messages.
+
 ## Resumed sessions
 
 A `sessionState`, or a reconnecting client with `resume: true`, keeps both directions across connections. [Resuming the session](reconnect.md#resuming-the-session)
