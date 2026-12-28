@@ -97,6 +97,8 @@ All use `@actions/core`. Both artifact actions use `@actions/artifact`. Cache an
 
 The [workspace settings](../pnpm-workspace.yaml) save exact versions, enforce strict peers and require [1,440 minutes of release age](https://pnpm.io/settings/dependency-resolution#minimumreleaseage). There are no exceptions. Leave [dependency builds](https://pnpm.io/settings/build#allowbuilds) unapproved unless a change explains the script, its inputs and why the package needs it. The clean Linux install recorded an empty `allowBuilds` and no pending builds. None of the 71 installed root packages or 21 codec dependencies declared preinstall, install or postinstall scripts. CI installs the packed consumer and playground with npm's `--ignore-scripts`. The codec setup uses the same flag. Its explicit archive download is separate.
 
+The package manager itself is separate from those 71 packages. The [pnpm 12.23.0 manifest](https://registry.npmjs.org/pnpm/12.23.0) declares `node install.js` for both preinstall and postinstall. Contributors can use Corepack, as this audit did, and CI uses `pnpm/action-setup@v6`. Both read the `packageManager` pin before the frozen install.
+
 I ran these checks with Node 26.13.0, pnpm 12.23.0 and npm 11.20.0 on Ubuntu. The frozen installs left the lockfiles unchanged.
 
 ```sh
