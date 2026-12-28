@@ -1,13 +1,19 @@
 import type { IdentifierLease, PacketIdentifiers } from './packetIdentifiers.js';
 import { MqttError } from './mqttError.js';
 
+/** The caller's signal on a publication. */
+interface Cancellation {
+  readonly detach: () => void;
+  readonly cancelIfAborted: () => boolean;
+}
+
 interface Publication<Item> {
   readonly outgoing: Item;
   readonly releaseBudget: () => void;
-  readonly detach: () => void;
-  readonly cancelIfAborted: () => boolean;
   readonly resolve: () => void;
   readonly reject: (reason: unknown) => void;
+  /** Undefined without a signal, so a publication without one allocates no cancellation. */
+  readonly cancellation: Cancellation | undefined;
 }
 
 /**
@@ -59,7 +65,7 @@ function ignore(): void {}
 
 /** A publication of an earlier connection that a resumed session sends again. No caller waits for it. */
 function resentPublication<Item>(outgoing: Item): Publication<Item> {
-  return { outgoing, releaseBudget: ignore, detach: ignore, cancelIfAborted: () => false, resolve: ignore, reject: ignore };
+  return { outgoing, releaseBudget: ignore, resolve: ignore, reject: ignore, cancellation: undefined };
 }
 
 /** A PUBLISH of an earlier connection that waits for a quota slot. `twoPhase` is true at QoS 2. */
@@ -94,7 +100,7 @@ export class OutboundQosOne<Item> {
   private readonly release: Release;
   private readonly twoPhase: (outgoing: Item) => boolean;
   private retransmit: Transmit<Item>;
-  private stopped?: Readonly<Error>;
+  private stopped?: Error;
   private activeSettled?: () => void;
   private draining = false;
 
@@ -121,44 +127,54 @@ export class OutboundQosOne<Item> {
   }
 
   async enqueue(outgoing: Item, releaseBudget: () => void, signal?: Readonly<AbortSignal>): Promise<void> {
+    if (this.stopped) {
+      releaseBudget();
+      throw this.stopped;
+    }
     return new Promise((resolve, reject) => {
-      if (this.stopped) {
-        releaseBudget();
-        reject(this.stopped);
-        return;
+      let publication: Publication<Item>;
+      if (signal === undefined) publication = { outgoing, releaseBudget, resolve, reject, cancellation: undefined };
+      else {
+        try {
+          publication = this.cancelable(outgoing, releaseBudget, resolve, reject, signal);
+        } catch (reason) {
+          releaseBudget();
+          reject(reason instanceof Error ? reason : new Error('Unable to observe publish cancellation'));
+          return;
+        }
       }
-      let cancellation: AbortSignal | undefined;
-      const publication: Publication<Item> = { outgoing, releaseBudget, detach, cancelIfAborted, resolve, reject };
-      const queue = this.queued;
-      function detach() {
-        cancellation?.removeEventListener('abort', cancel);
-      }
-      function cancel() {
-        detach();
-        if (queue.delete(publication)) releaseBudget();
-        const reason: unknown = cancellation?.reason;
-        // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- Removing it would cost developer experience. The publish promise rejects with `AbortSignal.reason` as the caller set it, which may be a symbol or a string, and the queued cancellation test in test/qos1-publish.test.ts checks that the caller catches that same value. `cancel` settles a promise that another function created, so it cannot throw the value instead.
-        reject(reason);
-      }
-      function cancelIfAborted(): boolean {
-        if (cancellation?.aborted !== true) return false;
-        cancel();
-        return true;
-      }
-      queue.add(publication);
-      try {
-        // A listener on the caller's signal can stop event propagation.
-        cancellation = signal === undefined ? undefined : AbortSignal.any([signal]);
-        cancellation?.addEventListener('abort', cancel, { once: true });
-      } catch (reason) {
-        queue.delete(publication);
-        releaseBudget();
-        reject(reason instanceof Error ? reason : new Error('Unable to observe publish cancellation'));
-        return;
-      }
-      cancelIfAborted();
+      this.queued.add(publication);
+      publication.cancellation?.cancelIfAborted();
       this.drain();
     });
+  }
+
+  /** A publication that leaves the queue when `signal` aborts. It is separate, so a publish without a signal pays nothing. */
+  private cancelable(
+    outgoing: Item,
+    releaseBudget: () => void,
+    resolve: () => void,
+    reject: (reason: unknown) => void,
+    signal: Readonly<AbortSignal>,
+  ): Publication<Item> {
+    // A listener on the caller's signal can stop event propagation.
+    const observed = AbortSignal.any([signal]);
+    const detach = () => {
+      observed.removeEventListener('abort', cancel);
+    };
+    const cancel = () => {
+      detach();
+      if (this.queued.delete(publication)) releaseBudget();
+      reject(observed.reason);
+    };
+    const cancelIfAborted = () => {
+      if (!observed.aborted) return false;
+      cancel();
+      return true;
+    };
+    const publication = { outgoing, releaseBudget, resolve, reject, cancellation: { detach, cancelIfAborted } };
+    observed.addEventListener('abort', cancel, { once: true });
+    return publication;
   }
 
   /**
@@ -235,7 +251,7 @@ export class OutboundQosOne<Item> {
   stop(reason: Readonly<Error>): number {
     this.stopped ??= reason;
     for (const publication of this.queued) {
-      publication.detach();
+      publication.cancellation?.detach();
       publication.releaseBudget();
       publication.reject(this.stopped);
     }
@@ -264,7 +280,7 @@ export class OutboundQosOne<Item> {
 
   private finishActive(reason: Readonly<Error>, preserveAcknowledgments: boolean, durableRefusals = false): void {
     for (const { publication, identifier, rejectAck, acknowledgmentCode, phase } of this.active.values()) {
-      publication.detach();
+      publication.cancellation?.detach();
       // An accepting PUBREC does not settle a QoS 2 publication. Its PUBCOMP does.
       const settled =
         acknowledgmentCode !== undefined && (phase === undefined || phase === 'complete' || acknowledgmentCode >= 128);
@@ -317,7 +333,7 @@ export class OutboundQosOne<Item> {
         if (this.holding) break;
         const publication = this.queued.values().next().value;
         if (publication === undefined) break;
-        if (publication.cancelIfAborted()) continue;
+        if (publication.cancellation?.cancelIfAborted() === true) continue;
         this.queued.delete(publication);
         let identifier: IdentifierLease | undefined;
         try {
@@ -325,7 +341,7 @@ export class OutboundQosOne<Item> {
           this.dispatched?.(publication.outgoing, identifier.messageId);
         } catch (reason) {
           identifier?.release();
-          publication.detach();
+          publication.cancellation?.detach();
           publication.releaseBudget();
           publication.reject(reason);
           continue;
@@ -347,6 +363,8 @@ export class OutboundQosOne<Item> {
     });
     const exchange: Exchange<Item> = { publication, identifier, resent, acknowledge, rejectAck, acknowledgmentCode: undefined };
     this.active.set(identifier.messageId, exchange);
+    // The exchange awaits this promise only once its PUBLISH is written, and the session can end before that.
+    acknowledgment.catch(ignore);
     void this.complete(exchange, acknowledgment);
   }
 
@@ -391,13 +409,15 @@ export class OutboundQosOne<Item> {
           exchange.rejectAck = reject;
         });
         const releasing = this.release(messageId, completion, resentRelease);
-        // The exchange awaits this promise only after its PUBLISH step, which a session end can reject first.
+        // The exchange awaits these promises only after a write, and the session can end before that.
+        completion.catch(ignore);
         releasing.catch(ignore);
         exchange.releasing = releasing;
       },
       releasing: undefined,
     };
     this.active.set(messageId, exchange);
+    received.catch(ignore);
     void (async () => {
       try {
         if (released) exchange.release?.(true);
@@ -421,7 +441,7 @@ export class OutboundQosOne<Item> {
   /** Return what a settled exchange held, and dispatch what waited for its quota slot. */
   private finish(exchange: Readonly<Exchange<Item>>): void {
     const { publication, identifier } = exchange;
-    publication.detach();
+    publication.cancellation?.detach();
     publication.releaseBudget();
     if (this.active.get(identifier.messageId) === exchange) this.active.delete(identifier.messageId);
     identifier.release();
