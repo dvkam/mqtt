@@ -1,4 +1,6 @@
 import { expect, test } from 'vitest';
+import { OutboundQosOne } from '../src/outboundQosOne.js';
+import { PacketIdentifiers } from '../src/packetIdentifiers.js';
 import { createTransportClient } from '../src/portableClient.js';
 import { createSessionState } from '../src/sessionState.js';
 import type { ClientSession } from '../src/session.js';
@@ -111,4 +113,26 @@ test('stored publications count their bytes and go out again above a lower limit
   await settle();
   await session.publish('b', 'x');
   await session.disconnect();
+});
+
+test('a stopped queue gives back the places of the resends that did not start', () => {
+  const identifiers = new PacketIdentifiers();
+  const pending = async () => new Promise<number>(() => {});
+  const queue = new OutboundQosOne<string>(1, identifiers, pending, pending, () => false);
+  const returned: string[] = [];
+  const stored = (topic: string, messageId: number) =>
+    [
+      topic,
+      identifiers.claim(messageId),
+      undefined,
+      () => {
+        returned.push(topic);
+      },
+    ] as const;
+  // The Receive Maximum of 1 lets only the first one start.
+  queue.resume([stored('a', 1), stored('b', 2)], pending);
+  const reason = new Error('session ended');
+  expect(queue.stop(reason)).toBe(1);
+  queue.retire(reason, () => undefined);
+  expect(returned).toEqual(['b']);
 });

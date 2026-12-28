@@ -1,5 +1,5 @@
 -------------------------- MODULE PublicationAdmission --------------------------
-\* Rule: Pending publications stay within the item and byte limits. A reservation is held until its write settled,
+\* Rule: A new publication enters only within the item and byte limits. A reservation is held until its write settled,
 \* also after retirement. A control packet needs no publication slot. Waiting calls have separate item and byte
 \* limits. Admission takes the oldest waiter first, and retirement drops the queue.
 \* Source: src/publicationAdmission.ts (PublicationAdmission, reserve, queue, remove, stop)

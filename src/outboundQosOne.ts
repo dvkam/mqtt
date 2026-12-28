@@ -275,7 +275,10 @@ export class OutboundQosOne<Item> {
     }
     this.queued.clear();
     const dropped = this.resends.length;
-    for (const { identifier } of this.resends) identifier.release();
+    for (const { publication, identifier } of this.resends) {
+      publication.releaseBudget();
+      identifier.release();
+    }
     this.resends.length = 0;
     return dropped;
   }
