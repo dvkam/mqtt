@@ -7,6 +7,8 @@ const missingWs = (error) =>
   error instanceof Error && 'code' in error && error.code === 'ERR_MODULE_NOT_FOUND' && error.message.includes("'ws'");
 
 await assert.rejects(import('ws'), missingWs, 'ws must not be installed for this check');
+for (const path of ['mqtt/dist/index.js', 'mqtt/package.json'])
+  await assert.rejects(import(path), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' }, path);
 
 const root = await import('mqtt');
 assert.equal(typeof root.createTcpClient, 'function');
