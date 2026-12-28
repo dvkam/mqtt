@@ -97,6 +97,10 @@ async function publisher() {
   return { session, connection: peer.connection(0) };
 }
 
+function keys(value: unknown): readonly string[] {
+  return typeof value === 'object' && value !== null ? Object.keys(value) : [];
+}
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'] });
 });
@@ -111,17 +115,18 @@ test.each(refusals)('a CONNACK with %s (%i) ends the attempt with the decision %
   const session = client.session();
   session.catch(() => {});
   await vi.advanceTimersByTimeAsync(60_000);
+  const retried = decision === 'retry';
   const error = { code: 'ERR_MQTT_REFUSED', fatal: true, reasonCode };
-  if (decision === 'retry') {
-    await session;
-    expect(events).toMatchObject([{ kind: 'retrying', error }, { kind: 'connected' }]);
-    expect(peer.connections).toHaveLength(2);
-    await client.disconnect();
-    return;
-  }
-  await expect(session).rejects.toMatchObject(error);
-  expect(events).toMatchObject([{ kind: 'stopped', reason: decision, error }]);
-  expect(peer.connections).toHaveLength(1);
+  expect(events).toMatchObject(
+    retried ? [{ kind: 'retrying', error }, { kind: 'connected' }] : [{ kind: 'stopped', reason: decision, error }],
+  );
+  expect(peer.connections).toHaveLength(retried ? 2 : 1);
+  const outcome: unknown = await session.then(
+    () => ({ connected: true }),
+    (reason: unknown) => reason,
+  );
+  expect(outcome).toMatchObject(retried ? { connected: true } : error);
+  await client.disconnect();
 });
 
 test.each(disconnects)('a DISCONNECT with %s (%i) ends the session with the decision %s', async (_name, reasonCode, decision) => {
@@ -192,7 +197,7 @@ test('an error without broker details has no such keys', async () => {
   const session = await createTransportClient(peer.transport, { clientId: 'plain' }).connect();
   const error: unknown = await session.subscribe('a').catch((reason: unknown) => reason);
   expect(error).toBeInstanceOf(MqttError);
-  expect(Object.keys(Object(error))).toEqual(['name', 'code', 'fatal', 'reasonCode']);
+  expect(keys(error)).toEqual(['name', 'code', 'fatal', 'reasonCode']);
   await session.disconnect();
 });
 
@@ -231,7 +236,7 @@ test.each([
   expect(error).toMatchObject({ reasonCode: 0x97, reasonString: 'second' });
   expect(error).not.toHaveProperty('userProperties');
   const plain: unknown = await third.catch((reason: unknown) => reason);
-  expect(Object.keys(Object(plain))).toEqual(['name', 'code', 'fatal', 'reasonCode']);
+  expect(keys(plain)).toEqual(['name', 'code', 'fatal', 'reasonCode']);
   await session.disconnect();
 });
 
