@@ -200,6 +200,51 @@ After a stop, `session()` rejects with the error of the `stopped` event, or with
 
 In Node, the retry timer keeps the process alive until the client connects or stops.
 
+## Prepare for an outage
+
+With the defaults, an application that keeps publishing can lose data in two ways when the link is down for a while.
+
+- Too many calls wait. Calls that wait for `client.session()` all publish when the session returns. With `wait: true` the client then holds 32 pending and 1,024 waiting publications, or 1 MiB of each. It rejects the rest with `ERR_MQTT_CAPACITY`, and the application has to keep or drop those messages.
+- The client stops. Ten failed attempts take between 1.3 and 2.5 minutes when each one fails at once. After that, `session()` rejects.
+
+A gateway that must outlast an outage sets three options. This one holds up to 4,096 waiting readings and waits at most 1 second between two attempts, for as long as it runs.
+
+```ts
+import { createReconnectingClient, createTcpClient } from 'mqtt';
+
+const client = createReconnectingClient(
+  createTcpClient,
+  { host: 'broker.example', clientId: 'gateway-7', maxWaitingPublishes: 4096 },
+  { maxDelayMs: 1000, maxAttempts: Infinity },
+);
+await client.session();
+```
+
+To choose `maxWaitingPublishes`, multiply the publish rate by the longest outage plus the reconnect delay. Raise `maxWaitingPublishBytes` above 1 MiB when that many messages need more. With a short `maxDelayMs`, many clients return at almost the same moment after a broker restart, so keep the default of 30 seconds for a large fleet. While no session exists, the application holds the messages that wait for `client.session()`, and no limit of the client counts them.
+
+[The benchmark](../test/bench/outage-recovery.ts) publishes a reading of 200 bytes at QoS 1 every 5 ms, stops the link and repairs it. The application repeats a publish that a lost session interrupted, as [the migration guide](migrate-from-mqttjs.md) shows. The five runs of each row stop the link for 5, 5.2, 5.4, 5.6 and 5.8 seconds, because a client with a fixed retry interval would otherwise meet the repair at the same moment every time. A client has caught up when each reading from before the repair was acknowledged or refused. The runs used Node 26.13.0 and Mosquitto 2.0.22 on 28 December 2026, on a laptop with an i7-7500U. MQTT.js is version 5.18.1 with its defaults and `noDelay` on its socket. Each cell shows the lowest and the highest run. [All runs](baseline/outage-recovery.jsonl)
+
+| Outage | Client | Readings refused | Second copies | Caught up after |
+| --- | --- | ---: | ---: | ---: |
+| Connections drop | mqtt with the defaults | 92 to 1,382 | 0 | 0.7 to 7.0 s |
+| Connections drop | mqtt with the options above | 0 | 0 | 0.2 to 0.8 s |
+| Connections drop | MQTT.js | 0 | 0 to 1 | 0.5 to 1.2 s |
+| No byte passes | mqtt with the defaults | 0 to 121 | 16 to 23 | 0.2 to 0.3 s |
+| No byte passes | mqtt with the options above | 0 | 4 to 19 | 0.2 to 0.3 s |
+| No byte passes | MQTT.js | 0 | 0 | 0.1 to 0.2 s |
+
+- Every reading that the client did not refuse arrived.
+- After dropped connections, most of the time to catch up is the delay before the next attempt. With the defaults, its ceiling doubles after each failure. MQTT.js waits 1 second each time.
+- When no byte passes, this client ends the session after `timeoutMs`, 3 seconds by default, because the PUBACK is missing. The application then publishes the unfinished readings again, at most `maxPendingPublishes` of them, and the first copies also arrive once the link works. MQTT.js kept its connection for these few seconds, so it had nothing to repeat. A `timeoutMs` above the length of such a pause avoids the second copies, but the client then takes longer to notice a dead connection.
+
+Run it next to an installed package:
+
+```sh
+MQTT_TEST_PORT=18882 MQTT_TEST_OUTAGE=cut MQTT_TEST_OUTAGE_MS=5400 MQTT_TEST_TUNED=1 node bench/outage-recovery.ts
+```
+
+`MQTT_TEST_OUTAGE` is `cut` or `silent`. Without `MQTT_TEST_TUNED` the client keeps its defaults. Set `MQTT_TEST_MQTTJS` to the entry of an installed MQTT.js to measure it instead.
+
 ## Not covered yet
 
 - A session state that survives a process restart, tracked in #14. [Session journal](journal.md) describes the file format, which is the part that exists.

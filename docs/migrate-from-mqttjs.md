@@ -184,7 +184,7 @@ Both print:
 running
 ```
 
-Call `await client.session()` before each piece of work and do not keep the session in a variable for long. It resolves at once while the client is connected, and otherwise it waits for the next session. That replaces the offline queue. Without `resume`, the client never repeats a publish by itself, because only your application knows whether a second copy does harm. This function repeats one, so the message can arrive twice, as with MQTT.js.
+Call `await client.session()` before each piece of work and do not keep the session in a variable for long. It resolves at once while the client is connected, and otherwise it waits for the next session. That replaces the offline queue. [Prepare for an outage](reconnect.md#prepare-for-an-outage) shows the options for an application that must outlast one. Without `resume`, the client never repeats a publish by itself, because only your application knows whether a second copy does harm. This function repeats one, so the message can arrive twice, as with MQTT.js.
 
 ```js
 import { createReconnectingClient, createTcpClient, isMqttError } from 'mqtt';
