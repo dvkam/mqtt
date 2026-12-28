@@ -2,7 +2,7 @@
 
 > An MQTT 5 client for Node and browsers, written in TypeScript. It is ESM only and has no runtime dependency. The package is a preview and is not on npm under this name: `npm install mqtt` installs MQTT.js, which has a different API.
 
-There is no `connect()` export. Create a factory with `createTcpClient` from `mqtt`, `createWebSocketClient` from `mqtt/ws` or `createBrowserClient` from `mqtt/browser`, and call its `connect()` once. It resolves to a session with `publish`, `subscribe`, `unsubscribe`, `ping` and `disconnect`. `createReconnectingClient` wraps a factory and keeps a connection. Errors that the client creates are `MqttError` values with a stable `code`.
+There is no `connect()` export. Create a factory with `createTcpClient` from `mqtt`, `createWebSocketClient` from `mqtt/ws`, which needs `npm install ws`, or `createBrowserClient` from `mqtt/browser`, and call its `connect()` once. It resolves to a session with `publish`, `subscribe`, `unsubscribe`, `ping` and `disconnect`. `createReconnectingClient` wraps a factory and keeps a connection. Errors that the client creates are `MqttError` values with a stable `code`.
 
 ## Start
 
@@ -58,7 +58,7 @@ There is no `connect()` export. Create a factory with `createTcpClient` from `mq
 - [Session journal](docs/journal.md): planned storage for a process restart
 - [Type policy](docs/type-policy.md): compiler-backed rules for this repository
 - [Test fixture layout](docs/test-fixture-layout.md): where test code lives
-- [Base decision and extraction check](docs/base-decision.md): why this fork starts from mqttjs-v5
+- [Base decision and extraction check](docs/base-decision.md): why this repository continues an existing fork
 - [Baseline for the Node 26 migration](docs/toolchain-baseline.md): historical toolchain measurements
 
 ## Measurements

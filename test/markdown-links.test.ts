@@ -190,8 +190,12 @@ test('every Markdown link into the repository resolves', () => {
   expect(punctuation).toEqual([]);
 });
 
-test('llms.txt lists the README, the playground and every guide once with its title', () => {
-  const pages = ['README.md', 'playground/README.md', ...globSync('docs/{*,recipes/*}.md', { cwd: root })];
+test('llms.txt lists the README, the playground and every page in docs once with its title', () => {
+  const pages = [
+    'README.md',
+    'playground/README.md',
+    ...globSync('docs/**/*.md', { cwd: root, exclude: ['docs/baseline/**', '**/node_modules/**'] }),
+  ];
   const titles = pages.map((page) => {
     const [, title] = /^# (.+)$/mu.exec(readFileSync(join(root, page), 'utf8')) ?? [];
     return `[${title ?? 'no title'}](${page.replaceAll('\\', '/')})`;

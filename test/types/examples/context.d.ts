@@ -1,10 +1,7 @@
-// What an example in the guides may use without declaring it: a connected session and functions of the application.
-// Everything else has to be imported in the example, as in the reader's own file.
-type Session = import('mqtt/portable').ClientSession;
+// Values and functions of the application that an example in the guides may use without declaring them. Everything from
+// the package has to be imported in the example. lint/docExamples.ts adds a session to an example without an import.
 type Bytes = import('mqtt/portable').ReadonlyBytes;
 
-declare const session: Session;
-declare const client: Session;
 declare const signal: AbortSignal;
 declare const payload: Uint8Array;
 declare const token: string;

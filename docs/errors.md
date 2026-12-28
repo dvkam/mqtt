@@ -3,8 +3,9 @@
 Every error that the client creates is an `MqttError`. [Errors from outside the client](#errors-from-outside-the-client), such as those of a socket or of your handler, pass through unchanged. Compare `error.code` instead of the message text, which can change. `mqtt`, `mqtt/browser` and `mqtt/portable` export the same class, `isMqttError` and the `MqttErrorCode` type.
 
 ```ts
-import { isMqttError } from 'mqtt';
+import { createTcpClient, isMqttError } from 'mqtt';
 
+const session = await createTcpClient({ host: 'localhost', clientId: 'sensor-7' }).connect();
 try {
   await session.publish('sensor/reading', '24.1');
 } catch (error) {
