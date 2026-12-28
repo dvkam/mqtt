@@ -17,7 +17,7 @@ pnpm format:check
 pnpm build
 ```
 
-Add a regression that fails for the reported behavior before fixing a bug. Check the failure reason and process exit code. Tests should inspect observable protocol, lifecycle or public API behavior rather than copy an implementation. For a public API change, review and update the [public API record](../docs/public-types.md#public-api-freeze). For type changes, include valid and invalid consumers and verify contextual inference.
+Add a regression that fails for the reported behavior before fixing a bug. Check the failure reason and process exit code. Tests should inspect observable protocol, lifecycle or public API behavior rather than copy an implementation. For a public API change, review and update the [public API record](../docs/public-types.md#public-api-freeze). `pnpm test:types` also compiles each `ts` example of the README and the guides. An example has to import what it uses from the package. [context.d.ts](../test/types/examples/context.d.ts) lists the few names it may use without a declaration. Add a new guide to [llms.txt](../llms.txt). For type changes, include valid and invalid consumers and verify contextual inference.
 
 Use descriptive local, callback and type-parameter names. Preserve MQTT wire fields and external API names. See [AGENTS.md](../AGENTS.md) for when a suppression is justified and the [type policy](../docs/type-policy.md) for the compiler-backed checks.
 
@@ -35,4 +35,4 @@ Compare installed baseline and candidate packages with the same workload, as [Pa
 
 The publishing name, ownership and opt-in canary process remain in [#24](https://github.com/dvkam/mqtt/issues/24). A tarball artifact is a testable preview, not an npm release. Do not publish under the inherited package identity without resolving that work.
 
-Issue [#48](https://github.com/dvkam/mqtt/issues/48) tracks license verification, inherited media, and a maintainer-approved conduct reporting contact. The existing conduct file still needs that review; do not assume its inherited contact represents this fork. Human and agent API references are planned in [#22](https://github.com/dvkam/mqtt/issues/22).
+Issue [#48](https://github.com/dvkam/mqtt/issues/48) tracks license verification, inherited media, and a maintainer-approved conduct reporting contact. The existing conduct file still needs that review; do not assume its inherited contact represents this fork.
