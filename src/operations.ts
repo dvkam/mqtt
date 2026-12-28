@@ -5,7 +5,10 @@ interface Operation {
   readonly owner: DeadlineOwner;
   /** When the operation times out. Infinity once its time passed and `expired` let it continue. */
   expiry: number;
-  reject: (reason: Readonly<Error>) => void;
+  readonly reject: (reason: unknown) => void;
+  previous: Operation | undefined;
+  next: Operation | undefined;
+  settled: boolean;
 }
 
 interface IdleTimer {
@@ -13,11 +16,11 @@ interface IdleTimer {
   wake?: () => void;
 }
 
-function ignore(): void {}
-
 /** Run the session's operations under one deadline timer. Each operation keeps its own expiry. */
 export class Operations {
-  private readonly pending = new Set<Operation>();
+  // The operations in the order they started, which is also their deadline order. Links cost less than a Set entry.
+  private first?: Operation;
+  private last?: Operation;
   private readonly timeoutMs: number;
   private readonly expired: (owner: DeadlineOwner) => void;
   private timer: IdleTimer = {};
@@ -29,20 +32,40 @@ export class Operations {
     this.expired = expired;
   }
 
-  async run<Result>(start: () => Promise<Result>, owner: DeadlineOwner = 'operation'): Promise<Result> {
-    if (this.stopped) throw this.stopped;
-    const operation: Operation = { owner, expiry: performance.now() + this.timeoutMs, reject: ignore };
+  // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every QoS 1 and QoS 2 message. docs/measurements.md#fewer-objects-per-publish records the cost.
+  run<Result>(start: () => Promise<Result>, owner: DeadlineOwner = 'operation'): Promise<Result> {
+    if (this.stopped) return Promise.reject(this.stopped);
+    const { promise, resolve, reject } = Promise.withResolvers<Result>();
+    const { last } = this;
+    const expiry = performance.now() + this.timeoutMs;
+    const operation: Operation = { owner, expiry, reject, previous: last, next: undefined, settled: false };
     this.watch();
-    this.pending.add(operation);
+    if (last === undefined) this.first = operation;
+    else last.next = operation;
+    this.last = operation;
+    const settle = (): void => {
+      if (operation.settled) return;
+      operation.settled = true;
+      const { previous, next } = operation;
+      if (previous === undefined) this.first = next;
+      else previous.next = next;
+      if (next === undefined) this.last = previous;
+      else next.previous = previous;
+      if (this.first === undefined) this.rest();
+    };
+    const failed = (reason: unknown): void => {
+      settle();
+      reject(reason);
+    };
     try {
-      return await new Promise<Result>((resolve, reject) => {
-        operation.reject = reject;
-        start().then(resolve, reject);
-      });
-    } finally {
-      this.pending.delete(operation);
-      if (this.pending.size === 0) this.rest();
+      start().then((result) => {
+        settle();
+        resolve(result);
+      }, failed);
+    } catch (reason) {
+      failed(reason);
     }
+    return promise;
   }
 
   retire(reason: Readonly<Error>): void {
@@ -50,14 +73,19 @@ export class Operations {
     this.stopped = reason;
     clearTimeout(this.timer.handle);
     this.timer = {};
-    for (const operation of this.pending) operation.reject(reason);
+    for (let operation = this.first; operation !== undefined; operation = operation.next) {
+      operation.settled = true;
+      operation.reject(reason);
+    }
+    this.first = undefined;
+    this.last = undefined;
   }
 
   /** Have the timer run while an operation is pending. */
   private watch(): void {
     const { timer } = this;
     if (timer.handle === undefined) this.arm(this.timeoutMs);
-    else if (this.pending.size === 0) {
+    else if (this.first === undefined) {
       timer.wake = this.wake;
       if (typeof timer.handle === 'object') timer.handle.ref();
     }
@@ -84,7 +112,7 @@ export class Operations {
 
   private readonly wake = (): void => {
     // Every operation has the same budget, so insertion order is deadline order.
-    for (const operation of this.pending) {
+    for (let operation = this.first; operation !== undefined; operation = operation.next) {
       if (operation.expiry === Number.POSITIVE_INFINITY) continue;
       const remaining = operation.expiry - performance.now();
       if (remaining > 0) {
