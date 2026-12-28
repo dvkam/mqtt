@@ -1,5 +1,5 @@
 import type { Agent } from 'node:http';
-import type { SecureContextOptions } from 'node:tls';
+import type { ConnectionOptions } from 'node:tls';
 import WebSocket from 'ws';
 import type { ByteInbound, ByteWriter, OpenContext } from './byteTransport.js';
 import type { ClientFactory } from './session.js';
@@ -7,10 +7,27 @@ import { nodePlatform } from './nodePlatform.js';
 import { createByteClient, type ByteClientOptions } from './transportCore.js';
 import { resolveWebSocketMessageLimit } from './websocketLimits.js';
 import { MqttError } from './mqttError.js';
-import type { RawData } from 'ws';
+import type { ClientOptions, RawData } from 'ws';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 
-export interface WebSocketClientOptions extends ByteClientOptions<Buffer>, Pick<SecureContextOptions, 'ca' | 'cert' | 'key'> {
+/** The TLS options of a `wss:` connection. ALPN is missing, because the WebSocket handshake speaks HTTP/1.1. */
+type WebSocketTlsOptions = Pick<
+  ConnectionOptions,
+  | 'ca'
+  | 'cert'
+  | 'key'
+  | 'pfx'
+  | 'passphrase'
+  | 'crl'
+  | 'minVersion'
+  | 'maxVersion'
+  | 'ciphers'
+  | 'sigalgs'
+  | 'ecdhCurve'
+  | 'secureContext'
+>;
+
+export interface WebSocketClientOptions extends ByteClientOptions<Buffer>, WebSocketTlsOptions {
   url: string | URL;
   agent?: Agent;
   headers?: Record<string, string>;
@@ -48,21 +65,34 @@ async function openSocket(
   inbound: ByteInbound,
   context: ReadonlyDeep<OpenContext>,
 ): Promise<ByteWriter> {
-  const { agent, ca, cert, key, headers } = options;
+  const { agent, ca, cert, key, pfx, passphrase, crl, headers } = options;
+  const { minVersion, maxVersion, ciphers, sigalgs, ecdhCurve, secureContext } = options;
   const { timeoutMs } = context;
   const maxWebSocketMessageBytes = resolveWebSocketMessageLimit(context.maxPacketBytes, options.maxWebSocketMessageBytes);
   const { url } = options;
   context.signal.throwIfAborted();
-  const socket = new WebSocket(url, 'mqtt', {
+  // The types of ws do not list `secureContext`, but it passes every option on to `tls.connect`.
+  const settings: ClientOptions & Pick<ConnectionOptions, 'secureContext'> = {
     agent,
     ca,
     cert,
     key,
+    pfx,
+    passphrase,
+    crl,
+    minVersion,
+    maxVersion,
+    ciphers,
+    sigalgs,
+    ecdhCurve,
+    secureContext,
+    rejectUnauthorized: true,
     headers,
     handshakeTimeout: timeoutMs,
     perMessageDeflate: false,
     maxPayload: maxWebSocketMessageBytes,
-  });
+  };
+  const socket = new WebSocket(url, 'mqtt', settings);
   socket.binaryType = 'nodebuffer';
   const closed = new Promise<void>((resolve) => {
     socket.once('close', () => {
