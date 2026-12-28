@@ -43,6 +43,8 @@ export interface OutgoingPublication {
   readonly properties: PublicationProperties | undefined;
   /** Encoded property section, including its variable byte integer length. An empty section is one byte. */
   readonly propertyBytes: number;
+  /** Only a new PUBLISH can wait for the native budget. Resends use the existing session conflict rule. */
+  wait?: true;
   /** Present on a QoS 2 publication only, so QoS 0 and QoS 1 publications share one object shape. */
   readonly qos?: 2;
 }

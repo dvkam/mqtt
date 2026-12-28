@@ -179,6 +179,7 @@ const models: readonly VerificationCase[] = [
   ['PublicationAdmission', 'PublicationAdmissionRelease', 'PendingCovered'],
   ['PublicationAdmission', 'PublicationAdmissionControl', 'ControlAvailable'],
   ['NativeWriteReserve', 'NativeWriteReserve'],
+  ['NativeWriteReserve', 'NativeWriteReserveStale', 'PublicationHeadroom'],
   ['NativeWriteReserve', 'NativeWriteReserveTotal', 'BoundedProjection'],
   ['NativeWriteReserve', 'NativeWriteReserveHeadroom', 'PublicationHeadroom'],
   ['NativeWriteReserve', 'NativeWriteReserveInvalid', 'ValidObservation'],
