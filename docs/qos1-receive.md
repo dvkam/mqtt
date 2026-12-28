@@ -69,7 +69,7 @@ A client that continues the session of an earlier process with [`adoptBrokerSess
 
 The client asks for the handlers before it connects because MQTT has no answer that makes the broker keep a message for later. A PUBACK or PUBREC with a reason code of 0x80 or more also counts as an acknowledgment, and the broker must not send the message again (MQTT-4.4.0-2). A client without a handler could only lose the message or end the connection. MQTT.js 5.18.1 acknowledges a message with success when the application has no `message` listener.
 
-Two kinds of subscription stay unknown to the state. One is made by another program under the same Client Identifier while the state holds the session. The other is assigned by the broker itself. A PUBLISH above the handlers from such a subscription ends the session with the DISCONNECT 0x9B above. The broker keeps the message while its session lasts, because the client did not acknowledge it. Give each program its own Client Identifier, and give the client both handlers when the broker assigns subscriptions.
+Two kinds of subscription stay unknown to the state. One is made by another program under the same Client Identifier while the state holds the session. The other is assigned by the broker itself. A PUBLISH above the handlers from such a subscription ends the session with the DISCONNECT 0x9B above. The broker keeps the message until its session ends or the message expires, because the client did not acknowledge it. Give each program its own Client Identifier, and give the client both handlers when the broker assigns subscriptions.
 
 ## Verification
 

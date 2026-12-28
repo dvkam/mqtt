@@ -4,8 +4,10 @@ import { createTcpClient } from '../src/index.js';
 import {
   createSessionState,
   createTransportClient,
+  MqttError,
   ProtocolInputError,
   type ByteClientOptions,
+  type ByteTransport,
   type SessionEnd,
 } from '../src/portableClient.js';
 import { createWebSocketClient } from '../src/ws.js';
@@ -504,6 +506,66 @@ test.each([1, 2] as const)('a SUBSCRIBE at QoS %i whose SUBACK never arrived cou
     message: `MQTT session can hold a QoS ${String(qos)} subscription, which needs ${qos === 2 ? 'onQosTwoMessage and onQosOneMessage' : 'onQosOneMessage'}`,
   });
   expect(peer.connections).toHaveLength(1);
+});
+
+test.each([
+  ['the broker granted QoS 2', 2, true],
+  ['the broker sent no SUBACK', undefined, true],
+  ['the broker granted QoS 0', 0, false],
+] as const)('a write that fails with ERR_MQTT_CAPACITY after %s keeps what the broker can hold', async (_name, code, rejects) => {
+  const peer = exchangeBroker({
+    connack: (index) => ({ sessionPresent: index > 1 }),
+    withholdSuback: () => true,
+  });
+  const transport: ByteTransport = {
+    name: 'Failing writer',
+    async open(inbound, context) {
+      const writer = await peer.transport.open(inbound, context);
+      return {
+        bufferedBytes: 0,
+        async write(bytes) {
+          await writer.write(bytes);
+          if (bytes[0] !== 0x82) return;
+          if (code !== undefined) inbound.bytes(Uint8Array.of(0x90, 4, 0, 1, 0, code));
+          throw new MqttError('ERR_MQTT_CAPACITY', 'The transport has its own limit');
+        },
+        close: async (force) => writer.close(force),
+      };
+    },
+  };
+  const options = { clientId: 'resume', sessionExpiryInterval: 60, sessionState: createSessionState() };
+  const first = await createTransportClient(transport, { ...options, ...both }).connect();
+  await expect(first.subscribe('a', { qos: 2 })).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+  const resuming = createTransportClient(peer.transport, { ...options, cleanStart: false }).connect();
+  if (rejects) await expect(resuming).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+  else await (await resuming).disconnect();
+});
+
+test('a SUBACK counts when the connection ends before the write of its SUBSCRIBE completes', async () => {
+  const peer = exchangeBroker({
+    connack: (index) => ({ sessionPresent: index > 1 }),
+    suback: () => 0,
+    hold: ({ cmd }) => cmd === 'subscribe',
+  });
+  const options = { clientId: 'resume', sessionExpiryInterval: 60, sessionState: createSessionState() };
+  const first = await createTransportClient(peer.transport, { ...options, ...both }).connect();
+  const subscribing = first.subscribe('a', { qos: 2 }).catch((reason: unknown) => reason);
+  await settle();
+  peer.connection(0).end();
+  await expect(subscribing).resolves.toBeInstanceOf(Error);
+  await (await createTransportClient(peer.transport, { ...options, cleanStart: false }).connect()).disconnect();
+});
+
+test('a SUBSCRIBE that the write budget refused counts for no later connection', async () => {
+  let buffered = 0;
+  const peer = exchangeBroker({ connack: (index) => ({ sessionPresent: index > 1 }), buffered: () => buffered });
+  const options = { clientId: 'resume', sessionExpiryInterval: 60, sessionState: createSessionState(), maxBufferedBytes: 64 };
+  const first = await createTransportClient(peer.transport, { ...options, ...both }).connect();
+  buffered = 64;
+  await expect(first.subscribe('a', { qos: 2 })).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+  expect(peer.sent(0)).not.toContain('subscribe');
+  buffered = 0;
+  await (await createTransportClient(peer.transport, { ...options, cleanStart: false }).connect()).disconnect();
 });
 
 test('a SUBSCRIBE that the broker refused, or that the client never wrote, counts for no later connection', async () => {

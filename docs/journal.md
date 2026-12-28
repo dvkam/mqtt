@@ -27,7 +27,7 @@ A connection claims the state before its transport opens and gets a lease. One l
 | `commit` | Before each packet of the next table. A store that keeps nothing durable has no `commit`. |
 | `release` | When the connection ended. |
 
-The lease has a session epoch. The epoch counts the broker sessions that the state has held. It goes up when a CONNACK with Session Present false replaces a session that the state held, and when a reconnecting client resets the state. A step through a lease of an earlier epoch changes nothing, and neither does a step through a lease that was released. Two exceptions follow from the client. A handler of an inbound QoS 2 message can settle after its connection ended, so `inbound.delivered` and `inbound.failed` still count, and the token of the delivery keeps them away from a later session. A `subscribe()` can settle just after its connection ended, so `granted` and `answered` count until the epoch changes.
+The lease has a session epoch. The epoch counts the broker sessions that the state has held. It goes up when a CONNACK with Session Present false replaces a session that the state held, and when a reconnecting client resets the state. A step through a lease of an earlier epoch changes nothing, and neither does a step through a lease that was released. Two exceptions follow from the client. A handler of an inbound QoS 2 message can settle after its connection ended, so `inbound.delivered` and `inbound.failed` still count, and the token of the delivery keeps them away from a later session. A SUBSCRIBE that the write budget refuses ends the connection before the client calls `answered`, so `granted` and `answered` count until the epoch changes.
 
 ### What waits for a commit
 

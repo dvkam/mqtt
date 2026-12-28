@@ -62,7 +62,7 @@ export type StoredExchange = readonly [messageId: number, publication: OutgoingP
  *
  * A lease ends with `release`, and also when `drop` of its binding runs. After that `record`, `settle`, `received`,
  * `completed` and `forget` change nothing. `granted` and `answered` still count after `release` until the session
- * epoch changes, because a SUBACK can settle its `subscribe()` after the connection ended.
+ * epoch changes, because a SUBSCRIBE that the write budget refused ends the connection before `answered` runs.
  */
 export interface SessionLease {
   /**
