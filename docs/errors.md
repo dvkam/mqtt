@@ -21,7 +21,7 @@ A later release can add a code. Check for the codes you handle, as `isMqttError(
 
 MQTT reason codes are in `error.reasonCode`, not `error.code`. `ProtocolInputError` extends `MqttError`. Before, its numeric `code` held the reason code. Read `reasonCode` instead. `PacketDecoder` from `mqtt/codec` reports `ProtocolInputError` too. `mqtt/codec` does not export the class, so import it from `mqtt/portable` to narrow the error. When the broker sent them, the error also carries `reasonString` and `userProperties`. That holds for a broker DISCONNECT and for a refused CONNACK, SUBACK, UNSUBACK, PUBACK or PUBREC.
 
-A broker DISCONNECT and a refused CONNACK can name another server. The error has that name in `serverReference`, usually with reason 0x9C (Use another server) or 0x9D (Server moved). The client never connects to it, and a [reconnecting client](reconnect.md) stops for both reasons. The value is broker input. Compare it with the servers you trust before you connect to it, because your credentials go to the server you choose.
+A broker DISCONNECT and a refused CONNACK can name one or more other servers. The error has that text unchanged in `serverReference`, with a space between two references, usually with reason 0x9C (Use another server) or 0x9D (Server moved). The client never connects to it, and a [reconnecting client](reconnect.md) stops for both reasons. The value is broker input. Compare it with the servers you trust before you connect to it, because your credentials go to the server you choose.
 
 ```ts
 if (isMqttError(error) && error.serverReference !== undefined && trustedServers.has(error.serverReference)) {

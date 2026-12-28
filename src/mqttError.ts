@@ -26,7 +26,7 @@ export interface MqttErrorDetails {
   readonly reasonString?: string;
   /** The MQTT 5 User Properties the broker sent, in wire order. */
   readonly userProperties?: readonly UserProperty[];
-  /** The other server that the broker named in a refused CONNACK or in DISCONNECT. The client never connects to it. */
+  /** The other servers that the broker named in a refused CONNACK or in DISCONNECT, as one text. The client never connects to them. */
   readonly serverReference?: string;
   /** The error that led to this one. */
   readonly cause?: unknown;
