@@ -9,7 +9,7 @@ rmSync(output, { recursive: true, force: true });
 for (const platform of ['node', 'browser']) mkdirSync(join(output, platform), { recursive: true });
 
 let count = 0;
-for (const page of ['README.md', ...globSync('docs/**/*.md')]) {
+for (const page of ['README.md', ...globSync('docs/**/*.md', { exclude: ['**/node_modules/**'] })]) {
   const lines = readFileSync(page, 'utf8').split(/\r?\n/u);
   for (const [index, line] of lines.entries()) {
     if (!/^\s*(?:`{3,}|~{3,})\s*(?:ts|typescript|tsx)\b/iu.test(line)) continue;

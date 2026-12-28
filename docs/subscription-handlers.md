@@ -71,7 +71,7 @@ import { createReconnectingClient, createTcpClient } from 'mqtt';
 
 const client = createReconnectingClient(
   createTcpClient,
-  { host: 'localhost', clientId: 'worker' },
+  { host: 'localhost', clientId: 'worker', onQosOneMessage: handle },
   { subscriptions: [{ topic: 'commands/#', qos: 1, onMessage: (message) => run(message) }] },
 );
 ```
