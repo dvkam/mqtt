@@ -1,33 +1,25 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, readFileSync, writeFileSync } from 'node:fs';
+import { cpSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { build } from 'vite';
+import { readExample } from './read-example.ts';
 
 const consumer = process.argv[2];
 assert.ok(consumer !== undefined && consumer !== '', 'Expected a directory with the preview tarball installed');
 const root = resolve(consumer);
-const readme = readFileSync(new URL('../../README.md', import.meta.url), 'utf8');
-const duplexRecipe = readFileSync(new URL('../../docs/recipes/using-custom-transports.md', import.meta.url), 'utf8');
 const expected = 'Received an echo on example/echo';
 
-function readExample(section: string | undefined, language: string): string {
-  const example = section?.split('```' + language + '\n')[1]?.split('\n```')[0];
-  assert.ok(example !== undefined && example !== '', 'Missing quickstart example');
-  return example + '\n';
-}
-
-function readmeSection(heading: string): string | undefined {
-  return readme.split('## ' + heading + '\n')[1]?.split('\n## ')[0];
-}
-
-writeFileSync(resolve(root, 'echo.mjs'), readExample(readmeSection('Node TCP'), 'js'));
-writeFileSync(resolve(root, 'echo-browser.ts'), readExample(readmeSection('Browser WebSocket'), 'ts'));
-writeFileSync(resolve(root, 'duplex.ts'), readExample(duplexRecipe, 'ts'));
+writeFileSync(resolve(root, 'echo.mjs'), readExample('README.md', '## Node TCP', 'js'));
+writeFileSync(resolve(root, 'echo-browser.ts'), readExample('README.md', '## Browser WebSocket', 'ts'));
+writeFileSync(
+  resolve(root, 'duplex.ts'),
+  readExample('docs/recipes/using-custom-transports.md', '# Using a custom transport', 'ts'),
+);
 cpSync(new URL('../../sample/sample.ts', import.meta.url), resolve(root, 'echo-node.ts'));
 
 for (const [file, types, lib] of [

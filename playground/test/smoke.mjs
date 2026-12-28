@@ -152,7 +152,7 @@ try {
     await page.uncheck('#own-handler');
 
     await reconnects.getByText('connected generation 1 attempt 1, previous end: none').waitFor();
-    await page.click('#retry-now');
+    await page.getByRole('button', { name: 'Call retryNow()', exact: true }).click();
     await reconnects.getByText('retryNow() returned false').waitFor();
 
     // A headless page stays visible, so the page's visibilityState getter is replaced before the dispatched events.
@@ -182,8 +182,10 @@ try {
         /^Waiting to reconnect after ".*", attempt 2 in \d+ ms\. The scripted broker/u,
       );
       const retried = performance.now();
-      assert.equal(await page.textContent('#recover'), 'Retry now');
-      await page.click('#recover');
+      const retry = page.getByRole('button', { name: 'Retry now', exact: true });
+      assert.equal(await retry.count(), 1);
+      assert.equal(await retry.getAttribute('id'), 'recover');
+      await retry.click();
       await reconnects.getByText('retryNow() returned true').waitFor();
       await reconnects
         .getByText(
@@ -296,7 +298,7 @@ try {
     /^Waiting to reconnect after ".*", attempt 2 in \d+ ms\. Check that a broker listens/u,
   );
   assert.equal(await recover.textContent(), 'Retry now');
-  await recover.click();
+  await page.getByRole('button', { name: 'Retry now', exact: true }).click();
   await page.getByTestId('reconnects').getByText('retryNow() returned true').waitFor();
   await page.click('#disconnect');
   await page.getByTestId('reconnects').getByText('stopped: disconnect').waitFor();
