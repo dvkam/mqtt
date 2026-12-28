@@ -7,8 +7,8 @@ import type { ByteClientOptions } from '../src/transportCore.js';
 import { broker } from './experiments/scripted-broker.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
 
-/** An open session holds one timer, for its Keep Alive. */
-const keepAliveTimers = 1;
+/** An open session holds a timer for its Keep Alive and, until `timeoutMs` passed, the idle one of its operations. */
+const sessionTimers = 2;
 
 interface FactoryOptions {
   readonly signal?: AbortSignal;
@@ -508,7 +508,7 @@ test('retryNow() while waiting clears the retry timer and starts one attempt at 
   expect(peer.connections).toHaveLength(2);
   await client.session();
   expect(events[2]).toMatchObject({ kind: 'connected', generation: 2, attempt: 2 });
-  expect(vi.getTimerCount()).toBe(keepAliveTimers);
+  expect(vi.getTimerCount()).toBe(sessionTimers);
   await vi.advanceTimersByTimeAsync(10 * 60_000);
   expect(peer.connections).toHaveLength(2);
   expect(events).toHaveLength(3);
@@ -562,6 +562,6 @@ test('retryNow() from the retrying callback starts the attempt without a timer',
   await client.session();
   expect(peer.connections).toHaveLength(3);
   expect(events.map((event) => event.kind)).toEqual(['connected', 'retrying', 'retrying', 'connected']);
-  expect(vi.getTimerCount()).toBe(keepAliveTimers);
+  expect(vi.getTimerCount()).toBe(sessionTimers);
   await client.disconnect();
 });
