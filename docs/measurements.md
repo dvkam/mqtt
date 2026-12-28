@@ -48,7 +48,7 @@ MQTT_TEST_PORT=18882 MQTT_OUTBOUND_TOPIC_ALIAS_MAXIMUM=3 node /path/to/candidate
 To measure both directions, use a broker that sends Topic Aliases when the client advertises a limit, such as EMQX 6.1.1. The baseline and candidate must use the same broker. The harness fails if the option is enabled but the broker sends no compact PUBLISH.
 
 ```sh
-docker run --rm -p 127.0.0.1:18884:1883 emqx/emqx@sha256:321816097adec308ef3836bca578f0b909e134ca8bb0fffe72c32920c8f2b39c
+docker run --rm -p 127.0.0.1:18884:1883 "$(bash test/packed/emqx-container.sh --image)"
 MQTT_TEST_PORT=18884 node /path/to/baseline/wire-bytes.ts
 MQTT_TEST_PORT=18884 MQTT_OUTBOUND_TOPIC_ALIAS_MAXIMUM=3 MQTT_INBOUND_TOPIC_ALIAS_MAXIMUM=3 node /path/to/candidate/wire-bytes.ts
 ```
