@@ -41,6 +41,8 @@ async function runSession(
   const client = await createBrowserClient({
     url,
     clientId: 'sustained-' + mode,
+    // The checks count the timers of operations, and Keep Alive would add its own.
+    keepAlive: 0,
     signal: controller.signal,
     timeoutMs: 1000,
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` already has a read-only type with an unknown payload, and the rule still reports it, because the Correlation Data of the message is a writable byte view. The deep read-only type is internal and this file imports only the published package, so the accepted type would be a hand-written copy of the message type.
@@ -169,6 +171,8 @@ export async function probeNativeAdmission(url: string) {
   const client = await createBrowserClient({
     url,
     clientId: 'packed-qos-one-budget',
+    // The checks count the timers of operations, and Keep Alive would add its own.
+    keepAlive: 0,
     maxBufferedBytes: 64,
     reservedControlBytes: 16,
     maxPendingPublishes: 1,
@@ -213,6 +217,8 @@ async function runBatchNetwork(url: string, mode: 'iterator' | 'batch-16') {
     const client = await createBrowserClient({
       url,
       clientId: 'packed-ready-' + mode,
+      // The checks count the timers of operations, and Keep Alive would add its own.
+      keepAlive: 0,
       signal: controller.signal,
       timeoutMs: 1000,
       // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` already has a read-only type with an unknown payload, and the rule still reports it, because the Correlation Data of the message is a writable byte view. The deep read-only type is internal and this file imports only the published package, so the accepted type would be a hand-written copy of the message type.
