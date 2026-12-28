@@ -537,7 +537,21 @@ class PortableClient<Bytes extends Uint8Array> {
 
   async open(acceptConnection?: (connection: ReadonlyDeep<ConnectionInfo>) => void): Promise<ConnectionInfo> {
     const connectAt = performance.now();
-    const answered = this.limitConnect();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // No PINGREQ follows a CONNECT before its CONNACK, so MQTT-3.1.2-20 also limits the time that the CONNECT takes. Only
+    // a Keep Alive below the operation timeout needs its own timer.
+    const limitConnect = (keepAlive: number): void => {
+      clearTimeout(timer);
+      const limitMs = keepAlive * 1000;
+      if (limitMs === 0 || limitMs >= this.timeoutMs) return;
+      timer = setTimeout(
+        () => {
+          void this.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT Keep Alive passed before the CONNECT finished')).catch(ignore);
+        },
+        Math.max(0, connectAt + limitMs - performance.now()),
+      );
+    };
+    limitConnect(this.keepAliveSeconds);
     const reply = await this.exchange(
       {
         cmd: 'connect',
@@ -551,8 +565,15 @@ class PortableClient<Bytes extends Uint8Array> {
         ...(this.acknowledgedQos > 0 ? { receiveMaximum: this.receiveMaximum } : {}),
         ...(this.options.maximumPacketSize === undefined ? {} : { maximumPacketSize: this.options.maximumPacketSize }),
       },
-      (ack) => ack.cmd === 'connack',
-    ).finally(answered);
+      (ack) => {
+        if (ack.cmd !== 'connack') return false;
+        // The CONNECT write can still be pending here, and the broker can set another Keep Alive.
+        if ('connection' in ack) limitConnect(ack.connection.keepAlive);
+        return true;
+      },
+    ).finally(() => {
+      clearTimeout(timer);
+    });
     if (this.failure) throw this.failure;
     if (reply.cmd !== 'connack') throw new MqttError('ERR_MQTT_PROTOCOL', 'Expected CONNACK');
     if ('error' in reply) throw new MqttError('ERR_MQTT_PROTOCOL', reply.error);
@@ -1324,21 +1345,6 @@ class PortableClient<Bytes extends Uint8Array> {
   private async exchangePing(background = false): Promise<void> {
     if (this.closing && (!background || !this.drainingPublications)) throw closingError();
     await this.exchange({ cmd: 'pingreq' }, (ack) => ack.cmd === 'pingresp', background);
-  }
-
-  /**
-   * No PINGREQ follows a CONNECT before its CONNACK, so MQTT-3.1.2-20 also limits the wait for that CONNACK. Only a Keep
-   * Alive below the operation timeout needs its own timer. The returned function stops it.
-   */
-  private limitConnect(): () => void {
-    const limitMs = this.keepAliveSeconds * 1000;
-    if (limitMs === 0 || limitMs >= this.timeoutMs) return ignore;
-    const timer = setTimeout(() => {
-      void this.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT Keep Alive passed before the CONNECT was answered')).catch(ignore);
-    }, limitMs);
-    return () => {
-      clearTimeout(timer);
-    };
   }
 
   /**

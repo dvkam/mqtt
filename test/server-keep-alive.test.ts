@@ -183,21 +183,30 @@ test.each([
   },
 );
 
-test('the Keep Alive also limits a CONNECT write that does not finish after an early CONNACK', async () => {
-  vi.useFakeTimers();
-  const peer = scriptedPeer(connackWithoutKeepAlive, 0, 3000, 1);
-  peer.blockConnectWrite();
-  const ended = peer.factory.connect().then(
-    () => undefined,
-    (reason: unknown) => reason,
-  );
-  await vi.advanceTimersByTimeAsync(999);
-  expect(peer.closed).toEqual([]);
-  await vi.advanceTimersByTimeAsync(1);
-  expect(await ended).toMatchObject({ code: 'ERR_MQTT_TIMEOUT' });
-  expect(peer.closed).toEqual([true]);
-  expect(vi.getTimerCount()).toBe(0);
-});
+test.each([
+  { reply: connackWithoutKeepAlive, keepAlive: 1, endsAt: 1000 },
+  { reply: connackWithServerKeepAlive(1), keepAlive: 60, endsAt: 1000 },
+  { reply: connackWithServerKeepAlive(1), keepAlive: 0, endsAt: 1000 },
+  { reply: connackWithServerKeepAlive(2), keepAlive: 1, endsAt: 2000 },
+  { reply: connackWithZeroKeepAlive, keepAlive: 1, endsAt: 3000 },
+])(
+  'a CONNECT write that hangs after CONNACK $reply ends the attempt with Keep Alive $keepAlive after $endsAt ms',
+  async (stalled: Readonly<{ reply: ReadonlyBytes; keepAlive: number; endsAt: number }>) => {
+    vi.useFakeTimers();
+    const peer = scriptedPeer(stalled.reply, 0, 3000, stalled.keepAlive);
+    peer.blockConnectWrite();
+    const ended = peer.factory.connect().then(
+      () => undefined,
+      (reason: unknown) => reason,
+    );
+    await vi.advanceTimersByTimeAsync(stalled.endsAt - 1);
+    expect(peer.closed).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await ended).toMatchObject({ code: 'ERR_MQTT_TIMEOUT' });
+    expect(peer.closed).toEqual([true]);
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
 
 test.each([
   { name: 'just inside the Keep Alive', reply: connackWithoutKeepAlive, delayMs: 999, keepAlive: 1 },
