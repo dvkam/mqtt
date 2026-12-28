@@ -190,9 +190,10 @@ test('every Markdown link into the repository resolves', () => {
   expect(punctuation).toEqual([]);
 });
 
-test('llms.txt lists the README, the playground and every page in docs once with its title', () => {
+test('llms.txt lists the README, the changelog, the playground and every page in docs once with its title', () => {
   const pages = [
     'README.md',
+    'CHANGELOG.md',
     'playground/README.md',
     ...globSync('docs/**/*.md', { cwd: root, exclude: ['docs/baseline/**', '**/node_modules/**'] }),
   ];
