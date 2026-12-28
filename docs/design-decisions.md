@@ -23,7 +23,7 @@ Question: does each transport get a package of its own?
 | A core package and one package for each transport | An application installs only its transport. Each fix in the core needs releases that fit together, and an install can hold two versions of the core. Two copies of `MqttError` would exist then. |
 | One entry that chooses the transport from the URL, as MQTT.js 5 does | One import for all platforms. The bundle then has to hold every transport, or the package has to load it at run time. |
 
-Reason, given by the author of this file: splitting saves disk space and nothing in a bundle. The tarball has 170 KB and unpacks to 745 KB, source maps and all platforms included. The package has no runtime dependency, and `ws` is an optional peer that only `mqtt/ws` loads. A browser application with `createBrowserClient` has about a quarter of the size of one with MQTT.js 5.18.1. [Packed bundle sizes](bundle-size.md)
+Reason, given by the author of this file: splitting saves disk space and nothing in a bundle. The tarball has 121 KB and unpacks to 486 KB with all platforms. The package has no runtime dependency, and `ws` is an optional peer that only `mqtt/ws` loads. A browser application with `createBrowserClient` has about a quarter of the size of one with MQTT.js 5.18.1. [Packed bundle sizes](bundle-size.md)
 
 Other clients decided this in different ways:
 
@@ -42,7 +42,7 @@ The parts of the contract, with the reason for each:
 | `engines` with `^24.24.0 \|\| ^26.13.0` | CI runs the tests on both minimums. An odd release or a later major version is not tested, so the range leaves it out. |
 | `packageManager` with `pnpm@12.23.0` | Every checkout and CI job installs with the same version. It does not affect an application that installs the package. |
 | `scripts` for building, testing, types, lint and format | CI and contributors run the same commands. No script runs when an application installs the package. |
-| `files` with `dist` | npm adds the README, the license and the manifest. Sources and tests stay in the repository. |
+| `files` with `dist` | npm adds the README, the license and the manifest. Sources and tests stay in the repository. Source maps are not built, because they would name sources that the package does not contain, and Vite warns about each such map. The JavaScript keeps its comments and names. |
 
 The package has no command line tool. MQTT.js ships one in the library, and its plan for version 6 moves the tool to a package of its own because its dependencies reach every application.
 
