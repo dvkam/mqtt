@@ -601,7 +601,7 @@ test('a handler that never settles makes a reconnecting client use up its attemp
     },
   );
   await vi.advanceTimersByTimeAsync(600_000);
-  const stopped = events.filter((event: Readonly<ReconnectEvent>) => event.kind === 'stopped');
+  const stopped = events.filter((event) => event.kind === 'stopped');
   expect(stopped).toMatchObject([{ kind: 'stopped', reason: 'exhausted', error: { code: 'ERR_MQTT_TIMEOUT' } }]);
   // Each connection lasted the handlerTimeoutMs of 3,000 and ended without DISCONNECT.
   expect(peer.connections).toHaveLength(10);

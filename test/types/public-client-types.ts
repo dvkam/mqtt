@@ -259,7 +259,7 @@ export type SessionStateListsUncertainPublications = RequireTrue<
 type Dropped = Extract<DroppedPublication, { acknowledged: false }>;
 export type DroppedPayloadIsWritable = RequireTrue<Same<Uint8Array, Dropped['payload']>>;
 /** `lost.options` goes into a new publish as it is, and `acknowledged` tells whether there is a payload. */
-export async function publishAgain(session: Readonly<ClientSession>, event: Readonly<ReconnectEvent>): Promise<void> {
+export async function publishAgain(session: Readonly<ClientSession>, event: ReconnectEvent): Promise<void> {
   if (event.kind !== 'connected' && event.kind !== 'stopped') return;
   for (const lost of event.dropped ?? []) {
     if (lost.acknowledged) {
