@@ -508,9 +508,11 @@ const cases: readonly Case[] = [
       expect(store.binding.deliveryQos()).toBe(0);
       fresh.granted(1);
       await disconnect(store, fresh);
-      // A SUBACK can settle its subscribe() after the connection ended. It still belongs to the session.
+      // A connection that ended reports nothing more.
       fresh.granted(2);
-      expect(store.binding.deliveryQos()).toBe(2);
+      fresh.requested(2);
+      fresh.answered(1);
+      expect(store.binding.deliveryQos()).toBe(1);
       store.binding.drop();
       expect(store.binding.deliveryQos()).toBe(0);
 

@@ -846,11 +846,12 @@ test('after a restart the client renews its subscriptions and sends messages of 
  * One process subscribes with handlers and ends. The broker then sends a message for each subscription in one chunk with
  * the CONNACK of the next connection.
  */
-async function subscribedFile() {
+async function subscribedFile(withholdSuback = (): boolean => false) {
   const path = await location();
   const filters = { wide: 'plant/#', narrow: 'plant/+' };
   const peer = exchangeBroker({
     connack: (attempt) => ({ sessionPresent: attempt > 1 }),
+    withholdSuback,
     answer: ({ cmd }, connection) =>
       cmd === 'connect' && connection > 1
         ? ([filters.wide, filters.narrow] as const).map((filter, index) => ({
@@ -1082,6 +1083,55 @@ test.each(['with its own handler', 'without a handler'])(
   },
 );
 
+test.each(['disconnect', 'connection loss', 'write budget'])(
+  'a restarted process does not expect a SUBSCRIBE that a %s kept from its write',
+  async (cause) => {
+    const path = await location();
+    let buffered = 0;
+    const peer = exchangeBroker({ connack: (attempt) => ({ sessionPresent: attempt > 1 }), buffered: () => buffered });
+    const options = { ...settings, maxBufferedBytes: 96 };
+    const first = await openSessionFile(path);
+    const session = await createTransportClient(peer.transport, { ...options, sessionState: first, onMessage() {} }).connect();
+    if (cause === 'write budget') buffered = 96;
+    const lost = session.subscribe('a/#', { qos: 2 }).catch((reason: unknown) => reason);
+    if (cause === 'connection loss') peer.connection(0).end();
+    if (cause === 'disconnect') await session.disconnect({ drain: false });
+    await expect(lost).resolves.toBeInstanceOf(MqttError);
+    expect(peer.sent(0)).not.toContain('subscribe');
+    buffered = 0;
+    await first.close();
+    await using second = await openSessionFile(path);
+    // This client has no handler, so it cannot connect while the file expects messages at QoS 2.
+    await (await createTransportClient(peer.transport, { ...options, sessionState: second }).connect()).disconnect();
+  },
+);
+
+test('a new handler whose SUBACK never arrives does not replace the handler of the file', async () => {
+  let silent = false;
+  const { path, peer, calls, record, wide, narrow } = await subscribedFile(() => silent);
+  await using file = await openSessionFile(path, {
+    handlers: [
+      { topic: wide, onMessage: record('wide') },
+      { topic: narrow, onMessage: record('narrow') },
+    ],
+  });
+  const options = { ...settings, sessionState: file };
+  const session = await createTransportClient(peer.transport, options).connect();
+  await expect.poll(() => calls).toHaveLength(2);
+  silent = true;
+  const lost = session.subscribe(wide, { qos: 1, onMessage: record('replacement') }).catch((reason: unknown) => reason);
+  await expect.poll(() => peer.sent(1)).toContain('subscribe');
+  peer.connection(1).end();
+  await expect(lost).resolves.toBeInstanceOf(MqttError);
+  const resumed = await createTransportClient(peer.transport, options).connect();
+  try {
+    await expect.poll(() => calls).toHaveLength(4);
+    expect(calls.join()).not.toContain('replacement');
+  } finally {
+    await resumed.disconnect();
+  }
+});
+
 test('the handlers of the file are the whole list, and a new filter of the client needs an accepted SUBSCRIBE', async () => {
   const path = await location();
   const peer = exchangeBroker({
@@ -1264,6 +1314,41 @@ test('a reconnecting client cannot take a file from an open connection', async (
   } finally {
     await session.disconnect();
   }
+});
+
+test('no other client can use the file between two attempts of a reconnecting client', async () => {
+  const { path, peer, record, wide, narrow, calls } = await subscribedFile();
+  await using file = await openSessionFile(path);
+  const options = { ...settings, sessionState: file };
+  const waiting = Promise.withResolvers<void>();
+  const client = createReconnectingClient(
+    (): ReturnType<typeof createTransportClient> => {
+      throw new MqttError('ERR_MQTT_TRANSPORT', 'offline');
+    },
+    options,
+    {
+      resume: true,
+      initialDelayMs: 30_000,
+      subscriptions: [
+        { topic: wide, qos: 1, onMessage: record('wide') },
+        { topic: narrow, qos: 2, onMessage: record('narrow') },
+      ],
+      onReconnect() {
+        waiting.resolve();
+      },
+    },
+  );
+  const other = async () => createTransportClient(peer.transport, options).connect();
+  await waiting.promise;
+  try {
+    await expect(other()).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT', message: /reconnecting client/ });
+  } finally {
+    await client.disconnect();
+  }
+  // The handlers left with the client that named them.
+  await expect(other()).rejects.toThrow(/needs a handler/);
+  expect(peer.connections).toHaveLength(1);
+  expect(calls).toEqual([]);
 });
 
 test('a file rejects an empty Client Identifier before the transport opens even with Clean Start', async () => {

@@ -71,8 +71,8 @@ export type StoredExchange = readonly [messageId: number, publication: OutgoingP
  * later, and `commit` says when they are durable.
  *
  * A lease ends with `release`, and also when `drop` of its binding runs. After that `record`, `settle`, `received`,
- * `completed` and `forget` change nothing. `granted` and `answered` still count after `release` until the session
- * epoch changes, because a SUBSCRIBE that the write budget refused ends the connection before `answered` runs.
+ * `completed`, `forget`, `requested`, `answered` and `granted` change nothing. The connection reports every SUBSCRIBE that
+ * it never wrote before `release`, so the last commit includes it.
  */
 export interface SessionLease {
   /** A file records an attempt before the broker can see CONNECT. */
@@ -162,8 +162,13 @@ export type SessionFileSubscription = Readonly<{ topic: string; onMessage?: unkn
  * and registers them with `registerSessionBinding`.
  */
 export interface SessionBinding {
-  /** A session file defaults to Clean Start false and can report resends to a reconnecting client. */
-  readonly file?: { readonly attach: (events: Readonly<SessionEvents>, subscriptions: readonly SessionFileSubscription[]) => void };
+  /**
+   * A session file defaults to Clean Start false and can report resends to a reconnecting client. `attach` returns the
+   * binding for the attempts of that client. Until `detach`, no other connection can claim the file.
+   */
+  readonly file?: {
+    readonly attach: (events: Readonly<SessionEvents>, subscriptions: readonly SessionFileSubscription[]) => SessionBinding;
+  };
   readonly state: SessionState;
   /**
    * Reserve the state for the connection that will send `clientId`. Returns the lease. Returns the error that
@@ -484,17 +489,17 @@ export function bindSessionState(
         routes,
         deliveryQos: subscriptions.deliveryQos,
         requested(qos, handled = false) {
-          if (leaseEpoch !== epoch) return;
+          if (released || leaseEpoch !== epoch) return;
           subscriptions.requested(qos);
           if (!handled) unhandled.requested(qos);
         },
         answered(qos, handled = false) {
-          if (leaseEpoch !== epoch) return;
+          if (released || leaseEpoch !== epoch) return;
           subscriptions.answered(qos);
           if (!handled) unhandled.answered(qos);
         },
         granted(qos, handled = false) {
-          if (leaseEpoch !== epoch) return;
+          if (released || leaseEpoch !== epoch) return;
           subscriptions.granted(qos);
           if (!handled) unhandled.granted(qos);
         },

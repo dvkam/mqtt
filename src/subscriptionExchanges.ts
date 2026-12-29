@@ -42,8 +42,11 @@ interface Entry {
   sent: RouteChange['sent'] | undefined;
   /** Called once the broker answered or the command ended without an answer. */
   settled: RouteChange['settle'] | undefined;
-  /** Called with the reason code of a valid acknowledgment, even when the write of the command never completes. */
-  answered: ((reasonCode: number) => void) | undefined;
+  /**
+   * Called with the reason code of a valid acknowledgment, even when the write of the command never completes, or with
+   * undefined when the command ended before its write started.
+   */
+  answered: ((reasonCode: number | undefined) => void) | undefined;
   resolve: (acknowledgment: Acknowledgment) => void;
   reject: (reason: Readonly<Error>) => void;
 }
@@ -81,7 +84,7 @@ export class SubscriptionExchanges {
     kind: SubscriptionAckKind = 'suback',
     requestedQos: 0 | 1 | 2 = 0,
     change?: Readonly<RouteChange>,
-    answered?: (reasonCode: number) => void,
+    answered?: (reasonCode: number | undefined) => void,
   ) {
     if (this.failure) throw this.failure;
     // Validation has already established valid Unicode and the MQTT string limit of 65,535 bytes.
@@ -113,14 +116,13 @@ export class SubscriptionExchanges {
     return {
       messageId,
       acknowledged,
-      /** Whether the broker can have the command. An acknowledgment settles that, whatever caused it. */
-      written: () => entry.written || entry.accepted,
       release: () => {
         if (this.entries.get(messageId) !== entry) return;
         this.entries.delete(messageId);
         this.bytes -= entry.bytes;
         identifier.release();
         entry.settled?.(false);
+        if (!entry.written && !entry.accepted) entry.answered?.(undefined);
       },
     };
   }
@@ -131,6 +133,12 @@ export class SubscriptionExchanges {
     if (entry === undefined) return;
     entry.written = true;
     entry.sent?.();
+  }
+
+  /** The write that `sent` announced did not start, so the broker cannot have the command. */
+  withheld(messageId: number): void {
+    const entry = this.entries.get(messageId);
+    if (entry !== undefined) entry.written = false;
   }
 
   accept(packet: Receipt): 0x81 | 0x82 | undefined {
@@ -171,6 +179,7 @@ export class SubscriptionExchanges {
       entry.reject(this.failure);
       entry.identifier.release();
       entry.settled?.(entry.written ? undefined : false);
+      if (!entry.written && !entry.accepted) entry.answered?.(undefined);
     }
     this.entries.clear();
     this.bytes = 0;

@@ -496,6 +496,35 @@ test('a SUBSCRIBE that the write budget refused counts for no later connection',
   await (await createTransportClient(peer.transport, { ...options, cleanStart: false }).connect()).disconnect();
 });
 
+test('a SUBSCRIBE that the write budget refused leaves no handler to the session', async () => {
+  let buffered = 0;
+  const peer = exchangeBroker({
+    connack: (index) => ({ sessionPresent: index > 1, subscriptionIdentifiersAvailable: false }),
+    buffered: () => buffered,
+  });
+  const calls: string[] = [];
+  const subscription = (name: string) => ({
+    qos: 1 as const,
+    onMessage() {
+      calls.push(name);
+    },
+  });
+  const options = { clientId: 'resume', sessionExpiryInterval: 60, sessionState: createSessionState(), maxBufferedBytes: 64 };
+  const first = await createTransportClient(peer.transport, options).connect();
+  await first.subscribe('a/#', subscription('wide'));
+  buffered = 64;
+  await expect(first.subscribe('a/+', subscription('never written'))).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+  buffered = 0;
+  const second = await createTransportClient(peer.transport, { ...options, cleanStart: false }).connect();
+  try {
+    peer.connection(1).deliver({ cmd: 'publish', topic: 'a/b', payload: '', qos: 1, messageId: 1 });
+    await expect.poll(() => peer.sent(1)).toContain('puback 1');
+    expect(calls).toEqual(['wide']);
+  } finally {
+    await second.disconnect();
+  }
+});
+
 test('a SUBSCRIBE that the broker refused, or that the client never wrote, counts for no later connection', async () => {
   const peer = exchangeBroker({
     connack: (index) => ({ sessionPresent: index > 1, maximumPacketSize: 32 }),

@@ -61,6 +61,7 @@ export class StoredRoutes extends SubscriptionRoutes {
       state.ambiguous = true;
       this.name(filter, state);
       state.route = { ...target, identified: true };
+      state.confirmed = true;
     }
   }
 }

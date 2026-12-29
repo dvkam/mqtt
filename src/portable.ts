@@ -790,6 +790,7 @@ class PortableClient<Bytes extends Uint8Array> {
       change?.settle(false);
       throw error;
     }
+    if (subscribing) this.subscriptionQos?.requested(qos, handled);
     const { messageId } = reservation;
     const packet: ClientPacket = subscribing
       ? { cmd: 'subscribe', messageId, topics: [topic], qos }
@@ -801,7 +802,6 @@ class PortableClient<Bytes extends Uint8Array> {
       if (retainHandling !== undefined) packet.retainHandling = retainHandling;
     }
     return this.operations.run(async () => {
-      if (subscribing) this.subscriptionQos?.requested(qos, handled);
       // Durable state delays the write, and `sendDurably` then reports it.
       if (this.durableTurns === undefined) this.subscriptions.sent(messageId);
       try {
@@ -818,11 +818,6 @@ class PortableClient<Bytes extends Uint8Array> {
           reasonString,
           userProperties,
         });
-      } catch (reason) {
-        // The session ended or the write budget refused the SUBSCRIBE before its write, so the broker holds nothing for it.
-        if (subscribing && (!reservation.written() || takeNativeBudgetFailure(packet, reason) !== undefined))
-          this.subscriptionQos?.answered(qos, handled);
-        throw reason;
       } finally {
         reservation.release();
       }
@@ -1503,10 +1498,13 @@ class PortableClient<Bytes extends Uint8Array> {
   /** A PUBLISH that only the write budget refused rejects alone. Any other failed write ends the session. */
   private refuseIdentified(packet: ReadonlyDeep<ClientPacket>, fallback: string, reason: unknown): never {
     // Closing withdrew an admitted write before submission. The stored exchange stays for a resume.
-    if (this.writesEnded !== undefined && reason === this.writesEnded) throw this.writesEnded;
+    const withdrawn = reason === this.writesEnded ? this.writesEnded : undefined;
+    const withheld = withdrawn !== undefined || takeNativeBudgetFailure(packet, reason) !== undefined;
+    // The session records this before its last commit, so a restarted process does not expect the subscription.
+    if (withheld && packet.cmd === 'subscribe') this.subscriptions.withheld(packet.messageId);
+    if (withdrawn !== undefined) throw withdrawn;
     const failure = transportFailure(reason, fallback);
-    if (packet.cmd !== 'publish' || (packet.qos !== 1 && packet.qos !== 2) || takeNativeBudgetFailure(packet, reason) === undefined)
-      void this.abort(failure).catch(() => {});
+    if (packet.cmd !== 'publish' || (packet.qos !== 1 && packet.qos !== 2) || !withheld) void this.abort(failure).catch(() => {});
     else if (packet.dup !== true) this.session?.forget(packet.messageId);
     else {
       const conflict = new MqttError('ERR_MQTT_SESSION_CONFLICT', 'Stored MQTT publication does not fit the write budget', {
@@ -1770,6 +1768,8 @@ class PortableClient<Bytes extends Uint8Array> {
     this.failure = error;
     this.authentication?.retire(error);
     this.publications.stop(error);
+    // A SUBSCRIBE that was never written leaves the session, and the last commit has to include that.
+    this.subscriptions.retire(error);
     const released = this.session?.release();
     // `end` waits for the last commit. After an error nothing waits for it, and that error stays the outcome.
     released?.catch(ignore);
@@ -1780,7 +1780,6 @@ class PortableClient<Bytes extends Uint8Array> {
     this.stopKeepAlive();
     this.inboundQueue.clear();
     this.inboundRoutes.clear();
-    this.subscriptions.retire(error);
     const uncertain = this.outbound?.retire(error, uncertainPublication);
     this.qosZeroWrites.retire(error);
     this.operations.retire(error);

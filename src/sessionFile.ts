@@ -6,6 +6,7 @@ import { capturePublication } from './publication.js';
 import {
   bindSessionState,
   registerSessionBinding,
+  sessionStateOf,
   type SessionBinding,
   type SessionEvents,
   type SessionFileSubscription,
@@ -173,8 +174,10 @@ interface Journal {
 
 /** The reconnecting client that uses the file. */
 interface Attachment {
-  readonly attach: NonNullable<SessionBinding['file']>['attach'];
+  readonly attach: (events: Readonly<SessionEvents>, subscriptions: readonly SessionFileSubscription[]) => void;
   readonly detach: () => void;
+  /** Whether a reconnecting client other than `client` uses the file. */
+  readonly attached: (client: Readonly<SessionEvents> | undefined) => boolean;
   readonly fallbackQos: SessionBinding['fallbackQos'];
   /** The broker resumed the session. The client reads the messages behind the CONNACK after this call. */
   readonly resumed: () => void;
@@ -185,13 +188,27 @@ function bind(
   { note, reset, commit, unavailable }: Journal,
   state: Readonly<SessionFile>,
   beginFirstConnect: SessionFileStore['beginFirstConnect'],
-  { attach, detach, fallbackQos, resumed }: Readonly<Attachment>,
+  { attach, detach, attached, fallbackQos, resumed }: Readonly<Attachment>,
 ): { binding: SessionFileStore['binding']; inUse: () => boolean } {
   let current: SessionLease | undefined;
-  const binding = {
+  // Each reconnecting client gets a binding of its own, because the file has to tell its attempts from other clients.
+  const bindingFor = (client: Readonly<SessionEvents> | undefined): SessionBinding => ({
     ...memory,
-    state,
-    file: { attach },
+    state:
+      client === undefined
+        ? state
+        : sessionStateOf(
+            () => state.inFlight,
+            () => state.clientId,
+          ),
+    file: {
+      attach(events, subscriptions) {
+        attach(events, subscriptions);
+        const own = bindingFor(events);
+        registerSessionBinding(own);
+        return own;
+      },
+    },
     detach,
     fallbackQos,
     drop() {
@@ -200,7 +217,9 @@ function bind(
       return memory.drop();
     },
     claim(clientId, cleanStart) {
-      if (clientId === '') return new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT sessionState needs a clientId');
+      if (clientId === '') return invalid('MQTT sessionState needs a clientId');
+      // Between two attempts nothing holds the lease, but the file still belongs to that client and its handlers.
+      if (attached(client)) return invalid('MQTT session file is in use by a reconnecting client');
       const lease = unavailable(clientId) ?? memory.claim(clientId, cleanStart);
       if (lease instanceof MqttError) return lease;
       current = lease;
@@ -302,7 +321,8 @@ function bind(
         },
       };
     },
-  } satisfies SessionBinding;
+  });
+  const binding = { ...bindingFor(undefined), state };
   registerSessionBinding(binding);
   return { binding, inUse: () => current !== undefined };
 }
@@ -539,6 +559,7 @@ export async function openSessionStore(path: string, given: Readonly<SessionFile
       observer = undefined;
       offered = [];
     },
+    attached: (client) => observer !== undefined && observer !== client,
     fallbackQos() {
       // The file does not say which subscriptions had handlers. One name shows that the application knows them.
       const known = memory.fallbackQos();
