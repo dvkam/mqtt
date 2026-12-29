@@ -364,7 +364,7 @@ test.each([
   }
 });
 
-test('closes on a parser-rejected SUBACK before CONNACK without writing a notice', async () => {
+test('reports a parser-rejected SUBACK before CONNACK', async () => {
   const peer = await broker(() => undefined);
   try {
     const request = once(peer.events, 'connect');
@@ -378,7 +378,7 @@ test('closes on a parser-rejected SUBACK before CONNACK without writing a notice
     socket.write(Buffer.from([0x90, 4, 0, 1, 0, 17]));
     expect(await pending).toMatchObject({ reasonCode: 0x82 });
     await closed;
-    expect(peer.commands).toEqual(['connect']);
+    expect(peer.commands).toEqual(['connect', 'disconnect']);
   } finally {
     await peer.close();
   }

@@ -169,7 +169,7 @@ test.each(adapters.flatMap((adapter) => invalidStrings.slice(0, 2).map((vector) 
       await expect(factory.connect()).rejects.toBe(failure);
       await expect.poll(peer.connections).toBe(0);
       expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
-      expect(peer.commands).toEqual(['connect']);
+      expect(peer.commands).toEqual(['connect', 'disconnect']);
       expect(onMessage).not.toHaveBeenCalled();
     } finally {
       controller.abort();

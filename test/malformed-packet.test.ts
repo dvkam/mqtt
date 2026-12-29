@@ -62,14 +62,14 @@ test.each([
   ['truncated CONNACK', [0x20, 1, 0], 0x81],
   ['zero Receive Maximum', [0x20, 6, 0, 0, 3, 0x21, 0, 0], 0x82],
   ['invalid Maximum QoS', [0x20, 5, 0, 0, 2, 0x24, 2], 0x82],
-] as const)('reports %s before activation without writing DISCONNECT', async (_name, early, reasonCode) => {
+] as const)('reports %s before activation with a reasoned DISCONNECT', async (_name, early, reasonCode) => {
   const peer = exchangeBroker({ early });
   await expect(createTransportClient(peer.transport, { clientId: 'opening' }).connect()).rejects.toMatchObject({
     code: 'ERR_MQTT_PROTOCOL',
     fatal: true,
     reasonCode,
   });
-  expect(peer.connection(0).frames).toEqual([]);
+  expect(peer.connection(0).frames).toEqual([[0xe0, 1, reasonCode]]);
   expect(peer.connection(0).closes).toEqual([true]);
 });
 
@@ -110,4 +110,62 @@ test('malformed broker input stops a reconnecting client', async () => {
     error: { code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x81 },
   });
   await expect(client.session()).rejects.toMatchObject({ code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x81 });
+});
+
+test.each([
+  { name: 'malformed header', bytes: [0xe1, 0], reasonCode: 0x81 },
+  { name: 'wildcard in a PUBLISH Topic Name', bytes: [0x30, 4, 0, 1, 0x23, 0], reasonCode: 0x82 },
+])(
+  'a $name during the drain replaces the requested DISCONNECT',
+  async ({ bytes, reasonCode }: Readonly<{ bytes: readonly number[]; reasonCode: number }>) => {
+    const peer = exchangeBroker();
+    const client = await createTransportClient(peer.transport, { clientId: 'draining' }).connect();
+    const remote = peer.connection(0);
+    const sending = client.publish('t', 'v', { qos: 1 }).catch((error: unknown) => error);
+    await settle();
+    const closing = client.disconnect({ reasonCode: 4 }).catch((error: unknown) => error);
+    await settle();
+    remote.deliverBytes(bytes);
+    remote.deliverBytes([0xe1, 0]);
+    const failure = await closing;
+    expect(failure).toBeInstanceOf(ProtocolInputError);
+    expect(failure).toMatchObject({ code: 'ERR_MQTT_PROTOCOL', reasonCode });
+    expect(await sending).toBe(failure);
+    expect(remote.frames.slice(1)).toEqual([[0xe0, 1, reasonCode]]);
+    expect(remote.closes).toEqual([true]);
+  },
+);
+
+test('a malformed packet while DISCONNECT is being written cannot trigger a second DISCONNECT', async () => {
+  const peer = exchangeBroker({ hold: ({ cmd }) => cmd === 'disconnect' });
+  const client = await createTransportClient(peer.transport, { clientId: 'ending' }).connect();
+  const remote = peer.connection(0);
+  const closing = client.disconnect();
+  await settle();
+  remote.deliverBytes([0xe1, 0]);
+  await expect(closing).rejects.toMatchObject({ code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x81 });
+  peer.releaseWrites();
+  await settle();
+  expect(remote.frames).toEqual([[0xe0, 0]]);
+  expect(remote.closes).toEqual([true]);
+});
+
+test('a pending protocol notice before CONNACK cannot delay connect rejection', async () => {
+  const peer = exchangeBroker({ early: [0xe1, 0], immediate: true, hold: ({ cmd }) => cmd === 'disconnect' });
+  const opening = createTransportClient(peer.transport, { clientId: 'opening', timeoutMs: 60_000 }).connect();
+  try {
+    await expect(opening).rejects.toMatchObject({ code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x81 });
+    expect(peer.connection(0).frames).toEqual([[0xe0, 1, 0x81]]);
+    expect(peer.connection(0).closes).toEqual([true]);
+  } finally {
+    peer.releaseWrites();
+  }
+});
+
+test.each([2, 3])('a protocol notice for an invalid CONNACK respects Maximum Packet Size %i', async (maximumPacketSize) => {
+  const peer = exchangeBroker({ connack: () => ({ maximumPacketSize, assignedClientIdentifier: 'other' }) });
+  const opening = createTransportClient(peer.transport, { clientId: 'named' }).connect();
+  await expect(opening).rejects.toMatchObject({ code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x82 });
+  expect(peer.connection(0).frames).toEqual(maximumPacketSize === 2 ? [] : [[0xe0, 1, 0x82]]);
+  expect(peer.connection(0).closes).toEqual([true]);
 });

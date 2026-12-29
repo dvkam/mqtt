@@ -117,11 +117,11 @@ test.each([
   });
 });
 
-test('a CONNACK over the announced limit rejects connect without a DISCONNECT', async () => {
+test('a CONNACK over the announced limit gets DISCONNECT 0x95', async () => {
   const peer = exchangeBroker({ early: [0x20, 63] });
   const opening = createTransportClient(peer.transport, { clientId: 'limited', maxPacketBytes: 64 }).connect();
   await expect(opening).rejects.toThrow('MQTT packet allocation limit exceeded');
-  expect(peer.connection(0).frames).toEqual([]);
+  expect(peer.connection(0).frames).toEqual([[0xe0, 1, 0x95]]);
   expect(peer.connection(0).closes).toEqual([true]);
 });
 

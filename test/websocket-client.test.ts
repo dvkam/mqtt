@@ -104,7 +104,7 @@ test('a PUBLISH before CONNACK ends the attempt and delivers nothing', async () 
       message: 'MQTT PUBLISH arrived before CONNACK',
     });
     expect(delivered).toEqual([]);
-    expect(broker.packets.map(({ cmd }: Readonly<{ cmd: string }>) => cmd)).toEqual(['connect']);
+    await expect.poll(() => broker.packets.slice(1)).toMatchObject([{ cmd: 'disconnect', reasonCode: 0x82 }]);
   } finally {
     await broker.close();
   }

@@ -424,7 +424,7 @@ test.each([
     replies: [[...brokerPingreq, ...acceptedConnack]],
     code: 0x82,
     message: 'Unexpected MQTT packet from broker: PINGREQ',
-    notice: false,
+    notice: true,
   },
   {
     order: 'after a refused CONNACK',

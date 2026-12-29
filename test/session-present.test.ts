@@ -48,7 +48,7 @@ test.each([0, 0x87])('rejects decoded Session Present with reason %i before acce
   const failure = await opening;
   expect(failure).toMatchObject({ message: 'Unexpected MQTT Session Present', reasonCode: 0x82 });
   expect(peer.connects).toEqual([{ cleanStart: true, clientId: 'clean-start' }]);
-  expect(peer.commands).toEqual(['connect']);
+  expect(peer.commands).toEqual(['connect', 'disconnect']);
   expect(peer.close).toHaveBeenCalledExactlyOnceWith(true);
   expect(onMessage).not.toHaveBeenCalled();
   expect(ended).toHaveBeenCalledTimes(1);
@@ -136,8 +136,8 @@ test.each(adapters.flatMap((adapter) => [false, true].map((accepted) => ({ adapt
       await expect(factory.connect()).rejects.toBe(failure);
       await expect.poll(peer.connections).toBe(0);
       expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
-      expect(peer.commands[0]).toBe('connect');
-      expect(peer.commands.every((command) => command === 'connect' || command === 'disconnect')).toBe(true);
+      expect(peer.commands).toEqual(['connect', 'disconnect']);
+      expect(peer.disconnectReasons).toEqual([0x82]);
       expect(onMessage).not.toHaveBeenCalled();
       expect(ended).toHaveBeenCalledTimes(1);
       const notice = ended.mock.calls[0]?.[0];

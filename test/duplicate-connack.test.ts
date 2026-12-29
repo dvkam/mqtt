@@ -89,7 +89,7 @@ test.each([1, 2])('counts %i registration-time CONNACK replies before an exchang
   const opening = connectPortable(peer.transport, { clientId: 'early-duplicate' }).catch((reason: unknown) => reason);
   peer.receive()?.({ cmd: 'connack', sessionPresent: false, reasonCode: 0 });
   expect(await opening).toMatchObject({ message: 'Duplicate MQTT CONNACK', reasonCode: 0x82 });
-  expect(peer.commands).toEqual(earlyReplies === 1 ? ['connect'] : []);
+  expect(peer.commands).toEqual(earlyReplies === 1 ? ['connect', 'disconnect'] : []);
   expect(peer.close).toHaveBeenCalledExactlyOnceWith(true);
 });
 

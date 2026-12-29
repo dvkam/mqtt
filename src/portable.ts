@@ -472,6 +472,9 @@ class PortableClient<Bytes extends Uint8Array> {
       return;
     }
     this.connackReceived = true;
+    // MQTT-3.2.2-15 also limits a DISCONNECT that reports a protocol error in this CONNACK.
+    const { maximumPacketSize } = packet;
+    if (maximumPacketSize !== undefined) this.publications.limitPacketSize(maximumPacketSize);
     if (packet.sessionPresent && (this.cleanStart || packet.reasonCode !== 0)) {
       this.rejectProtocolInput(new ProtocolInputError('Unexpected MQTT Session Present', 0x82));
       return;
@@ -513,7 +516,6 @@ class PortableClient<Bytes extends Uint8Array> {
       pending({ cmd: 'connack', error: 'Invalid broker Maximum QoS' });
       return;
     }
-    const { maximumPacketSize } = packet;
     // MQTT-3.2.2-15 forbids sending a packet over the limit. The client's PUBACK takes 4 bytes. One that refuses a message
     // takes 5, and only a client without `onMessage` refuses one.
     if (maximumPacketSize !== undefined && maximumPacketSize < (this.onMessage !== undefined || maximumQoS === 0 ? 4 : 5)) {
@@ -573,11 +575,7 @@ class PortableClient<Bytes extends Uint8Array> {
     this.maximumQos = connection.maximumQos;
     // A connection without stored state only needs to track subscriptions if the broker limits its Maximum QoS.
     this.subscriptionQos = this.session ?? (this.maximumQos < 2 ? subscriptionQos() : undefined);
-    // MQTT-3.2.2-15 also limits the answer to a packet that arrived in the chunk of the CONNACK.
-    if (maximumPacketSize !== undefined) {
-      this.publications.limitPacketSize(maximumPacketSize);
-      this.subscriptions.limitPacketSize(maximumPacketSize);
-    }
+    if (maximumPacketSize !== undefined) this.subscriptions.limitPacketSize(maximumPacketSize);
     pending({ cmd: 'connack', connection, resends: resumed === undefined ? undefined : () => resumed });
   }
 
@@ -1592,10 +1590,7 @@ class PortableClient<Bytes extends Uint8Array> {
     }
   }
 
-  /**
-   * MQTT-3.2.0-1: the broker sends CONNACK before any packet other than AUTH. The attempt ends without DISCONNECT, as
-   * for every protocol error before CONNACK. The callers check that the session has not accepted a CONNACK.
-   */
+  /** MQTT-3.2.0-1: the broker sends CONNACK before any packet other than AUTH. */
   private rejectBeforeConnack(command: string): void {
     // A CONNACK that failed a check already decides how the attempt ends.
     if (this.connackReceived) return;
@@ -1604,53 +1599,38 @@ class PortableClient<Bytes extends Uint8Array> {
 
   private rejectProtocolInput(error: Readonly<Error & { reasonCode: number }>): void {
     if (this.failure) return;
-    const notice = this.activation !== 'opening' && !this.closing ? error.reasonCode : undefined;
+    // MQTT-3.1.0-1 requires CONNECT first. While opening, a session file can still be preparing that exchange.
+    // MQTT-3.14.4-1 ends replies at the DISCONNECT write, so an error during the drain can still give its reason.
+    const started = this.activation !== 'opening' || this.pendingAck !== undefined;
+    const notice = started && !this.writesEnded && this.publications.packetLimit >= 3 ? error.reasonCode : undefined;
     void this.abort(error, notice).catch(() => {});
   }
 
   private async reportProtocolError(reasonCode: number): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const deadline = new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, this.timeoutMs);
-      });
-      await Promise.race([deadline, this.sendPacket({ cmd: 'disconnect', reasonCode })]);
+      const sent = this.sendPacket({ cmd: 'disconnect', reasonCode });
+      // Section 3.1.4 allows this after CONNECT. The peer may not speak MQTT, so a stalled write must not hold
+      // connect() open. A normal DISCONNECT for a missing session still gets time to reach the broker.
+      if (this.activation === 'opening' && reasonCode !== 0) void sent.catch(ignore);
+      else await timedOut(sent, this.timeoutMs);
     } catch {
       // The first protocol failure remains the public cause if DISCONNECT cannot be sent.
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-
-  /** A commit can hold back PUBREC or PUBCOMP even after the last outbound exchange settled. */
-  private async drainReplies(remaining: number): Promise<void> {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      const deadline = new Promise<true>((resolve) => {
-        timer = setTimeout(() => {
-          resolve(true);
-        }, remaining);
-      });
-      // A second reply can join the commit chain during the wait. Both share the original drain deadline.
-      while (!this.failure && this.durableTurns?.delivery !== undefined) {
-        if ((await Promise.race([this.durableTurns.delivery, deadline])) === true) return;
-      }
-    } finally {
-      clearTimeout(timer);
     }
   }
 
   private async end(drainTimeoutMs: number | undefined, reasonCode: DisconnectOptions['reasonCode']): Promise<void> {
     try {
       const outbound = this.outbound;
-      const until = drainTimeoutMs !== undefined && this.durableTurns !== undefined ? performance.now() + drainTimeoutMs : 0;
+      const turns = this.durableTurns;
+      const until = drainTimeoutMs !== undefined && turns !== undefined ? performance.now() + drainTimeoutMs : 0;
       if (drainTimeoutMs !== undefined && outbound?.hasActive === true)
         await outbound.waitForActive(drainTimeoutMs, this.session?.commit !== undefined);
       // A packet that arrived in the same turn as disconnect() scheduled its answer on the next microtask.
       await Promise.resolve();
-      if (until > 0 && this.durableTurns?.delivery !== undefined) {
+      // A commit can hold back PUBREC or PUBCOMP. A second reply can join the chain during the wait.
+      while (until > 0 && !this.failure && turns?.delivery !== undefined) {
         const remaining = until - performance.now();
-        if (remaining > 0) await this.drainReplies(remaining);
+        if (remaining <= 0 || (await timedOut(turns.delivery, remaining))) break;
       }
       this.drainingPublications = false;
       this.stopKeepAlive();
@@ -1671,18 +1651,10 @@ class PortableClient<Bytes extends Uint8Array> {
     // operation deadline rejects only this call.
     const released = this.released;
     if (released === undefined) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        reject(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT operation timed out'));
-      }, this.timeoutMs);
-    });
     try {
-      await Promise.race([released, deadline]);
+      if (await timedOut(released, this.timeoutMs)) throw new MqttError('ERR_MQTT_TIMEOUT', 'MQTT operation timed out');
     } catch (reason) {
       throw storeFailure(reason);
-    } finally {
-      clearTimeout(timer);
     }
   }
 
@@ -1822,6 +1794,19 @@ type Transmit = ConstructorParameters<typeof OutboundQosOne<OutgoingPublication>
 type Release = ConstructorParameters<typeof OutboundQosOne<OutgoingPublication>>[3];
 
 function ignore(): void {}
+
+/** A shutdown wait can outlive the session's operation timer. */
+async function timedOut(work: Readonly<Promise<void>>, timeoutMs: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<true>((resolve) => {
+    timer = setTimeout(resolve, timeoutMs, true);
+  });
+  try {
+    return (await Promise.race([work, deadline])) === true;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function isQosTwo({ qos }: Readonly<Pick<OutgoingPublication, 'qos'>>): boolean {
   return qos === 2;

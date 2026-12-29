@@ -6,10 +6,6 @@ Each release lists what an application notices: new features, changed behavior a
 
 Nothing is on npm yet. The first release will contain the following.
 
-- Until the client writes DISCONNECT it still acknowledges completed deliveries and answers QoS 2 exchanges. Calling `disconnect()` stops new deliveries and does not wait for running handlers.
-- A subscription can receive a message above the Maximum QoS in CONNACK. The client sends DISCONNECT 0x9B only when the message also exceeds the session's highest granted or pending subscription QoS.
-- An empty Topic Name with an unbound in-range Topic Alias and a Session Expiry Interval in a broker DISCONNECT now cause protocol error 0x82.
-
 - On Node, pass a [session file](docs/session-file.md) from `openSessionFile` in `mqtt/session-file` as `sessionState` to resume after a process restart. A file defaults to Clean Start false. Opening can fail with `ERR_MQTT_SESSION_IN_USE` or `ERR_MQTT_SESSION_STORE`. A failed commit ends the connection.
 - The option `adoptBrokerSession` is gone. A client continues a session only with the state of that session. Pass a session file to continue it in a new process, or connect with `cleanStart: true` to replace it.
 - MQTT 5 over TCP, TLS and WebSocket in Node, over WebSocket in browsers, and over a custom byte transport.
@@ -18,10 +14,14 @@ Nothing is on npm yet. The first release will contain the following.
 - A handler for a QoS 1 or QoS 2 message may take as long as it needs. `timeoutMs` ended the session after 3 seconds before. Set `handlerTimeoutMs` to end the session when a handler takes too long.
 - Move Node WebSocket certificate and key settings into `tls`, for example `createWebSocketClient({ url, clientId, tls: { ca } })`. A TLS setting at the top level now makes `connect()` reject.
 - Publishing and subscribing at QoS 0, 1 and 2, with retain, a Will, User Properties, Topic Aliases and the other PUBLISH properties.
+- A subscription can receive a message above the Maximum QoS in CONNACK. The client sends DISCONNECT 0x9B only when the message also exceeds the session's highest granted or pending subscription QoS.
+- An empty Topic Name with an unbound in-range Topic Alias and a Session Expiry Interval in a broker DISCONNECT now cause protocol error 0x82.
 - One `onMessage` handler in the client options for the messages of every QoS. The client acknowledges a QoS 1 or QoS 2 message after the handler's promise fulfilled. A rejected promise ends the session at every QoS.
 - The client calls handlers and observers without a receiver. Bind any method that needs `this` before passing it to the client.
 - A handler for each subscription, with the subscription options of MQTT 5. `onMessage` in the client options receives every message that no subscription handler takes.
 - Without a handler the client refuses a QoS 1 message with reason code 0x83, and accepts and drops a QoS 2 message. `onDiagnostic` reports both.
+- Until the client writes DISCONNECT it still acknowledges completed deliveries and answers QoS 2 exchanges. Calling `disconnect()` stops new deliveries and does not wait for running handlers.
+- A protocol error during the drain replaces the requested DISCONNECT reason with the error code. Before CONNACK the client tries to report the error without delaying the rejection of `connect()`.
 - Over WebSocket, the packets of one turn share a message of up to 16 KiB. A broker that accepts only one packet for each message does not follow MQTT 5.
 - Automatic Keep Alive, reconnecting with restored subscriptions, and resuming an MQTT session within one process.
 - `createReconnectingClient` now retries temporary failures indefinitely by default, including before the first connection. Set `maxAttempts: 10` to keep the previous limit.
