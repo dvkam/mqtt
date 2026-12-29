@@ -13,11 +13,15 @@ The last column says what CI checks. Other versions may work, but nobody checks 
 | Vercel Functions | Not promised | Nothing runs on Vercel. [What to look out for](#vercel-and-other-serverless-functions) |
 | React Native | No | `connect()` over a WebSocket [rejects with the reason](#react-native). |
 | Operating system | Ubuntu 26.04 and Windows | The test suite on both. The installed package on Ubuntu. |
-| Browser | Chrome 136, Firefox 138 and Safari 26, or later | Chromium, Firefox and WebKit from Playwright, weekly, in a manual run, and for a pull request that changes the source, the packed checks or the build setup. The minimums come from [the language features](toolchain-baseline.md) and are not tested. An older browser can connect and then lose each session at its first ping, for example with `Promise.withResolvers is not a function` in Chrome 101. |
+| Browser | Chrome 119, Firefox 124 and Safari 17.4, or later | [CI](../.github/workflows/ci.yml) runs the Chromium, Firefox and WebKit builds pinned by Playwright weekly, on request and for changes to the source, packed checks or build setup. See the [manual checks near the minimums](toolchain-baseline.md#browser-minimums). |
 | Broker | Any MQTT 5 broker | Eclipse Mosquitto 2.0.22 and EMQX 6.1.1. [Packed broker checks](packed-broker.md) |
 | TypeScript | 7.0.2 or later | 7.0.2 and 7.1.2 |
 | Bundler | Any that reads `exports` in `package.json` | Vite 8 for browsers and for server-side rendering |
 | Module format | ES modules | A static import, and `import('durable-mqtt')` from CommonJS code. `require('durable-mqtt')` fails. |
+
+## Older browsers
+
+The package uses current built-ins and ships no fallbacks. An older browser can connect and then lose the session at its first ping with `Promise.withResolvers is not a function`. If your application needs an older browser, load polyfills for [`Promise.withResolvers`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/withResolvers) and [`AbortSignal.any`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/any_static) before importing the package. Check that the browser also supports the [rest of the emitted JavaScript](toolchain-baseline.md#browser-minimums).
 
 ## System sleep
 

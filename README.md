@@ -14,7 +14,7 @@ The package is a preview and is not on npm yet. [#24](https://github.com/dvkam/m
 
 Use [MQTT.js](https://github.com/mqttjs/MQTT.js) if your broker speaks only MQTT 3.1.1 or if you need CommonJS, callbacks or a mini program platform. [Moving from MQTT.js](https://github.com/dvkam/mqtt/blob/main/docs/migrate-from-mqttjs.md) compares the two clients and shows the same work in both.
 
-You need Node 24.24.0 or later in the 24.x line, Node 26.13.0 or later in the 26.x line, or Chrome 136, Firefox 138, Safari 26 or a later version of these browsers. CI also runs the installed package in one version of Bun, one of Deno and one of the [Cloudflare Workers](https://github.com/dvkam/mqtt/blob/main/docs/recipes/cloudflare-workers.md) runtime. [Supported platforms](https://github.com/dvkam/mqtt/blob/main/docs/support.md)
+You need Node 24.24.0 or later in the 24.x line, Node 26.13.0 or later in the 26.x line, or Chrome 119, Firefox 124, Safari 17.4 or a later version of these browsers. CI also runs the installed package in one version of Bun, one of Deno and one of the [Cloudflare Workers](https://github.com/dvkam/mqtt/blob/main/docs/recipes/cloudflare-workers.md) runtime. [Supported platforms](https://github.com/dvkam/mqtt/blob/main/docs/support.md)
 
 ## Try the preview
 

@@ -30,11 +30,34 @@ The original migration used Node 26.13.0 and pnpm 12.16.1. Use the versions pinn
 
 Temporary Vitest probes for a wrong assertion, a test without assertions and a focused test each exited 1. Six topic-filter tests passed. The type fixtures cover packet narrowing, the 7.1 distributive constraint check and attributed ambient imports. A separate consumer compiles against emitted fixture declarations. The ambient declaration fixture stays outside the published package.
 
-The compiler emits ES2025, and its library types are ES2025 with DOM. The package supports `^24.24.0 || ^26.13.0`. CI runs the test suite on both minimums. Development uses the Node 26 version in `.node-version`. Node 26.13.0 runs all of ES2025, including Set methods, iterator helpers, `Promise.try`, `RegExp.escape`, `Float16Array`, RegExp modifiers, duplicate named groups and JSON modules. In browsers, MDN's compatibility data gives Chrome 136, Firefox 138 and Safari 26 as the first versions with every ES2025 feature. `RegExp.escape` came last in Chrome, JSON modules in Firefox and RegExp modifiers in Safari. Library code that uses one of these needs those versions. RegExp modifiers and JSON modules are syntax, so a polyfill cannot add them. The output keeps class fields as native fields, `??=` and numeric separators, which shipped in Chrome 85, Firefox 79 and Safari 14 or earlier. The optional `MqttError` fields are declared with `declare`, so an error without a reason code still has no `reasonCode` key. `name` is the first declared field, so an error's own keys keep the order `name`, `code`, `fatal`. The consumer type fixtures and the packed consumer use ES2025 too. ES2026 features stay unused, because Node 26 lacks `Math.sumPrecise`. A WSL source-build sample took 1.67 seconds and 71,592 KiB peak RSS, ending with diagnostics. It is a timing sample of the failing build. Editor integration remains open. The consumer compiler floor is TypeScript 7.0.2, which the packed checks run from the `typescript-stable` alias. [Public client types](public-types.md)
+The compiler emits ES2025, and its library types are ES2025 with DOM. The package supports `^24.24.0 || ^26.13.0`. CI runs the test suite on both minimums. Development uses the Node 26 version in `.node-version`. Node 26.13.0 runs all of ES2025, including Set methods, iterator helpers, `Promise.try`, `RegExp.escape`, `Float16Array`, RegExp modifiers, duplicate named groups and JSON modules. The output keeps native class fields, `??=` and numeric separators. See [browser minimums](#browser-minimums) for runtime requirements. The optional `MqttError` fields are declared with `declare`, so an error without a reason code still has no `reasonCode` key. `name` is the first declared field, so an error's own keys keep the order `name`, `code`, `fatal`. The consumer type fixtures and the packed consumer use ES2025 too. ES2026 features stay unused, because Node 26 lacks `Math.sumPrecise`. A WSL source-build sample took 1.67 seconds and 71,592 KiB peak RSS, ending with diagnostics. It is a timing sample of the failing build. Editor integration remains open. The consumer compiler floor is TypeScript 7.0.2, which the packed checks run from the `typescript-stable` alias. [Public client types](public-types.md)
 
 The legacy AVA integration files still document intended behavior and remain outside the Vitest suite. The initial toolchain migration exposed the inherited client and sequencer errors. The repair adds Vitest regressions for the handshake and QoS 0 path. CI runs the source build as a separate step.
 
 Refs #2.
+
+## Browser minimums
+
+The [browser minimums](support.md) follow the features in the installed JavaScript. The ES2025 compiler target allows newer features. Two methods determine which browsers can run the client without polyfills. The table gives the first version with each method according to [MDN browser compatibility data](https://github.com/mdn/browser-compat-data) 8.1.14.
+
+| Method | Chrome | Firefox | Safari and iOS Safari |
+| --- | ---: | ---: | ---: |
+| [`Promise.withResolvers`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/withResolvers) | 119 | 121 | 17.4 |
+| [`AbortSignal.any`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/any_static) | 116 | 124 | 17.4 |
+
+The check at `159de5e` covered all 58 JavaScript modules reachable from `browser`, `portable`, `codec`, `auth`, `scram`, `delivery` and `request`. For each of those files in the installed tarball, Vite 8.4.6 produced identical JavaScript with `transformWithOxc` targeting `esnext` and targeting `['chrome119', 'firefox124', 'safari17.4']`. A separate review of built-ins and regular expressions found no later requirement. These modules use no iterator helpers, new Set operations, `ArrayBuffer.prototype.transfer`, RegExp modifiers or `v` flag.
+
+[CI](../.github/workflows/ci.yml) runs the browsers that the repository's Playwright version installs. A separate manual run of the [packed checks](../test/packed/browser-build.ts) used the same tarball on Linux. All three engines had both methods before the client loaded.
+
+| Engine | Playwright | Result |
+| --- | --- | --- |
+| Chromium 119.0.6045.9 | 1.39.0 | All checks passed. |
+| Firefox 124.0 | 1.43.1 | All checks passed. |
+| WebKit 17.4 | 1.43.1 and 1.44.0 | Both runs timed out in the [stream cancellation experiment](../test/packed/stream-comparison.ts). All other checks passed on 1.43.1 after omitting the `pipe-abort` case. |
+
+On both WebKit builds, aborting `ReadableStream.pipeTo()` also left its promise pending on a page without MQTT code. The package does not call `pipeTo()`. The Safari 17.4 minimum comes from compatibility data. We did not run Safari 17.4 itself.
+
+On an iPhone with iOS 17.1.2, the test page supplied [both polyfills](support.md#older-browsers) before loading the packed client at `a2786ed`. Safari 17.1 passed the [page lifecycle checks](page-lifecycle.md). The broker received the first 250 numbered messages from the phone without a gap.
 
 ## Workspace install policy
 
