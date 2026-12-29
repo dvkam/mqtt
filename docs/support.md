@@ -21,11 +21,11 @@ The package has no code for these two runtimes. They work because they offer the
 
 The Deno team joined Cloudflare on 9 October 2026. It promised [one more year of fixes](https://deno.com/blog/cloudflare) and then ends its development of the runtime. Choose Node or Bun for a new project. We remove the Deno test when keeping it costs work.
 
-Deno asks for permissions. `--allow-net` is enough for `createTcpClient`. `mqtt/ws` also needs `--allow-env`, because the `ws` package reads two environment variables. A session file and an outbox need `--allow-all`. With fewer permissions, Deno 2.9.10 does not accept the file address with which the client keeps SQLite from creating an empty database.
+Deno asks for permissions. `--allow-net` is enough for `createTcpClient`. `mqtt/ws` also needs `--allow-env=WS_NO_BUFFER_UTIL`, because the `ws` package reads that environment variable. A session file and an outbox need `--allow-all`, which turns the [sandbox of Deno](https://docs.deno.com/runtime/fundamentals/security/) off. With read and write permissions alone, Deno 2.9.10 does not accept the file address with which the client keeps SQLite from creating an empty database.
 
 ## Workers
 
-- **In a browser**, `mqtt/browser` works in a dedicated worker as it does in a page. CI runs the same session in both in Chromium. A page that is suspended also suspends its workers, so the notes on the [page lifecycle](page-lifecycle.md) still apply.
+- **In a browser**, `mqtt/browser` works in a dedicated worker as it does in a page. CI runs the same session in both in Chromium. A page that is suspended also suspends its workers, so the notes on the [page lifecycle](page-lifecycle.md) still apply. `watchPageLifecycle` does nothing in a worker, which has no `window` and no `document`. Listen for `visibilitychange`, `pageshow` and `resume` in the page and post a message to the worker when the page returns. The worker then calls `ping()` on a connected session, or `retryNow()` on a client that waits for its next attempt.
 - **In Node**, a client works in a `worker_threads` worker. `openSessionFile` and `openOutbox` start a worker of their own, so SQLite does not block the thread that calls them.
 
 ## Left out

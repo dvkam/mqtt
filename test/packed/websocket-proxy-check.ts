@@ -78,7 +78,7 @@ try {
       resolve('test/packed/websocket-session-check.ts'),
       [consumerDirectory, 'wss://localhost:18887/mqtt', 'chromium'],
       { MQTT_CHROMIUM_PROXY: address },
-      2,
+      3,
     ]);
   }
   for (const [entry, args, env, sessions] of cases) {

@@ -122,7 +122,7 @@ Which parts of the reach of MQTT.js does 1.0 have to match?
 | Candidate | Decision | Reason |
 | --- | --- | --- |
 | MQTT 3.1.1 | Later, if applications ask for it | The options, results and errors of this client carry MQTT 5 properties and reason codes, which 3.1.1 does not have. An entry of its own would keep both types honest. MQTT.js 5.18.1 speaks both versions with one set of types. |
-| Callbacks | No | Every call returns a promise. A second style would double the types and the tests. |
+| Callbacks | No | Every asynchronous operation returns a promise. A second style would need overloads and tests of its own for each of them. |
 | Command line tool | No | [The package layout](#one-package-with-an-entry-for-each-platform) explains why. |
 | Bun and Deno | Tested, not promised | The packed programs run there without a change to the public API, and testing one fixed version of each takes about 20 seconds. [The Deno team ends its development](https://deno.com/blog/cloudflare) in October 2027, so Deno gets no further work. MQTT.js does not mention either runtime in its README or its `package.json`. |
 | Browser worker | Supported | `mqtt/browser` needs only `WebSocket` and timers, which a worker has. |
