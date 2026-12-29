@@ -10,6 +10,7 @@ The last column says what CI checks. Other versions may work, but nobody checks 
 | Deno | Not promised | Deno 2.9.10 runs the same programs. The Deno team [ends its development](#bun-and-deno) of the runtime in October 2027. |
 | Cloudflare Workers | Not promised | [One test](recipes/cloudflare-workers.md#what-ci-checks) bundles the package with Wrangler 4.177.0 and runs it in the local Workers runtime. |
 | Vercel Functions | Not promised | Nothing runs on Vercel. [What to look out for](#vercel-and-other-serverless-functions) |
+| React Native | No | `connect()` over a WebSocket [rejects with the reason](#react-native). |
 | Operating system | Ubuntu 26.04 and Windows | The test suite on both. The installed package on Ubuntu. |
 | Browser | Chrome 136, Firefox 138 and Safari 26, or later | Chromium, Firefox and WebKit from Playwright, weekly, in a manual run, and for a pull request that changes the source, the packed checks or the build setup. The minimums come from [the language features](toolchain-baseline.md) and are not tested. An older browser can connect and then lose each session at its first ping, for example with `Promise.withResolvers is not a function` in Chrome 101. |
 | Broker | Any MQTT 5 broker | Eclipse Mosquitto 2.0.22 and EMQX 6.1.1. [Packed broker checks](packed-broker.md) |
@@ -46,6 +47,12 @@ A Vercel Function on the Node runtime can use every entry except the [session fi
 - The Edge runtime has no TCP sockets. Vercel [advises against it](https://vercel.com/docs/functions/runtimes/edge).
 
 We ran two such handlers at the same time in Node on our own machine. We did not deploy to Vercel.
+
+## React Native
+
+Not supported yet. Nobody has run the client on a device. The WebSocket of React Native 0.89.1 [declares `bufferedAmount` and never sets it](https://github.com/facebook/react-native/blob/v0.89.1/packages/react-native/Libraries/WebSocket/WebSocket.js). The client needs that count to [limit the bytes that wait](native-write-reserve.md) on a slow connection, so `connect()` rejects with `ERR_MQTT_TRANSPORT` and names the property. Do not set it to 0 yourself. The limit would then never apply, and the memory of the application could grow without a bound.
+
+[MQTT.js](https://github.com/mqttjs/MQTT.js) documents React Native. With this client you need [a byte transport](public-types.md#custom-transport-contract) over a native socket module that reports its unsent bytes. A phone also suspends an application in the background, so neither client can stay connected there.
 
 ## Left out
 
