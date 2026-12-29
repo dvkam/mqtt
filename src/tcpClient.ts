@@ -163,10 +163,10 @@ async function openTcpSocket(
     write: writes.write,
     async close(force) {
       if (!socket.destroyed) {
-        if (force) socket.destroy();
-        // After `destroy` this only rejects the packets that wait for the end of the turn.
+        // A PUBACK can be among the packets that wait for the end of the turn, and the broker would repeat its message.
         writes.flush();
-        if (!force) socket.destroySoon();
+        if (force) socket.destroy();
+        else socket.destroySoon();
       }
       await closed;
     },
