@@ -86,6 +86,7 @@ class TestSocket extends EventTarget {
   static instance: TestSocket;
   protocol = 'mqtt';
   binaryType = 'blob';
+  bufferedAmount = 0;
   readyState = 0;
   closeCalls = 0;
   constructor() {

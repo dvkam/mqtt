@@ -2,7 +2,7 @@ import { MqttError } from './mqttError.js';
 import type { ReadonlyDeep } from './util/bytes.js';
 
 /** How the opening ended. Every value but the first two completes the message of the error that is thrown. */
-type Opening = 'open' | 'aborted' | 'handshake failed' | 'subprotocol was not negotiated';
+type Opening = 'open' | 'aborted' | 'handshake failed' | 'subprotocol was not negotiated' | 'lacks bufferedAmount';
 
 /** Open a binary MQTT WebSocket. The returned socket retains native send and close semantics. */
 export async function openMqttWebSocket(url: string | ReadonlyDeep<URL>, signal?: Readonly<AbortSignal>) {
@@ -35,6 +35,12 @@ export async function openMqttWebSocket(url: string | ReadonlyDeep<URL>, signal?
     const opened = () => {
       if (socket.protocol !== 'mqtt') {
         fail('subprotocol was not negotiated');
+        return;
+      }
+      // React Native declares the property and never sets it. Without a count no limit on the unsent bytes can work.
+      const unsent: unknown = socket.bufferedAmount;
+      if (typeof unsent !== 'number') {
+        fail('lacks bufferedAmount');
         return;
       }
       cleanup();

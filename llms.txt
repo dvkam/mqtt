@@ -8,7 +8,7 @@ There is no `connect()` export. Create a factory with `createTcpClient` from `du
 
 - [durable-mqtt](README.md): what the client does, installation, one complete example for each platform and entry points
 - [Running the sample](docs/running-the-sample.md): a local Mosquitto for the examples
-- [Supported platforms](docs/support.md): versions of Node, browsers, brokers and tools that CI checks, Bun, Deno, Cloudflare Workers, browser workers and features left out
+- [Supported platforms](docs/support.md): versions of Node, browsers, brokers and tools that CI checks, Bun, Deno, Cloudflare Workers, Vercel, React Native, browser workers and features left out
 - [Changelog](CHANGELOG.md): what each release changes and the known limits
 - [First connection and recovery](docs/recipes/first-connection.md): what each failure means and what to do
 - [Build a reliable service](docs/recipes/reliable-service.md): a complete Node service with an outbox, a session file, a Will, commands with answers and a planned stop

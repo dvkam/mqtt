@@ -3,8 +3,9 @@
 \* Source: src/websocket.ts (openMqttWebSocket, opened, fail, cleanup)
 \* Tests: test/websocket.test.ts
 \* Mapping: Open is opened settling the outcome open, after which openMqttWebSocket returns the socket. Fail is fail,
-\* for an abort, which the connect timeout also causes, an error, a close or a missing subprotocol. It settles a failed outcome, after which
-\* openMqttWebSocket throws. Its cleanup removes the open listener, so a late open event reaches nothing.
+\* for an abort, which the connect timeout also causes, an error, a close, a missing subprotocol or a missing
+\* bufferedAmount. It settles a failed outcome, after which openMqttWebSocket throws. Its cleanup removes the
+\* open listener, so a late open event reaches nothing.
 \* KeepOpenListener = TRUE leaves that listener in place.
 \* Not modeled: Physical socket closure. The counter counts handler effects. The ws opening in
 \* src/websocketClient.ts is also left out.

@@ -87,6 +87,26 @@ async function peer(
   };
 }
 
+test('a WebSocket without bufferedAmount, as in React Native, is refused with its reason', async () => {
+  const server = await peer();
+  class WithoutCount extends WebSocket {
+    constructor(url: string, protocol: string) {
+      super(url, protocol);
+      Object.defineProperty(this, 'bufferedAmount', { value: undefined });
+    }
+  }
+  vi.stubGlobal('WebSocket', WithoutCount);
+  try {
+    await expect(createBrowserClient({ url: server.url, clientId: 'count' }).connect()).rejects.toMatchObject({
+      code: 'ERR_MQTT_TRANSPORT',
+      message: 'MQTT WebSocket lacks bufferedAmount',
+    });
+    expect(server.packets).toEqual([]);
+  } finally {
+    await server.close();
+  }
+});
+
 test('forwards broker limits and PUBACK to the portable session', async () => {
   const broker = await peer(0, false, { receiveMaximum: 1, maximumQoS: 0 });
   const connect = portable.connectPortable;
