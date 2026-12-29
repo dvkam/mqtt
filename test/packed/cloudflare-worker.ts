@@ -27,6 +27,27 @@ async function echo(create: (clientId: string, receive: (payload: string) => voi
     for (const qos of [0, 1, 2] as const) await session.publish(clientId, `qos ${qos}`, { qos });
     // The answer to the ping follows every message that the broker sent before.
     await session.ping();
+    // The burst crosses two 4 KiB buffer boundaries before we await the writes.
+    const topic = clientId + '/burst';
+    const echoes: Uint8Array[] = [];
+    await session.subscribe(topic, {
+      onMessage({ payload }) {
+        echoes.push(payload);
+      },
+    });
+    const sent = Array.from({ length: 16 }, (_, index) =>
+      Uint8Array.from({ length: 200 + 45 * index }, (_value, offset) => index + offset),
+    );
+    const writes = [];
+    for (const payload of sent) writes.push(session.publish(topic, payload));
+    await Promise.all(writes);
+    await session.ping();
+    if (echoes.length !== sent.length) throw new Error('Wrong number of burst echoes');
+    for (const [index, expected] of sent.entries()) {
+      const actual = echoes[index];
+      if (actual?.length !== expected.length || expected.some((byte, offset) => actual[offset] !== byte))
+        throw new Error('Wrong burst echo at index ' + String(index));
+    }
   } finally {
     await session.disconnect();
   }
@@ -51,13 +72,14 @@ async function outcome(options: Readonly<{ host?: string; tls?: Readonly<{ ca?: 
 }
 
 async function answer(request: Question, env: Bindings): Promise<Response> {
-  switch (new URL(request.url).pathname) {
+  const path = new URL(request.url).pathname;
+  switch (path) {
     case '/tcp':
+    case '/tls':
       return Response.json(
         await echo((clientId, receive) =>
           createTcpClient({
-            host: '127.0.0.1',
-            port: env.TCP_PORT,
+            ...(path === '/tls' ? { host: 'localhost', port: env.TLS_PORT, tls: {} } : { host: '127.0.0.1', port: env.TCP_PORT }),
             clientId,
             onMessage({ payload }) {
               receive(payload.toString());
@@ -77,8 +99,6 @@ async function answer(request: Question, env: Bindings): Promise<Response> {
           }),
         ),
       );
-    case '/tls':
-      return Response.json(await outcome({}, env));
     case '/wrong-host':
       // The certificate names localhost and not the address.
       return Response.json(await outcome({ host: '127.0.0.1' }, env));

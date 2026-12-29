@@ -191,7 +191,7 @@ try {
     assert.ok(response.ok, path + ' answered ' + String(response.status) + ' ' + text);
     return JSON.parse(text);
   };
-  for (const path of ['/tcp', '/websocket']) {
+  for (const path of ['/tcp', '/tls', '/websocket']) {
     assert.deepEqual(await ask(client, path), ['qos 0', 'qos 1', 'qos 2'], path);
     assert.deepEqual(await ask(client, path, { object: true }), ['qos 0', 'qos 1', 'qos 2'], path + ' in a Durable Object');
   }
@@ -199,7 +199,6 @@ try {
   assert.deepEqual(await ask(client, '/kept', { object: true }), ['message 1']);
   assert.deepEqual(await ask(client, '/kept', { object: true }), ['message 1', 'message 2']);
   assert.equal(await ask(client, '/ca'), 'ERR_MQTT_INVALID_ARGUMENT');
-  assert.equal(await ask(client, '/tls'), 'connected');
   // The same broker with the same certificate, by an address that the certificate does not name.
   assert.notEqual(await ask(client, '/wrong-host'), 'connected');
   // Mosquitto answers 16, because nobody subscribes to the topic of the guide.
