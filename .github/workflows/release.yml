@@ -1,0 +1,53 @@
+name: Release
+
+# Submits the tarball that CI tested to the staging area of npm. Nothing is public until an owner of the package approves
+# it there with a second factor. docs/releasing.md describes the whole process.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version to release. It has to match package.json on main.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    environment: npm
+    permissions:
+      actions: read
+      contents: read
+      # npm accepts the identity of this workflow instead of a stored token.
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          registry-url: https://registry.npmjs.org
+      - name: Take the tarball from the CI run of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: bash .github/release-tarball.sh "$RUNNER_TEMP/release" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Submit it to the staging area of npm
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          tag=latest
+          if [[ "$VERSION" == *-* ]]; then tag=next; fi
+          npm stage publish "$RUNNER_TEMP/release/durable-mqtt-$VERSION.tgz" --tag "$tag"
