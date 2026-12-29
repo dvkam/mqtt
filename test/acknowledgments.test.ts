@@ -86,9 +86,11 @@ test('many messages in one chunk need no call stack of their own', async () => {
       },
     });
     connection.deliverBytes(chunk(many));
-    await settle();
+    for (let writes = 0; writes < 10; writes++) await settle();
     expect(handled).toBe(many.length);
-    expect(connection.frames).toEqual([puback(...many)]);
+    // A broker can limit the length of a WebSocket message, so a joined write has at most 16 KiB.
+    expect(Math.max(...connection.frames.map(({ length }) => length))).toBeLessThanOrEqual(16_384);
+    expect(connection.frames.flat()).toEqual(puback(...many));
   }
 });
 
@@ -276,6 +278,19 @@ test.each([10, 11])('the last write leaves room for DISCONNECT after %i messages
   // Ten PUBACKs take the whole budget of 40 bytes. The broker sends the messages without one again.
   await closing;
   expect(sent()).toEqual([...Array.from({ length: 9 }, (_, index) => `puback ${String(index + 1)}`), 'disconnect']);
+});
+
+test('an acknowledgment without room ends the session before a later one can pass it', async () => {
+  let buffered = 0;
+  const { connection, session, sent, ends } = await receiver(narrow, { buffered: () => buffered });
+  buffered = 37;
+  connection.deliverBytes(chunk([1, 2, 3]));
+  await Promise.resolve();
+  buffered = 0;
+  await expect(session.disconnect()).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+  expect(ends).toMatchObject([{ kind: 'error', error: { message: 'Exchange broker write budget exceeded' } }]);
+  // The buffer drained before the transport closed, so all three still leave in order.
+  expect(sent()).toEqual(['puback 1', 'puback 2', 'puback 3']);
 });
 
 test('the acknowledgments of the last write leave the Receive Maximum', async () => {

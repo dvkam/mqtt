@@ -91,9 +91,12 @@ export interface PacketTransport<Bytes extends Uint8Array = Uint8Array> {
    * PUBACK goes through `send`.
    */
   readonly acknowledgments?: {
-    /** How many of the first entries fit into the write budget in front of a DISCONNECT. 0 after a forced close. */
-    readonly room: (entries: readonly number[]) => number;
-    /** Rejects without a write when the entries do not fit. */
+    /**
+     * How many of the first entries fit into the write budget in front of a DISCONNECT. When none does, `closing` gives 0,
+     * and otherwise a single PUBACK may use the space for the DISCONNECT. Throws when that does not fit either.
+     */
+    readonly room: (entries: readonly number[], closing: boolean) => number;
+    /** Writes the entries that `room` admitted in the same turn. */
     readonly write: (entries: readonly number[]) => Promise<void>;
   };
   readonly nativeDrain?: Pick<NativeDrain, 'ready' | 'watch' | 'stop'>;
@@ -308,11 +311,7 @@ class PortableClient<Bytes extends Uint8Array> {
   private readonly delivery?: DeliveryOrder<Bytes>;
   readonly acknowledgments = joinAcknowledgments({
     busy: () => this.inboundUnsettled > 0,
-    room: (entries) => {
-      const count = this.transport.acknowledgments?.room(entries) ?? 1;
-      // The write of an entry that does not fit fails and ends the session. A session that closes writes DISCONNECT instead.
-      return count === 0 && this.closing === undefined && this.failure === undefined ? 1 : count;
-    },
+    room: (entries) => this.transport.acknowledgments?.room(entries, this.closing !== undefined || this.failure !== undefined) ?? 1,
     write: async (entries) => this.operations.run(async () => this.submitAcknowledgments(entries), 'inbound-publish'),
     resume: () => {
       this.advanceInbound();

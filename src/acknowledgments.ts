@@ -7,8 +7,9 @@ export interface AcknowledgmentHost {
   /** Whether a handler runs that can still add an acknowledgment to this write. */
   readonly busy: () => boolean;
   /**
-   * How many of the first entries the next write can carry. 0 while the connection closes and the write budget has no
-   * room. Otherwise at least 1, and the write of an entry that does not fit fails.
+   * How many of the first entries the next write can carry. The write that follows does not check again. 0 means that the
+   * connection closes and has no room for the first one. On an open connection this throws, and the session ends before a
+   * later acknowledgment can pass that one.
    */
   readonly room: (entries: readonly number[]) => number;
   /**
@@ -91,8 +92,13 @@ export function joinAcknowledgments(host: Readonly<AcknowledgmentHost>): Acknowl
       wake();
       return;
     }
-    const count = ended ? 0 : host.room(entries);
-    // Without room `last` decides, once the connection ends.
+    let count = 0;
+    try {
+      if (!ended) count = host.room(entries);
+    } catch (reason) {
+      host.fail(reason);
+    }
+    // Without room the entries wait for `last`.
     if (count === 0) active = false;
     else if (!ended) host.write(take(count)).then(settled, failed);
   }

@@ -25,7 +25,7 @@ On 29 December 2026 the agents changed when a client writes the PUBACK of a rece
 
 A broker sends a message again when its PUBACK did not arrive, so a lost connection can now repeat every message of the burst that was not acknowledged. The Receive Maximum, 16 by default, still bounds that number. At QoS 1 a handler had to accept repeated messages before. With a session file the client still commits a finished QoS 2 delivery at once, and only its PUBREC waits for the PUBACKs before it.
 
-When the write budget has no room for all PUBACKs that wait, the client writes the first of them. The others stay in the Receive Maximum until a later write takes them. A group always leaves room for a DISCONNECT behind it, because a broker that gets none can publish the Will. [Measurements](measurements.md#joined-acknowledgments)
+One write carries at most 16 KiB of PUBACKs, the limit of a [joined WebSocket message](#several-packets-in-one-websocket-message). When the write budget has no room for all PUBACKs that wait, the client writes the first of them. The others stay in the Receive Maximum until a later write takes them. A group always leaves room for a DISCONNECT behind it, because a broker that gets none can publish the Will. [Measurements](measurements.md#joined-acknowledgments)
 
 ## Several packets in one WebSocket message
 

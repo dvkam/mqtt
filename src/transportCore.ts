@@ -7,6 +7,7 @@ import { NativeDrain } from './nativeDrain.js';
 import { PacketInput } from './packetInput.js';
 import {
   allowsNativeWrite,
+  joinedBytes,
   recordNativeBudgetFailure,
   resolveNativeWriteLimits,
   writeBudgetExceeded,
@@ -407,21 +408,27 @@ async function connectOverBytes<Bytes extends Uint8Array>(
       },
       supportsSharedSubscriptions,
       acknowledgments: {
-        room(entries) {
+        room(entries, closing) {
+          let count = entries.length;
           try {
             const spare = disconnectBytes + (opened.frameOverhead?.(disconnectBytes) ?? 0);
-            let count = entries.length;
-            while (count > 0 && !fits(acknowledgmentBytes(entries, count) + spare, 'control')) count >>= 1;
-            return forcedClose === undefined ? count : 0;
-          } catch {
-            // The write then fails with the error of the transport.
-            return 0;
+            for (; count > 0; count >>= 1) {
+              const length = acknowledgmentBytes(entries, count);
+              if (length <= joinedBytes && fits(length + spare, 'control')) break;
+            }
+            if (count === 0 && !closing) {
+              if (!fits(acknowledgmentBytes(entries, 1), 'control')) throw writeBudgetExceeded(name, 'control');
+              count = 1;
+            }
+          } catch (reason) {
+            if (!closing) throw reason;
+            count = 0;
           }
+          // Reading the counter of a custom transport can end the connection.
+          return forcedClose === undefined ? count : 0;
         },
         async write(entries) {
-          const length = acknowledgmentBytes(entries, entries.length);
-          if (!fits(length, 'control')) throw writeBudgetExceeded(name, 'control');
-          await opened.write(encodeAcknowledgments(entries, length));
+          await opened.write(encodeAcknowledgments(entries, acknowledgmentBytes(entries, entries.length)));
         },
       },
       // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every packet. docs/measurements.md#fewer-objects-per-publish records the cost.
