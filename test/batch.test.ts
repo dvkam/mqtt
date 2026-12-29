@@ -170,6 +170,23 @@ test('a batch whose wait ended during another batch starts right after it', asyn
   await session.disconnect();
 });
 
+test('a handler can change or transfer the bytes of one message without an effect on the others', async () => {
+  const seen: string[] = [];
+  const { peer, session, acknowledged } = await connect(
+    batch({ maxItems: 3 }, ([first, second, third]) => {
+      first?.payload.fill(0);
+      if (second !== undefined) structuredClone(second.payload, { transfer: [second.payload.buffer] });
+      seen.push(decoder.decode(third?.payload));
+    }),
+  );
+  const chunk = [1, 2, 3].flatMap((id) => [0x32, 8, 0, 2, 0x69, 0x6e, 0, id, 0, 0x30 + id]);
+  peer.connection(0).deliverBytes(chunk);
+  await settle();
+  expect(seen).toEqual(['3']);
+  expect(acknowledged()).toEqual([1, 2, 3]);
+  await session.disconnect();
+});
+
 test('serial delivery gives each QoS 1 message a batch of its own', async () => {
   const { batches, store, finish } = sink();
   const { session, send } = await connect(batch({ maxItems: 8 }, store), {});
