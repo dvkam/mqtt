@@ -60,6 +60,7 @@ The third argument of `createReconnectingClient` takes these options. [Reconnect
 | `initialDelayMs` | 1,000 | Yes | The ceiling of the first delay |
 | `maxDelayMs` | 30,000 | No | The highest ceiling. It doubles until it gets there. |
 | `maxAttempts` | `Infinity` | No | Attempts since the last stable session before the client stops |
+| [`retryLogin`](reconnect.md#fresh-credentials-for-each-attempt) | None | No | Retry the listed CONNACK reasons with fresh credentials. Accepts 0x86, 0x87 and 0x8C. |
 | `stableAfterMs` | `maxDelayMs` | No | How long a session must last after `connected` to reset the attempt count |
 | `createTimeoutMs` | 30,000 | No | How long a promise that `create` returned may take before the client retries |
 | `random` | `Math.random` | No | A source of numbers in [0, 1) for the delay. The client stops with reason `fatal` when it throws. |

@@ -61,15 +61,21 @@ declare function readToken(signal: AbortSignal): Promise<string>;
 const client = createReconnectingClient(
   async (options) => createTcpClient({ ...options, password: await readToken(options.signal) }),
   { host: 'broker.example', port: 8883, tls: {}, clientId: 'sensor-7', username: 'sensor-7' },
-  { subscriptions: [{ topic: 'commands/sensor-7/#', qos: 1 }] },
+  { retryLogin: [0x86, 0x87], maxAttempts: 3, subscriptions: [{ topic: 'commands/sensor-7/#', qos: 1 }] },
 );
 ```
+
+By default a refused login stops the client with reason `refused`. The example gives `create` up to three attempts to fetch a working token. A broker can lock the account after repeated failures. Use `retryLogin` only when `create` can fetch fresh credentials on each attempt and set a finite `maxAttempts`. It limits all attempts since the last stable session, including failures before CONNECT.
+
+List the CONNACK reasons a fresh login can fix. Choose Bad User Name or Password (0x86) or Not authorized (0x87) for a password rotation. Include Bad authentication method (0x8C) only when `create` can select another method. The client never changes the method itself. It copies your list once. An empty list keeps the default. Any other code or a value that is not an array throws `ERR_MQTT_INVALID_ARGUMENT` before the first attempt.
+
+The [usual delay and attempt limit](#retries) apply. The last refusal is the error of the `stopped` event when the limit is reached, with reason `exhausted`. A broker DISCONNECT with reason 0x87 still stops the client, as does a failed check of the broker's proof.
 
 In a browser, return `createBrowserClient({ ...options, url: await signUrl(options.signal) })` in the same way. Pass on all the other options, because the client sets some of them for each attempt.
 
 The `signal` aborts when the client stops during the attempt and when the promise takes longer than `createTimeoutMs`, 30 seconds by default. Hand it to `fetch` or your token library so that the request ends too. A result that arrives later is ignored and opens no connection.
 
-If the promise rejects, the client retries with the [usual delays](#retries), whatever the error is, and the attempt counts toward `maxAttempts`. The `retrying` event has the error. A mistake in your own function also rejects the promise, so log that event. Call `client.disconnect()` when retrying makes no sense, for example after the user signed out. When the broker refuses the credentials in CONNACK, the client stops as [the table](#retries) says.
+If the promise rejects, the client retries with the [usual delays](#retries), whatever the error is, and the attempt counts toward `maxAttempts`. The `retrying` event has the error. A mistake in your own function also rejects the promise, so log that event. Call `client.disconnect()` when retrying makes no sense, for example after the user signed out.
 
 To renew a token without a new connection, use [enhanced authentication](authentication.md#renew-a-token-on-an-existing-connection) if your broker supports it.
 
@@ -303,6 +309,7 @@ When a message handler throws or rejects, the client retries with the same delay
 | The provider returns a malformed result while opening, fails a challenge or rejects the final proof | Stop with reason `fatal` |
 | An error that is neither an `MqttError` nor a `RangeError` | Retry |
 | CONNACK Server unavailable (0x88), Server busy (0x89), Quota exceeded (0x97) or Connection rate exceeded (0x9F) | Retry |
+| CONNACK 0x86, 0x87 or 0x8C when listed in [`retryLogin`](#fresh-credentials-for-each-attempt) | Retry |
 | Any other CONNACK refusal | Stop with reason `refused` |
 | Broker DISCONNECT Malformed Packet (0x81), Protocol Error (0x82), Not authorized (0x87), Session taken over (0x8E), Use another server (0x9C) or Server moved (0x9D) | Stop with reason `fatal` |
 | Any other broker DISCONNECT | Retry |

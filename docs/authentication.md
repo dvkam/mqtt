@@ -93,6 +93,8 @@ Only the client starts renewal. It continues normal deliveries, ping and publish
 
 ## Failures and retries
 
+A broker can refuse a login in CONNACK. If your application fetches fresh credentials on each attempt, [`retryLogin`](reconnect.md#fresh-credentials-for-each-attempt) lets you retry selected refusals. It leaves checks of the broker's proof and the rules for renewal unchanged.
+
 A failure of your provider gives `ERR_MQTT_AUTHENTICATION`. The client omits the provider's text and cause because they may contain credentials. Record the operation that failed inside the provider, as in the token example above. Avoid logging tokens or raw errors.
 
 If `start` throws or rejects while opening, the client has sent no CONNECT. A reconnecting client retries with its [usual delays and attempt limit](reconnect.md#retries). If credentials are permanently unavailable, abort the client signal or call `client.disconnect()` to stop retries. A malformed result during opening, a failed challenge or a failed final proof ends the connection and stops automatic retries. An invalid sequence or method gives protocol error 0x82. When it can, the client reports a local authentication failure during the exchange with DISCONNECT 0x83. See [errors](errors.md).
