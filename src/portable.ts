@@ -1135,23 +1135,16 @@ class PortableClient<Bytes extends Uint8Array> {
       messageId: number,
       acknowledgment: Readonly<Promise<number>>,
     ): Promise<number> => {
-      let sent: Promise<void> | undefined;
-      const answered = async () => acknowledgment;
-      return (
-        this.operations
-          // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and a suspended call for every QoS 1 and QoS 2 publish. docs/measurements.md#fewer-objects-per-publish records the cost.
-          .run(() => {
-            sent = dup
-              ? this.resend(publishPacket(publication, messageId, true))
-              : this.sendIdentified(publishPacket(publication, messageId), 'MQTT publication send failed', publication.wait);
-            return sent.then(answered);
-          }, 'outbound-publish')
-          .catch(async (reason: unknown) => {
-            // Terminal failure can settle the caller before the native write releases its bytes.
-            await sent?.catch(ignore);
-            throw reason;
-          })
-      );
+      const answered = () => acknowledgment;
+      // A session that ends rejects the caller and `acknowledgment` first. This promise then still waits for the native
+      // write, which releases its bytes later.
+      // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and a suspended call for every QoS 1 and QoS 2 publish. docs/measurements.md#fewer-objects-per-publish records the cost.
+      return this.operations.time(() => {
+        const sent = dup
+          ? this.resend(publishPacket(publication, messageId, true))
+          : this.sendIdentified(publishPacket(publication, messageId), 'MQTT publication send failed', publication.wait);
+        return sent.then(answered);
+      }, 'outbound-publish');
     };
   }
 
@@ -1332,17 +1325,11 @@ class PortableClient<Bytes extends Uint8Array> {
    * message and its first PUBCOMP was lost with an earlier connection.
    */
   private async releasePublication(messageId: number, completion: Readonly<Promise<number>>, resent: boolean): Promise<number> {
-    let sent: Promise<void> | undefined;
-    try {
-      return await this.operations.run(async () => {
-        sent = resent ? this.resend({ cmd: 'pubrel', messageId, reasonCode: 0 }) : this.answerPubrec(messageId);
-        await sent;
-        return completion;
-      }, 'outbound-publish');
-    } catch (reason) {
-      await sent?.catch(ignore);
-      throw reason;
-    }
+    // The end of the session rejects `completion`.
+    return this.operations.time(async () => {
+      await (resent ? this.resend({ cmd: 'pubrel', messageId, reasonCode: 0 }) : this.answerPubrec(messageId));
+      return completion;
+    }, 'outbound-publish');
   }
 
   /**

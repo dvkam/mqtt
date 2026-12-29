@@ -150,6 +150,40 @@ test('an operation that ends the session while it starts rejects with that reaso
   ).rejects.toBe(timedOut);
 });
 
+test('a timed operation keeps its deadline and passes on its own outcome', async () => {
+  const { operations, expired } = session(['outbound-publish']);
+  const failure = new Error('operation failed');
+  await expect(operations.time(async () => Promise.resolve('answered'), 'outbound-publish')).resolves.toBe('answered');
+  await expect(operations.time(async () => Promise.reject(failure), 'outbound-publish')).rejects.toBe(failure);
+  vi.advanceTimersByTime(100);
+  expect(expired).toEqual([]);
+  const gate = Promise.withResolvers<string>();
+  const slow = operations.time(async () => gate.promise, 'outbound-publish');
+  vi.advanceTimersByTime(100);
+  expect(expired).toEqual([['outbound-publish', 200]]);
+  gate.resolve('late');
+  await expect(slow).resolves.toBe('late');
+});
+
+test('a timed operation settles after the session ended, when its own promise does', async () => {
+  const { operations } = session();
+  const gate = Promise.withResolvers<string>();
+  const settled = vi.fn<(result: unknown) => void>();
+  const pending = operations.time(async () => gate.promise, 'outbound-publish');
+  const observed = outcome(pending).then(settled);
+  const other = outcome(operations.run(never));
+  operations.retire(timedOut);
+  await expect(other).resolves.toBe(timedOut);
+  expect(settled).not.toHaveBeenCalled();
+  gate.reject(timedOut);
+  await observed;
+  expect(settled).toHaveBeenCalledWith(timedOut);
+  expect(vi.getTimerCount()).toBe(0);
+  const start = vi.fn<() => Promise<void>>();
+  await expect(operations.time(start, 'outbound-publish')).rejects.toBe(timedOut);
+  expect(start).not.toHaveBeenCalled();
+});
+
 test('an idle timer does not hold a Node process open, and a pending operation does', async () => {
   vi.useRealTimers();
   const { operations } = session();

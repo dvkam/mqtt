@@ -23,7 +23,7 @@ export const messagePath: Readonly<Record<string, readonly string[]>> = {
   'src/publication.ts': ['capturePublication'],
   'src/publicationAdmission.ts': ['reserve', 'fits', 'admit', 'queue', 'wake', 'remove'],
   'src/qosZeroWrites.ts': ['run'],
-  'src/operations.ts': ['run', 'watch', 'rest'],
+  'src/operations.ts': ['run', 'time', 'begin', 'end', 'watch', 'rest'],
   'src/outboundQosOne.ts': [
     'enqueue',
     'drain',
