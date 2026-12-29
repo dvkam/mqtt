@@ -223,7 +223,25 @@ test.each<[string, BatchHandler]>([
   expect(calls).toHaveBeenCalledTimes(1);
   expect(acknowledged()).toEqual([]);
   expect(ends).toEqual([expect.objectContaining({ error: failure })]);
+  await vi.advanceTimersByTimeAsync(1);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+test.each([1, 2] as const)('a batch before the failed one frees no place for a later message at QoS %i', async (qos) => {
+  const calls: (number | undefined)[][] = [];
+  const handler = batch({ maxItems: 2 }, (messages) => {
+    calls.push(messages.map((message) => (message.qos === 0 ? undefined : message.messageId)));
+    if (calls.length === 2) throw failure;
+  });
+  const { send, ends } = await connect(handler, { delivery: parallel(4) });
+  send(...range(1, 6).map((id) => publish(id, qos)));
+  await settle();
+  await settle();
+  expect(calls).toEqual([
+    [1, 2],
+    [3, 4],
+  ]);
+  expect(ends).toEqual([expect.objectContaining({ error: failure })]);
 });
 
 test.each([0, 50])('a failure with maxWaitMs %i leaves no timer and the handler takes new messages', async (maxWaitMs) => {
@@ -234,6 +252,7 @@ test.each([0, 50])('a failure with maxWaitMs %i leaves no timer and the handler 
   await settle();
   await finish(new Error('database'));
   expect(first.ends).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(1);
   expect(vi.getTimerCount()).toBe(0);
   const second = await connect(handler);
   second.send(publish(1), publish(2));

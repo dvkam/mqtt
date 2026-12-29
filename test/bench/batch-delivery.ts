@@ -43,7 +43,7 @@ async function measure(maxItems: number): Promise<void> {
     await receiver.subscribe(topic, { qos: 1 });
     const start = performance.now();
     for (let index = 0; index < count; index += 16)
-      await Promise.all(Array.from({ length: 16 }, async (_, i) => publisher.publish(topic, String(index + i), { qos: 1 })));
+      await Promise.all(Array.from({ length: Math.min(16, count - index) }, async (_, i) => publisher.publish(topic, String(index + i), { qos: 1 })));
     await done.promise;
     const messagesPerSecond = Math.round((1000 * count) / (performance.now() - start));
     const rows = database.prepare('SELECT CAST(body AS TEXT) AS body FROM reading ORDER BY id').all();

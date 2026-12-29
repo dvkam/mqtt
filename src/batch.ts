@@ -62,6 +62,9 @@ export function batch<Bytes extends Uint8Array = Uint8Array>(
   let filling: Batch<Bytes> | undefined;
   let waitingItems = 0;
   let running = false;
+  // The batch that failed in this turn. Its session ends some microtasks later. Before that, an earlier batch that
+  // succeeded can still free places in the delivery queue for later messages, and those must fail too.
+  let failed: Batch<Bytes> | undefined;
 
   function take(): Batch<Bytes> | undefined {
     const next = full.shift() ?? (filling?.due === true ? filling : undefined);
@@ -72,6 +75,9 @@ export function batch<Bytes extends Uint8Array = Uint8Array>(
 
   /** A later batch must not take effect before the client got the messages of the failed one again. */
   function failWaiting(error: unknown): void {
+    setTimeout(() => {
+      failed = undefined;
+    }, 0);
     for (let next = full.shift(); next !== undefined; next = full.shift()) next.outcome.reject(error);
     clearTimeout(filling?.timer);
     filling?.outcome.reject(error);
@@ -89,6 +95,7 @@ export function batch<Bytes extends Uint8Array = Uint8Array>(
         await handler(next.messages);
         next.outcome.resolve();
       } catch (error) {
+        failed = next;
         next.outcome.reject(error);
         failWaiting(error);
       }
@@ -108,6 +115,7 @@ export function batch<Bytes extends Uint8Array = Uint8Array>(
   }
 
   const collect: MessageHandler<Bytes> = async (message) => {
+    if (failed !== undefined) return failed.outcome.promise;
     // The Receive Maximum does not bound this queue. QoS 0 has none, and a batch that hangs outlives its connection.
     if (waitingItems >= maxWaitingItems)
       throw new MqttError('ERR_MQTT_RECEIVE_LIMIT', 'Too many MQTT messages wait for the batch handler');

@@ -72,40 +72,47 @@ With a limit above one, a delivery frees its place when its handlers finish. If 
 
 `batch()` hands several messages to one call of your handler. Use it to store them in one transaction, because a database that syncs to disk for each message is the slowest part of many consumers. The [measurement with SQLite](measurements.md#batches) shows the difference.
 
+This consumer keeps every reading across a crash of its process. The [session file](session-file.md) lets the broker send the unacknowledged messages again, and the primary key makes a repeated reading harmless.
+
 ```ts
 import { DatabaseSync } from 'node:sqlite';
 import { createTcpClient } from 'mqtt';
 import { batch, parallel } from 'mqtt/delivery';
+import { openSessionFile } from 'mqtt/session-file';
 
 const database = new DatabaseSync('readings.db');
-database.exec('CREATE TABLE IF NOT EXISTS reading (topic TEXT, body BLOB)');
-const insert = database.prepare('INSERT INTO reading (topic, body) VALUES (?, ?)');
+database.exec('CREATE TABLE IF NOT EXISTS reading (id TEXT PRIMARY KEY, body TEXT)');
+const insert = database.prepare('INSERT OR IGNORE INTO reading VALUES (?, ?)');
 
 const session = await createTcpClient({
   host: 'localhost',
   clientId: 'readings',
+  sessionState: await openSessionFile('readings-session.db'),
+  sessionExpiryInterval: 86_400,
   receiveMaximum: 128,
   delivery: parallel(128),
-}).connect();
-
-await session.subscribe('readings/+', {
-  qos: 1,
   onMessage: batch({ maxItems: 64 }, (messages) => {
     database.exec('BEGIN');
     try {
-      for (const { topic, payload } of messages) insert.run(topic, payload);
+      for (const { topic, payload } of messages) {
+        // The device puts a number into each reading that never repeats.
+        const { sequence } = JSON.parse(payload.toString());
+        insert.run(topic + '/' + String(sequence), payload.toString());
+      }
       database.exec('COMMIT');
     } catch (error) {
       database.exec('ROLLBACK');
       throw error;
     }
   }),
-});
+}).connect();
+
+await session.subscribe('readings/+', { qos: 1 });
 ```
 
-The client acknowledges the messages of a batch only after the handler returned or its promise fulfilled. A crash before the commit therefore loses nothing at QoS 1 and QoS 2, because the broker sends the messages again when the session resumes. After a crash between the commit and the acknowledgment they arrive a second time, so make the write safe to repeat.
+The client acknowledges the QoS 1 and QoS 2 messages of a batch only after the handler returned or its promise fulfilled. After a crash between the commit and the acknowledgment they can arrive a second time.
 
-**Set `delivery` too.** `parallel(n)` lets `n` messages wait in a batch at once. Without it, or with `n` below `maxItems`, a batch never fills. The default of one delivery at a time gives every QoS 1 and QoS 2 message a batch of its own. With `n` and `receiveMaximum` at twice `maxItems`, the next batch can fill while one is being stored. The broker has its own limit for unacknowledged messages, such as `max_inflight_messages` in Mosquitto, which is 20 by default. A batch cannot get larger than that limit.
+**Set `delivery` too.** `parallel(n)` lets `n` QoS 1 and QoS 2 messages wait in batches at once. The default of one delivery at a time gives each of these messages a batch of its own. With `n` and `receiveMaximum` at twice `maxItems`, the next batch can fill while one is being stored. The broker has its own limit for unacknowledged messages, such as `max_inflight_messages` in Mosquitto, which is 20 by default. It limits the QoS 1 and QoS 2 messages in a batch as well.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -115,14 +122,14 @@ The client acknowledges the messages of a batch only after the handler returned 
 
 Start with `maxWaitMs` at 0. Messages that arrive while the handler runs go into the next batch, so batches grow with the load. A longer wait makes sense only when each call is expensive even at a low rate, for example an HTTP request.
 
-One batch runs at a time, and both the batches and the messages in them keep the arrival order. A subscription with a batch handler therefore keeps its order, which `parallel(n)` alone does not. QoS 0 messages can share a batch with the others. They have no acknowledgment, so only `maxWaitingItems` holds them back.
+One batch runs at a time. The batches and the messages in them keep the order in which the client called the handler. For QoS 1 and QoS 2 together that is the arrival order. `parallel(n)` with an ordinary handler does not promise that effects finish in order, and a batch does. QoS 0 messages can share a batch with the others. They skip the queue for `parallel(n)`, so one can get ahead of a QoS 1 message that still waits for its place. They have no acknowledgment, so only `maxWaitingItems` limits how many wait.
 
-When the handler throws or rejects, the session ends as with [any handler](#failure-and-close). The waiting batches fail with the same error and do not run, so no later message takes effect before the failed ones arrive again.
+When the handler throws or rejects, the session ends as with [any handler](#failure-and-close). The waiting batches fail with the same error and do not run, and neither does a message that arrives before the session has ended. If another handler also takes the message, the session ends only after that one has finished too, and later messages can reach the batch before that.
 
 - **Share or separate.** Each call of `batch()` creates one queue. If you pass its result to several subscriptions or clients, their messages share batches, and one failure ends every session that has a message waiting.
-- **After a lost connection** the queue goes on. The waiting messages still reach the handler, and the broker sends them again as well.
-- **`disconnect()`** does not wait for a batch and does not cancel one, as for any other handler. Messages in a batch that has not finished arrive again when the session resumes.
-- **`handlerTimeoutMs`** covers a message from its arrival in the batch until the batch is done, so it includes `maxWaitMs` and the time that the batch before it takes. The timeout ends the session, but it cannot stop your function. The next batch starts when that function settles.
+- **After a lost connection** the queue goes on, and the waiting messages still reach the handler. When the session resumes, the broker sends the unacknowledged ones again. The handler then gets a QoS 1 message twice. For a QoS 2 message the client waits for the first delivery and does not call the handler again. A QoS 0 message does not come back.
+- **`disconnect()`** does not wait for a batch and does not cancel one, as for any other handler.
+- **`handlerTimeoutMs`** covers a QoS 1 or QoS 2 message from its arrival in the batch until the batch is done, so it includes `maxWaitMs` and the time that the batch before it takes. The timeout ends the session, but it cannot stop your function. The next batch starts when that function settles.
 
 ## Failure and close
 
