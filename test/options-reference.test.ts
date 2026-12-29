@@ -3,7 +3,8 @@ import { fileURLToPath } from 'node:url';
 import { expect, test } from 'vitest';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const read = (path: string): string => readFileSync(root + path, 'utf8');
+// A checkout on Windows can have CRLF.
+const read = (path: string): string => readFileSync(root + path, 'utf8').replaceAll('\r\n', '\n');
 
 /** The members of an interface or an object type, each with the default that its comment states. */
 function members(name: string): Map<string, string | undefined> {
