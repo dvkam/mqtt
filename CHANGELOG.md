@@ -13,14 +13,14 @@ The first release on npm contains the following.
 - A refused login stops the reconnecting client. Set [`retryLogin`](docs/reconnect.md#fresh-credentials-for-each-attempt) to the CONNACK reasons that it should retry, for example `[0x86]` when `create` fetches a new token for each attempt.
 - Log in with a user name and password, with [SCRAM-SHA-256 or SCRAM-SHA-512](docs/authentication.md#log-in-with-scram) from `durable-mqtt/scram`, or with [your own provider](docs/authentication.md) for enhanced authentication from `durable-mqtt/auth`. With the last two, `session.reauthenticate()` renews the credentials on an open connection.
 - [`client.status()`](docs/reconnect.md#read-the-current-state) of a reconnecting client returns the connection state, the last failure and how many messages wait or have no acknowledgment.
-- The client sends PINGREQ by itself. It has [separate limits](docs/deadlines.md) for the time to connect (`connectTimeoutMs`), for an operation (`timeoutMs`) and for the handler of a QoS 1 or QoS 2 message (`handlerTimeoutMs`).
+- With a positive Keep Alive the client sends PINGREQ when the connection is idle. It has [separate limits](docs/deadlines.md) for the time to connect (`connectTimeoutMs`), for an operation (`timeoutMs`) and for the handler of a QoS 1 or QoS 2 message (`handlerTimeoutMs`).
 
 ### Sending
 
 - You can [publish](docs/publishing.md) at QoS 0, 1 and 2 with retain, User Properties, Topic Aliases and the other PUBLISH properties, and set a [Will](docs/will-message.md) in the client options.
 - At QoS 1 and QoS 2, `publish()` returns the answer of the broker. At QoS 0 it settles once the socket took the bytes. After a lost connection the client lists the QoS 1 and QoS 2 publications that it had written and that have no final answer. Give a message a [`tag`](docs/publishing.md#name-a-message) to recognize it there.
 - Pending publications, waiting publications and subscription calls have [limits in number and bytes](docs/memory-limits.md). With `publish(topic, payload, { wait: true })` a publication waits for a free place. It still rejects when the waiting queue is full or the message can never fit.
-- An [outbox](docs/outbox.md) from `durable-mqtt/outbox` stores QoS 1 publications in a file on Node while the client is offline and sends them later. It queues unfinished entries again when the broker lost the session.
+- An [outbox](docs/outbox.md) from `durable-mqtt/outbox` stores QoS 1 publications in a file on Node while the client is offline and sends them later. If the broker loses the session, the outbox queues unfinished entries again unless they have expired.
 - `createRequester` from [`durable-mqtt/request`](docs/request-response.md) creates a requester whose `request()` sends a request and waits for its answer. `respond` creates the handler that answers requests.
 
 ### Receiving
