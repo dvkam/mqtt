@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { on, once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, createServer, Socket } from 'node:net';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
+import { DatabaseSync } from 'node:sqlite';
 import { readExample } from './read-example.ts';
 
 // Runs both programs of docs/recipes/reliable-service.md in a directory that has the package installed. The service
@@ -49,6 +50,11 @@ function example(heading: string, name: string, to: number): string {
 }
 const service = example('## The service', 'service.mjs', address.port);
 const request = example('## Send a command and wait for the answer', 'request.mjs', port);
+
+const badRequest = join(directory, 'bad-request.mjs');
+const requestText = readFileSync(request, 'utf8');
+assert.match(requestText, /celsius: 21 /u);
+writeFileSync(badRequest, requestText.replace('celsius: 21 ', "celsius: 'warm' "));
 
 const observer = join(directory, 'observer.mjs');
 writeFileSync(
@@ -114,6 +120,7 @@ try {
   await seen.next('status online');
   await seen.next('temperature {"id":');
   await checkRequest();
+  assert.equal(await start(badRequest).next('Answer'), 'Answer {"ok":false}');
 
   for (const socket of sockets) socket.destroy();
   await first.next('Retrying after');
@@ -122,8 +129,13 @@ try {
   await seen.next('status online');
   await checkRequest();
 
+  const killed = once(first.child, 'exit');
   first.child.kill('SIGKILL');
+  await killed;
   await seen.next('status offline');
+  // The client refuses a topic with a wildcard, and the next service has to keep the message and continue.
+  const store = new DatabaseSync(join(directory, 'plant-7.db'));
+  store.exec("INSERT INTO outbox (topic, body) VALUES ('plant/#', 'refused')");
   const second = start(service);
   await second.next('Connected');
   await seen.next('status online');
@@ -134,6 +146,8 @@ try {
   second.child.kill('SIGTERM');
   await seen.next('status offline');
   assert.deepEqual(await exited, [0, null]);
+  assert.equal(store.prepare('SELECT body FROM refused').get()?.['body'], 'refused');
+  store.close();
 
   const third = start(service);
   await third.next('Connected');
