@@ -18,6 +18,7 @@ Nothing is on npm yet. The first release will contain the following.
 - The client calls handlers and observers without a receiver. Bind any method that needs `this` before passing it to the client.
 - A handler for each subscription, with the subscription options of MQTT 5. `onMessage` in the client options receives every message that no subscription handler takes.
 - Without a handler the client refuses a QoS 1 message with reason code 0x83, and accepts and drops a QoS 2 message. `onDiagnostic` reports both.
+- Over WebSocket, the packets of one turn share a message of up to 16 KiB. A broker that accepts only one packet for each message does not follow MQTT 5.
 - Automatic Keep Alive, reconnecting with restored subscriptions, and resuming an MQTT session within one process.
 - `createReconnectingClient` now retries temporary failures indefinitely by default, including before the first connection. Set `maxAttempts: 10` to keep the previous limit.
 - When the broker or the client sets a positive effective Session Expiry Interval, the client keeps unfinished exchanges in memory. The factory, session and reconnecting client expose `sessionState` for a [manual resume](docs/reconnect.md#keep-the-state-for-a-manual-resume).

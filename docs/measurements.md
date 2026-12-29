@@ -98,6 +98,34 @@ The separate 200,000-echo Node QoS 0 CPU run had 8,847 samples. Idle accounted f
 
 A separate Node optimization trace recorded 13 wrong-map deoptimizations across packet handling, encoding, stream writes, and cleanup. Topic validation, encoding, and the core send path each appeared once. The trace does not establish a repeated steady cost from shape changes. The next comparison targets the topic validation allocations identified in the browser profile.
 
+### WebSocket bursts
+
+On 29 December 2026, five pairs of runs compared the WebSocket clients before and after they [joined the packets of one turn](design-decisions.md#several-packets-in-one-websocket-message) into one message. Each run publishes bursts of 32 messages of 20 bytes and starts the next burst when all of them came back. The runs used Node 26.13.0, Chromium 159.0.8154.6 and the pinned Mosquitto 2.0.22 fixture on a laptop with an i7-7500U, which has two cores. The cells are medians, with the lowest and the highest run in parentheses.
+
+| Client | QoS | One message for each packet | Joined |
+| --- | ---: | ---: | ---: |
+| Node, messages per second | 0 | 40,709 (37,223 to 43,052) | 48,176 (45,308 to 66,181) |
+| Node, messages per second | 1 | 30,973 (29,701 to 32,012) | 33,554 (33,404 to 35,674) |
+| Node, CPU time per message | 0 | 26.1 µs (25.3 to 28.5) | 21.8 µs (15.8 to 22.2) |
+| Node, CPU time per message | 1 | 38.6 µs (37.4 to 39.6) | 32.3 µs (31.1 to 32.5) |
+| Node, sampled bytes per message | 0 | 5,675 (5,616 to 5,733) | 4,432 (4,391 to 4,479) |
+| Node, sampled bytes per message | 1 | 9,156 (9,123 to 9,174) | 8,024 (8,002 to 8,055) |
+| Chromium, messages per second | 0 | 6,461 (5,647 to 7,230) | 11,083 (9,517 to 14,515) |
+| Chromium, messages per second | 1 | 4,338 (4,124 to 4,375) | 5,420 (5,325 to 5,454) |
+
+Before the change, `WebSocket.send` took 22% of the busy time of the page in a CPU profile. The broker still sends each message back in its own WebSocket message, so the receiving half costs the same.
+
+A single publication sends the same bytes at the same moment as before. In the Node runs, one publication at a time took 62.6 µs of CPU time (60.5 to 67.9) before and 64.7 µs (60.3 to 66.6) after at QoS 0. At QoS 1 it took 80.4 µs (69.3 to 82.6) before and 72.2 µs (54.8 to 77.0) after. The runner first warms the single path up. Without that, the new version looked about 14% slower at this step, because its bursts had run the socket's send code far less often.
+
+A further run loaded both versions and a second copy of the old one into one process and alternated between them in blocks of 500 publications, in random order. The medians were 57.5, 57.9 and 57.6 µs of CPU time at QoS 0 for the old version, the new one and the copy, and 72.7, 72.8 and 72.7 µs at QoS 1. The same comparison in one Chromium page gave round trips of 342, 343 and 342 µs at QoS 0, and 488, 489 and 484 µs at QoS 1.
+
+```sh
+MQTT_TEST_WS_URL=ws://127.0.0.1:18881/mqtt node bench/packed-websocket-burst.ts
+MQTT_TEST_WS_URL=ws://127.0.0.1:18881/mqtt node test/bench/packed-browser-echo.ts /path/to/baseline /path/to/candidate
+```
+
+For Node, copy the [runner](../test/bench/packed-websocket-burst.ts) and `test/experiments/latencies.ts` to `bench` and `experiments` directories next to the installed package. The [Chromium script](../test/bench/packed-browser-echo.ts) reports the bursts after the echoes of each QoS.
+
 ### Inbound receive window
 
 On 28 December 2026, one client received messages of 64 bytes through a proxy that adds 20 ms to each round trip, for five values of `receiveMaximum`. The default is 16. The runs used Node 26.13.0 and the pinned Mosquitto 2.0.22 fixture on a laptop with an i7-7500U, which has two cores. MQTT.js 5.18.1 ran the same workload with the same Receive Maximum. Each cell shows two runs in messages per second.

@@ -7,6 +7,7 @@ import type { ClientFactory } from './session.js';
 import { nodePlatform } from './nodePlatform.js';
 import { createByteClient, type ByteClientOptions } from './transportCore.js';
 import { resolveWebSocketMessageLimit } from './websocketLimits.js';
+import { joinWrites } from './websocketWrites.js';
 import { MqttError } from './mqttError.js';
 import type { ClientOptions, RawData } from 'ws';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
@@ -145,21 +146,8 @@ async function openSocket(
   });
 
   let drained: (() => void) | undefined;
-  const writer: ByteWriter = {
-    onDrain(wake) {
-      drained = wake;
-      // Automatic WebSocket replies can leave the queue without a callback on one of our sends.
-      const check = setInterval(wake, 100);
-      return () => {
-        clearInterval(check);
-        drained = undefined;
-      };
-    },
-    get bufferedBytes() {
-      return socket.bufferedAmount;
-    },
-    frameOverhead,
-    async write(bytes: ReadonlyBytes) {
+  const writes = joinWrites<ReadonlyBytes>(
+    async (bytes) => {
       if (socket.readyState !== WebSocket.OPEN) throw new MqttError('ERR_MQTT_TRANSPORT', 'MQTT WebSocket closed');
       return new Promise((resolve, reject) => {
         socket.send(bytes, (error?: Readonly<Error> | null) => {
@@ -171,8 +159,27 @@ async function openSocket(
         });
       });
     },
+    (chunks, size) => Buffer.concat(chunks, size),
+  );
+  const writer: ByteWriter = {
+    onDrain(wake) {
+      drained = wake;
+      // Automatic WebSocket replies can leave the queue without a callback on one of our sends.
+      const check = setInterval(wake, 100);
+      return () => {
+        clearInterval(check);
+        drained = undefined;
+      };
+    },
+    get bufferedBytes() {
+      const waiting = writes.waitingBytes();
+      return socket.bufferedAmount + (waiting === 0 ? 0 : waiting + frameOverhead(waiting));
+    },
+    frameOverhead,
+    write: writes.write,
     async close(force) {
       if (socket.readyState === WebSocket.CLOSED) return;
+      writes.flush();
       if (force) socket.terminate();
       else socket.close();
       // A peer that does not answer the closing handshake is cut off after the operation timeout.
