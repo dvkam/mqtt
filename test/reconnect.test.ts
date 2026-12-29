@@ -712,3 +712,50 @@ test('retryNow() from the retrying callback starts the attempt without a timer',
   expect(vi.getTimerCount()).toBe(sessionTimers);
   await client.disconnect();
 });
+
+test('a retryNow() call from random starts no second attempt', async () => {
+  const peer = broker();
+  const answers: boolean[] = [];
+  const { client } = reconnecting(peer.transport, {
+    random() {
+      answers.push(client.retryNow());
+      return 0;
+    },
+  });
+  await client.session();
+  peer.connections[0]?.end();
+  await vi.advanceTimersByTimeAsync(500);
+  await client.session();
+  expect(answers).toEqual([false]);
+  expect(peer.connections).toHaveLength(2);
+  await client.disconnect();
+});
+
+test('a random that throws stops the client with its error', async () => {
+  const peer = broker();
+  const failure = new Error('No entropy');
+  const { client, events } = reconnecting(peer.transport, {
+    random() {
+      throw failure;
+    },
+  });
+  await client.session();
+  peer.connections[0]?.end();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(events.at(-1)).toEqual({ kind: 'stopped', reason: 'fatal', error: failure });
+  await expect(client.session()).rejects.toBe(failure);
+});
+
+test('an abort that another listener hides still stops the client', async () => {
+  const peer = broker();
+  const controller = new AbortController();
+  controller.signal.addEventListener('abort', (event: Readonly<Pick<Event, 'stopImmediatePropagation'>>) => {
+    event.stopImmediatePropagation();
+  });
+  const { client, events } = reconnecting(peer.transport, {}, { signal: controller.signal });
+  await client.session();
+  controller.abort();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(events.at(-1)).toMatchObject({ kind: 'stopped', reason: 'aborted' });
+  await expect(client.session()).rejects.toBe(controller.signal.reason);
+});

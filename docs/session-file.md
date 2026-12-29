@@ -69,7 +69,7 @@ The worker owns one SQLite connection in exclusive locking mode. Use a private d
 
 A failed commit ends the connection. A reconnecting client stops with reason `fatal` on a store error. A timeout alone does not say whether a commit finished. Close the file and reopen it to read what reached disk.
 
-Without `await using`, call `await file.close()`. Closing while a connection uses the file or a reconnecting client holds it for resumption rejects and leaves the file open. Try again after disconnect. Once closing starts, repeated calls return the same promise. It waits for requested commits and worker exit. A closed file cannot serve another connection.
+Without `await using`, call `await file.close()`. Closing while a connection uses the file or a reconnecting client holds it for resumption rejects and leaves the file open. Try again after disconnect. `disconnect()` does not wait for a running message handler. A QoS 2 handler that finishes after the disconnect is still recorded if the file is open. Let your handlers finish before you close the file. Otherwise the message arrives again after a restart. Once closing starts, repeated calls return the same promise. It waits for requested commits and worker exit. A closed file cannot serve another connection.
 
 ## Bundling
 

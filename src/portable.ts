@@ -563,6 +563,11 @@ class PortableClient<Bytes extends Uint8Array> {
     if (this.session !== undefined) this.options.onSessionState?.(this.session.state);
     this.activation = 'accepted';
     this.maximumQos = connection.maximumQos;
+    // MQTT-3.2.2-15 also limits the answer to a packet that arrived in the chunk of the CONNACK.
+    if (maximumPacketSize !== undefined) {
+      this.publications.limitPacketSize(maximumPacketSize);
+      this.subscriptions.limitPacketSize(maximumPacketSize);
+    }
     pending({ cmd: 'connack', connection, resends: resumed === undefined ? undefined : () => resumed });
   }
 
@@ -638,10 +643,6 @@ class PortableClient<Bytes extends Uint8Array> {
     this.retainAvailable = connection.retainAvailable;
     this.wildcardSubscriptions = connection.wildcardSubscriptionAvailable;
     this.sharedSubscriptions = connection.sharedSubscriptionAvailable;
-    if (connection.maximumPacketSize !== undefined) {
-      this.publications.limitPacketSize(connection.maximumPacketSize);
-      this.subscriptions.limitPacketSize(connection.maximumPacketSize);
-    }
     acceptConnection?.(connection);
     const transmit = this.transmitter(false);
     const release = this.releasePublication.bind(this);
@@ -1167,6 +1168,8 @@ class PortableClient<Bytes extends Uint8Array> {
     ) => {
       // The session can end during the first wait. The queue then rejects this promise, and `transmit` never observes it.
       acknowledgment.catch(ignore);
+      // An abort settles the publish during the wait, and the caller may then reuse the payload and Correlation Data.
+      const stored = this.session?.recorded(messageId) ?? publication;
       const wait = this.commitAfter(turn, 'outbound-publish');
       if (wait !== undefined) {
         const ended = wait.catch(ignore);
@@ -1181,7 +1184,7 @@ class PortableClient<Bytes extends Uint8Array> {
       if (this.writesEnded) throw this.writesEnded;
       let code: number | undefined;
       try {
-        code = await transmit(publication, messageId, acknowledgment);
+        code = await transmit(stored, messageId, acknowledgment);
         return code;
       } finally {
         // A refusal by the broker removed the publication from the session state. So did a write budget error, which
@@ -1536,12 +1539,7 @@ class PortableClient<Bytes extends Uint8Array> {
   // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost developer experience. `disconnect` returns the one stored closing promise to every caller, and the test 'the first disconnect owns options before a getter calls disconnect again' in test/qos1-publish.test.ts relies on it. An async method would return a new promise for each call.
   disconnect(options?: Readonly<DisconnectOptions>): Promise<void> {
     if (this.closing !== undefined) return this.closing;
-    let resolveClose!: () => void;
-    let rejectClose!: (cause: unknown) => void;
-    const closing = new Promise<void>((resolve, reject) => {
-      resolveClose = resolve;
-      rejectClose = reject;
-    });
+    const { promise: closing, resolve: resolveClose, reject: rejectClose } = Promise.withResolvers<void>();
     this.closing = closing;
     let timeout: number | undefined;
     let reasonCode: DisconnectOptions['reasonCode'];

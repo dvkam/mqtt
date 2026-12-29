@@ -158,6 +158,8 @@ async function openTcpSocket(
     socket.destroy(reason instanceof Error ? reason : undefined);
   };
   context.signal.addEventListener('abort', cancel, { once: true });
+  // Reading the caller's options can abort the attempt before the listener exists.
+  if (context.signal.aborted) cancel();
   return new Promise<ByteWriter>((resolve, reject) => {
     const settle = () => {
       context.signal.removeEventListener('abort', cancel);

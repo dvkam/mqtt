@@ -943,3 +943,66 @@ test('Clean Start until the file holds a session recovers from a lost first CONN
   expect(next.clientId).toBe('client');
   expect(next.firstConnectPending).toBeUndefined();
 });
+
+test.each([1, 2] as const)(
+  'an aborted QoS %s publish sends the bytes of the call after the caller reuses its buffers',
+  async (qos) => {
+    await using file = await openSessionFile(await location());
+    const peer = exchangeBroker({ answer: acknowledge });
+    const session = await createTransportClient(peer.transport, { ...settings, sessionState: file }).connect();
+    const payload = Uint8Array.of(1, 2);
+    const correlationData = Uint8Array.of(3);
+    const controller = new AbortController();
+    const published = session.publish('topic', payload, { qos, correlationData, signal: controller.signal });
+    controller.abort();
+    await expect(published).rejects.toMatchObject({ name: 'AbortError' });
+    payload.fill(9);
+    correlationData.fill(9);
+    await expect.poll(() => file.inFlight).toEqual([]);
+    expect(peer.connection(0).packets[1]).toMatchObject({
+      cmd: 'publish',
+      payload: Uint8Array.of(1, 2),
+      correlationData: Uint8Array.of(3),
+    });
+    await session.disconnect();
+  },
+);
+
+test('a QoS 2 handler that finishes after disconnect is recorded before the file closes', async () => {
+  const path = await location();
+  const handler = Promise.withResolvers<void>();
+  const deliveries: string[] = [];
+  const message = { cmd: 'publish', topic: 'topic', payload: 'once', qos: 2, messageId: 7 } as const;
+  {
+    await using file = await openSessionFile(path);
+    const peer = exchangeBroker({ answer: ({ cmd }) => (cmd === 'connect' ? [message] : undefined) });
+    const session = await createTransportClient(peer.transport, {
+      ...settings,
+      sessionState: file,
+      async onMessage() {
+        deliveries.push('first process');
+        await handler.promise;
+      },
+    }).connect();
+    await expect.poll(() => deliveries).toHaveLength(1);
+    await session.disconnect();
+    handler.resolve();
+    // The client records the delivery once the promise of the handler settled.
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  await using file = await openSessionFile(path);
+  const peer = exchangeBroker({
+    connack: () => ({ sessionPresent: true }),
+    answer: ({ cmd }) => (cmd === 'connect' ? [{ ...message, dup: true }] : undefined),
+  });
+  const session = await createTransportClient(peer.transport, {
+    ...settings,
+    sessionState: file,
+    onMessage() {
+      deliveries.push('second process');
+    },
+  }).connect();
+  await expect.poll(() => peer.sent(0)).toContain('pubrec 7');
+  expect(deliveries).toEqual(['first process']);
+  await session.disconnect();
+});

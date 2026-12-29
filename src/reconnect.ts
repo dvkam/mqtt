@@ -481,7 +481,11 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
       stop('disconnect', closed());
       return;
     }
-    if (userSignal?.aborted === true) return;
+    if (userSignal?.aborted === true) {
+      // Another listener on the caller's signal can stop event propagation.
+      onUserAbort();
+      return;
+    }
     const { error } = event;
     const reason = stopReason(error);
     if (reason !== undefined) {
@@ -492,11 +496,20 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
       stop('exhausted', error);
       return;
     }
+    // The application's function runs before the state changes, so a call from it cannot start a second attempt.
+    let share: number;
+    try {
+      share = random();
+    } catch (cause) {
+      stop('fatal', transportFailure(cause, 'MQTT reconnect random failed'));
+      return;
+    }
+    if (stopped()) return;
     if (state === 'connected') next = waiter();
     state = 'waiting';
     // From attempt 1,025 the power of two is Infinity, and zero times Infinity is NaN.
     const ceiling = initialDelayMs === 0 ? 0 : Math.min(maxDelayMs, initialDelayMs * 2 ** Math.max(0, attempt - 1));
-    const delayMs = ceiling / 2 + random() * (ceiling / 2);
+    const delayMs = ceiling / 2 + share * (ceiling / 2);
     timer = setTimeout(open, delayMs);
     report({ kind: 'retrying', attempt: attempt + 1, delayMs, error });
   };

@@ -204,7 +204,10 @@ function bind(
           delivered(id, token) {
             const handling = inbound.phase(id) === 'handling';
             inbound.delivered(id, token);
-            if (handling && inbound.phase(id) === 'delivered') note({ kind: 'delivered', id });
+            if (!handling || inbound.phase(id) !== 'delivered') return;
+            note({ kind: 'delivered', id });
+            // The handler outlived its connection, so no PUBREC asks for the commit. A failed commit ends the next connection.
+            if (current !== lease) void commit()?.catch(() => {});
           },
           release(id) {
             const result = inbound.release(id);

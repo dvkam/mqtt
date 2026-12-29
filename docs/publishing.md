@@ -7,7 +7,7 @@ await session.publish('sensor/7/reading', '24.1');
 await session.publish('sensor/7/frame', Uint8Array.of(0x01, 0x02, 0x03), { qos: 1 });
 ```
 
-The client keeps a reference to a `Uint8Array` payload and to Correlation Data, and copies them into the frame when it writes the PUBLISH. Do not change those bytes before the returned promise settles.
+The client keeps a reference to a `Uint8Array` payload and to Correlation Data, and copies them into the frame when it writes the PUBLISH. Do not change those bytes before the returned promise settles. An abort settles it too, and the bytes are yours again from then on.
 
 ## The broker's answer
 

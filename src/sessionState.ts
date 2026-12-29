@@ -95,6 +95,8 @@ export interface SessionLease {
    * and Correlation Data once the publish settles. Throws instead of replacing a stored publication.
    */
   readonly record: (publication: ReadonlyDeep<OutgoingPublication>, messageId: number) => void;
+  /** The copy that `record` stored. A PUBLISH that leaves after a commit is written from it. */
+  readonly recorded: (messageId: number) => OutgoingPublication | undefined;
   /** A PUBACK arrived. `resent` says whether the connection sent the publication again after a resume. */
   readonly settle: (messageId: number, reasonCode: number, resent: boolean) => void;
   /**
@@ -229,7 +231,7 @@ interface Exchanges {
   readonly releases: Stored;
   /** Forget every stored publication. */
   readonly clear: () => void;
-  readonly steps: Pick<SessionLease, 'record' | 'settle' | 'received' | 'completed' | 'forget'>;
+  readonly steps: Pick<SessionLease, 'record' | 'recorded' | 'settle' | 'received' | 'completed' | 'forget'>;
 }
 
 /**
@@ -267,6 +269,7 @@ function exchanges(
               : { ...properties, correlationData: new Uint8Array(correlationData) },
         });
       },
+      recorded: (messageId) => publications.get(messageId),
       settle(messageId, reasonCode, resent) {
         const topic = resent ? publications.get(messageId)?.topic : undefined;
         publications.delete(messageId);
@@ -396,6 +399,7 @@ export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBin
           return stored;
         },
         record: steps.record,
+        recorded: steps.recorded,
         settle: steps.settle,
         received: steps.received,
         completed: steps.completed,
