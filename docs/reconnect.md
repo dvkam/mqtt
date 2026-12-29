@@ -353,7 +353,7 @@ A single session has `status()` too:
 
 A number that stays at its limit shows where messages pile up, but not why. With `activeExchanges` at its limit, for example, the broker, the network or your own acknowledgment traffic can be slow. After a resume, `pending` and `activeExchanges` can exceed their limits, because the client has to finish the exchanges it already started. The numbers are 0 after the session ended. [Memory limits](memory-limits.md) explains what happens at each limit.
 
-Each call returns a new frozen object. The client counts nothing extra for it, so a call costs a few object allocations and a client that never calls it pays nothing for each message. The snapshot has no topic, payload, URL, credential or error text, because those can end up in a log. If your own factory wraps the session, `session` is what the `status()` of your wrapper returns. The `retrying` and `stopped` events have the full error.
+Each call returns a new frozen object. The client counts nothing extra for it, so a call costs a few object allocations and a client that never calls it pays nothing for each message. The snapshot of this library has no topic, payload, URL, credential or error text, because those can end up in a log. If your own factory wraps the session, `session` is what the `status()` of your wrapper returns, and this promise does not cover it. The `retrying` and `stopped` events have the full error.
 
 ## Prepare for an outage
 

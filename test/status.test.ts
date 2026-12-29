@@ -224,7 +224,9 @@ const text: PropertyDescriptor = { value: 'https://host/?token=1' };
 test.each<[string, PropertyDescriptorMap]>([
   ['with other content', { code: text, reasonCode: text }],
   ['outside a byte', { code: { value: '' }, reasonCode: { value: 256 } }],
-  ['that throw', { reasonCode: unreadable }],
+  ['with an object as the code', { code: { value: { url: 'https://host/?token=1', toString: () => 'ERR_MQTT_REFUSED' } } }],
+  ['with a reason code that throws', { reasonCode: unreadable }],
+  ['with a code that throws', { code: unreadable }],
 ])('fields %s in the error of a factory stay out of the snapshot', async (_, fields) => {
   const error = Object.defineProperties(new MqttError('ERR_MQTT_AUTHENTICATION', 'bad'), fields);
   const client = createReconnectingClient(() => ({ connect: async () => Promise.reject(error) }), { clientId: 'r' });
@@ -247,4 +249,11 @@ test('a delay above the limit of a timer waits for that limit', async () => {
   await settle();
   expect(client.status()).toMatchObject({ state: 'waiting', attempt: 2, retryInMs: 2 ** 31 - 1 });
   await client.disconnect();
+});
+
+test.each(['fatal', 'cause'])('a refusal whose %s throws still ends the attempt', async (field) => {
+  const error = Object.defineProperty(new MqttError('ERR_MQTT_REFUSED', 'bad', { reasonCode: 0x87 }), field, unreadable);
+  const client = createReconnectingClient(() => ({ connect: async () => Promise.reject(error) }), { clientId: 'r' });
+  await expect(client.session()).rejects.toBe(error);
+  expect(client.status()).toMatchObject({ state: 'stopped', stopReason: 'refused' });
 });

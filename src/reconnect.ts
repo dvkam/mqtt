@@ -330,6 +330,10 @@ const retryCodes: ReadonlySet<MqttErrorCode> = new Set([
 
 type StopReason = Extract<ReconnectEvent, { kind: 'stopped' }>['reason'];
 
+function isCode(code: unknown): code is MqttErrorCode {
+  return typeof code === 'string' && /^ERR_MQTT_[A-Z_]+$/u.test(code);
+}
+
 function describeFailure(stage: ReconnectFailure['stage'], error: unknown): ReconnectFailure {
   try {
     if (error instanceof MqttError) {
@@ -337,7 +341,7 @@ function describeFailure(stage: ReconnectFailure['stage'], error: unknown): Reco
       // The application's factory can throw an MqttError whose fields hold anything, and the snapshot can end up in a log.
       return Object.freeze({
         stage,
-        ...(/^ERR_MQTT_[A-Z_]+$/u.test(code) ? { code } : {}),
+        ...(isCode(code) ? { code } : {}),
         ...(reasonCode !== undefined && Number.isInteger(reasonCode) && reasonCode >= 0 && reasonCode <= 255 ? { reasonCode } : {}),
       });
     }
@@ -376,7 +380,12 @@ function settled(outcome: SubscriptionRestore): boolean {
  * copy that ends a session when a handler rethrows such a refusal has the original as its cause.
  */
 function refusedConnack(error: Readonly<Error>): boolean {
-  return error instanceof MqttError && error.code === 'ERR_MQTT_REFUSED' && error.fatal && error.cause === undefined;
+  try {
+    return error instanceof MqttError && error.code === 'ERR_MQTT_REFUSED' && error.fatal && error.cause === undefined;
+  } catch {
+    // An error with a field that throws comes from the application, not from a CONNACK.
+    return false;
+  }
 }
 
 function invalid(message: string): MqttError {
