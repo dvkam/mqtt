@@ -10,6 +10,56 @@ If the check fails, read the diff. Revert an unintended change. For an intended 
 
 The check compares declaration text. It records references to external types such as `Buffer`, but it does not copy their definitions. Moving a public type to another file or changing the compiler can also change the text. Review behavior separately. Adding a code to `MqttErrorCode` changes the record. Returning an existing code for a call that used to return another code can break a caller without changing the record. A different default timeout or a change to when the client acknowledges a message can do the same.
 
+## What a minor release can add
+
+From 1.0 on, a minor release keeps the documented uses of the API working. It can still add the following:
+
+- A member of a union that the client gives to your code. That is a code in `MqttErrorCode`, a `kind` of `ClientDiagnostic`, `ReconnectEvent` or `SessionEnd`, a `reason` of the `stopped` event, or a packet in `BrokerPacket`, `ClientPacket`, `ReceivedPacket` or `WirePacket`.
+- An optional option of a client, a publication, a subscription or `disconnect()`. An option can also accept a value that the client rejects today.
+- A field or a method of an object that the client creates, such as an error, an event, a result, a session or `session.connection`.
+- An export or an entry point.
+
+Enhanced authentication is one example. It would add the AUTH packet, and the client would accept options that it rejects today.
+
+Code that follows these rules keeps compiling and running:
+
+- Expect members of a union that you do not know. A `switch` over a `kind` needs a `default` branch, and an observer can do nothing there. An unknown error code still means that the call failed, so handle it like any other failure.
+- Do not require that a union is complete, for example with an assignment to `never` or with a `Record<MqttErrorCode, string>`. Use `Partial<Record<MqttErrorCode, string>>` for a table of messages.
+- Pass only documented options. The client reserves every other name, so keep your own fields in an object of your own.
+- Use the types of results, sessions and events to read what the client gives you. A test double that builds a whole object of such a type can need a new field after an update.
+- Export by name if your module passes on exports of this package. With `export *` from two packages, a new name here can collide with a name there.
+
+```ts
+import { createReconnectingClient, createTcpClient } from 'mqtt';
+
+export const client = createReconnectingClient(
+  createTcpClient,
+  { host: 'localhost', clientId: 'sensor-7' },
+  {
+    onReconnect(event) {
+      switch (event.kind) {
+        case 'connected':
+          console.log('connected, session', event.generation);
+          break;
+        case 'stopped':
+          console.error('stopped', event.reason);
+          break;
+        default:
+          // The other kinds of today, and those of a later release.
+          break;
+      }
+    },
+  },
+);
+```
+
+Only a major release can do one of these:
+
+- remove or rename an export, an option, a field or a member of a union
+- make an optional option required
+- require another member of an object that your code supplies, such as a `ByteTransport`, a `ByteWriter`, or the client that a factory for `createReconnectingClient` returns
+- change a documented default, or the error code of a failure that has one today
+
 ## Public exports
 
 Use `import type` for types. Import `mqtt` on Node and `mqtt/browser` in a browser. The browser condition on the root entry throws an error that points to `mqtt/browser`.
