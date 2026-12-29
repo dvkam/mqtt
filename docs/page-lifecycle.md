@@ -143,12 +143,12 @@ Two clients ran on one page. The first is the client of the manual checks. The s
 | Airplane mode, page visible | 2 | `online` when the network came back | The retry timer reconnected |
 | Another page and back | 2 | `pagehide` and `pageshow` with `persisted` true | `retried`, connected after 177 and 164 milliseconds |
 
-- Safari closed the connections 1 to 2 seconds after the page was hidden, and at once when the user opened another page. The client sends no DISCONNECT then, so a broker publishes the Will soon after the user leaves the page. The page noticed the loss only when it came back.
-- Safari kept the page with its open WebSockets in the back-forward cache. On the return, `visibilitychange` came before `pageshow`, and the WebSockets reported `error` and then `close` with code 1006.
-- About 10 milliseconds after each return from that cache, `window` received an `error` event with the message "Script error." and no file name. A page with a plain WebSocket and without this package got the same event. An application that reports every `error` event of the window can ignore this one.
+- The proxy saw Safari close the connections 1.1 to 2.2 seconds after the page was hidden, and at once when the user opened another page. The adapter sends no DISCONNECT then. Neither client had a Will. A broker that detects such a loss publishes a Will after its Will Delay Interval, unless the client continues the session before that. The page noticed the loss only when it came back.
+- Safari kept the page with its open WebSockets in the back-forward cache. On the return, `visibilitychange` came before `pageshow`, and the clients reported "MQTT WebSocket failed".
+- After each return from that cache, `window` received an `error` event with the message "Script error.", no file name and no error object. A page with a plain WebSocket and without this package got the same event on both of its returns, 16 and 13 milliseconds after `pageshow`. Its WebSocket reported `error` and then `close` with code 1006.
 - Safari sent no `freeze` or `resume`.
-- The client of the manual checks waits 10 to 20 seconds between attempts and gives up after five. In the first series it stopped with `exhausted` after the outages in airplane mode, as its settings ask for. The second client kept retrying.
-- No number was missing in either direction up to the highest one that arrived. A few messages arrived twice, which QoS 1 allows. The page sent 250 messages in the first series and 38 in the second. `publish()` rejected the calls whose answer was lost with `ERR_MQTT_TRANSPORT` or `ERR_MQTT_TIMEOUT`, and the resumed session sent those messages again.
+- The client of the manual checks gives up after five attempts without a stable session. In the first series it reconnected after both outages in airplane mode, stopped with `exhausted` on the return from the other page and stayed stopped for the 6 minute step. The second client kept retrying.
+- Up to the highest number that arrived, none was missing in either direction. The page's numbers reached 250 in the first series, and 38 in the second before a restart of the test server reset the Node client. After the restart the numbers 39 to 74 arrived. A few messages arrived twice, which QoS 1 allows. `publish()` rejected calls that had no answer with `ERR_MQTT_TRANSPORT` or `ERR_MQTT_TIMEOUT`, and the resumed session sent those messages again.
 
 ### Tests without a browser
 
@@ -172,7 +172,7 @@ No automated check covers these:
 
 ## Manual checks
 
-These steps cover the gaps on a real device. [All but the change of network ran on Android](#checks-on-an-android-phone) and matched the expected results below. Switching Wi-Fi off and on replaced that step. The [checks on an iPhone](#checks-on-an-iphone) covered the same steps in Safari.
+These steps cover the gaps on a real device. [All but the change of network ran on Android](#checks-on-an-android-phone) and matched the expected results below. Switching Wi-Fi off and on replaced that step. The [checks on an iPhone](#checks-on-an-iphone) used the Home Screen in place of another application, and had no change of network.
 
 Build and pack the package, install the tarball in an empty directory as the `browsers` job does, and start a Mosquitto with a WebSocket listener. Then run `node test/packed/page-lifecycle-manual.ts <directory> ws://127.0.0.1:<port>/mqtt`. It prints a URL for each network address of the machine and each change of the connections the proxy holds. Open the URL that the device can reach. The page shows its log with the milliseconds of `performance.now()`. Its client has a `timeoutMs` of 1,000, a retry delay of 10 to 20 seconds and a `maxAttempts` of 5.
 
