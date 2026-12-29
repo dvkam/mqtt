@@ -54,7 +54,7 @@ Question: does each transport get a package of its own?
 
 | Option | Trade-off |
 | --- | --- |
-| One package with the entries `mqtt`, `mqtt/browser`, `mqtt/ws`, `mqtt/portable`, `mqtt/codec` and `mqtt/websocket` (chosen) | One version covers the session core and every transport, so they always match. An application downloads the files of all platforms, but a bundle holds only what it imports. |
+| One package with the entries `mqtt`, `mqtt/browser`, `mqtt/ws`, `mqtt/portable` and `mqtt/codec` (chosen) | One version covers the session core and every transport, so they always match. An application downloads the files of all platforms, but a bundle holds only what it imports. |
 | A core package and one package for each transport | An application installs only its transport. Each fix in the core needs releases that fit together, and an install can hold two versions of the core. Two copies of `MqttError` would exist then. |
 | One entry that chooses the transport from the URL, as MQTT.js 5 does | One import for all platforms. The bundle then has to hold every transport, or the package has to load it at run time. |
 
@@ -70,7 +70,7 @@ The parts of the contract, with the reason for each:
 | Part of `package.json` | Reason |
 | --- | --- |
 | `type: module`, and no `require` condition | There is one build, so one installation cannot load the client twice, once as an ES module and once as CommonJS. Two separate installations still can. `require('mqtt')` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`. CommonJS code loads the client with `await import('mqtt')`. |
-| `exports` names six entries and nothing else | A path inside `dist` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`, so files can move without breaking an application. No deep import is public. MQTT.js and u8-mqtt export their build directories. |
+| `exports` names five entries and nothing else | A path inside `dist` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`, so files can move without breaking an application. No deep import is public. MQTT.js and u8-mqtt export their build directories. |
 | `browser` before `types` and `import` in the root entry | Conditions match in order. A bundler for browsers gets a module that throws and names `mqtt/browser`, instead of an error about `node:net`. Node's documentation recommends `types` first. Here `browser` comes before it, so that TypeScript with the `browser` condition reads the declarations of that module and not those of the Node entry. |
 | `types` before `import` in every entry | TypeScript uses the first condition that matches. |
 | `sideEffects` lists `browserRoot.js` only | A bundler may drop every other module that an application does not use. Without this entry it could drop the module whose only purpose is to throw. |
@@ -929,6 +929,8 @@ Consequences, added by the author of this file:
 What follows: the contract is in the [#171 plan comment](https://github.com/dvkam/mqtt/issues/171#issuecomment-6912613511), and its public documentation moves to [public-types.md](public-types.md) in step 5. The core calls an opener once per connection attempt, so a reconnect supervisor can call it again later. The core creates the read side before it calls the opener. The opener returns a write-only object. After the removal, `mqtt/websocket` exports only the `WebSocketOptions` type, and `mqtt/portable` keeps `ProtocolInputError` and the packet types. `mqtt/websocket` is the native WebSocket opener and is unrelated to the new `mqtt/ws` entry for the Node `ws` client.
 
 Update, 18 November 2026: the owner chose to remove `openBrowserTransport` and its types from `mqtt/browser` in step 4, when the browser client moves onto the core, instead of with the other seams in step 5. The recommended option was to keep it until step 5, so that each pull request has one kind of break. Step 5 still removes `PacketTransport`, `connectPortable` and `openMqttWebSocket`, and its migration table covers all removed seams.
+
+Update, 29 December 2026: `mqtt/websocket` is gone too. It exported only the `WebSocketOptions` type, and since the removal of `openMqttWebSocket` no function accepted that type. An entry that exists at the freeze of the API would have to stay until the next major release.
 
 Update, 24 November 2026: step 5 exposes `createTransportClient` through `mqtt` and `mqtt/portable`. The package documents a Node `Duplex` adapter. The WebSocket message limit stays with its adapters. The [migration table](public-types.md#migrate-removed-transport-hooks) lists a replacement for each removed export.
 
