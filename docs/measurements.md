@@ -195,7 +195,7 @@ On 29 December 2026 a packed TCP client received QoS 1 messages of 64 bytes from
 | 1 | sync | joined | 12,248 (9,254 to 14,696) | 67.3 (56.7 to 76.8) |
 | 1 | sync | MQTT.js | 13,230 (12,280 to 14,104) | 59.1 (55.9 to 64.4) |
 
-The async handler waits for one resolved promise. The ranges for single messages overlap, so this run shows no difference there.
+The async handler waits for one resolved promise. The ranges for single messages overlap, so the timing is inconclusive there.
 
 Time varies on a shared machine, and the number of CPU instructions varies less. `perf stat` counted them for the whole process at two message counts, and the difference divided by the added messages leaves out the start. The table gives the medians of three runs of the same builds.
 
