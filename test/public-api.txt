@@ -134,8 +134,11 @@ mqtt/codec UserProperty
 mqtt/codec WillMessage
 mqtt/codec WirePacket
 mqtt/codec encodePacket
+mqtt/delivery BatchHandler
+mqtt/delivery BatchOptions
 mqtt/delivery DeliveryOptions
 mqtt/delivery DeliveryPolicy
+mqtt/delivery batch
 mqtt/delivery parallel
 mqtt/portable BrokerPacket
 mqtt/portable ByteClientOptions
@@ -243,6 +246,17 @@ export interface ReauthenticateOptions {
     signal?: Readonly<AbortSignal>;
     timeoutMs?: number;
 }
+
+## batch.d.ts
+import type { MessageHandler } from './session.js';
+import type { ReceivedMessage } from './session.js';
+export interface BatchOptions {
+    readonly maxItems: number;
+    readonly maxWaitMs?: number;
+    readonly maxWaitingItems?: number;
+}
+export type BatchHandler<Bytes extends Uint8Array = Uint8Array> = ((this: void, messages: readonly ReceivedMessage<Bytes>[]) => void) | ((this: void, messages: readonly ReceivedMessage<Bytes>[]) => Promise<void>);
+export declare function batch<Bytes extends Uint8Array = Uint8Array>(options: BatchOptions, handler: BatchHandler<Bytes>): MessageHandler<Bytes>;
 
 ## browser.d.ts
 export { createBrowserClient } from './browserClient.js';
@@ -379,6 +393,9 @@ export { type WirePacket } from './wireCodec.js';
 
 ## delivery.d.ts
 import { type DeliveryPolicy } from './deliveryBinding.js';
+export { batch } from './batch.js';
+export type { BatchHandler } from './batch.js';
+export type { BatchOptions } from './batch.js';
 export type { DeliveryOptions } from './deliveryBinding.js';
 export type { DeliveryPolicy } from './deliveryBinding.js';
 export declare function parallel(concurrency: number): DeliveryPolicy;

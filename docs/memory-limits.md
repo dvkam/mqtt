@@ -22,6 +22,7 @@ Every place where the client can hold data for a peer or an application that is 
 | What waits | Limit in items | Limit in bytes | When the limit is reached |
 | --- | --- | --- | --- |
 | QoS 1 and QoS 2 messages, including all [running deliveries](qos1-receive.md#parallel-delivery) | `receiveMaximum`, 16, and one more while an acknowledgment is being written | `receiveMaximum` times `maxPacketBytes` | The broker has to wait (MQTT-3.3.4-9). A broker that sends more ends the session with reason code 0x93. |
+| Messages of every QoS that wait for a [batch](qos1-receive.md#batches) to start, when you use one | `maxWaitingItems`, 16,384 | `maxWaitingItems` times `maxPacketBytes` | The session ends with `ERR_MQTT_RECEIVE_LIMIT`. |
 | An incomplete packet | 1 | `maxPacketBytes`, 1 MiB | The session ends with `ERR_MQTT_RECEIVE_LIMIT`. The broker [learns the limit](tcp-packet-input.md#maximum-packet-size-in-connect) when the caller sets it. |
 | An incoming WebSocket message | 1 | `maxWebSocketMessageBytes`, twice `maxPacketBytes` | The session ends with `ERR_MQTT_RECEIVE_LIMIT`. |
 | Packet Identifiers of incoming QoS 2 messages before PUBREL, with the state of each delivery | `receiveMaximum` for each connection, and 65,535 in a session state | A number for each | The broker has to wait, as in the first row. |
@@ -29,7 +30,7 @@ Every place where the client can hold data for a peer or an application that is 
 
 With parallel delivery the work queue and the waiting replies share the receive window. Finishing a handler makes room for another handler. It does not admit another message from the broker until PUBACK or PUBCOMP. A repeated QoS 2 PUBLISH can queue one more PUBREC per open exchange. It keeps only the identifier. Copies made for [overlapping handlers](subscription-handlers.md#several-handlers-for-one-message) and data retained by application code cost extra.
 
-QoS 0 messages do not wait in the client. It calls `onMessage` while it reads and does not wait for a promise that the handler returns. An `async` handler for QoS 0 can therefore run many times at once, and the application has to limit that work. A rejection ends the session, even if the client has already delivered more messages. A handler that blocks the thread stops the client from reading. TCP then slows the broker down, and the broker drops or queues messages by its own rules. Use QoS 1 when a slow handler must not lose messages.
+QoS 0 messages do not wait in the client. It calls `onMessage` while it reads and does not wait for a promise that the handler returns. An `async` handler for QoS 0 can therefore run many times at once, and the application has to limit that work. [`batch`](qos1-receive.md#batches) does it with one call at a time and a limit for the messages that wait. A rejection ends the session, even if the client has already delivered more messages. A handler that blocks the thread stops the client from reading. TCP then slows the broker down, and the broker drops or queues messages by its own rules. Use QoS 1 when a slow handler must not lose messages.
 
 ## What the client cannot limit
 

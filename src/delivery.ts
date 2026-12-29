@@ -3,6 +3,8 @@ import { bindDelivery, type DeliveryOrder, type DeliveryPolicy, type DeliveryHos
 import { FifoQueue } from './fifoQueue.js';
 import { MqttError } from './mqttError.js';
 
+export { batch } from './batch.js';
+export type { BatchHandler, BatchOptions } from './batch.js';
 export type { DeliveryOptions, DeliveryPolicy } from './deliveryBinding.js';
 
 /**

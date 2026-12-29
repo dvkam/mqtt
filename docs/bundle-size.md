@@ -1,6 +1,6 @@
 # Packed bundle sizes
 
-The `packed-consumer` job builds each application separately against the installed tarball. The browser builds with and without [enhanced authentication](authentication.md) check that only a consumer of `mqtt/auth` includes the provider implementation. The same check keeps the parallel delivery queue out of applications that do not import [mqtt/delivery](qos1-receive.md#parallel-delivery). Its summary gives the minified and gzip sizes in bytes, with a limit for each. The job fails if either size exceeds its limit.
+The `packed-consumer` job builds each application separately against the installed tarball. The browser builds with and without [enhanced authentication](authentication.md) check that only a consumer of `mqtt/auth` includes the provider implementation. The same check keeps the parallel delivery queue out of applications that do not import [mqtt/delivery](qos1-receive.md#parallel-delivery), and [batches](qos1-receive.md#batches) out of those that use only `parallel`. Its summary gives the minified and gzip sizes in bytes, with a limit for each. The job fails if either size exceeds its limit.
 
 ## Baseline
 

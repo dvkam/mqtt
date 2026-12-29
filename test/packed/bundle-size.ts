@@ -49,6 +49,14 @@ const entries = [
     gzipLimit: 30_950,
   },
   {
+    name: 'Browser with batches',
+    source:
+      'import {createBrowserClient} from "mqtt/browser"; import {batch, parallel} from "mqtt/delivery"; export const open = (url, clientId, store) => createBrowserClient({url, clientId, onMessage: batch({maxItems: 16}, store), delivery: parallel(16)}).connect();',
+    module: 'batch.js',
+    minifiedLimit: 112_000,
+    gzipLimit: 31_500,
+  },
+  {
     name: 'Browser with authentication',
     source:
       'import {createBrowserClient} from "mqtt/browser"; import {enhancedAuthentication} from "mqtt/auth"; export const open = (url, clientId, provider) => createBrowserClient({url, clientId, authentication: enhancedAuthentication(provider)}).connect();',
@@ -109,7 +117,8 @@ async function measure(root: string, entry: Readonly<(typeof entries)[number]>) 
   const dist = normalizePath(resolve(root, 'node_modules/mqtt/dist')) + '/';
   const modules = moduleIds.map(normalizePath);
   assert.ok(modules.includes(dist + entry.module), entry.name + ' must include the packed ' + entry.module);
-  assert.equal(modules.includes(dist + 'delivery.js'), entry.module === 'delivery.js');
+  assert.equal(modules.includes(dist + 'delivery.js'), entry.module === 'delivery.js' || entry.module === 'batch.js');
+  assert.equal(modules.includes(dist + 'batch.js'), entry.module === 'batch.js');
   assert.equal(modules.includes(dist + 'auth.js'), entry.module === 'auth.js');
   assert.equal(modules.includes(dist + 'reconnect.js'), entry.module === 'reconnect.js');
   assert.deepEqual(dynamicImports, []);

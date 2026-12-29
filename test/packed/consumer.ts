@@ -1,4 +1,4 @@
-import { parallel } from 'mqtt/delivery';
+import { batch, parallel } from 'mqtt/delivery';
 import {
   createTcpClient,
   createTransportClient,
@@ -117,6 +117,15 @@ export async function checkTcpDeclarations(signal: Readonly<AbortSignal>) {
   });
   const connected = await tcp.connect();
   await connected.subscribe('consumer/qos1', { qos: 1 });
+  await connected.subscribe('consumer/batches', {
+    qos: 1,
+    onMessage: batch({ maxItems: 100 }, (messages) => {
+      for (const message of messages) {
+        const bytes: Buffer = message.payload;
+        bytes[0] = message.qos;
+      }
+    }),
+  });
   const reply: import('mqtt').PublishResult = await connected.publish('consumer/qos1', 'hello', { qos: 1, signal });
   const successful: 0 | 16 = reply.reasonCode;
   await connected.publish('consumer/qos2', 'hello', { qos: 2, signal });
