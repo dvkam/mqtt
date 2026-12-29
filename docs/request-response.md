@@ -90,8 +90,8 @@ A larger `receiveMaximum` with [parallel delivery](qos1-receive.md#parallel-deli
 What happens to a request depends on how far it got when the connection ended.
 
 - **It waited for a connection or for the reply subscription.** It goes out on the next connection.
-- **It was sent at QoS 1 or QoS 2, and the broker had not acknowledged it.** The call rejects with `ERR_MQTT_TRANSPORT`. The receiver can still get the request. With [`resume`](reconnect.md#resuming-the-session) the client sends it again on the next connection when the broker kept the session, as MQTT requires. Do not send the command again after this error if a second run does harm.
-- **The publication was complete.** The call keeps waiting. The answer arrives if the broker kept the session. Without that, it arrives only if another request has renewed the reply subscription in time. Otherwise the deadline ends the call.
+- **It was sent at QoS 1 or QoS 2, and the broker had not acknowledged it.** The call rejects with the error that ended the connection, for example `ERR_MQTT_TRANSPORT` or `ERR_MQTT_BROKER_DISCONNECT`. The receiver can still get the request. With [`resume`](reconnect.md#resuming-the-session) the client sends it again on the next connection when the broker kept the session, as MQTT requires. Do not send the command again after such an error if a second run does harm.
+- **The publication was complete.** The call keeps waiting, but the answer can be lost. The reply subscription has QoS 0, and MQTT does not require a broker to store QoS 0 messages for a client that is away, even in a session that it keeps ([section 4.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). An answer that comes after the reconnect needs the reply subscription, so the broker must have kept the session or another request must have renewed it. Otherwise the deadline ends the call.
 
 The requester never publishes a request twice itself. A restarted process has lost its requests. With a [session file](session-file.md), an answer to one of them goes to the `onMessage` handler of the client options until the first new request subscribes.
 

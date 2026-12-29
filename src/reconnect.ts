@@ -275,6 +275,8 @@ export interface ReconnectStatus {
    * the next attempt. 0 before the first attempt.
    */
   readonly attempt: number;
+  /** The number of all attempts so far. Unlike `attempt`, it never starts again. */
+  readonly totalAttempts: number;
   /** The time until the next attempt in milliseconds, while the client waits. */
   readonly retryInMs?: number;
   /** The last failure. Absent while a session is connected and before anything failed. */
@@ -566,6 +568,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
   let generation = 0;
   // The number of attempts since the last stable session.
   let attempt = 0;
+  let totalAttempts = 0;
   let next = waiter<Bytes>();
   // Whether `next` still belongs to the session that connected last.
   let taken = false;
@@ -722,6 +725,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     if (stopped()) return;
     state = 'connecting';
     attempt++;
+    totalAttempts++;
     // A CONNECT that reaches the broker can start a new session there even when its CONNACK never arrives. The client
     // therefore knows nothing about the subscriptions until this attempt reads Session Present true.
     const known = subscribed;
@@ -861,6 +865,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
         state,
         generation,
         attempt: state === 'waiting' ? attempt + 1 : attempt,
+        totalAttempts,
         ...(state === 'waiting' ? { retryInMs: Math.max(0, retryAt - performance.now()) } : {}),
         ...(failure === undefined ? {} : { failure }),
         ...(stoppedBy === undefined ? {} : { stopReason: stoppedBy }),

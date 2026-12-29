@@ -353,13 +353,16 @@ test.each(['before the request leaves', 'before the reply'])('a late timer does 
   await session.disconnect();
 });
 
-test('a reply never leaves on a later connection than the one of its request', async () => {
+test.each([0, 30_000])('a reply stays on the connection of its request with stableAfterMs %i', async (stableAfterMs) => {
   let withhold = true;
   const handler = vi.fn<() => Reply>(() => 'old');
   const onReplyError = vi.fn<() => void>();
   const { peer, client } = reconnecting(
     { answer: acknowledge, withholdSuback: () => withhold },
-    { subscriptions: [{ topic: 'lamp', qos: 1, onMessage: respond(() => client, handler, { allow: () => true, onReplyError }) }] },
+    {
+      subscriptions: [{ topic: 'lamp', qos: 1, onMessage: respond(() => client, handler, { allow: () => true, onReplyError }) }],
+      stableAfterMs,
+    },
   );
   for (let attempt = 0; attempt < 3; attempt++) {
     await settle();

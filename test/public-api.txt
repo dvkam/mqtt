@@ -864,6 +864,7 @@ export interface ReconnectStatus {
     readonly state: 'connecting' | 'connected' | 'waiting' | 'stopped';
     readonly generation: number;
     readonly attempt: number;
+    readonly totalAttempts: number;
     readonly retryInMs?: number;
     readonly failure?: ReconnectFailure;
     readonly stopReason?: 'aborted' | 'disconnect' | 'exhausted' | 'fatal' | 'refused';

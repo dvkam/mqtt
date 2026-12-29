@@ -335,6 +335,7 @@ export function health() {
 | `state` | `connecting` until the subscriptions are made, `connected`, `waiting` between two attempts, or `stopped` |
 | `generation` | The number of `connected` events so far |
 | `attempt` | The attempt since the last stable session. While the client waits, it is the next one, as in the `retrying` event. |
+| `totalAttempts` | The number of all attempts so far. It never starts again, so it shows how often a device reconnects. |
 | `retryInMs` | The time until the next attempt, only while the client waits |
 | `failure` | The `stage` of the last failure, which is `create`, `connect` or `session`, with the `code` and `reasonCode` of an [`MqttError`](errors.md). It goes away when a session connects. |
 | `stopReason` | The reason of the `stopped` event |

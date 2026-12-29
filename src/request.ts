@@ -279,11 +279,10 @@ export interface RespondOptions<Bytes extends Uint8Array = Uint8Array> {
  */
 async function receivingSession<Bytes extends Uint8Array>(client: ReplyClient<Bytes>): Promise<Readonly<ClientSession<Bytes>>> {
   if (!('session' in client)) return client;
-  const { state, attempt } = client.status();
+  const { state, totalAttempts } = client.status();
   if (state === 'connecting' || state === 'connected') {
     const session = await client.session();
-    // The number grows with each attempt until one connects.
-    if (client.status().attempt === attempt) return session;
+    if (client.status().totalAttempts === totalAttempts) return session;
   }
   throw new MqttError('ERR_MQTT_TRANSPORT', 'The connection of the MQTT request ended before its reply');
 }
