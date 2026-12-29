@@ -6,7 +6,7 @@ const client = await createTcpClient({
   port: Number(process.env['MQTT_PORT'] ?? 1883),
   clientId: 'mqtt-typescript-example',
   onMessage({ payload }: { readonly payload: ReadonlyBytes }) {
-    receive?.(payload.toString());
+    receive?.(new TextDecoder().decode(payload));
   },
 })
   .connect()
