@@ -76,6 +76,9 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `MessageProperties` | `mqtt`, `mqtt/browser`, `mqtt/portable` | MQTT 5 properties of a received message. |
 | `UserProperty` | `mqtt`, `mqtt/browser`, `mqtt/codec` | One name and value pair in the order sent. |
 | `PublishMessage`, `ReceivedPacket` | `mqtt/portable` | A QoS 0 message and the union of packets a session can receive. |
+| `enhancedAuthentication`, `Authentication`, `AuthenticationProvider` | `mqtt/auth` | Create a reusable [authentication provider](authentication.md). |
+| `AuthenticationStart`, `AuthenticationExchange`, `AuthenticationInput`, `AuthenticationReply` | `mqtt/auth` | One exchange and the inputs and replies of its callbacks. |
+| `ReauthenticateOptions` | `mqtt/auth` | Cancellation and timeout for `session.reauthenticate()`. |
 | `AuthPacket` | `mqtt/codec` | An AUTH packet in either direction, including the required Authentication Method. |
 | `BrokerPacket`, `ClientPacket` | `mqtt/portable`, `mqtt/codec` | Packets sent by the broker and by the client, respectively. |
 | `PacketDecoder`, `encodePacket`, `WirePacket`, `WillMessage` | `mqtt/codec` | Incremental decoding, packet encoding, the packet union and the Will carried by CONNECT. |
@@ -125,7 +128,7 @@ Node and browser factories share a session interface. Repeated `connect()` calls
 
 `ClientFactory.sessionState` and `ClientSession.sessionState` expose the supplied state or the one the client creates for a positive effective Session Expiry Interval. `ReconnectingClient.sessionState` exposes the last accepted state. Check `sessionState !== undefined` on all three. The property can exist before there is any state, even with TypeScript’s `exactOptionalPropertyTypes`. `SessionState.clientId` is the Client Identifier, including one the broker assigned, or `undefined` when the state holds no session. [Keep the state for a manual resume](reconnect.md#keep-the-state-for-a-manual-resume)
 
-The connection options accept `username` and `password`. The client does not support [enhanced authentication](connack-agreement.md). If JavaScript sets `authenticationMethod` or `authenticationData` to any value other than `undefined`, `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before opening the transport.
+The connection options accept `username` and `password`. Pass an `authentication` provider from [mqtt/auth](authentication.md) for enhanced authentication. If JavaScript sets `authenticationMethod` or `authenticationData` to any value other than `undefined`, `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before opening the transport.
 
 Each acknowledgment in `ReconnectEvent` has its own `kind`. For example, `Extract<ReconnectEvent, { kind: 'puback' }>` selects the QoS 1 acknowledgment. Use `'pubrec'` or `'pubcomp'` for either step of QoS 2.
 

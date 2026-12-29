@@ -171,6 +171,9 @@ await test('every scripted broker interaction works end to end through Playgroun
   assert.equal(playground.connect(), false, 'connect() is a no-op while not idle');
   const connected = await waitForState(playground, (state) => state.connectionState === 'connected');
   assert.equal(connected.snapshot?.clientId, 'api-e2e');
+  assert.equal(connected.snapshot.authenticationMethod, 'playground-echo');
+  assert.equal(await playground.reauthenticate(), true);
+  assert.equal(await playground.reauthenticate(), true);
   assert.equal(connected.controls.dropDisabled, false);
 
   const sub = await playground.subscribe({ filter: 'api/e2e/#', qos: 1 });

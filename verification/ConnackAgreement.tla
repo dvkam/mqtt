@@ -1,5 +1,5 @@
 --------------------------- MODULE ConnackAgreement ---------------------------
-\* Rule: CONNECT carries the Client Identifier that the client captured. A CONNACK with authentication properties,
+\* Rule: Without an enhanced authentication provider, CONNECT carries the Client Identifier that the client captured. A CONNACK with authentication properties,
 \* with an Assigned Client Identifier that disagrees with the request, or for a session that the state refuses ends
 \* the session before acceptance. An AUTH packet ends the session in every phase.
 \* Source: src/portable.ts (PortableClient, receiveConnack, open, rejectProtocolInput)
@@ -10,7 +10,7 @@
 \* Send is open.
 \* Receive is receiveConnack, where method and data stand for the two authentication properties and assigned for the
 \* Assigned Client Identifier. Session agreement is the result of resume. Refuse is a nonzero reason code. Auth is the
-\* auth case of inboundPacketListener.
+\* auth case of the session listener. The packet listener rejects a broker 0x19 earlier.
 \* Activate is open setting activation to active. Deliver is the onMessage call.
 \* Not modeled: The other CONNACK properties, the string checks on the assigned identifier, and the session state and
 \* its ownership, which SessionHeld covers. SessionPresentAgreement checks Session Present after Clean Start true.

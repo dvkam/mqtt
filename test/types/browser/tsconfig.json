@@ -5,6 +5,7 @@
     "lib": ["ES2025", "DOM"],
     "types": [],
     "paths": {
+      "mqtt/auth": ["../../../.type-fixtures/browser-api/auth.d.ts"],
       "mqtt/browser": ["../../../.type-fixtures/browser-api/browser.d.ts"],
       "mqtt/codec": ["../../../.type-fixtures/browser-api/codec.d.ts"],
       "mqtt/portable": ["../../../.type-fixtures/browser-api/portableClient.d.ts"]

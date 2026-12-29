@@ -106,7 +106,7 @@ function optionalString(value: unknown, name: string): string | undefined {
   return value;
 }
 
-function optionalUserProperties(value: unknown): UserProperty[] | undefined {
+export function optionalUserProperties(value: unknown): UserProperty[] | undefined {
   if (value === undefined) return undefined;
   if (!Array.isArray(value)) throw invalid('Invalid MQTT User Properties');
   const items: readonly unknown[] = value;

@@ -91,3 +91,27 @@ export * from '../../packed/browser/consumer.js';
 
 // @ts-expect-error A broker that supports QoS 2 leaves Maximum QoS out of CONNACK.
 export const invalidMaximum: WirePacket = { cmd: 'connack', sessionPresent: false, reasonCode: 0, maximumQoS: 2 };
+
+import { enhancedAuthentication } from 'mqtt/auth';
+
+export const withAuthentication = createBrowserClient({
+  url: 'wss://localhost/mqtt',
+  clientId: 'authenticated',
+  authentication: enhancedAuthentication({
+    method: 'example',
+    start: () => ({
+      async challenge(packet) {
+        const bytes = packet.authenticationData;
+        if (!bytes) throw new Error('Expected challenge data');
+        const result = await crypto.subtle.digest('SHA-256', bytes);
+        bytes[0] = 0;
+        packet.authenticationMethod = 'local';
+        return { authenticationData: new Uint8Array(result) };
+      },
+      verify(packet) {
+        if (packet.authenticationData) packet.authenticationData[0] = 0;
+        packet.reasonString = '';
+      },
+    }),
+  }),
+});

@@ -2,7 +2,7 @@
 
 | Option | Default | What it limits |
 | --- | --- | --- |
-| `connectTimeoutMs` | 30,000 | One connection attempt: DNS, TCP, TLS and the WebSocket handshake, then CONNECT until CONNACK |
+| `connectTimeoutMs` | 30,000 | One connection attempt: DNS, TCP, TLS and the WebSocket handshake, then CONNECT through verification of CONNACK |
 | `timeoutMs` | 3,000 | One operation of an open session: a write, and the wait for the broker's answer |
 | `handlerTimeoutMs` | No limit | One call of a message handler at QoS 1 or QoS 2 |
 
@@ -18,7 +18,9 @@ The validation review added failing-before tests for TCP endpoint access, openin
 
 The TimeoutAdmission model abstracts valid and invalid configuration, resource acquisition, one caller mutation and one operation. It checks admission before acquisition and reuse of the accepted deadline. Concrete tests cover actual numeric boundaries and adapter handoff. The model does not prove native timer behavior, callback fairness or physical socket cleanup.
 
-An operation timeout retires the session in its timer callback. Pending publication, subscription and ping calls reject with the first timeout error. Create a new client factory for another connection attempt. A timed-out QoS 0 write may already have reached the broker.
+With [enhanced authentication](authentication.md), the connection deadline includes preparing credentials, answering every challenge and checking the final proof. A renewal has a single deadline for all of those steps. It uses `timeoutMs` unless the call to `reauthenticate()` sets its own limit. A renewal that times out before the first AUTH leaves the connection usable.
+
+Every other operation timeout retires the session in its timer callback. Pending publication, subscription and ping calls reject with the first timeout error. Create a new client factory for another connection attempt. A timed-out QoS 0 write may already have reached the broker.
 
 Once disconnect starts, `drainTimeoutMs` bounds the wait for active QoS 1 and QoS 2 publications. The DISCONNECT write then has its own operation deadline. The outgoing publications' original timers no longer govern shutdown. [Drain and delivery outcomes](qos1-publish.md#disconnect-with-active-publications)
 

@@ -3,6 +3,8 @@ mqtt types = ./dist/index.d.ts
 mqtt import = ./dist/index.js
 mqtt/portable types = ./dist/portableClient.d.ts
 mqtt/portable import = ./dist/portableClient.js
+mqtt/auth types = ./dist/auth.d.ts
+mqtt/auth import = ./dist/auth.js
 mqtt/codec types = ./dist/codec.d.ts
 mqtt/codec import = ./dist/codec.js
 mqtt/browser types = ./dist/browser.d.ts
@@ -62,6 +64,14 @@ mqtt createSessionState
 mqtt createTcpClient
 mqtt createTransportClient
 mqtt isMqttError
+mqtt/auth Authentication
+mqtt/auth AuthenticationExchange
+mqtt/auth AuthenticationInput
+mqtt/auth AuthenticationProvider
+mqtt/auth AuthenticationReply
+mqtt/auth AuthenticationStart
+mqtt/auth ReauthenticateOptions
+mqtt/auth enhancedAuthentication
 mqtt/browser BrowserClientOptions
 mqtt/browser BrowserMessage
 mqtt/browser BrowserSession
@@ -177,6 +187,46 @@ mqtt/ws UnsubscribeResult
 mqtt/ws WebSocketClientOptions
 mqtt/ws WillOptions
 mqtt/ws createWebSocketClient
+
+## auth.d.ts
+import { type Authentication } from './authBinding.js';
+import { type UserProperty } from './wireCodec.js';
+export type { Authentication } from './authBinding.js';
+export type { ReauthenticateOptions } from './authBinding.js';
+export interface AuthenticationStart {
+    readonly phase: 'connect' | 'reauthenticate';
+    readonly clientId: string;
+    readonly signal: Readonly<AbortSignal>;
+}
+export interface AuthenticationReply {
+    authenticationData?: Uint8Array;
+    reasonString?: string;
+    userProperties?: readonly UserProperty[];
+}
+export interface AuthenticationInput extends AuthenticationReply {
+    authenticationData?: Uint8Array<ArrayBuffer>;
+    authenticationMethod: string;
+}
+export interface AuthenticationExchange {
+    initial?: AuthenticationReply;
+    challenge(this: void, packet: AuthenticationInput): AuthenticationReply | Promise<AuthenticationReply>;
+    verify(this: void, packet: AuthenticationInput): void | Promise<void>;
+}
+export interface AuthenticationProvider {
+    method: string;
+    start(this: void, context: AuthenticationStart): AuthenticationExchange | Promise<AuthenticationExchange>;
+}
+export declare function enhancedAuthentication(provider: Readonly<AuthenticationProvider>): Authentication;
+
+## authBinding.d.ts
+declare const brand: unique symbol;
+export interface Authentication {
+    readonly [brand]: true;
+}
+export interface ReauthenticateOptions {
+    signal?: Readonly<AbortSignal>;
+    timeoutMs?: number;
+}
 
 ## browser.d.ts
 export { createBrowserClient } from './browserClient.js';
@@ -404,7 +454,7 @@ export interface PublishMessage<Bytes extends Uint8Array = Uint8Array> extends M
 
 ## mqttError.d.ts
 import type { UserProperty } from './codec.js';
-export type MqttErrorCode = 'ERR_MQTT_CAPACITY' | 'ERR_MQTT_RECEIVE_LIMIT' | 'ERR_MQTT_TIMEOUT' | 'ERR_MQTT_REFUSED' | 'ERR_MQTT_PROTOCOL' | 'ERR_MQTT_BROKER_DISCONNECT' | 'ERR_MQTT_CLOSING' | 'ERR_MQTT_TRANSPORT' | 'ERR_MQTT_ABORTED' | 'ERR_MQTT_INVALID_ARGUMENT' | 'ERR_MQTT_SESSION_CONFLICT' | 'ERR_MQTT_SESSION_MISSING' | 'ERR_MQTT_SESSION_IN_USE' | 'ERR_MQTT_SESSION_STORE';
+export type MqttErrorCode = 'ERR_MQTT_CAPACITY' | 'ERR_MQTT_RECEIVE_LIMIT' | 'ERR_MQTT_TIMEOUT' | 'ERR_MQTT_REFUSED' | 'ERR_MQTT_PROTOCOL' | 'ERR_MQTT_BROKER_DISCONNECT' | 'ERR_MQTT_CLOSING' | 'ERR_MQTT_TRANSPORT' | 'ERR_MQTT_AUTHENTICATION' | 'ERR_MQTT_ABORTED' | 'ERR_MQTT_INVALID_ARGUMENT' | 'ERR_MQTT_SESSION_CONFLICT' | 'ERR_MQTT_SESSION_MISSING' | 'ERR_MQTT_SESSION_IN_USE' | 'ERR_MQTT_SESSION_STORE';
 export interface MqttErrorDetails {
     readonly fatal?: boolean;
     readonly reasonCode?: number;
@@ -463,7 +513,7 @@ import type { MessageHandler } from './session.js';
 import { type PublicationLimits } from './publicationAdmission.js';
 import { type SubscriptionLimits } from './subscriptionExchanges.js';
 export type ReceivedPacket<Bytes extends Uint8Array = Uint8Array> = Exclude<BrokerPacket, {
-    cmd: 'publish' | 'auth';
+    cmd: 'publish';
 }> | PublishMessage<Bytes> | QosOneMessage<PublishMessage<Bytes>> | QosTwoMessage<PublishMessage<Bytes>>;
 export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends PublicationLimits, SubscriptionLimits {
     clientId: string;
@@ -661,6 +711,7 @@ type AttemptOptions<Options> = {
 export declare function createReconnectingClient<Options extends Reconnectable & InlineOptions, Bytes extends Uint8Array = Uint8Array>(create: (options: AttemptOptions<Options>) => ClientFactory<Bytes>, options: Options, reconnect?: Readonly<ReconnectOptions<Bytes>>): ReconnectingClient<Bytes>;
 
 ## session.d.ts
+import type { ReauthenticateOptions } from './authBinding.js';
 import type { SessionState } from './sessionState.js';
 import type { PublishMessage } from './messageProperties.js';
 import type { PublicationTag } from './publication.js';
@@ -734,6 +785,7 @@ export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
         qos: 1 | 2;
     }>): Promise<PublishResult>;
     publish(topic: string, payload: string | Uint8Array, options?: Readonly<PublishOptions>): Promise<void | PublishResult>;
+    reauthenticate(options?: Readonly<ReauthenticateOptions>): Promise<void>;
     ping(): Promise<void>;
     disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
 }
@@ -743,6 +795,7 @@ export interface ClientFactory<Bytes extends Uint8Array = Uint8Array> {
 }
 import type { UserProperty } from './wireProperties.js';
 export interface ConnectionInfo {
+    readonly authenticationMethod?: string;
     readonly clientId: string;
     readonly sessionPresent: boolean;
     readonly sessionExpiryInterval: number;
@@ -825,11 +878,12 @@ export interface TcpClientOptions extends ByteClientOptions<Buffer> {
 export declare function createTcpClient(options: Readonly<TcpClientOptions>): ClientFactory<Buffer>;
 
 ## transportCore.d.ts
+import { type Authentication } from './authBinding.js';
 import { type NativeWriteLimits } from './nativeWriteBudget.js';
 import { type PortableOptions } from './portable.js';
 import { type WillOptions } from './will.js';
 import { type SessionState } from './sessionState.js';
-export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array> extends Omit<PortableOptions<Bytes>, 'will' | 'password' | 'cleanStart' | 'sessionExpiryInterval' | 'session' | 'onSessionState' | 'maximumPacketSize' | 'toBytes'>, SessionOptions, NativeWriteLimits {
+export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array> extends Omit<PortableOptions<Bytes>, 'createAuthentication' | 'will' | 'password' | 'cleanStart' | 'sessionExpiryInterval' | 'session' | 'onSessionState' | 'maximumPacketSize' | 'toBytes'>, SessionOptions, NativeWriteLimits {
     password?: string | Uint8Array;
     signal?: AbortSignal;
     maxPacketBytes?: number;
@@ -838,6 +892,7 @@ export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array> extend
     inboundTopicAliasMaximum?: number;
 }
 export interface SessionOptions {
+    authentication?: Authentication;
     cleanStart?: boolean;
     sessionExpiryInterval?: number;
     sessionState?: SessionState;

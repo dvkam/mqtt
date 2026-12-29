@@ -109,10 +109,10 @@ test('forwards PUBREC, PUBREL and PUBCOMP to the session', () => {
   expect(received).toEqual(packets);
 });
 
-test('rejects AUTH as a protocol error with code 0x82', () => {
+test('rejects a broker initiating re-authentication with code 0x82', () => {
   const { received, listen } = listener();
   expect(() => {
-    listen({ cmd: 'auth', reasonCode: 0, authenticationMethod: 'a' });
+    listen({ cmd: 'auth', reasonCode: 0x19, authenticationMethod: 'a' });
   }).toThrow(expect.objectContaining({ message: 'Unexpected MQTT AUTH', reasonCode: 0x82 }));
   expect(received).toEqual([]);
 });

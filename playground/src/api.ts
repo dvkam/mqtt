@@ -1,3 +1,4 @@
+import { enhancedAuthentication } from 'mqtt/auth';
 import {
   createBrowserClient,
   createReconnectingClient,
@@ -214,6 +215,8 @@ export interface PlaygroundApi {
   unsubscribe(filter?: string): Promise<UnsubscribeOutcome>;
   publish(options?: Readonly<PublishInput>): Promise<PublishOutcome>;
   disconnect(options?: Readonly<DisconnectInput>): Promise<DisconnectOutcome>;
+  /** Exchange demonstration data with the scripted broker without reconnecting. */
+  reauthenticate(): Promise<boolean>;
   drop(): boolean;
   retryNow(): boolean;
 }
@@ -625,7 +628,27 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     status = { text: 'Connecting.', kind: 'info' };
     connectionState = 'waiting';
     withdrawRecovery();
+    let sequence = 0;
     const shared = {
+      ...(scriptedSession
+        ? {
+            authentication: enhancedAuthentication({
+              method: 'playground-echo',
+              start() {
+                const value = ++sequence % 256;
+                return {
+                  initial: { authenticationData: Uint8Array.of(value) },
+                  challenge() {
+                    throw new Error('The scripted broker never sends a challenge.');
+                  },
+                  verify({ authenticationData }: Readonly<{ authenticationData?: ReadonlyBytes }>) {
+                    if (authenticationData?.[0] !== value) throw new Error('The scripted broker returned another value.');
+                  },
+                };
+              },
+            }),
+          }
+        : {}),
       clientId: fields.clientId,
       keepAlive: fields.keepAlive,
       receiveMaximum: fields.receiveMaximum,
@@ -960,6 +983,19 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
         appendLog('results', `disconnect failed: ${described}`, 'error');
         emit();
         return { ok: false, error: described };
+      }
+    },
+    async reauthenticate() {
+      if (!scriptedSession || session === undefined) return false;
+      try {
+        await session.reauthenticate();
+        appendLog('results', 'Verified a fresh value from the scripted broker.', 'ok');
+        emit();
+        return true;
+      } catch (error) {
+        appendLog('results', 'Re-authentication failed. ' + describeError(error), 'error');
+        emit();
+        return false;
       }
     },
     drop() {

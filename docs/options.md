@@ -19,6 +19,7 @@ The `authenticationMethod` and `authenticationData` fields of the [codec](codec.
 | `tls` | None | No | [TLS settings](tcp-tls.md) of Node | TCP, WebSocket |
 | `agent` | None | No | The Node HTTP agent of the handshake, for example for a proxy | WebSocket |
 | `headers` | None | No | Extra HTTP headers of the handshake | WebSocket |
+| `authentication` | None | Yes | A provider from [mqtt/auth](authentication.md) for this connection and its renewals | |
 | `username` | None | Yes | The CONNECT User Name | |
 | `password` | None | Yes | The CONNECT Password, a string or bytes | |
 | `will` | None | Yes | A [message that the broker publishes](will-message.md) when the connection is lost | |
@@ -73,6 +74,15 @@ An entry of `subscriptions` has the same options and a `topic`.
 | `noLocal` | false | Yes | The broker does not send back what this client publishes. |
 | `retainAsPublished` | false | Yes | Messages keep the retain flag that they were published with. |
 | `retainHandling` | 0 | Yes | When the broker sends retained messages: 0 on every SUBSCRIBE, 1 for a new subscription, 2 never |
+
+## `reauthenticate()`
+
+[Renew authentication](authentication.md) without replacing the connection.
+
+| Option | Default | Playground | Meaning |
+| --- | --- | --- | --- |
+| `signal` | None | No | An AbortSignal that cancels renewal. After an AUTH write it also ends the session. |
+| `timeoutMs` | the client timeoutMs | No | Limit for the complete renewal in milliseconds |
 
 ## `disconnect()`
 

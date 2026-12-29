@@ -1,3 +1,4 @@
+import { authenticationProvider, type Authentication } from './authBinding.js';
 import { encodePacket as encodeWirePacket } from './codec.js';
 import type { ByteInbound, ByteTransport, ByteWriter } from './byteTransport.js';
 import type { BytePlatform } from './bytePlatform.js';
@@ -41,7 +42,15 @@ export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array>
   extends
     Omit<
       PortableOptions<Bytes>,
-      'will' | 'password' | 'cleanStart' | 'sessionExpiryInterval' | 'session' | 'onSessionState' | 'maximumPacketSize' | 'toBytes'
+      | 'createAuthentication'
+      | 'will'
+      | 'password'
+      | 'cleanStart'
+      | 'sessionExpiryInterval'
+      | 'session'
+      | 'onSessionState'
+      | 'maximumPacketSize'
+      | 'toBytes'
     >,
     SessionOptions,
     NativeWriteLimits {
@@ -63,6 +72,8 @@ export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array>
 
 /** The CONNECT fields and the client state that decide which MQTT session a connection opens or resumes. */
 export interface SessionOptions {
+  /** A provider created by enhancedAuthentication from mqtt/auth. */
+  authentication?: Authentication;
   /**
    * The CONNECT Clean Start flag. True asks the broker to discard any session it keeps for the client identifier and start
    * a new one. False asks it to resume that session, and the CONNACK Session Present flag in `connection.sessionPresent`
@@ -92,14 +103,13 @@ export interface SessionOptions {
   sessionState?: SessionState;
 }
 
-// A JavaScript caller can request enhanced authentication even though the types omit it. Sending CONNECT
-// without the requested method would silently change how the client authenticates.
+// Reject raw packet fields so a caller cannot silently fall back to an ordinary CONNECT.
 function checkAuthentication(options: object): void {
   if (
     ('authenticationMethod' in options && options.authenticationMethod !== undefined) ||
     ('authenticationData' in options && options.authenticationData !== undefined)
   )
-    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT enhanced authentication is not supported');
+    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Use the authentication option for MQTT enhanced authentication');
 }
 
 /** A value that MQTT cannot encode fails here, before the transport opens, because no later attempt can send it either. */
@@ -229,8 +239,10 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   let receiveMaximum: number;
   let sessionOptions: ReturnType<typeof captureSessionOptions>;
   let aliasMaximum: number;
+  let createAuthentication: ReturnType<typeof authenticationProvider>;
   try {
     checkAuthentication(options);
+    createAuthentication = authenticationProvider(options.authentication);
     keepAlive = resolveKeepAlive(options.keepAlive);
     receiveMaximum = resolveReceiveMaximum(options.receiveMaximum);
     checkConnectString(clientId, 'clientId');
@@ -454,6 +466,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
           receiveMaximum,
           maximumPacketSize: maxPacketBytes,
           ...sessionOptions,
+          createAuthentication,
           onSessionState,
           toBytes: platform.bytes,
           onMessage,

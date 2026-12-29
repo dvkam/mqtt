@@ -52,6 +52,7 @@ const publishButton = element('publish', HTMLButtonElement);
 const drain = element('drain', HTMLInputElement);
 const sendWill = element('send-will', HTMLInputElement);
 const disconnectButton = element('disconnect', HTMLButtonElement);
+const reauthenticateButton = element('reauthenticate', HTMLButtonElement);
 const dropButton = element('drop', HTMLButtonElement);
 const retryButton = element('retry-now', HTMLButtonElement);
 const lists: Readonly<Record<PlaygroundLogName, HTMLOListElement>> = {
@@ -139,6 +140,7 @@ function render(state: Readonly<PlaygroundState>): void {
   publishButton.disabled = controls.publishDisabled;
   disconnectButton.disabled = controls.disconnectDisabled;
   dropButton.disabled = controls.dropDisabled;
+  reauthenticateButton.disabled = controls.dropDisabled;
   retryButton.disabled = controls.retryNowDisabled;
 
   const recoverWasFocused = focused === recoverButton;
@@ -280,6 +282,9 @@ disconnectButton.addEventListener('click', () => {
 });
 retryButton.addEventListener('click', () => {
   playground.retryNow();
+});
+reauthenticateButton.addEventListener('click', () => {
+  void playground.reauthenticate();
 });
 dropButton.addEventListener('click', () => {
   playground.drop();

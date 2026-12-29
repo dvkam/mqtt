@@ -59,6 +59,7 @@ export function scriptedBroker(): ScriptedBroker {
     supportsSharedSubscriptions: false,
     async open(inbound: ByteInbound) {
       let closed = false;
+      let echoAuthentication = false;
       let clientId = '';
       let receiveMaximum = 65_535;
       /** The deliveries in flight, by Packet Identifier, with the packet that each one waits for. */
@@ -133,11 +134,16 @@ export function scriptedBroker(): ScriptedBroker {
           for (const packet of decoder.push(bytes)) {
             switch (packet.cmd) {
               case 'auth':
+                if (echoAuthentication && packet.reasonCode === 0x19 && packet.authenticationMethod === 'playground-echo') {
+                  send(encodePacket({ ...packet, reasonCode: 0 }));
+                  break;
+                }
                 send(encodePacket({ cmd: 'disconnect', reasonCode: 0x82 }));
                 queueMicrotask(current);
                 return Promise.resolve();
               case 'connect':
-                if (packet.authenticationMethod !== undefined) {
+                echoAuthentication = packet.authenticationMethod === 'playground-echo';
+                if (packet.authenticationMethod !== undefined && !echoAuthentication) {
                   send(encodePacket({ cmd: 'connack', sessionPresent: false, reasonCode: 0x8c }));
                   queueMicrotask(current);
                   return Promise.resolve();
@@ -153,6 +159,9 @@ export function scriptedBroker(): ScriptedBroker {
                     cmd: 'connack',
                     sessionPresent: false,
                     reasonCode: 0,
+                    ...(echoAuthentication
+                      ? { authenticationMethod: packet.authenticationMethod, authenticationData: packet.authenticationData }
+                      : {}),
                     receiveMaximum: 16,
                     sharedSubscriptionAvailable: false,
                     ...(packet.clientId === '' ? { assignedClientIdentifier: clientId } : {}),

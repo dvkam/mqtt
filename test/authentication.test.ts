@@ -10,7 +10,7 @@ import { broker } from './experiments/scripted-broker.js';
 const unsupported = {
   code: 'ERR_MQTT_INVALID_ARGUMENT',
   fatal: false,
-  message: 'MQTT enhanced authentication is not supported',
+  message: 'Use the authentication option for MQTT enhanced authentication',
 };
 
 test.each(['authenticationMethod', 'authenticationData'])('rejects %s before opening any transport', async (field) => {
