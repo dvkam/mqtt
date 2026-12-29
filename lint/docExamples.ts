@@ -10,11 +10,11 @@ for (const platform of ['node', 'portable']) mkdirSync(join(output, platform), {
 
 // An example without an import is a fragment that continues from a connected session. Any other example has to open its own.
 const fragmentContext = `
-declare const session: import('mqtt/portable').ClientSession;
-declare const client: import('mqtt/portable').ClientSession;
+declare const session: import('durable-mqtt/portable').ClientSession;
+declare const client: import('durable-mqtt/portable').ClientSession;
 `;
 
-let count = 0;
+const count = { node: 0, portable: 0 };
 for (const page of ['README.md', ...globSync('docs/**/*.md', { exclude: ['**/node_modules/**'] })]) {
   const lines = readFileSync(page, 'utf8').split(/\r?\n/u);
   for (const [index, line] of lines.entries()) {
@@ -25,13 +25,13 @@ for (const page of ['README.md', ...globSync('docs/**/*.md', { exclude: ['**/nod
     assert.ok(end > index, `${page}:${String(index + 1)} The example has no end`);
     const example = lines.slice(index + 1, end).join('\n');
     // These entries work without Node, so their examples are checked with the DOM types only.
-    const platform = /['"]mqtt\/(?:browser|codec|portable)['"]/u.test(example) ? 'portable' : 'node';
+    const platform = /['"]durable-mqtt\/(?:browser|codec|portable)['"]/u.test(example) ? 'portable' : 'node';
     const file = join(output, platform, `${page}.${String(index + 1)}.ts`);
     mkdirSync(dirname(file), { recursive: true });
     // The empty lines give an error the line number it has in the page.
     writeFileSync(file, '\n'.repeat(index + 1) + example + '\n' + (/^import\b/mu.test(example) ? '' : fragmentContext));
-    count += 1;
+    count[platform] += 1;
   }
 }
-assert.ok(count > 0, 'The guides have no TypeScript example');
-console.log(`${String(count)} TypeScript examples to check`);
+assert.ok(count.node > 0 && count.portable > 0, 'The guides have no TypeScript example for one of the platforms');
+console.log(`${String(count.node)} TypeScript examples to check with Node types and ${String(count.portable)} without`);

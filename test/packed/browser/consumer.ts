@@ -1,7 +1,7 @@
-import { parallel } from 'mqtt/delivery';
-import { createBrowserClient, createReconnectingClient, watchPageLifecycle } from 'mqtt/browser';
-import { PacketDecoder, type WirePacket } from 'mqtt/codec';
-import { createTransportClient, type ByteTransport } from 'mqtt/portable';
+import { parallel } from 'durable-mqtt/delivery';
+import { createBrowserClient, createReconnectingClient, watchPageLifecycle } from 'durable-mqtt/browser';
+import { PacketDecoder, type WirePacket } from 'durable-mqtt/codec';
+import { createTransportClient, type ByteTransport } from 'durable-mqtt/portable';
 import type {
   BrowserClientOptions,
   BrowserMessage,
@@ -21,7 +21,7 @@ import type {
   SubscribeResult,
   UnsubscribeResult,
   WillOptions,
-} from 'mqtt/browser';
+} from 'durable-mqtt/browser';
 
 type RequireTrue<Value extends true> = Value;
 type RequireFalse<Value extends false> = Value;
@@ -33,7 +33,7 @@ type Received = Parameters<NonNullable<BrowserClientOptions['onMessage']>>[0];
 export type PackedPayloadIsSpecific = RequireFalse<IsAny<Received['payload']>>;
 export type PackedPayloadIsBytes = RequireTrue<Received['payload'] extends Uint8Array ? true : false>;
 export type PackedBrowserMessageNamesItsProperties = RequireTrue<
-  Received extends import('mqtt/browser').MessageProperties ? true : false
+  Received extends import('durable-mqtt/browser').MessageProperties ? true : false
 >;
 export type BrowserCallbackUsesNamedMessage = RequireTrue<Received extends BrowserMessage ? true : false>;
 export type NamedBrowserMessageMatchesCallback = RequireTrue<BrowserMessage extends Received ? true : false>;

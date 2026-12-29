@@ -6,7 +6,7 @@ import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createTcpClient, type PublishResult, type ReadonlyBytes } from 'mqtt';
+import { createTcpClient, type PublishResult, type ReadonlyBytes } from 'durable-mqtt';
 import { summarizeLatencies } from '../experiments/latencies.ts';
 
 // Compares the built client with a bare socket that exchanges the same packets with the same broker. The two take turns

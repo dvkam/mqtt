@@ -1,4 +1,4 @@
-import { createBrowserClient, type ClientSession, type SessionEnd } from 'mqtt/browser';
+import { createBrowserClient, type ClientSession, type SessionEnd } from 'durable-mqtt/browser';
 import { createMessageQueue } from '../experiments/message-queue.js';
 import { compareDelivery } from '../experiments/delivery-comparison.js';
 

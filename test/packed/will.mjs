@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { createTcpClient } from 'mqtt';
-import { createWebSocketClient } from 'mqtt/ws';
+import { createTcpClient } from 'durable-mqtt';
+import { createWebSocketClient } from 'durable-mqtt/ws';
 import { checkWills } from './will-scenario.mjs';
 
 const url = process.env['MQTT_TEST_WS_URL'];

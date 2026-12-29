@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { createReconnectingClient, createTcpClient } from 'mqtt';
-import { scram } from 'mqtt/scram';
-import { createWebSocketClient } from 'mqtt/ws';
+import { createReconnectingClient, createTcpClient } from 'durable-mqtt';
+import { scram } from 'durable-mqtt/scram';
+import { createWebSocketClient } from 'durable-mqtt/ws';
 
 const tcp = { host: '127.0.0.1', port: Number(process.env['MQTT_TEST_PORT']) };
 const url = process.env['MQTT_TEST_WS_URL'] ?? '';

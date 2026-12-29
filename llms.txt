@@ -2,11 +2,11 @@
 
 > An MQTT 5 client for Node and browsers, written in TypeScript. It is ESM only and has no runtime dependency. The package is a preview and is not on npm under this name: `npm install mqtt` installs MQTT.js, which has a different API.
 
-There is no `connect()` export. Create a factory with `createTcpClient` from `mqtt`, `createWebSocketClient` from `mqtt/ws`, which needs `npm install ws`, or `createBrowserClient` from `mqtt/browser`, and call its `connect()` once. It resolves to a session with `publish`, `subscribe`, `unsubscribe`, `ping`, `reauthenticate` and `disconnect`. `createReconnectingClient` wraps a factory and keeps a connection. Errors that the client creates are `MqttError` values with a stable `code`.
+There is no `connect()` export. Create a factory with `createTcpClient` from `durable-mqtt`, `createWebSocketClient` from `durable-mqtt/ws`, which needs `npm install ws`, or `createBrowserClient` from `durable-mqtt/browser`, and call its `connect()` once. It resolves to a session with `publish`, `subscribe`, `unsubscribe`, `ping`, `reauthenticate` and `disconnect`. `createReconnectingClient` wraps a factory and keeps a connection. Errors that the client creates are `MqttError` values with a stable `code`.
 
 ## Start
 
-- [MQTT 5 client rewrite](README.md): installation, one complete example for each platform, defaults and entry points
+- [durable-mqtt](README.md): installation, one complete example for each platform, defaults and entry points
 - [Running the sample](docs/running-the-sample.md): a local Mosquitto for the examples
 - [Supported platforms](docs/support.md): versions of Node, browsers, brokers and tools that CI checks, Bun, Deno, workers and features left out
 - [Changelog](CHANGELOG.md): what each release changes and the known limits
@@ -27,15 +27,15 @@ There is no `connect()` export. Create a factory with `createTcpClient` from `mq
 
 - [Publishing](docs/publishing.md): payloads, retain and the PUBLISH properties
 - [Outbound QoS 1 publishing](docs/qos1-publish.md): acknowledgments, cancellation and disconnecting
-- [Request and response](docs/request-response.md): `createRequester` and `respond` from `mqtt/request`
-- [Parallel delivery](docs/qos1-receive.md#parallel-delivery) explains how `parallel(n)` from `mqtt/delivery` lets handlers overlap while PUBACK and PUBREC stay in order.
-- [Batches](docs/qos1-receive.md#batches) explains how `batch()` from `mqtt/delivery` hands several messages to one handler call, for example for one transaction.
+- [Request and response](docs/request-response.md): `createRequester` and `respond` from `durable-mqtt/request`
+- [Parallel delivery](docs/qos1-receive.md#parallel-delivery) explains how `parallel(n)` from `durable-mqtt/delivery` lets handlers overlap while PUBACK and PUBREC stay in order.
+- [Batches](docs/qos1-receive.md#batches) explains how `batch()` from `durable-mqtt/delivery` hands several messages to one handler call, for example for one transaction.
 - [Inbound QoS 1 delivery](docs/qos1-receive.md): handlers, acknowledgments and the Receive Maximum
 - [QoS 2 publishing and delivery](docs/qos2.md): both directions
 - [Handlers for one subscription](docs/subscription-handlers.md): a handler for each topic filter
 - [Bounded concurrent subscriptions](docs/concurrent-subscriptions.md): subscription options, limits and results
-- [Store QoS 1 publications offline on Node](docs/outbox.md) with `openOutbox` from `mqtt/outbox`, including ordered retained changes.
-- [Resume a session after a process restart](docs/session-file.md) with `openSessionFile` from `mqtt/session-file`
+- [Store QoS 1 publications offline on Node](docs/outbox.md) with `openOutbox` from `durable-mqtt/outbox`, including ordered retained changes.
+- [Resume a session after a process restart](docs/session-file.md) with `openSessionFile` from `durable-mqtt/session-file`
 - [Reconnecting](docs/reconnect.md): retries, restored subscriptions and resuming the MQTT session
 - [Will messages](docs/will-message.md): a message the broker sends when the connection is lost
 - [Connection and operation deadlines](docs/deadlines.md): timeouts and Keep Alive
@@ -55,15 +55,15 @@ There is no `connect()` export. Create a factory with `createTcpClient` from `mq
 - [Browser MQTT client preview](docs/browser-client.md): options and limits in a browser
 - [Page lifecycle in the browser](docs/page-lifecycle.md): hidden, frozen and restored pages
 - [Using a custom transport](docs/recipes/using-custom-transports.md): a complete adapter for a Node stream
-- [Byte transport and transport core](docs/byte-transport.md) describes the custom transport contract in `mqtt/portable`.
-- [Portable MQTT 5 codec preview](docs/codec.md) describes encoding and decoding packets with `mqtt/codec`.
+- [Byte transport and transport core](docs/byte-transport.md) describes the custom transport contract in `durable-mqtt/portable`.
+- [Portable MQTT 5 codec preview](docs/codec.md) describes encoding and decoding packets with `durable-mqtt/codec`.
 
 ## Design
 
 - [Design decisions](docs/design-decisions.md): choices about the public API with the options weighed
 - [Dependency audit](docs/dependency-audit.md): what reaches an application, how CI installs the tools and which updates need more tests
 - [Transport and session ownership](docs/transport-ownership.md): which module owns each resource
-- [Enhanced authentication and renewal](docs/authentication.md) explains how to log in with SCRAM through `mqtt/scram` and how to use `mqtt/auth` to answer challenges, verify the broker and refresh credentials.
+- [Enhanced authentication and renewal](docs/authentication.md) explains how to log in with SCRAM through `durable-mqtt/scram` and how to use `durable-mqtt/auth` to answer challenges, verify the broker and refresh credentials.
 - [Authentication and assigned identity agreement](docs/connack-agreement.md): checks on CONNACK
 - [Property decoding](docs/property-decoding.md): how packets are checked while they are read
 - [The session state and its store](docs/session-store.md): what a store has to do, for contributors

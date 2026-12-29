@@ -3,7 +3,7 @@
 Pass a `tls` object to `createTcpClient` to authenticate the broker with Node's TLS client. An empty object uses the platform's trusted certificate authorities. TLS connections default to port 8883. Plain TCP defaults to 1883.
 
 ```ts
-import { createTcpClient } from 'mqtt';
+import { createTcpClient } from 'durable-mqtt';
 
 const client = await createTcpClient({
   host: 'broker.example',
@@ -50,7 +50,7 @@ Save this as `tls.mjs` beside `ca.pem`. Replace `broker.example` with a name on 
 
 ```js
 import { readFileSync } from 'node:fs';
-import { createTcpClient } from 'mqtt';
+import { createTcpClient } from 'durable-mqtt';
 
 const client = await createTcpClient({
   host: 'broker.example',
@@ -70,10 +70,10 @@ If Node cannot verify the issuer, check the CA file and the chain the broker sen
 
 ## ALPN
 
-A broker that shares port 443 with other protocols can require ALPN. Offer the protocol name the broker documents, for example `mqtt`:
+A broker that shares port 443 with other protocols can require ALPN. Offer the protocol name the broker documents, for example `durable-mqtt`:
 
 ```ts
-import { createTcpClient } from 'mqtt';
+import { createTcpClient } from 'durable-mqtt';
 
 const factory = createTcpClient({
   host: 'broker.example',

@@ -3,7 +3,7 @@
 `createTcpClient` accepts `maxPacketBytes` for incoming MQTT packets. It defaults to 1,048,576 bytes and accepts integers from 2 through 268,435,460. The count includes the first byte, the actual Remaining Length encoding and the body. `connect()` rejects invalid configuration before host access or socket creation. A pre-aborted signal keeps its existing precedence.
 
 ```ts
-import { createTcpClient } from 'mqtt';
+import { createTcpClient } from 'durable-mqtt';
 
 const factory = createTcpClient({
   host: '127.0.0.1',

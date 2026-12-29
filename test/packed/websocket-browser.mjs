@@ -1,8 +1,8 @@
 import { openNativeWebSocket } from './native-websocket.mjs';
-import { encodePacket, PacketDecoder } from 'mqtt/codec';
-export { createBrowserClient } from 'mqtt/browser';
+import { encodePacket, PacketDecoder } from 'durable-mqtt/codec';
+export { createBrowserClient } from 'durable-mqtt/browser';
 
-/** @param {import('mqtt/codec').WirePacket} packet */
+/** @param {import('durable-mqtt/codec').WirePacket} packet */
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `Readonly<WirePacket>` still fails the rule, because a CONNECT packet holds a Will with writable members. The deep read-only type is internal and this file imports only the published package, so the accepted type would be a hand-written copy of the packet type.
 export function codecRoundTrip(packet) {
   return new PacketDecoder().push(encodePacket(packet));

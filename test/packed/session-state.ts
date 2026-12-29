@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { createSessionState, createTcpClient } from 'mqtt';
-import { createWebSocketClient } from 'mqtt/ws';
+import { createSessionState, createTcpClient } from 'durable-mqtt';
+import { createWebSocketClient } from 'durable-mqtt/ws';
 
 const url = process.env['MQTT_TEST_WS_URL'];
 const port = Number(process.env['MQTT_TEST_PORT']);

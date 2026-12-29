@@ -2,14 +2,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Agent } from 'node:https';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createTcpClient } from 'mqtt';
-import { createWebSocketClient } from 'mqtt/ws';
+import { createTcpClient } from 'durable-mqtt';
+import { createWebSocketClient } from 'durable-mqtt/ws';
 
 /** @typedef {{readonly topic: string, readonly qos: 0, readonly payload: {readonly toString: () => string}}} EchoPacket */
 /** @type {((packet: EchoPacket | undefined) => void) | undefined} */
 let receive;
 const controller = new AbortController();
-/** @type {import('mqtt').SessionEnd[]} */
+/** @type {import('durable-mqtt').SessionEnd[]} */
 const outcomes = [];
 /** @type {string[]} */
 const inbound = [];
@@ -148,7 +148,7 @@ try {
     await client.ping();
     assert.deepEqual(optional.splice(0).sort(), expected);
   };
-  /** @param {import('mqtt').SubscribeOptions['retainHandling']} retainHandling */
+  /** @param {import('durable-mqtt').SubscribeOptions['retainHandling']} retainHandling */
   const subscribeWith = async (retainHandling) => {
     await client.subscribe('ci/options', { retainAsPublished: true, retainHandling, onMessage: collect });
     await client.publish('ci/options', 'live', { qos: 1 });

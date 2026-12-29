@@ -1,6 +1,6 @@
 # Using a custom transport
 
-Use `createTransportClient` when you already have a byte connection, such as a Node `Duplex` returned by a tunnel. The client handles MQTT framing and the session. Import from `mqtt` for Buffer payloads or from `mqtt/portable` for Uint8Array payloads.
+Use `createTransportClient` when you already have a byte connection, such as a Node `Duplex` returned by a tunnel. The client handles MQTT framing and the session. Import from `durable-mqtt` for Buffer payloads or from `durable-mqtt/portable` for Uint8Array payloads.
 
 This example adapts a connected `Duplex` in byte mode that emits `close` after the socket closes. Start the local broker, save the example as `duplex.ts`, and run `node duplex.ts` with Node 26 in the project where you installed the tarball. For an adapter that opens the socket in `open`, release it when `signal` aborts. [Local broker setup](../running-the-sample.md)
 
@@ -8,7 +8,7 @@ This example adapts a connected `Duplex` in byte mode that emits `close` after t
 import type { Duplex } from 'node:stream';
 import { once } from 'node:events';
 import { createConnection } from 'node:net';
-import { createTransportClient, type ByteTransport } from 'mqtt';
+import { createTransportClient, type ByteTransport } from 'durable-mqtt';
 
 function useDuplex(stream: Duplex): ByteTransport {
   return {
@@ -77,8 +77,8 @@ Save this as `transport.test.mjs` in the project where you installed the tarball
 ```js
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { encodePacket, PacketDecoder } from 'mqtt/codec';
-import { createTransportClient } from 'mqtt/portable';
+import { encodePacket, PacketDecoder } from 'durable-mqtt/codec';
+import { createTransportClient } from 'durable-mqtt/portable';
 
 test('publish over an in-memory transport', async () => {
   const decoder = new PacketDecoder();

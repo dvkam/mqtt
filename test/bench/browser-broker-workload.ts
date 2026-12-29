@@ -1,4 +1,4 @@
-import { createBrowserClient } from 'mqtt/browser';
+import { createBrowserClient } from 'durable-mqtt/browser';
 import { summarizeLatencies } from '../experiments/latencies.js';
 
 const topic = 'bench/browser/echo';

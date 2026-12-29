@@ -3,7 +3,7 @@
 The supported TCP, Node WebSocket, browser and custom byte transport clients can run several subscribe and unsubscribe requests concurrently. Each request reserves a packet identifier and waits for its own SUBACK or UNSUBACK. Reversed acknowledgment order does not complete the wrong request. Ping retains a separate, unnumbered response slot.
 
 ```ts
-import { createTcpClient } from 'mqtt';
+import { createTcpClient } from 'durable-mqtt';
 
 const client = await createTcpClient({
   host: 'localhost',
@@ -19,7 +19,7 @@ try {
 }
 ```
 
-Import `createTcpClient` from `mqtt`. Use the same limits with `createWebSocketClient` from `mqtt/ws`, `createBrowserClient` from `mqtt/browser` or `createTransportClient` from `mqtt` or `mqtt/portable`.
+Import `createTcpClient` from `durable-mqtt`. Use the same limits with `createWebSocketClient` from `durable-mqtt/ws`, `createBrowserClient` from `durable-mqtt/browser` or `createTransportClient` from `durable-mqtt` or `durable-mqtt/portable`.
 
 ## Subscription options
 

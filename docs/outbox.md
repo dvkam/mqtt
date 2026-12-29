@@ -5,7 +5,7 @@ A gateway can save a reading while its modem is off. A successful `add` means th
 ## Save a reading
 
 ```ts
-import { openOutbox } from 'mqtt/outbox';
+import { openOutbox } from 'durable-mqtt/outbox';
 import { DatabaseSync } from 'node:sqlite';
 
 using outcomes = new DatabaseSync('./outcomes.db');
@@ -39,8 +39,8 @@ Open one file per broker cluster, tenant and Client Identifier. The directory mu
 Pass the open box as `sessionState`. Choose a stable, nonempty Client Identifier and a positive Session Expiry Interval. Supply any receive handlers as for a [session file](session-file.md#what-survives). The following example opens the saved file on a later run. It gives the sender up to 30 seconds before disconnecting. A remaining entry stays in the file.
 
 ```ts
-import { createTcpClient } from 'mqtt';
-import { openOutbox } from 'mqtt/outbox';
+import { createTcpClient } from 'durable-mqtt';
+import { openOutbox } from 'durable-mqtt/outbox';
 import { setTimeout as delay } from 'node:timers/promises';
 
 await using box = await openOutbox('./gateway.db', {
@@ -78,7 +78,7 @@ A broker can process A and B, then lose the session before the sender saves eith
 Keep every retained change for a topic in the same outbox. A retained publication with an empty payload removes the broker's stored value. Each update and deletion has its own ID and outcome. They cannot overtake one another on that exact topic.
 
 ```ts
-import { openOutbox } from 'mqtt/outbox';
+import { openOutbox } from 'durable-mqtt/outbox';
 
 await using box = await openOutbox('./meter-state.db', {
   onResults(results) {

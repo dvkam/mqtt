@@ -3,7 +3,7 @@
 `createBrowserClient` opens the browser's native WebSocket with the `mqtt` subprotocol and runs it on the shared [byte transport core](byte-transport.md), the same core as the TCP and Node WebSocket clients. It frames with the portable framer and delivers `Uint8Array` payloads.
 
 ```ts
-import { createBrowserClient } from 'mqtt/browser';
+import { createBrowserClient } from 'durable-mqtt/browser';
 
 const client = await createBrowserClient({
   url: 'wss://broker.example/mqtt',
@@ -32,7 +32,7 @@ Construction performs no I/O. Repeated `connect` calls on one factory return the
 Pass `username` and `password` to authenticate. `password` is a string, which the client sends as its UTF-8 bytes, or a `Uint8Array`, which it copies when `connect()` starts. MQTT 5 allows a password without a username. A password over 65,535 bytes rejects `connect()` with `ERR_MQTT_INVALID_ARGUMENT` before the socket opens. A broker that refuses the credentials rejects it with `ERR_MQTT_REFUSED`. `reasonCode` holds the broker's reason, such as 0x86, Bad User Name or Password, or 0x87, Not authorized.
 
 ```ts
-import { createBrowserClient } from 'mqtt/browser';
+import { createBrowserClient } from 'durable-mqtt/browser';
 
 const client = await createBrowserClient({
   url: 'wss://broker.example/mqtt',

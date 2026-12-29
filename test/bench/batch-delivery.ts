@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { mkdtempDisposableSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { createTcpClient } from 'mqtt';
-import { batch, parallel } from 'mqtt/delivery';
+import { createTcpClient } from 'durable-mqtt';
+import { batch, parallel } from 'durable-mqtt/delivery';
 
 // Store each QoS 1 message in a SQLite file, with one transaction for each batch and a sync to disk for each transaction.
 // Run against the packed package and a local broker with room for the whole queue. The file goes next to this script,

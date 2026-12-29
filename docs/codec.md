@@ -1,9 +1,9 @@
 # Portable MQTT 5 codec preview
 
-Import `encodePacket` and `PacketDecoder` from `mqtt/codec`. They use Uint8Array, TextEncoder and TextDecoder and have no runtime dependencies.
+Import `encodePacket` and `PacketDecoder` from `durable-mqtt/codec`. They use Uint8Array, TextEncoder and TextDecoder and have no runtime dependencies.
 
 ```ts
-import { encodePacket, PacketDecoder } from 'mqtt/codec';
+import { encodePacket, PacketDecoder } from 'durable-mqtt/codec';
 
 const decoder = new PacketDecoder({ maxPacketBytes: 1024 * 1024 });
 const connectBytes = encodePacket({ cmd: 'connect', clientId: 'example' });
@@ -42,7 +42,7 @@ The encoder checks packet fields against this profile. Pass `{ sharedSubscriptio
 The [AUTH packet](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html) has no payload. An example of a challenge reply follows.
 
 ```ts
-import { encodePacket, type ClientPacket } from 'mqtt/codec';
+import { encodePacket, type ClientPacket } from 'durable-mqtt/codec';
 
 const reply: ClientPacket = {
   cmd: 'auth',

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { text } from 'node:stream/consumers';
-import { createReconnectingClient, createTcpClient, type ReconnectEvent } from 'mqtt';
+import { createReconnectingClient, createTcpClient, type ReconnectEvent } from 'durable-mqtt';
 
 const [launcher, broker] = process.argv.slice(2);
 assert.ok(launcher !== undefined && broker !== undefined);

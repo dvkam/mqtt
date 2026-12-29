@@ -39,7 +39,7 @@ Each number for echoes is the median of five runs, with the lowest and highest r
 - Firefox and Safari do not have the interface, according to the [compatibility data of MDN](https://github.com/mdn/browser-compat-data/blob/main/api/WebSocketStream.json), which lists it as experimental and outside the standards track.
 - The interface has no counterpart of `bufferedAmount`. The transport counts the writes that have not settled, and the write budget uses that number.
 
-Look at it again when a second browser engine ships it, or when the client gets a way to pause QoS 0 messages. Until then, an application for Chromium can pass such a transport to `createTransportClient` from `mqtt/portable`.
+Look at it again when a second browser engine ships it, or when the client gets a way to pause QoS 0 messages. Until then, an application for Chromium can pass such a transport to `createTransportClient` from `durable-mqtt/portable`.
 
 The [runner](../test/bench/websocket-stream.ts) takes a directory with the package installed:
 

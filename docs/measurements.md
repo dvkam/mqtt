@@ -481,7 +481,7 @@ To reproduce the encoder timing, save this as `encode-empty-properties.mjs` in b
 
 ```js
 import assert from 'node:assert/strict';
-import { encodePacket } from 'mqtt/codec';
+import { encodePacket } from 'durable-mqtt/codec';
 
 const packet = { cmd: 'publish', topic: 'ci/echo', payload: new Uint8Array(16).fill(0xa5), retain: false };
 const expected = [0x30, 26, 0, 7, 99, 105, 47, 101, 99, 104, 111, 0, ...packet.payload];

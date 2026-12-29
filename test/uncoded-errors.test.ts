@@ -24,7 +24,7 @@ const exempt = new Map([
 // the client that is not an Error, or when no caller of a client can receive it.
 const plain: Readonly<Record<string, readonly string[]>> = {
   // The guard of an entry point that a browser must not load. It throws before a client exists.
-  'browserRoot.ts': ['Import "mqtt/browser" in browser code'],
+  'browserRoot.ts': ['Import "durable-mqtt/browser" in browser code'],
   // The caller's signal made AbortSignal.any throw something other than an Error. The error does not keep that value.
   'outboundQosOne.ts': ['Unable to observe publish cancellation'],
   // The worker reports damaged rows to sessionFile.ts, which wraps them with ERR_MQTT_SESSION_STORE.

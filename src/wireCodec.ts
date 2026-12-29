@@ -121,7 +121,7 @@ export type WirePacket =
 
 /**
  * A broker packet as `decodeFramedPacket` returns it for the clients. It adds the Topic Alias for the client's
- * input policy. The public `mqtt/codec` entry does not export it.
+ * input policy. The public `durable-mqtt/codec` entry does not export it.
  */
 export type FramedPacket =
   | Exclude<WirePacket, { cmd: 'publish' }>

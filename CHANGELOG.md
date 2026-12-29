@@ -6,14 +6,15 @@ Each release lists what an application notices: new features, changed behavior a
 
 Nothing is on npm yet. The first release will contain the following.
 
-- Pass `delivery: parallel(4)` from [`mqtt/delivery`](docs/qos1-receive.md#parallel-delivery) to run up to four QoS 1 and QoS 2 deliveries together. Effects can finish in any order. PUBACK and PUBREC still leave in arrival order. The default stays at one delivery at a time.
-- Wrap a handler in [`batch({ maxItems: 64 }, handler)`](docs/qos1-receive.md#batches) from `mqtt/delivery` to get several messages in one call, for example for one database transaction. The client acknowledges them after the call succeeded.
-- Use [`openOutbox`](docs/outbox.md) from `mqtt/outbox` on Node to store QoS 1 publications offline. Pass it as `sessionState` to send and recover committed work. A lost session requeues live entries. Collect broker answers and local outcomes in pages with `onResults`. Retained updates and deletions wait for earlier retained work on the same topic.
-- `createRequester` and `respond` from [`mqtt/request`](docs/request-response.md) send a request, wait for its answer in one call and answer requests of others. A missing answer gives the new code `ERR_MQTT_NO_RESPONSE`.
-- On Node, pass a [session file](docs/session-file.md) from `openSessionFile` in `mqtt/session-file` as `sessionState` to resume after a process restart. A file defaults to Clean Start false. Opening can fail with `ERR_MQTT_SESSION_IN_USE` or `ERR_MQTT_SESSION_STORE`. A failed commit ends the connection.
+- The package is called [`durable-mqtt`](docs/design-decisions.md#the-package-is-called-durable-mqtt). If you installed a preview tarball, remove `mqtt` and change each import, for example from `mqtt/browser` to `durable-mqtt/browser`.
+- Pass `delivery: parallel(4)` from [`durable-mqtt/delivery`](docs/qos1-receive.md#parallel-delivery) to run up to four QoS 1 and QoS 2 deliveries together. Effects can finish in any order. PUBACK and PUBREC still leave in arrival order. The default stays at one delivery at a time.
+- Wrap a handler in [`batch({ maxItems: 64 }, handler)`](docs/qos1-receive.md#batches) from `durable-mqtt/delivery` to get several messages in one call, for example for one database transaction. The client acknowledges them after the call succeeded.
+- Use [`openOutbox`](docs/outbox.md) from `durable-mqtt/outbox` on Node to store QoS 1 publications offline. Pass it as `sessionState` to send and recover committed work. A lost session requeues live entries. Collect broker answers and local outcomes in pages with `onResults`. Retained updates and deletions wait for earlier retained work on the same topic.
+- `createRequester` and `respond` from [`durable-mqtt/request`](docs/request-response.md) send a request, wait for its answer in one call and answer requests of others. A missing answer gives the new code `ERR_MQTT_NO_RESPONSE`.
+- On Node, pass a [session file](docs/session-file.md) from `openSessionFile` in `durable-mqtt/session-file` as `sessionState` to resume after a process restart. A file defaults to Clean Start false. Opening can fail with `ERR_MQTT_SESSION_IN_USE` or `ERR_MQTT_SESSION_STORE`. A failed commit ends the connection.
 - The option `adoptBrokerSession` is gone. A client continues a session only with the state of that session. Pass a session file to continue it in a new process, or connect with `cleanStart: true` to replace it.
-- Log in with SCRAM-SHA-256 or SCRAM-SHA-512 through [`scram`](docs/authentication.md#log-in-with-scram) from `mqtt/scram`. The password does not leave the client.
-- Pass an [authentication provider](docs/authentication.md) from `mqtt/auth` to any factory. Use `session.reauthenticate()` to renew credentials. Session test doubles need this method. A failed provider gives `ERR_MQTT_AUTHENTICATION`.
+- Log in with SCRAM-SHA-256 or SCRAM-SHA-512 through [`scram`](docs/authentication.md#log-in-with-scram) from `durable-mqtt/scram`. The password does not leave the client.
+- Pass an [authentication provider](docs/authentication.md) from `durable-mqtt/auth` to any factory. Use `session.reauthenticate()` to renew credentials. Session test doubles need this method. A failed provider gives `ERR_MQTT_AUTHENTICATION`.
 - The [codec](docs/codec.md) reads and writes AUTH and the authentication properties of CONNECT and CONNACK. Packet switches may need an `auth` case. Client sessions still reject unsolicited authentication.
 - The client also runs in [Bun and Deno](docs/support.md#bun-and-deno), and CI tests one version of each. In Deno, closing a session file or an outbox no longer prints an error.
 - MQTT 5 over TCP, TLS and WebSocket in Node, over WebSocket in browsers, and over a custom byte transport.
@@ -48,7 +49,7 @@ Nothing is on npm yet. The first release will contain the following.
 - An inline `will` with a `qos` and an inline `tls` with a version now compile in the options of `createReconnectingClient`.
 - TypeScript now checks that a reconnect factory accepts the values the client supplies on each attempt. Each acknowledgment in `ReconnectEvent` has a distinct `kind`. Check `sessionState !== undefined` before using the state.
 - Pass a code to `isMqttError` to narrow `error.code`. For a CONNACK packet, set `maximumQoS` to 0 or 1 or omit it for QoS 2.
-- No required runtime dependency. Applications using `mqtt/ws` need `ws` 8.23.4 or later in the 8.x line. Update older installations with `npm install ws@^8.23.4`.
+- No required runtime dependency. Applications using `durable-mqtt/ws` need `ws` 8.23.4 or later in the 8.x line. Update older installations with `npm install ws@^8.23.4`.
 
 Known limits:
 

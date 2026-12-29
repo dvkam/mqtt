@@ -18,8 +18,8 @@ assert.ok(
   'Supply two distinct packed consumer directories',
 );
 const packageRoots = [baseline, candidate].map((consumer) => {
-  const installed = resolve(consumer, 'node_modules/mqtt');
-  assert.ok(existsSync(resolve(installed, 'package.json')), 'Install mqtt into each consumer directory independently');
+  const installed = resolve(consumer, 'node_modules/durable-mqtt');
+  assert.ok(existsSync(resolve(installed, 'package.json')), 'Install durable-mqtt into each consumer directory independently');
   return realpathSync(installed);
 });
 assert.notEqual(packageRoots[0], packageRoots[1], 'Use independent npm installs');

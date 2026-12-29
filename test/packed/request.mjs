@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
-import { createReconnectingClient, createTcpClient } from 'mqtt';
-import { createRequester, respond } from 'mqtt/request';
+import { createReconnectingClient, createTcpClient } from 'durable-mqtt';
+import { createRequester, respond } from 'durable-mqtt/request';
 
 const host = '127.0.0.1';
 const port = Number(process.env['MQTT_TEST_PORT'] ?? 1883);
@@ -11,7 +11,7 @@ const count = 200;
 /** @type {unknown[]} */
 const replyErrors = [];
 let running = 0;
-/** @type {import('mqtt').ReconnectingClient<Buffer>} */
+/** @type {import('durable-mqtt').ReconnectingClient<Buffer>} */
 const responder = createReconnectingClient(
   createTcpClient,
   { host, port, clientId: `ci-responder-${process.pid}` },

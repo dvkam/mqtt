@@ -1,6 +1,6 @@
 # Byte transport and transport core
 
-The supported TCP, `ws` and browser clients run on a byte-level transport contract and a shared transport core. Custom transports use the same contract through `createTransportClient` from `mqtt` or `mqtt/portable`. The core is private. The decisions behind this shape are in [design-decisions.md](design-decisions.md).
+The supported TCP, `ws` and browser clients run on a byte-level transport contract and a shared transport core. Custom transports use the same contract through `createTransportClient` from `durable-mqtt` or `durable-mqtt/portable`. The core is private. The decisions behind this shape are in [design-decisions.md](design-decisions.md).
 
 The [ownership map](transport-ownership.md) links connection, packet, exchange, and close behavior to the source and its checks.
 

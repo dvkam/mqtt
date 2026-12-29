@@ -1,4 +1,4 @@
-import { createBrowserClient, MqttError } from 'mqtt/browser';
+import { createBrowserClient, MqttError } from 'durable-mqtt/browser';
 
 export async function probeReceive(url: string) {
   const accepted = [];

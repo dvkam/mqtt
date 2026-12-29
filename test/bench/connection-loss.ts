@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { createReconnectingClient, createTcpClient, isMqttError } from 'mqtt';
+import { createReconnectingClient, createTcpClient, isMqttError } from 'durable-mqtt';
 import { random } from '../experiments/random.ts';
 
 // What two resumed sessions deliver while their connections break several times a second. One client publishes at QoS 1

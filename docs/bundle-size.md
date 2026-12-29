@@ -1,6 +1,6 @@
 # Packed bundle sizes
 
-The `packed-consumer` job builds each application separately against the installed tarball. The browser builds with and without [enhanced authentication](authentication.md) check that only a consumer of `mqtt/auth` includes the provider implementation. The same check keeps the parallel delivery queue out of applications that do not import [mqtt/delivery](qos1-receive.md#parallel-delivery), and [batches](qos1-receive.md#batches) out of those that use only `parallel`. Its summary gives the minified and gzip sizes in bytes, with a limit for each. The job fails if either size exceeds its limit.
+The `packed-consumer` job builds each application separately against the installed tarball. The browser builds with and without [enhanced authentication](authentication.md) check that only a consumer of `durable-mqtt/auth` includes the provider implementation. The same check keeps the parallel delivery queue out of applications that do not import [durable-mqtt/delivery](qos1-receive.md#parallel-delivery), and [batches](qos1-receive.md#batches) out of those that use only `parallel`. Its summary gives the minified and gzip sizes in bytes, with a limit for each. The job fails if either size exceeds its limit.
 
 ## Baseline
 
@@ -8,10 +8,10 @@ Two installations of the tarball from [edad390](https://github.com/dvkam/mqtt/co
 
 | Application | What the application imports | Minified bytes | Gzip bytes |
 | --- | --- | ---: | ---: |
-| Browser | `createBrowserClient` from `mqtt/browser` | 93,719 | 25,960 |
-| Reconnecting browser | `createBrowserClient` and `createReconnectingClient` from `mqtt/browser` | 101,665 | 28,582 |
-| Codec | `encodePacket` and `PacketDecoder` from `mqtt/codec` | 26,542 | 7,659 |
-| Node TCP | `createTcpClient` from `mqtt` | 93,538 | 26,028 |
+| Browser | `createBrowserClient` from `durable-mqtt/browser` | 93,719 | 25,960 |
+| Reconnecting browser | `createBrowserClient` and `createReconnectingClient` from `durable-mqtt/browser` | 101,665 | 28,582 |
+| Codec | `encodePacket` and `PacketDecoder` from `durable-mqtt/codec` | 26,542 | 7,659 |
+| Node TCP | `createTcpClient` from `durable-mqtt` | 93,538 | 26,028 |
 
 Each browser application exports a function that opens an MQTT 5 connection over the browser's WebSocket with a URL and a client identifier. Only the second includes automatic reconnection. The codec and Node applications re-export the listed functions and class. Node supplies `node:net` and `node:tls` at runtime. The sizes cover one JavaScript file per application and exclude source maps and HTTP headers.
 

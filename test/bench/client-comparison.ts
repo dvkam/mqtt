@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { Session } from 'node:inspector/promises';
 import { fileURLToPath } from 'node:url';
-import { createTcpClient, type ReadonlyBytes } from 'mqtt';
+import { createTcpClient, type ReadonlyBytes } from 'durable-mqtt';
 import { summarizeLatencies } from '../experiments/latencies.ts';
 
 // Runs the same workload with this client, MQTT.js, u8-mqtt and Opifex over TCP against one broker. Each run has its own
@@ -157,7 +157,7 @@ const openOpifex: OpenPeer = async (topic, qos, noDelay, receive) => {
 };
 
 const clients = [
-  { name: 'mqtt', directory: 'mqtt', open: openThis, noDelay: [true], highestQos: 2 },
+  { name: 'durable-mqtt', directory: 'durable-mqtt', open: openThis, noDelay: [true], highestQos: 2 },
   { name: 'MQTT.js', directory: 'mqttjs', open: openMqttJs, noDelay: [true, false], highestQos: 2 },
   { name: 'u8-mqtt', directory: 'u8-mqtt', open: openU8, noDelay: [true, false], highestQos: 1 },
   { name: 'Opifex', directory: '@seriousme/opifex', open: openOpifex, noDelay: [true, false], highestQos: 2 },

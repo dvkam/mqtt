@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { setImmediate } from 'node:timers/promises';
-import { createTcpClient } from 'mqtt';
+import { createTcpClient } from 'durable-mqtt';
 import { summarizeLatencies } from '../experiments/latencies.ts';
 
 const port = Number(process.env['MQTT_TEST_PORT']);

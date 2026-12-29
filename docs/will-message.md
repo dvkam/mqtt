@@ -3,7 +3,7 @@
 Set `will` when the broker should publish a status message after the client loses its connection. The TCP, Node WebSocket, browser, and custom transport factories use the same `WillOptions` type.
 
 ```ts
-import { createTcpClient } from 'mqtt';
+import { createTcpClient } from 'durable-mqtt';
 
 const factory = createTcpClient({
   host: '127.0.0.1',
@@ -23,6 +23,6 @@ The Will requires a topic name and a payload. Use a string for UTF-8 text or a U
 
 A Will works with a [reconnecting client](reconnect.md) too, because each attempt sends it. Publish the opposite status with `retain: true` on every `connected` event, so that the retained message says whether the client is online. The [reliable service recipe](recipes/reliable-service.md) shows both sides.
 
-With `payloadFormatIndicator: 1`, the payload must be well-formed UTF-8. `contentType`, `responseTopic`, `correlationData`, and ordered `userProperties` go into the Will property section. `mqtt/codec` accepts and returns a byte payload in its CONNECT `WillMessage`. [Codec profile](codec.md#supported-profile) · [MQTT 5 specification](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)
+With `payloadFormatIndicator: 1`, the payload must be well-formed UTF-8. `contentType`, `responseTopic`, `correlationData`, and ordered `userProperties` go into the Will property section. `durable-mqtt/codec` accepts and returns a byte payload in its CONNECT `WillMessage`. [Codec profile](codec.md#supported-profile) · [MQTT 5 specification](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)
 
 The packed broker check uses a separate subscriber and tests an interrupted connection, normal DISCONNECT, and DISCONNECT reason 4 on TCP, Node WebSocket, and Chromium. [Will test scenario](../test/packed/will-scenario.mjs)

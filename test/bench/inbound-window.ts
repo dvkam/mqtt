@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
-import { createTcpClient } from 'mqtt';
+import { createTcpClient } from 'durable-mqtt';
 
 // How fast a client receives QoS 1 or QoS 2 over a slow link, for one Receive Maximum. A proxy in a worker thread holds
 // each chunk for half of the round trip, and a publisher sends to the broker without that delay. Set

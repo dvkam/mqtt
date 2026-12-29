@@ -13,14 +13,14 @@ Stay with MQTT.js if one of these applies.
 
 The package is ESM only and has no default export. Import a factory for your transport.
 
-For MQTT 5 [enhanced authentication](authentication.md), supply a provider from `mqtt/auth`. It handles each challenge and verifies the final proof. Call `session.reauthenticate()` to refresh credentials on the same connection.
+For MQTT 5 [enhanced authentication](authentication.md), supply a provider from `durable-mqtt/auth`. It handles each challenge and verifies the final proof. Call `session.reauthenticate()` to refresh credentials on the same connection.
 
 | URL in MQTT.js | Factory | Entry |
 | --- | --- | --- |
-| `mqtt://host:1883` | `createTcpClient({ host, port })` | `mqtt` |
-| `mqtts://host:8883` | `createTcpClient({ host, port, tls: {} })` | `mqtt` |
-| `ws://` or `wss://` on Node | `createWebSocketClient({ url })` | `mqtt/ws`, with the `ws` package installed |
-| `ws://` or `wss://` in a browser | `createBrowserClient({ url })` | `mqtt/browser` |
+| `mqtt://host:1883` | `createTcpClient({ host, port })` | `durable-mqtt` |
+| `mqtts://host:8883` | `createTcpClient({ host, port, tls: {} })` | `durable-mqtt` |
+| `ws://` or `wss://` on Node | `createWebSocketClient({ url })` | `durable-mqtt/ws`, with the `ws` package installed |
+| `ws://` or `wss://` in a browser | `createBrowserClient({ url })` | `durable-mqtt/browser` |
 
 ## What behaves differently
 
@@ -61,7 +61,7 @@ await client.endAsync();
 With this client:
 
 ```js
-import { createTcpClient } from 'mqtt';
+import { createTcpClient } from 'durable-mqtt';
 
 let show;
 const received = new Promise((resolve) => (show = resolve));
@@ -109,7 +109,7 @@ await client.endAsync();
 With this client:
 
 ```js
-import { createTcpClient } from 'mqtt';
+import { createTcpClient } from 'durable-mqtt';
 
 let stored;
 const received = new Promise((resolve) => (stored = resolve));
@@ -162,7 +162,7 @@ await client.endAsync();
 With this client:
 
 ```js
-import { createReconnectingClient, createTcpClient } from 'mqtt';
+import { createReconnectingClient, createTcpClient } from 'durable-mqtt';
 
 let show;
 const received = new Promise((resolve) => (show = resolve));
@@ -192,7 +192,7 @@ running
 Call `await client.session()` before each piece of work and do not keep the session in a variable for long. It resolves at once while the client is connected, and otherwise it waits for the next session. That replaces the offline queue. [Prepare for an outage](reconnect.md#prepare-for-an-outage) shows the options for an application that must outlast one. Without `resume`, the client never repeats a publish by itself, because only your application knows whether a second copy does harm. This function repeats one, so the message can arrive twice, as with MQTT.js.
 
 ```js
-import { createReconnectingClient, createTcpClient, isMqttError } from 'mqtt';
+import { createReconnectingClient, createTcpClient, isMqttError } from 'durable-mqtt';
 
 const client = createReconnectingClient(createTcpClient, { host: 'localhost', port: 1883, clientId: 'guide-retry' });
 
@@ -240,7 +240,7 @@ A successful PUBACK says that the broker accepted the message. It does not say t
 | `ca`, `cert`, `key`, `pfx`, `servername`, `ALPNProtocols` | Use the same names inside `tls` for TCP and Node WebSocket. [TCP TLS](tcp-tls.md) |
 | `rejectUnauthorized: false` | Not available. Pass the certificate of your authority as `ca` |
 | `transformWsUrl` | Pass a function to `createReconnectingClient` that builds the factory with a fresh URL. It runs for each attempt |
-| `incomingStore`, `outgoingStore` | One `sessionState` covers both directions. Use `createSessionState()` for memory or [`openSessionFile(path)`](session-file.md) from `mqtt/session-file` for a file on Node. The client cannot read an MQTT.js store. Finish its exchanges before switching. |
+| `incomingStore`, `outgoingStore` | One `sessionState` covers both directions. Use `createSessionState()` for memory or [`openSessionFile(path)`](session-file.md) from `durable-mqtt/session-file` for a file on Node. The client cannot read an MQTT.js store. Finish its exchanges before switching. |
 | `queueQoSZero` | Not needed, because nothing is queued while offline |
 | `customHandleAcks` | Not available. A handler either accepts the message or ends the session |
 
@@ -265,7 +265,7 @@ A successful PUBACK says that the broker accepted the message. It does not say t
 A rejection is an `MqttError` with a stable `code`, unless the error came from [outside the client](errors.md#errors-from-outside-the-client), such as from a socket or from your handler. Compare the code and never the message text. `fatal` says whether the session ended.
 
 ```js
-import { createTcpClient, isMqttError } from 'mqtt';
+import { createTcpClient, isMqttError } from 'durable-mqtt';
 
 const session = await createTcpClient({ host: 'localhost', port: 1883, clientId: 'guide-errors' }).connect();
 try {

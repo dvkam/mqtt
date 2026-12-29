@@ -10,7 +10,7 @@ export interface DeliveryPolicy {
 }
 
 export interface DeliveryOptions {
-  /** Run up to n QoS 1 and QoS 2 message handlers together with parallel(n) from mqtt/delivery. Defaults to one delivery at a time. */
+  /** Run up to n QoS 1 and QoS 2 message handlers together with parallel(n) from durable-mqtt/delivery. Defaults to one delivery at a time. */
   delivery?: DeliveryPolicy;
 }
 

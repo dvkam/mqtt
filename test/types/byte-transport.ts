@@ -78,7 +78,7 @@ type OpenParameters = Parameters<ByteTransport['open']>;
 // ByteInbound.bytes names its parameter type, and both entry points that export ByteInbound export that name.
 export type InboundTakesReadonlyBytes = RequireTrue<Same<Parameters<ByteInbound['bytes']>[0], ReadonlyBytes>>;
 export type PortableExportsTheSameType = RequireTrue<Same<ReadonlyBytes, PortableReadonlyBytes>>;
-// PacketDecoder.push takes the same type, and mqtt/codec exports its name.
+// PacketDecoder.push takes the same type, and durable-mqtt/codec exports its name.
 export type CodecExportsTheSameType = RequireTrue<Same<ReadonlyBytes, CodecReadonlyBytes>>;
 export type DecoderTakesReadonlyBytes = RequireTrue<Same<Parameters<PacketDecoder['push']>[0], ReadonlyBytes>>;
 export type OpenReceivesInbound = RequireTrue<Same<OpenParameters[0], ByteInbound>>;

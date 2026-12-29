@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createBrowserClient } from 'mqtt/browser';
+import { createBrowserClient } from 'durable-mqtt/browser';
 
 const url = process.env['MQTT_TEST_PASSWORD_URL'] ?? 'ws://127.0.0.1:18890/mqtt';
 const username = 'packed-user';

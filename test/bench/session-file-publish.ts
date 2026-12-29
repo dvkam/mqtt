@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createSessionState, createTcpClient } from 'mqtt';
-import { openSessionFile } from 'mqtt/session-file';
+import { createSessionState, createTcpClient } from 'durable-mqtt';
+import { openSessionFile } from 'durable-mqtt/session-file';
 
 // Run from a directory with the tarball installed. Use a disk directory, since tmpdir can be in memory.
 const root = process.argv[2];

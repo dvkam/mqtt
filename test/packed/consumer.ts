@@ -1,4 +1,4 @@
-import { batch, parallel } from 'mqtt/delivery';
+import { batch, parallel } from 'durable-mqtt/delivery';
 import {
   createTcpClient,
   createTransportClient,
@@ -13,43 +13,47 @@ import {
   type SubscribeResult,
   type UnsubscribeResult,
   type WillOptions,
-} from 'mqtt';
-import { createWebSocketClient } from 'mqtt/ws';
-export type { ClientFactory, ClientSession, NodeMessage, PublishOptions, TcpClientOptions } from 'mqtt';
-export type { WebSocketClientOptions } from 'mqtt/ws';
-export type { BrowserClientOptions, ClientFactory as BrowserFactory, ClientSession as BrowserClientSession } from 'mqtt/browser';
-import type { ProtocolInputCode, ProtocolInputError } from 'mqtt/portable';
+} from 'durable-mqtt';
+import { createWebSocketClient } from 'durable-mqtt/ws';
+export type { ClientFactory, ClientSession, NodeMessage, PublishOptions, TcpClientOptions } from 'durable-mqtt';
+export type { WebSocketClientOptions } from 'durable-mqtt/ws';
+export type {
+  BrowserClientOptions,
+  ClientFactory as BrowserFactory,
+  ClientSession as BrowserClientSession,
+} from 'durable-mqtt/browser';
+import type { ProtocolInputCode, ProtocolInputError } from 'durable-mqtt/portable';
 
 type RequireTrue<Value extends true> = Value;
 type RequireFalse<Value extends false> = Value;
 type IsAny<Value> = 0 extends 1 & Value ? true : false;
-type EndNotice = Parameters<NonNullable<import('mqtt').TcpClientOptions['onSessionEnd']>>[0];
-type WebSocketEndNotice = Parameters<NonNullable<import('mqtt/ws').WebSocketClientOptions['onSessionEnd']>>[0];
+type EndNotice = Parameters<NonNullable<import('durable-mqtt').TcpClientOptions['onSessionEnd']>>[0];
+type WebSocketEndNotice = Parameters<NonNullable<import('durable-mqtt/ws').WebSocketClientOptions['onSessionEnd']>>[0];
 export type TcpEndNoticeIsSpecific = RequireFalse<IsAny<EndNotice>>;
 export type WebSocketEndNoticeIsSpecific = RequireFalse<IsAny<WebSocketEndNotice>>;
 export type TcpEndNoticeUsesNamedType = RequireTrue<EndNotice extends SessionEnd ? true : false>;
 export type WebSocketEndNoticeUsesNamedType = RequireTrue<WebSocketEndNotice extends SessionEnd ? true : false>;
-type Received = Parameters<NonNullable<import('mqtt').TcpClientOptions['onMessage']>>[0];
+type Received = Parameters<NonNullable<import('durable-mqtt').TcpClientOptions['onMessage']>>[0];
 export type PackedPayloadIsSpecific = RequireFalse<IsAny<Received['payload']>>;
 export type PackedPayloadIsBuffer = RequireTrue<Received['payload'] extends Buffer ? true : false>;
 // A transport passes a Buffer or any other Uint8Array to ByteInbound.bytes, whose parameter type the package exports by name.
 export type PackedInboundTakesReadonlyBytes = RequireTrue<
-  Parameters<Parameters<ByteTransport['open']>[0]['bytes']>[0] extends import('mqtt').ReadonlyBytes ? true : false
+  Parameters<Parameters<ByteTransport['open']>[0]['bytes']>[0] extends import('durable-mqtt').ReadonlyBytes ? true : false
 >;
-export type PackedReadonlyBytesAcceptsBuffer = RequireTrue<Buffer extends import('mqtt').ReadonlyBytes ? true : false>;
+export type PackedReadonlyBytesAcceptsBuffer = RequireTrue<Buffer extends import('durable-mqtt').ReadonlyBytes ? true : false>;
 export type PackedMessageCoversEveryQos = RequireTrue<0 | 1 | 2 extends Received['qos'] ? true : false>;
 export type PackedMessageIsFlat = RequireFalse<'properties' extends keyof Received ? true : false>;
-export type PackedMessageNamesItsProperties = RequireTrue<Received extends import('mqtt').MessageProperties ? true : false>;
+export type PackedMessageNamesItsProperties = RequireTrue<Received extends import('durable-mqtt').MessageProperties ? true : false>;
 export type PackedUserPropertiesAreOrderedPairs = RequireTrue<
-  NonNullable<Received['userProperties']> extends readonly import('mqtt').UserProperty[] ? true : false
+  NonNullable<Received['userProperties']> extends readonly import('durable-mqtt').UserProperty[] ? true : false
 >;
-type BrowserReceived = Parameters<NonNullable<import('mqtt/browser').BrowserClientOptions['onMessage']>>[0];
+type BrowserReceived = Parameters<NonNullable<import('durable-mqtt/browser').BrowserClientOptions['onMessage']>>[0];
 export type BrowserPayloadIsSpecific = RequireFalse<IsAny<BrowserReceived['payload']>>;
 export type BrowserPayloadIsBytes = RequireTrue<BrowserReceived['payload'] extends Uint8Array ? true : false>;
 export type NodeCallbackUsesNamedMessage = RequireTrue<Received extends NodeMessage ? true : false>;
 export type NamedNodeMessageMatchesCallback = RequireTrue<NodeMessage extends Received ? true : false>;
 export type BrowserCallbackUsesNamedMessage = RequireTrue<
-  BrowserReceived extends import('mqtt/browser').BrowserMessage ? true : false
+  BrowserReceived extends import('durable-mqtt/browser').BrowserMessage ? true : false
 >;
 type Acknowledged = Extract<Received | BrowserReceived, { qos: 1 | 2 }>;
 export type AcknowledgedMessageHasIdentifier = RequireTrue<Acknowledged['messageId'] extends number ? true : false>;
@@ -126,7 +130,7 @@ export async function checkTcpDeclarations(signal: Readonly<AbortSignal>) {
       }
     }),
   });
-  const reply: import('mqtt').PublishResult = await connected.publish('consumer/qos1', 'hello', { qos: 1, signal });
+  const reply: import('durable-mqtt').PublishResult = await connected.publish('consumer/qos1', 'hello', { qos: 1, signal });
   const successful: 0 | 16 = reply.reasonCode;
   await connected.publish('consumer/qos2', 'hello', { qos: 2, signal });
   // @ts-expect-error MQTT has no QoS 3.
@@ -155,7 +159,7 @@ export async function checkWebSocketDeclarations(signal: Readonly<AbortSignal>) 
   await client.ping();
   await client.disconnect();
 }
-import { createBrowserClient } from 'mqtt/browser';
+import { createBrowserClient } from 'durable-mqtt/browser';
 
 export async function checkBrowserClientDeclarations(signal: Readonly<AbortSignal>) {
   const client = await createBrowserClient({
@@ -175,7 +179,7 @@ export async function checkBrowserClientDeclarations(signal: Readonly<AbortSigna
   await client.ping();
   await client.disconnect();
 }
-import { encodePacket, PacketDecoder } from 'mqtt/codec';
+import { encodePacket, PacketDecoder } from 'durable-mqtt/codec';
 
 export function checkCodecDeclarations() {
   const bytes: Uint8Array = encodePacket({ cmd: 'connect', clientId: 'consumer' });
@@ -188,17 +192,17 @@ export function checkCodecDeclarations() {
 export const secureTcpConsumer = createTcpClient({
   host: 'broker.example',
   clientId: 'packed-tls',
-  tls: { servername: 'broker.example' } satisfies import('mqtt').TcpTlsOptions,
+  tls: { servername: 'broker.example' } satisfies import('durable-mqtt').TcpTlsOptions,
 });
 
-import { isMqttError, type MqttErrorCode } from 'mqtt';
+import { isMqttError, type MqttErrorCode } from 'durable-mqtt';
 export type MqttErrorCodeIsClosed = RequireFalse<string extends MqttErrorCode ? true : false>;
 
 export function retryAfterCapacity(error: unknown): boolean {
   return isMqttError(error, 'ERR_MQTT_CAPACITY') && !error.fatal;
 }
 
-import { openSessionFile, type SessionFile, type SessionFileOptions } from 'mqtt/session-file';
+import { openSessionFile, type SessionFile, type SessionFileOptions } from 'durable-mqtt/session-file';
 export async function connectWithFile(path: string) {
   const handlers: SessionFileOptions['handlers'] = [
     {
@@ -225,7 +229,7 @@ export async function connectWithFile(path: string) {
   }
 }
 
-import { openOutbox, OutboxSettledError, type Outbox, type OutboxResult } from 'mqtt/outbox';
+import { openOutbox, OutboxSettledError, type Outbox, type OutboxResult } from 'durable-mqtt/outbox';
 
 export async function saveReading(path: string, id: string, onResults: (results: readonly OutboxResult[]) => void) {
   await using box: Outbox = await openOutbox(path, { onResults });

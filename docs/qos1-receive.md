@@ -3,7 +3,7 @@
 Set `onMessage` when creating a TCP, Node WebSocket, browser or custom transport client, and request QoS 1 with `subscribe(topic, { qos: 1 })`. The handler receives the messages of every QoS, and `message.qos` says which one it was. The broker can grant QoS 0, and a publisher can send at QoS 0, so expect both.
 
 ```ts
-import { createTcpClient } from 'mqtt';
+import { createTcpClient } from 'durable-mqtt';
 
 const client = await createTcpClient({
   host: 'localhost',
@@ -44,8 +44,8 @@ Change the value for these reasons.
 Use `parallel(n)` when messages can be processed independently. For example, four writes to a database can overlap while the broker has up to eight messages outstanding. The [measurement with a 10 ms wait](measurements.md#parallel-delivery) shows how the handler limit and the receive window interact.
 
 ```ts
-import { createTcpClient } from 'mqtt';
-import { parallel } from 'mqtt/delivery';
+import { createTcpClient } from 'durable-mqtt';
+import { parallel } from 'durable-mqtt/delivery';
 
 const session = await createTcpClient({
   host: 'localhost',
@@ -76,9 +76,9 @@ This consumer keeps every reading across a crash of its process. The [session fi
 
 ```ts
 import { DatabaseSync } from 'node:sqlite';
-import { createTcpClient } from 'mqtt';
-import { batch, parallel } from 'mqtt/delivery';
-import { openSessionFile } from 'mqtt/session-file';
+import { createTcpClient } from 'durable-mqtt';
+import { batch, parallel } from 'durable-mqtt/delivery';
+import { openSessionFile } from 'durable-mqtt/session-file';
 
 const database = new DatabaseSync('readings.db');
 database.exec('CREATE TABLE IF NOT EXISTS reading (id TEXT PRIMARY KEY, body TEXT)');

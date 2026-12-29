@@ -75,7 +75,7 @@ export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array>
 
 /** The credentials, CONNECT fields and state used to authenticate, open or resume an MQTT session. */
 export interface SessionOptions {
-  /** A provider created by enhancedAuthentication from mqtt/auth. */
+  /** A provider created by enhancedAuthentication from durable-mqtt/auth. */
   authentication?: Authentication;
   /**
    * The CONNECT Clean Start flag. True asks the broker to discard any session it keeps for the client identifier and start

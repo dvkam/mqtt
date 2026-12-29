@@ -1,4 +1,4 @@
-import { isMqttError } from 'mqtt/browser';
+import { isMqttError } from 'durable-mqtt/browser';
 
 /** Where a connection failure happened. */
 export interface FailureContext {

@@ -1,9 +1,9 @@
 # Error codes
 
-Every error that the client creates is an `MqttError`. [Errors from outside the client](#errors-from-outside-the-client), such as those of a socket or of your handler, pass through unchanged. Compare `error.code` instead of the message text, which can change. `mqtt`, `mqtt/browser` and `mqtt/portable` export the same class, `isMqttError` and the `MqttErrorCode` type.
+Every error that the client creates is an `MqttError`. [Errors from outside the client](#errors-from-outside-the-client), such as those of a socket or of your handler, pass through unchanged. Compare `error.code` instead of the message text, which can change. `durable-mqtt`, `durable-mqtt/browser` and `durable-mqtt/portable` export the same class, `isMqttError` and the `MqttErrorCode` type.
 
 ```ts
-import { createTcpClient, isMqttError } from 'mqtt';
+import { createTcpClient, isMqttError } from 'durable-mqtt';
 
 const session = await createTcpClient({ host: 'localhost', clientId: 'error-example' }).connect();
 try {
@@ -24,12 +24,12 @@ Pass the code as the second argument of `isMqttError` to narrow `error.code`. If
 
 A later release can add a code. Check for the codes you handle, as `isMqttError(error, 'ERR_MQTT_CAPACITY')` does, and treat any other code as unhandled. A `switch` on `error.code` needs a `default` branch.
 
-MQTT reason codes are in `error.reasonCode`, not `error.code`. `ProtocolInputError` extends `MqttError`. Before, its numeric `code` held the reason code. Read `reasonCode` instead. `PacketDecoder` from `mqtt/codec` reports `ProtocolInputError` too. `mqtt/codec` does not export the class, so import it from `mqtt/portable` to narrow the error. When the broker sent them, the error also carries `reasonString` and `userProperties`. That holds for a broker DISCONNECT and for a refused CONNACK, SUBACK, UNSUBACK, PUBACK or PUBREC.
+MQTT reason codes are in `error.reasonCode`, not `error.code`. `ProtocolInputError` extends `MqttError`. Before, its numeric `code` held the reason code. Read `reasonCode` instead. `PacketDecoder` from `durable-mqtt/codec` reports `ProtocolInputError` too. `durable-mqtt/codec` does not export the class, so import it from `durable-mqtt/portable` to narrow the error. When the broker sent them, the error also carries `reasonString` and `userProperties`. That holds for a broker DISCONNECT and for a refused CONNACK, SUBACK, UNSUBACK, PUBACK or PUBREC.
 
 A broker DISCONNECT and a refused CONNACK can name one or more other servers. The error has that text unchanged in `serverReference`, with a space between two references, usually with reason 0x9C (Use another server) or 0x9D (Server moved). The client never connects to it, and a [reconnecting client](reconnect.md) stops for both reasons. The value is broker input. Compare it with the servers you trust before you connect to it, because your credentials go to the server you choose.
 
 ```ts
-import { isMqttError } from 'mqtt';
+import { isMqttError } from 'durable-mqtt';
 
 if (isMqttError(error) && error.serverReference !== undefined && trustedServers.has(error.serverReference)) {
   // Create a new client for that server.
@@ -86,4 +86,4 @@ These errors are not made by the client. They reach you unchanged, so `isMqttErr
 - A [session file](session-file.md) ends the session with the error of its store when a commit rejects. That error passes through unchanged and need not be an `MqttError`. A non-fatal `MqttError` becomes a fatal copy, as a rethrown handler error does. A store that rejects with a value that is not an Error ends the session with a plain `Error` whose `cause` holds the value. The client writes DISCONNECT with reason 0, unless `disconnect()` already made its DISCONNECT due. When the store fails after `disconnect()` wrote its DISCONNECT, `onSessionEnd` has reported `disconnect`, and `disconnect()` rejects with the error of the store. When the last commit outlasts `timeoutMs` there, `disconnect()` rejects with `ERR_MQTT_TIMEOUT`. [The session state and its store](session-store.md#what-waits-for-a-commit) describes the waits.
 - After a reconnecting client stops, `session()` rejects with the error that stopped it, which can be any error of this list.
 
-`encodePacket` and `PacketDecoder` of `mqtt/codec` are a separate contract. Except for `ProtocolInputError`, they throw plain errors for a packet that they cannot encode or decode.
+`encodePacket` and `PacketDecoder` of `durable-mqtt/codec` are a separate contract. Except for `ProtocolInputError`, they throw plain errors for a packet that they cannot encode or decode.

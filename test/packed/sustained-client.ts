@@ -1,4 +1,4 @@
-import { createBrowserClient, type SessionEnd } from 'mqtt/browser';
+import { createBrowserClient, type SessionEnd } from 'durable-mqtt/browser';
 import { createMessageQueue } from '../experiments/message-queue.js';
 import { observeBrowserResources } from './sustained-resources.js';
 

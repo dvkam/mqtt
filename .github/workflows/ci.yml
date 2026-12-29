@@ -171,8 +171,8 @@ jobs:
           (cd "$consumer" && node server-keep-alive.mjs) | tee -a "$GITHUB_STEP_SUMMARY"
           npm install --prefix "$consumer" --engine-strict --ignore-scripts --no-audit --no-fund "ws@$(node -p "require('./package.json').devDependencies.ws")"
           pnpm exec tsc -p "$consumer/tsconfig.json"
-          (cd "$consumer" && node --input-type=module -e 'import * as root from "mqtt"; import { createWebSocketClient } from "mqtt/ws"; if (typeof createWebSocketClient !== "function" || "connect" in root) process.exit(1);')
-          (cd "$consumer" && node --input-type=commonjs -e 'import("mqtt").then(({ createTcpClient }) => { if (typeof createTcpClient !== "function") process.exit(1); });')
+          (cd "$consumer" && node --input-type=module -e 'import * as root from "durable-mqtt"; import { createWebSocketClient } from "durable-mqtt/ws"; if (typeof createWebSocketClient !== "function" || "connect" in root) process.exit(1);')
+          (cd "$consumer" && node --input-type=commonjs -e 'import("durable-mqtt").then(({ createTcpClient }) => { if (typeof createTcpClient !== "function") process.exit(1); });')
       - name: Check the packed bundle sizes
         run: node test/packed/bundle-size.ts "$RUNNER_TEMP/mqtt-consumer" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Run the MQTT 5 echo against Mosquitto
@@ -365,7 +365,7 @@ jobs:
       - name: Install the packed client into the playground
         run: |
           pnpm pack --pack-destination playground
-          npm install --prefix playground --no-save --ignore-scripts --no-audit --no-fund ./playground/mqtt-*.tgz
+          npm install --prefix playground --no-save --ignore-scripts --no-audit --no-fund ./playground/durable-mqtt-*.tgz
           pnpm exec tsc -p playground/tsconfig.json
           pnpm lint:playground
           node --test playground/test/scripted.test.mjs

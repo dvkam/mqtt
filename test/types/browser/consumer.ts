@@ -1,7 +1,14 @@
-import { batch, parallel, type BatchHandler, type BatchOptions, type DeliveryOptions, type DeliveryPolicy } from 'mqtt/delivery';
-import type { WirePacket } from 'mqtt/codec';
-import { createBrowserClient, createReconnectingClient, createSessionState } from 'mqtt/browser';
-import type { BrowserClientOptions, BrowserSession, ClientFactory, ClientSession } from 'mqtt/browser';
+import {
+  batch,
+  parallel,
+  type BatchHandler,
+  type BatchOptions,
+  type DeliveryOptions,
+  type DeliveryPolicy,
+} from 'durable-mqtt/delivery';
+import type { WirePacket } from 'durable-mqtt/codec';
+import { createBrowserClient, createReconnectingClient, createSessionState } from 'durable-mqtt/browser';
+import type { BrowserClientOptions, BrowserSession, ClientFactory, ClientSession } from 'durable-mqtt/browser';
 
 const policy: DeliveryPolicy = parallel(4);
 const delivery: DeliveryOptions = { delivery: policy };
@@ -111,8 +118,8 @@ export * from '../../packed/browser/consumer.js';
 // @ts-expect-error A broker that supports QoS 2 leaves Maximum QoS out of CONNACK.
 export const invalidMaximum: WirePacket = { cmd: 'connack', sessionPresent: false, reasonCode: 0, maximumQoS: 2 };
 
-import { enhancedAuthentication } from 'mqtt/auth';
-import { scram } from 'mqtt/scram';
+import { enhancedAuthentication } from 'durable-mqtt/auth';
+import { scram } from 'durable-mqtt/scram';
 
 export const withScram = createBrowserClient({
   url: 'wss://localhost/mqtt',
