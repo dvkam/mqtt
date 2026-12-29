@@ -92,8 +92,7 @@ async function measure(): Promise<void> {
       port,
       clientId: 'window-receiver',
       receiveMaximum,
-      onQosOneMessage: handle,
-      onQosTwoMessage: handle,
+      onMessage: handle,
     }).connect();
     return {
       subscribe: async (filter, level) => client.subscribe(filter, { qos: level }),

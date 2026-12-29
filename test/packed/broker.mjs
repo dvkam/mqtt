@@ -31,19 +31,19 @@ const second = new Promise((resolve) => {
     resolve(undefined);
   };
 });
-/** @type {Pick<Parameters<typeof createTcpClient>[0], 'clientId' | 'onMessage' | 'onQosOneMessage' | 'onSessionEnd' | 'signal'>} */
+/** @type {Pick<Parameters<typeof createTcpClient>[0], 'clientId' | 'onMessage' | 'onSessionEnd' | 'signal'>} */
 const options = {
   clientId: 'packed-ci',
   signal: controller.signal,
   onSessionEnd(event) {
     outcomes.push(event);
   },
-  /** @param {EchoPacket} packet */
-  onMessage(packet) {
-    receive?.(packet);
-  },
-  /** @param {{readonly payload: unknown, readonly qos: 1, readonly messageId: number}} packet */
-  async onQosOneMessage(packet) {
+  /** @param {EchoPacket | {readonly payload: unknown, readonly qos: 1 | 2, readonly messageId: number}} packet */
+  async onMessage(packet) {
+    if (packet.qos === 0) {
+      receive?.(packet);
+      return;
+    }
     assert.ok(Buffer.isBuffer(packet.payload));
     assert.equal(packet.qos, 1);
     assert.ok(packet.messageId > 0);

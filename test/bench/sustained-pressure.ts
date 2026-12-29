@@ -77,10 +77,7 @@ async function open(port: number, handler?: Handler): Promise<Peer> {
     clientId: 'pressure-client',
     receiveMaximum: 16,
     timeoutMs: 60_000,
-    onMessage() {
-      void handler?.();
-    },
-    async onQosOneMessage() {
+    async onMessage() {
       await handler?.();
     },
   }).connect();
@@ -153,7 +150,6 @@ async function pressLink(relay: Relay, port: number) {
     clientId: 'pressure-observer',
     receiveMaximum: 1000,
     onMessage: count,
-    onQosOneMessage: count,
   }).connect();
   await observer.subscribe(topic, { qos });
   relay.postMessage({ bytesPerSecond: linkBytesPerSecond });

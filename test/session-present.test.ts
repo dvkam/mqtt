@@ -34,15 +34,11 @@ function decodedPeer() {
 
 test.each([0, 0x87])('rejects decoded Session Present with reason %i before acceptance', async (reasonCode) => {
   const peer = decodedPeer();
-  const onQosOneMessage = vi.fn<() => Promise<void>>(async () => {
-    await Promise.resolve();
-  });
   const onMessage = vi.fn<() => void>();
   const ended = vi.fn<(notice: unknown) => void>();
   const opening = connectPortable(peer.transport, {
     clientId: 'clean-start',
     onMessage,
-    onQosOneMessage,
     onSessionEnd: ended,
   }).catch((reason: unknown) => reason);
   peer.receive()?.({ cmd: 'connack', sessionPresent: true, reasonCode });
@@ -55,7 +51,6 @@ test.each([0, 0x87])('rejects decoded Session Present with reason %i before acce
   expect(peer.commands).toEqual(['connect']);
   expect(peer.close).toHaveBeenCalledExactlyOnceWith(true);
   expect(onMessage).not.toHaveBeenCalled();
-  expect(onQosOneMessage).not.toHaveBeenCalled();
   expect(ended).toHaveBeenCalledTimes(1);
   const notice = ended.mock.calls[0]?.[0];
   if (typeof notice !== 'object' || notice === null || !('error' in notice)) throw new Error('Expected session error notice');
@@ -89,15 +84,15 @@ test('Session Present false permits a clean session without a persistence option
 
 test('a second CONNACK claiming Session Present retires accepted opening before queued QoS 1 delivery', async () => {
   const peer = decodedPeer();
-  const onQosOneMessage = vi.fn<() => Promise<void>>(async () => {
+  const onMessage = vi.fn<() => Promise<void>>(async () => {
     await Promise.resolve();
   });
-  const opening = connectPortable(peer.transport, { clientId: 'clean-start', onQosOneMessage }).catch((reason: unknown) => reason);
+  const opening = connectPortable(peer.transport, { clientId: 'clean-start', onMessage }).catch((reason: unknown) => reason);
   peer.receive()?.({ cmd: 'connack', sessionPresent: false, reasonCode: 0 });
   peer.receive()?.({ cmd: 'publish', qos: 1, topic: 'a', payload: Buffer.alloc(0), messageId: 1, dup: false, retain: false });
   peer.receive()?.({ cmd: 'connack', sessionPresent: true, reasonCode: 0 });
   expect(await opening).toMatchObject({ message: 'Duplicate MQTT CONNACK', reasonCode: 0x82 });
-  expect(onQosOneMessage).not.toHaveBeenCalled();
+  expect(onMessage).not.toHaveBeenCalled();
   expect(peer.commands).toEqual(['connect', 'disconnect']);
   expect(peer.close).toHaveBeenCalledExactlyOnceWith(true);
 });

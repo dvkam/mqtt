@@ -311,7 +311,7 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
     {
       clientId: 'model',
       sessionExpiryInterval: 600,
-      onQosOneMessage() {
+      onMessage() {
         const kind = connections.at(-1)?.plan.kind;
         if (kind === 'handlerEarly')
           throw new MqttError('ERR_MQTT_REFUSED', 'MQTT publication refused', { reasonCode: 0x97, fatal: false });
@@ -324,7 +324,7 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
       onSessionEnd() {
         connections.at(-1)?.sessionEnd.resolve();
       },
-      ...(mode === 'resume' ? {} : { cleanStart: false, adoptBrokerSession: adopts, ...(adopts ? { onQosTwoMessage() {} } : {}) }),
+      ...(mode === 'resume' ? {} : { cleanStart: false, adoptBrokerSession: adopts }),
       ...(resumes ? {} : { sessionState: createSessionState() }),
     },
     {

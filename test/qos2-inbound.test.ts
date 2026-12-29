@@ -19,7 +19,7 @@ function answers(frames: readonly (readonly number[])[]): (readonly number[])[] 
   });
 }
 
-type Handlers = Readonly<Pick<ByteClientOptions, 'onMessage' | 'onQosOneMessage' | 'onQosTwoMessage' | 'timeoutMs'>>;
+type Handlers = Readonly<Pick<ByteClientOptions, 'onMessage' | 'timeoutMs'>>;
 
 function gate() {
   let release: () => void = () => {};
@@ -31,14 +31,13 @@ function gate() {
 
 async function receiver(script: Readonly<ExchangeScript> = {}, options: Handlers = {}) {
   const peer = exchangeBroker(script);
-  const delivered: number[] = [];
+  const delivered: (number | undefined)[] = [];
   const ends: SessionEnd[] = [];
   const session = await createTransportClient(peer.transport, {
     clientId: 'receiver',
     // One place in the Receive Maximum, so each test shows when a publication takes it and gives it back.
     receiveMaximum: 1,
-    onQosOneMessage() {},
-    onQosTwoMessage(message: Readonly<{ messageId: number }>) {
+    onMessage(message: Readonly<{ messageId?: number }>) {
       delivered.push(message.messageId);
     },
     onSessionEnd(event) {
@@ -54,8 +53,7 @@ test('a duplicate QoS 2 PUBLISH gets PUBREC again and reaches the handler once',
   const delivered: string[] = [];
   const session = await createTransportClient(peer.transport, {
     clientId: 'receiver',
-    onQosOneMessage() {},
-    onQosTwoMessage(message: Readonly<{ topic: string; messageId: number; qos: 2; dup: boolean; payload: ArrayLike<number> }>) {
+    onMessage(message: Readonly<{ topic: string; messageId?: number; qos: number; dup: boolean; payload: ArrayLike<number> }>) {
       const text = String.fromCharCode(...Array.from(message.payload));
       delivered.push([message.topic, message.messageId, message.qos, message.dup, text].join(' '));
     },
@@ -129,7 +127,7 @@ test('PUBREC follows the handler, and a duplicate PUBLISH while it runs starts n
   const { session, connection } = await receiver(
     {},
     {
-      async onQosTwoMessage() {
+      async onMessage() {
         calls++;
         await handler.promise;
       },
@@ -155,8 +153,8 @@ test('a handler that changes messageId does not change the PUBREC', async () => 
     {},
     {
       // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This function writes to `message` (Cannot assign to 'messageId' because it is a read-only property), and the rule accepts no parameter that is written, so the code would have to copy the value first. `QosTwoMessage` is declared in `src/session.ts`.
-      onQosTwoMessage(message) {
-        message.messageId = 99;
+      onMessage(message) {
+        if (message.qos === 2) message.messageId = 99;
       },
     },
   );
@@ -176,7 +174,7 @@ test('a handler that throws ends the session without PUBREC', async () => {
   const { session, connection, ends } = await receiver(
     {},
     {
-      onQosTwoMessage() {
+      onMessage() {
         throw failure;
       },
     },
@@ -196,7 +194,7 @@ test('a handler that outlasts the operation deadline ends the session without PU
       {},
       {
         timeoutMs: 50,
-        async onQosTwoMessage({ messageId }: Readonly<{ messageId: number }>) {
+        async onMessage({ messageId }: Readonly<{ messageId?: number }>) {
           delivered.push(messageId);
           await promise;
         },
@@ -220,7 +218,7 @@ test('a PUBREL that arrives while the handler runs is a protocol error with reas
   const { session, connection } = await receiver(
     {},
     {
-      async onQosTwoMessage() {
+      async onMessage() {
         await handler.promise;
       },
     },
@@ -262,7 +260,7 @@ test('a transport that answers from inside its write call completes inbound QoS 
   await session.disconnect();
 });
 
-test('a client with both handlers sends its Receive Maximum', async () => {
+test('a client with onMessage sends its Receive Maximum', async () => {
   const { session, connection } = await receiver();
   expect(connection.packets[0]).toMatchObject({ cmd: 'connect', receiveMaximum: 1 });
   await session.disconnect();
@@ -327,12 +325,12 @@ test('a second PUBLISH while the PUBCOMP write is pending exceeds the Receive Ma
   await expect(session.ping()).rejects.toMatchObject({ code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x93 });
 });
 
-test('a QoS 2 subscription with no QoS 2 handler rejects before any write', async () => {
-  const { session, connection } = await receiver({}, { onQosTwoMessage: undefined });
+test('a QoS 2 subscription without onMessage rejects before any write', async () => {
+  const { session, connection } = await receiver({}, { onMessage: undefined });
   await expect(session.subscribe('a', { qos: 2 })).rejects.toMatchObject({
     code: 'ERR_MQTT_INVALID_ARGUMENT',
     fatal: false,
-    message: 'QoS 2 subscription requires onQosTwoMessage and onQosOneMessage, or onUnhandledMessage',
+    message: 'QoS 2 subscription requires onMessage in the client options',
   });
   expect(connection.frames).toEqual([]);
   await session.disconnect();
@@ -346,19 +344,13 @@ test.each([0, 1, 2] as const)('a QoS 2 subscription reports granted QoS %i', asy
   await session.disconnect();
 });
 
-test('a QoS 2 subscription delivers each publication to the handler of its own QoS', async () => {
+test('a QoS 2 subscription delivers publications of every QoS to onMessage', async () => {
   const seen: string[] = [];
   const { session, connection } = await receiver(
     {},
     {
-      onMessage(message: Readonly<{ qos: 0 }>) {
-        seen.push('zero ' + String(message.qos));
-      },
-      onQosOneMessage(message: Readonly<{ qos: 1; messageId: number }>) {
-        seen.push('one ' + String(message.messageId));
-      },
-      onQosTwoMessage(message: Readonly<{ qos: 2; messageId: number }>) {
-        seen.push('two ' + String(message.messageId));
+      onMessage({ qos, messageId }: Readonly<{ qos: number; messageId?: number }>) {
+        seen.push(`${String(qos)} ${String(messageId)}`);
       },
     },
   );
@@ -368,7 +360,7 @@ test('a QoS 2 subscription delivers each publication to the handler of its own Q
   await settle();
   connection.deliver(publication(4));
   await settle();
-  expect(seen).toEqual(['zero 0', 'one 3', 'two 4']);
+  expect(seen).toEqual(['0 undefined', '1 3', '2 4']);
   expect(answers(connection.frames)).toEqual([
     [0x40, 2, 0, 3],
     [0x50, 2, 0, 4],
@@ -397,7 +389,7 @@ test('a handler that finishes after disconnect() sends no PUBREC', async () => {
   const { session, connection } = await receiver(
     {},
     {
-      async onQosTwoMessage() {
+      async onMessage() {
         await handler.promise;
       },
     },
@@ -415,8 +407,7 @@ test('a QoS 2 PUBLISH before CONNACK ends the connection attempt', async () => {
   const peer = exchangeBroker({ early: publishBytes(false) });
   const connecting = createTransportClient(peer.transport, {
     clientId: 'receiver',
-    onQosOneMessage() {},
-    onQosTwoMessage() {},
+    onMessage() {},
   }).connect();
   await expect(connecting).rejects.toMatchObject({
     code: 'ERR_MQTT_PROTOCOL',

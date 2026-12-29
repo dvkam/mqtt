@@ -30,8 +30,7 @@ async function receive(adapter: Adapter, qos: number, fields: readonly number[])
   const peer =
     adapter === 'tcp' ? await startTcpPacketPeer('fixed-reply', response) : await startWebSocketPacketPeer('fixed-reply', response);
   const onMessage = vi.fn<(packet: unknown) => void>();
-  const onQosOneMessage = vi.fn<(packet: unknown) => void>();
-  const options = { clientId: 'message-properties', timeoutMs: 1000, onMessage, onQosOneMessage };
+  const options = { clientId: 'message-properties', timeoutMs: 1000, onMessage };
   try {
     const factory =
       'host' in peer
@@ -41,9 +40,8 @@ async function receive(adapter: Adapter, qos: number, fields: readonly number[])
           : createWebSocketClient({ ...peer, ...options });
     const client = await factory.connect();
     await client.ping();
-    const received = qos === 0 ? onMessage : onQosOneMessage;
-    expect(received).toHaveBeenCalledTimes(1);
-    const message = received.mock.calls[0]?.[0];
+    expect(onMessage).toHaveBeenCalledTimes(1);
+    const message = onMessage.mock.calls[0]?.[0];
     await client.disconnect();
     if (typeof message !== 'object' || message === null) throw new Error('Expected a message');
     return message;

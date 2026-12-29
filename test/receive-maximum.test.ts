@@ -85,8 +85,7 @@ async function receiver(
     keepAlive: 0,
     sessionExpiryInterval: 60,
     sessionState,
-    onQosOneMessage: handler.handle,
-    onQosTwoMessage: handler.handle,
+    onMessage: handler.handle,
     onSessionEnd(event) {
       ends.push(event);
     },
@@ -105,7 +104,7 @@ test.each([
   expect(connection.packets[0]).toMatchObject({ cmd: 'connect', receiveMaximum: sent });
 });
 
-test('a client without a QoS 1 handler sends its Receive Maximum, because it still acknowledges', async () => {
+test('a client without onMessage sends its Receive Maximum, because it still acknowledges', async () => {
   const peer = exchangeBroker();
   await createTransportClient(peer.transport, { clientId: 'window', receiveMaximum: 8 }).connect();
   expect(peer.connection(0).packets[0]).toHaveProperty('receiveMaximum', 8);
@@ -116,7 +115,7 @@ test.each([0, -1, 1.5, 65_536, Number.NaN, Number.POSITIVE_INFINITY, '8', null])
   async (receiveMaximum) => {
     const opening = vi.fn<() => void>();
     const peer = exchangeBroker({ opening });
-    const options = { clientId: 'window', onQosOneMessage() {}, receiveMaximum };
+    const options = { clientId: 'window', onMessage() {}, receiveMaximum };
     // @ts-expect-error The type does not admit a string or null.
     await expect(createTransportClient(peer.transport, options).connect()).rejects.toMatchObject({
       code: 'ERR_MQTT_INVALID_ARGUMENT',
@@ -213,18 +212,11 @@ test('a PUBREL for a QoS 2 publication that waits for its handler is a protocol 
 });
 
 test('QoS 0 messages and pings do not wait for the publications in the queue', async () => {
-  const received: string[] = [];
-  const { session, connection, handler } = await receiver({
-    receiveMaximum: 4,
-    onMessage({ topic }: Readonly<{ topic: string }>) {
-      received.push(topic);
-    },
-  });
+  const { session, connection, handler } = await receiver({ receiveMaximum: 4 });
   for (let id = 1; id <= 4; id++) connection.deliver(publish(id));
   connection.deliver({ cmd: 'publish', topic: 'now', payload: 'x' });
   await session.ping();
-  expect(received).toEqual(['now']);
-  expect(handler.calls).toEqual(['m1']);
+  expect(handler.calls).toEqual(['m1', 'now']);
 });
 
 test('publications that arrive in one chunk with CONNACK wait for the session and keep their order', async () => {

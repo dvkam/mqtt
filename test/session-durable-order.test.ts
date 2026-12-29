@@ -97,7 +97,7 @@ test('a new session is durable before connect() resolves and before the client a
         cmd === 'connect' ? [{ cmd: 'publish', topic: 'early', payload: 'x', qos: 1, messageId: 5 }] : undefined,
     },
     {
-      onQosOneMessage({ topic }: Readonly<{ topic: string }>) {
+      onMessage({ topic }: Readonly<{ topic: string }>) {
         received.push(topic);
       },
     },
@@ -130,7 +130,7 @@ test('an adopted session commits before answering a coalesced PUBREL', async () 
       connack: () => ({ sessionPresent: true }),
       answer: ({ cmd }) => (cmd === 'connect' ? [{ cmd: 'pubrel', messageId: 7, reasonCode: 0 }] : undefined),
     },
-    { cleanStart: false, adoptBrokerSession: true, onQosOneMessage() {}, onQosTwoMessage() {} },
+    { cleanStart: false, adoptBrokerSession: true, onMessage() {} },
   );
   await settle();
   expect(store.changes()).toEqual(['session adopted']);
@@ -155,7 +155,7 @@ test('a committing store neither delivers nor acknowledges coalesced packets fro
           ? [{ cmd: 'publish', topic: 'early', payload: 'x' }, inbound(8), { cmd: 'pubrel', messageId: 7, reasonCode: 0 }]
           : undefined,
     },
-    { cleanStart: false, onMessage: receive, onQosOneMessage: receive, onQosTwoMessage: receive },
+    { cleanStart: false, onMessage: receive },
   );
   await expect(connecting.promise).rejects.toMatchObject({ code: 'ERR_MQTT_SESSION_MISSING', reasonCode: 0 });
   expect(store.changes()).toEqual([]);
@@ -359,8 +359,7 @@ test('MQTT-4.3.3-8 and MQTT-4.3.3-12: an inbound delivery is durable before its 
   const { store, peer, sent } = await open(
     {},
     {
-      onQosOneMessage() {},
-      onQosTwoMessage({ topic }: Readonly<{ topic: string }>) {
+      onMessage({ topic }: Readonly<{ topic: string }>) {
         handled.push(topic);
       },
     },
@@ -394,7 +393,7 @@ test('MQTT-4.3.3-8 and MQTT-4.3.3-12: an inbound delivery is durable before its 
 });
 
 test('a dropped message is a durable delivery before its PUBREC leaves', async () => {
-  const { store, peer } = await open({}, { onUnhandledMessage() {} });
+  const { store, peer } = await open({}, { onMessage() {} });
   peer.connection(0).deliver(inbound(7));
   await settle();
   store.flush();
@@ -418,7 +417,7 @@ test('a dropped message is a durable delivery before its PUBREC leaves', async (
 });
 
 test('a new message whose handler fails leaves no durable record of the message it replaced', async () => {
-  const { store, peer } = await open({}, { onUnhandledMessage() {} });
+  const { store, peer } = await open({}, { onMessage() {} });
   peer.connection(0).deliver(inbound(7));
   await settle();
   store.flush();
@@ -430,7 +429,7 @@ test('a new message whose handler fails leaves no durable record of the message 
     { connack: () => ({ sessionPresent: true }) },
     {
       cleanStart: false,
-      onUnhandledMessage() {
+      onMessage() {
         throw new Error('the database is down');
       },
     },
@@ -447,13 +446,12 @@ test('a new message whose handler fails leaves no durable record of the message 
 });
 
 test('MQTT-4.6.0-3: the PUBREC of the next inbound message follows the PUBCOMP before it, also when its commit returns undefined', async () => {
-  const handled: number[] = [];
+  const handled: (number | undefined)[] = [];
   const { store, peer, sent } = await open(
     {},
     {
       receiveMaximum: 2,
-      onQosOneMessage() {},
-      onQosTwoMessage({ messageId }: Readonly<{ messageId: number }>) {
+      onMessage({ messageId }: Readonly<{ messageId?: number }>) {
         handled.push(messageId);
       },
     },
@@ -479,7 +477,7 @@ test('MQTT-4.6.0-3: the PUBREC of the next inbound message follows the PUBCOMP b
 });
 
 test('a PUBREL that arrives while the PUBREC waits for its commit is a protocol error', async () => {
-  const { store, peer, sent, ends } = await open({}, { onQosOneMessage() {}, onQosTwoMessage() {} });
+  const { store, peer, sent, ends } = await open({}, { onMessage() {} });
   peer.connection(0).deliver(inbound(7));
   await settle();
   expect(sent()).toEqual([]);
@@ -494,7 +492,7 @@ test('a PUBREL that arrives while the PUBREC waits for its commit is a protocol 
 });
 
 test('MQTT-3.3.4-9: a PUBCOMP that waits for its commit gives no place back in the Receive Maximum', async () => {
-  const { store, peer, sent } = await open({}, { receiveMaximum: 1, onQosOneMessage() {}, onQosTwoMessage() {} });
+  const { store, peer, sent } = await open({}, { receiveMaximum: 1, onMessage() {} });
   peer.connection(0).deliver(inbound(7));
   await settle();
   store.flush();
@@ -509,7 +507,7 @@ test('MQTT-3.3.4-9: a PUBCOMP that waits for its commit gives no place back in t
 
 test('MQTT-4.6.0-3: the PUBREC for a resent PUBLISH that an earlier connection delivered leaves before the PUBREC of a later message', async () => {
   const store = durableSession({ mode: 'hand' });
-  const options: Options = { cleanStart: false, receiveMaximum: 2, onQosOneMessage() {}, onQosTwoMessage() {} };
+  const options: Options = { cleanStart: false, receiveMaximum: 2, onMessage() {} };
   const script: ExchangeScript = { connack: () => ({ sessionPresent: store.durable().length > 0 }) };
   const first = connect(store, script, options);
   await settle();
@@ -546,7 +544,7 @@ test('MQTT-4.6.0-3: the PUBREC for a resent PUBLISH that an earlier connection d
 
 test('MQTT-4.6.0-3: a PUBREC waits for an earlier wait that is still open when the one before both ended', async () => {
   const store = durableSession({ mode: 'hand' });
-  const options: Options = { cleanStart: false, receiveMaximum: 2, onQosOneMessage() {}, onQosTwoMessage() {} };
+  const options: Options = { cleanStart: false, receiveMaximum: 2, onMessage() {} };
   const script: ExchangeScript = { connack: () => ({ sessionPresent: store.durable().length > 0 }) };
   const first = connect(store, script, options);
   await settle();
@@ -581,7 +579,7 @@ test('MQTT-4.6.0-3: a PUBREC waits for an earlier wait that is still open when t
 });
 
 test('the PUBCOMP for a PUBREL that arrives with the CONNACK of a resumed session waits for the release', async () => {
-  const { store, peer, sent } = await open({}, { onQosOneMessage() {}, onQosTwoMessage() {} });
+  const { store, peer, sent } = await open({}, { onMessage() {} });
   peer.connection(0).deliver(inbound(7));
   await settle();
   store.flush();
@@ -594,7 +592,7 @@ test('the PUBCOMP for a PUBREL that arrives with the CONNACK of a resumed sessio
       connack: () => ({ sessionPresent: true }),
       answer: ({ cmd }) => (cmd === 'connect' ? [{ cmd: 'pubrel', messageId: 7, reasonCode: 0 }] : undefined),
     },
-    { cleanStart: false, onQosOneMessage() {}, onQosTwoMessage() {} },
+    { cleanStart: false, onMessage() {} },
   );
   await settle();
   // The PUBREL reached the state before open() continued, and its PUBCOMP waits for the same commit as the session.
@@ -614,7 +612,7 @@ test('the PUBREC of a duplicate waits until the delivery that an earlier connect
   const handler = new Promise<void>((resolve) => {
     fulfill = resolve;
   });
-  const options: Options = { cleanStart: false, onQosOneMessage() {}, onQosTwoMessage: async () => handler };
+  const options: Options = { cleanStart: false, onMessage: async () => handler };
   const script: ExchangeScript = { connack: () => ({ sessionPresent: store.durable().length > 0 }) };
   const first = connect(store, script, options);
   await settle();
@@ -924,7 +922,7 @@ test('a store that fails while the PUBREC of a publication is written ends the s
 });
 
 test('a store that fails while an inbound delivery is written ends the session without a PUBREC', async () => {
-  const { store, peer, ends, sent } = await open({}, { onQosOneMessage() {}, onQosTwoMessage() {} });
+  const { store, peer, ends, sent } = await open({}, { onMessage() {} });
   peer.connection(0).deliver(inbound(7));
   await settle();
   const failure = new Error('The disk is gone');
@@ -935,7 +933,7 @@ test('a store that fails while an inbound delivery is written ends the session w
 });
 
 test('a store that fails while the release of an inbound message is written ends the session without a PUBCOMP', async () => {
-  const { store, peer, ends, sent } = await open({}, { onQosOneMessage() {}, onQosTwoMessage() {} });
+  const { store, peer, ends, sent } = await open({}, { onMessage() {} });
   peer.connection(0).deliver(inbound(7));
   await settle();
   store.flush();
@@ -1002,7 +1000,7 @@ test.each([
   ['a second CONNACK', [0x20, 3, 0, 0, 0], ['pubrec 7', 'disconnect']],
   ['a DISCONNECT of the broker', [0xe0, 0], ['pubrec 7']],
 ] as const)('no PUBCOMP leaves once %s ended the session while the release was not durable', async (_, ending, wire) => {
-  const { store, peer, sent } = await open({}, { onQosOneMessage() {}, onQosTwoMessage() {} });
+  const { store, peer, sent } = await open({}, { onMessage() {} });
   peer.connection(0).deliver(inbound(7));
   await settle();
   store.flush();
@@ -1041,10 +1039,7 @@ test('MQTT-3.14.4-1: no PUBLISH follows a DISCONNECT that became due while its r
 });
 
 test('MQTT-3.14.4-1: no PUBCOMP follows a DISCONNECT that became due while the release was written', async () => {
-  const { store, peer, session, ends, sent } = await open(
-    { hold: ({ cmd }) => cmd === 'disconnect' },
-    { onQosOneMessage() {}, onQosTwoMessage() {} },
-  );
+  const { store, peer, session, ends, sent } = await open({ hold: ({ cmd }) => cmd === 'disconnect' }, { onMessage() {} });
   peer.connection(0).deliver(inbound(7));
   await settle();
   store.flush();

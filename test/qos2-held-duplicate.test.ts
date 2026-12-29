@@ -58,8 +58,7 @@ function setup(script: Readonly<ExchangeScript> = {}) {
       cleanStart: ends.length === 1,
       // One place in the Receive Maximum, so each test shows when a publication takes it and gives it back.
       receiveMaximum: 1,
-      onQosOneMessage() {},
-      async onQosTwoMessage({ topic, dup }: Readonly<{ topic: string; dup: boolean }>) {
+      async onMessage({ topic, dup }: Readonly<{ topic: string; dup: boolean }>) {
         calls.push(topic + (dup ? ' dup' : ''));
         await new Promise<void>((resolve, reject) => {
           pending.push({ topic, resolve, reject });
@@ -581,8 +580,7 @@ test('a handler that never settles makes a reconnecting client use up its attemp
     {
       clientId: 'receiver',
       sessionExpiryInterval: 60,
-      onQosOneMessage() {},
-      async onQosTwoMessage() {
+      async onMessage() {
         calls += 1;
         await new Promise<void>(() => {});
       },

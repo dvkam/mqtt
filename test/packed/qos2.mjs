@@ -97,15 +97,21 @@ const clientReceived = [];
 /** @type {import('mqtt').ReconnectEvent[]} */
 const events = [];
 
-/** @param {Readonly<{ payload: Readonly<{ toString(): string }> }>} message */
+/** @param {Readonly<{ qos: number }>} message */
+const checkQos = ({ qos }) => {
+  if (qos !== 2) throw new Error('The broker delivered a QoS 2 publication at QoS ' + String(qos));
+};
+/** @param {Readonly<{ qos: number, payload: Readonly<{ toString(): string }> }>} message */
 const onPeerMessage = (message) => {
+  checkQos(message);
   peerReceived.push(message.payload.toString());
 };
 // The handler calls for the payload 'held' stay pending until the check settles them.
 /** @type {{ readonly resolve: () => void, readonly reject: (reason: Readonly<Error>) => void }[]} */
 const held = [];
-/** @param {Readonly<{ payload: Readonly<{ toString(): string }>, dup: boolean }>} message */
+/** @param {Readonly<{ qos: number, payload: Readonly<{ toString(): string }>, dup: boolean }>} message */
 const onClientMessage = async (message) => {
+  checkQos(message);
   const payload = message.payload.toString();
   clientReceived.push({ payload, dup: message.dup });
   if (payload !== 'held') return;
@@ -118,16 +124,12 @@ const onClientMessage = async (message) => {
     });
   });
 };
-const unexpectedQosOne = () => {
-  throw new Error('The broker delivered a QoS 2 publication at QoS 1');
-};
 
 const peer = await createTcpClient({
   host,
   port: brokerPort,
   clientId: `packed-qos2-peer-${process.pid}`,
-  onQosOneMessage: unexpectedQosOne,
-  onQosTwoMessage: onPeerMessage,
+  onMessage: onPeerMessage,
 }).connect();
 const client = createReconnectingClient(
   createTcpClient,
@@ -139,8 +141,7 @@ const client = createReconnectingClient(
     outboundTopicAliasMaximum: 1,
     // The broker then finishes one inbound exchange before the next, so the proxy sees them in a fixed order.
     receiveMaximum: 1,
-    onQosOneMessage: unexpectedQosOne,
-    onQosTwoMessage: onClientMessage,
+    onMessage: onClientMessage,
   },
   {
     resume: true,
@@ -330,17 +331,17 @@ try {
 
   // A broker session that another process left behind holds a QoS 2 subscription. A new session state holds no
   // session, so the client closes the connection when the broker resumes one (MQTT-3.2.2-4). A client that adopts the
-  // session needs both handlers, because no packet tells it at which QoS the broker delivers. The message that the
+  // session needs onMessage, because no packet tells it at which QoS the broker delivers. The message that the
   // broker queued in between then reaches its handler.
   const leftBehind = { host, port: brokerPort, clientId: `packed-qos2-left-${process.pid}`, sessionExpiryInterval: 60 };
-  const owner = await createTcpClient({ ...leftBehind, onQosOneMessage() {}, onQosTwoMessage() {} }).connect();
+  const owner = await createTcpClient({ ...leftBehind, onMessage() {} }).connect();
   assert.deepEqual(await owner.subscribe(`${topic}/left/#`, { qos: 2 }), { grantedQos: 2, reasonCode: 2 });
   await owner.disconnect();
   await assert.rejects(createTcpClient({ ...leftBehind, cleanStart: false, sessionState: createSessionState() }).connect(), {
     code: 'ERR_MQTT_SESSION_MISSING',
   });
   const adopting = { ...leftBehind, cleanStart: false, sessionState: createSessionState(), adoptBrokerSession: true };
-  await assert.rejects(createTcpClient({ ...adopting, onQosOneMessage() {} }).connect(), { code: 'ERR_MQTT_INVALID_ARGUMENT' });
+  await assert.rejects(createTcpClient(adopting).connect(), { code: 'ERR_MQTT_INVALID_ARGUMENT' });
   await peer.publish(`${topic}/left/a`, 'queued for the next process', { qos: 2 });
   /** @type {string[]} */
   const adopted = [];
@@ -350,8 +351,7 @@ try {
   };
   const successor = await createTcpClient({
     ...adopting,
-    onQosOneMessage() {},
-    onQosTwoMessage: onAdopted,
+    onMessage: onAdopted,
   }).connect();
   assert.equal(successor.connection.sessionPresent, true);
   await waitFor(() => adopted.length === 1);
@@ -363,8 +363,7 @@ try {
   const subscriber = await createTcpClient({
     ...leftBehind,
     sessionState: known,
-    onQosOneMessage() {},
-    onQosTwoMessage() {},
+    onMessage() {},
   }).connect();
   await subscriber.subscribe(`${topic}/left/#`, { qos: 2 });
   await subscriber.disconnect();

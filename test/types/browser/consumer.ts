@@ -8,7 +8,7 @@ const namedOptions: BrowserClientOptions = {
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler writes into the delivered payload on purpose, to check that the published browser types keep the consumer's bytes writable. A read-only parameter type would be false and would remove that check.
   onMessage(message) {
     const bytes: Uint8Array = message.payload;
-    const qualityOfService: 0 = message.qos;
+    const qualityOfService: 0 | 1 | 2 = message.qos;
     bytes[0] = qualityOfService;
   },
 };
@@ -97,8 +97,7 @@ export const adoptingBrowser = createReconnectingClient(
     cleanStart: false,
     sessionExpiryInterval: 600,
     adoptBrokerSession: true,
-    onQosOneMessage() {},
-    onQosTwoMessage() {},
+    onMessage() {},
   },
   { resume: true },
 );

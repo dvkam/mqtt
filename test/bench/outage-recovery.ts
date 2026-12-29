@@ -151,7 +151,7 @@ const observer = await createTcpClient({
   port: brokerPort,
   clientId: clientId + '-observer',
   receiveMaximum: 1000,
-  onQosOneMessage({ payload }: Readonly<{ payload: Readonly<{ readUInt32BE: (offset: number) => number }> }>) {
+  onMessage({ payload }: Readonly<{ payload: Readonly<{ readUInt32BE: (offset: number) => number }> }>) {
     const reading = payload.readUInt32BE(0);
     if (arrivals.has(reading)) {
       duplicates++;

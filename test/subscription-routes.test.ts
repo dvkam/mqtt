@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest';
 import { portablePlatform } from '../src/portablePlatform.js';
-import type { SubscriptionHandler, SubscriptionMessage } from '../src/session.js';
+import type { MessageHandler, ReceivedMessage } from '../src/session.js';
 import { deliverTo, matchesTopic, routeTarget, SubscriptionRoutes, type RouteTarget } from '../src/subscriptionRoutes.js';
 
 // MQTT 5 section 4.7. The examples of the specification come first.
@@ -251,7 +251,7 @@ describe('the routes of a session', () => {
 });
 
 describe('a message for several handlers', () => {
-  const message = (): SubscriptionMessage => ({
+  const message = (): ReceivedMessage => ({
     cmd: 'publish',
     topic: 'a',
     payload: Uint8Array.of(1, 2),
@@ -261,7 +261,7 @@ describe('a message for several handlers', () => {
     retain: false,
   });
 
-  function routesFor(...callbacks: readonly SubscriptionHandler[]) {
+  function routesFor(...callbacks: readonly MessageHandler[]) {
     const routes = new SubscriptionRoutes();
     for (const [index, callback] of callbacks.entries())
       routes.subscribe(['a', '+', '#'][index] ?? '', routeTarget(callback, portablePlatform.bytes), true)?.settle(true);
@@ -271,7 +271,7 @@ describe('a message for several handlers', () => {
   test('no handler sees what another one wrote', async () => {
     const seen: unknown[] = [];
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler writes `received` on purpose, to check that no other handler sees the change. A read-only parameter type would be false and would remove that check.
-    const change: SubscriptionHandler = (received) => {
+    const change: MessageHandler = (received) => {
       seen.push([received.topic, [...received.payload], [...(received.correlationData ?? [])]]);
       received.topic = 'changed';
       received.payload.fill(9);
@@ -282,7 +282,7 @@ describe('a message for several handlers', () => {
   });
 
   test('a single handler gets the bytes without a copy', () => {
-    const received = vi.fn<SubscriptionHandler>();
+    const received = vi.fn<MessageHandler>();
     const sent = message();
     void deliverTo(routesFor(received).matched, sent);
     expect(received.mock.calls[0]?.[0].payload).toBe(sent.payload);

@@ -20,7 +20,7 @@ function reconnecting(
   const events: ReconnectEvent[] = [];
   const client = createReconnectingClient(
     (options: ReadonlyDeep<ByteClientOptions>) => createTransportClient(transport, options),
-    { clientId: 'reconnect', onQosOneMessage() {}, ...factory },
+    { clientId: 'reconnect', onMessage() {}, ...factory },
     {
       random: () => 0,
       ...reconnect,
@@ -566,7 +566,7 @@ test('stops after a handler rethrew ERR_MQTT_CAPACITY', async () => {
   const peer = broker();
   const rethrown = new MqttError('ERR_MQTT_CAPACITY', 'full');
   const handlers = {
-    onQosOneMessage() {
+    onMessage() {
       throw rethrown;
     },
   };
@@ -587,7 +587,7 @@ test.each([0, 1] as const)('retries after a QoS %i handler threw a value that is
     // An abort reason can be any value, and the signal throws it as it is.
     AbortSignal.abort('store failed').throwIfAborted();
   };
-  const { client, events } = reconnecting(peer.transport, {}, { onMessage: fail, onQosOneMessage: fail });
+  const { client, events } = reconnecting(peer.transport, {}, { onMessage: fail });
   await client.session();
   peer.connections[0]?.deliver(qos === 0 ? { ...publication, qos } : { ...publication, qos, messageId: 1 });
   await vi.advanceTimersByTimeAsync(0);

@@ -43,7 +43,7 @@ test.each([false, true])('handlers and observers have no receiver, with fallback
       clientId: 'receiver',
       onDiagnostic,
       onSessionEnd,
-      ...(fallback ? { onUnhandledMessage: handler } : { onMessage: handler, onQosOneMessage: handler, onQosTwoMessage: handler }),
+      ...(fallback ? { onMessage: handler } : { onMessage: handler }),
     },
     { onReconnect },
   );

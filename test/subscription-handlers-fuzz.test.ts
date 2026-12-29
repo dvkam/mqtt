@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import type { ByteInbound, ByteTransport } from '../src/byteTransport.js';
 import { encodePacket, PacketDecoder, type ClientPacket } from '../src/codec.js';
 import { createTransportClient } from '../src/portableClient.js';
-import type { SubscriptionMessage } from '../src/session.js';
+import type { ReceivedMessage } from '../src/session.js';
 import { matchesTopic } from '../src/subscriptionRoutes.js';
 import type { ReadonlyBytes, ReadonlyDeep } from '../src/util/bytes.js';
 import { settle } from './experiments/exchange-broker.js';
@@ -90,7 +90,7 @@ async function walk(seed: number, mode: CopyMode, plain: boolean): Promise<Outco
 
   const messages: Message[] = [];
   const text = new TextDecoder();
-  const receive = (handler: Readonly<Handler> | undefined, received: ReadonlyDeep<SubscriptionMessage>): void => {
+  const receive = (handler: Readonly<Handler> | undefined, received: ReadonlyDeep<ReceivedMessage>): void => {
     const message = messages[Number(text.decode(received.payload))];
     if (message === undefined) violations.push('unknown message');
     message?.calls.push(handler?.name ?? 'options');
@@ -98,14 +98,13 @@ async function walk(seed: number, mode: CopyMode, plain: boolean): Promise<Outco
     if (handler.ended) violations.push(handler.name + ' was called after its subscription ended');
     if (!matchesTopic(handler.filter, received.topic)) violations.push(handler.name + ' does not match ' + received.topic);
   };
-  const onMessage = (message: ReadonlyDeep<SubscriptionMessage>): void => {
+  const onMessage = (message: ReadonlyDeep<ReceivedMessage>): void => {
     receive(undefined, message);
   };
   const session = await createTransportClient(transport, {
     clientId: 'seeded',
     receiveMaximum: 65_535,
     onMessage,
-    onQosOneMessage: onMessage,
   }).connect();
 
   const handlers: Handler[] = [];
@@ -135,7 +134,7 @@ async function walk(seed: number, mode: CopyMode, plain: boolean): Promise<Outco
       session
         .subscribe(filter, {
           qos: below(2) === 0 ? 0 : 1,
-          async onMessage(message: ReadonlyDeep<SubscriptionMessage>) {
+          async onMessage(message: ReadonlyDeep<ReceivedMessage>) {
             receive(handler, message);
             if (slow) await settle();
           },

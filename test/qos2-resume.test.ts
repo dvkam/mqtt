@@ -23,7 +23,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-type Options = Readonly<Pick<ByteClientOptions, 'cleanStart' | 'onQosOneMessage' | 'onQosTwoMessage'>>;
+type Options = Readonly<Pick<ByteClientOptions, 'cleanStart' | 'onMessage'>>;
 
 function connect(transport: Readonly<ByteTransport>, sessionState: SessionState, options: Options = {}) {
   const ends: SessionEnd[] = [];
@@ -384,7 +384,7 @@ test('the reconnecting client restores a QoS 2 subscription and rejects an inval
   const peer = exchangeBroker();
   const client = createReconnectingClient<ByteClientOptions>(
     createTransportClient.bind(undefined, peer.transport),
-    { clientId: 'resume', onQosOneMessage() {}, onQosTwoMessage() {} },
+    { clientId: 'resume', onMessage() {} },
     { subscriptions: [{ topic: 'a', qos: 2 }] },
   );
   await client.session();
@@ -406,8 +406,7 @@ function receiver(): { delivered: string[]; handlers: Options } {
   return {
     delivered,
     handlers: {
-      onQosOneMessage() {},
-      onQosTwoMessage(message: Readonly<{ messageId: number; dup: boolean }>) {
+      onMessage(message: Readonly<{ messageId?: number; dup: boolean }>) {
         delivered.push(`${String(message.messageId)}${message.dup ? ' dup' : ''}`);
       },
     },
@@ -506,8 +505,7 @@ test('a handler that failed does not store the identifier, so the resumed sessio
   const sessionState = createSessionState();
   const { delivered, handlers } = receiver();
   await connect(peer.transport, sessionState, {
-    onQosOneMessage() {},
-    onQosTwoMessage() {
+    onMessage() {
       throw new Error('store failed');
     },
   }).connecting;
@@ -528,8 +526,7 @@ test('a handler that finishes after its connection ended keeps the identifier fo
   const { delivered, handlers } = receiver();
   let finish: () => void = () => {};
   await connect(peer.transport, sessionState, {
-    onQosOneMessage() {},
-    async onQosTwoMessage() {
+    async onMessage() {
       await new Promise<void>((resolve) => {
         finish = resolve;
       });
@@ -560,8 +557,7 @@ function lateHandler() {
   });
   first.catch(() => {});
   const handlers: Options = {
-    onQosOneMessage() {},
-    async onQosTwoMessage({ topic, messageId, dup }: Readonly<{ topic: string; messageId: number; dup: boolean }>) {
+    async onMessage({ topic, messageId, dup }: Readonly<{ topic: string; messageId?: number; dup: boolean }>) {
       calls.push(`${topic} id ${String(messageId)}${dup ? ' dup' : ''}`);
       if (calls.length === 1) await first;
     },

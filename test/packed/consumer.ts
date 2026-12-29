@@ -6,8 +6,7 @@ import {
   type ConnectionInfo,
   type DiagnosticObserver,
   type DisconnectOptions,
-  type NodeQosOneMessage,
-  type NodeQosTwoMessage,
+  type NodeMessage,
   type ReconnectEvent,
   type SessionEnd,
   type SubscribeResult,
@@ -37,34 +36,23 @@ export type PackedInboundTakesReadonlyBytes = RequireTrue<
   Parameters<Parameters<ByteTransport['open']>[0]['bytes']>[0] extends import('mqtt').ReadonlyBytes ? true : false
 >;
 export type PackedReadonlyBytesAcceptsBuffer = RequireTrue<Buffer extends import('mqtt').ReadonlyBytes ? true : false>;
-export type PackedQosIsZero = RequireTrue<Received['qos'] extends 0 ? true : false>;
+export type PackedMessageCoversEveryQos = RequireTrue<0 | 1 | 2 extends Received['qos'] ? true : false>;
 export type PackedMessageIsFlat = RequireFalse<'properties' extends keyof Received ? true : false>;
 export type PackedMessageNamesItsProperties = RequireTrue<Received extends import('mqtt').MessageProperties ? true : false>;
 export type PackedUserPropertiesAreOrderedPairs = RequireTrue<
   NonNullable<Received['userProperties']> extends readonly import('mqtt').UserProperty[] ? true : false
 >;
-type NodeQosOne = Parameters<NonNullable<import('mqtt').TcpClientOptions['onQosOneMessage']>>[0];
-type BrowserQosOne = Parameters<NonNullable<import('mqtt/browser').BrowserClientOptions['onQosOneMessage']>>[0];
-export type NodeQosOnePayloadIsSpecific = RequireFalse<IsAny<NodeQosOne['payload']>>;
-export type NodeQosOnePayloadIsBuffer = RequireTrue<NodeQosOne['payload'] extends Buffer ? true : false>;
-export type BrowserQosOnePayloadIsSpecific = RequireFalse<IsAny<BrowserQosOne['payload']>>;
-export type BrowserQosOnePayloadIsBytes = RequireTrue<BrowserQosOne['payload'] extends Uint8Array ? true : false>;
-export type QosOneHasIdentifier = RequireTrue<(NodeQosOne | BrowserQosOne)['messageId'] extends number ? true : false>;
-export type QosOneIsOne = RequireTrue<(NodeQosOne | BrowserQosOne)['qos'] extends 1 ? true : false>;
-export type NodeQosOneCallbackUsesNamedMessage = RequireTrue<NodeQosOne extends NodeQosOneMessage ? true : false>;
-export type NamedNodeQosOneMatchesCallback = RequireTrue<NodeQosOneMessage extends NodeQosOne ? true : false>;
-type NodeQosTwo = Parameters<NonNullable<import('mqtt').TcpClientOptions['onQosTwoMessage']>>[0];
-type BrowserQosTwo = Parameters<NonNullable<import('mqtt/browser').BrowserClientOptions['onQosTwoMessage']>>[0];
-export type NodeQosTwoPayloadIsBuffer = RequireTrue<NodeQosTwo['payload'] extends Buffer ? true : false>;
-export type BrowserQosTwoPayloadIsSpecific = RequireFalse<IsAny<BrowserQosTwo['payload']>>;
-export type BrowserQosTwoPayloadIsBytes = RequireTrue<BrowserQosTwo['payload'] extends Uint8Array ? true : false>;
-export type QosTwoHasIdentifier = RequireTrue<(NodeQosTwo | BrowserQosTwo)['messageId'] extends number ? true : false>;
-export type QosTwoIsTwo = RequireTrue<(NodeQosTwo | BrowserQosTwo)['qos'] extends 2 ? true : false>;
-export type NodeQosTwoCallbackUsesNamedMessage = RequireTrue<NodeQosTwo extends NodeQosTwoMessage ? true : false>;
-export type NamedNodeQosTwoMatchesCallback = RequireTrue<NodeQosTwoMessage extends NodeQosTwo ? true : false>;
-export type BrowserQosTwoUsesNamedMessage = RequireTrue<
-  BrowserQosTwo extends import('mqtt/browser').BrowserQosTwoMessage ? true : false
+type BrowserReceived = Parameters<NonNullable<import('mqtt/browser').BrowserClientOptions['onMessage']>>[0];
+export type BrowserPayloadIsSpecific = RequireFalse<IsAny<BrowserReceived['payload']>>;
+export type BrowserPayloadIsBytes = RequireTrue<BrowserReceived['payload'] extends Uint8Array ? true : false>;
+export type NodeCallbackUsesNamedMessage = RequireTrue<Received extends NodeMessage ? true : false>;
+export type NamedNodeMessageMatchesCallback = RequireTrue<NodeMessage extends Received ? true : false>;
+export type BrowserCallbackUsesNamedMessage = RequireTrue<
+  BrowserReceived extends import('mqtt/browser').BrowserMessage ? true : false
 >;
+type Acknowledged = Extract<Received | BrowserReceived, { qos: 1 | 2 }>;
+export type AcknowledgedMessageHasIdentifier = RequireTrue<Acknowledged['messageId'] extends number ? true : false>;
+export type AcknowledgedMessageCoversBothLevels = RequireTrue<1 | 2 extends Acknowledged['qos'] ? true : false>;
 export type SubscribeGrantsUpToQosTwo = RequireTrue<0 | 1 | 2 extends SubscribeResult['grantedQos'] ? true : false>;
 type Uncertain = NonNullable<Extract<SessionEnd, { kind: 'error' }>['uncertain']>[number];
 export type UncertainNamesItsQos = RequireTrue<Uncertain['qos'] extends 1 | 2 ? true : false>;

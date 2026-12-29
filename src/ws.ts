@@ -7,7 +7,7 @@ export type {
   ConnectionInfo,
   PublishResult,
   SubscribeResult,
-  SubscriptionHandler,
-  SubscriptionMessage,
+  MessageHandler,
+  ReceivedMessage,
   UnsubscribeResult,
 } from './session.js';

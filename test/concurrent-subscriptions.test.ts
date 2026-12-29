@@ -74,7 +74,7 @@ test('correlates concurrent subscriptions by identifier and kind while ping stay
 });
 
 test('returns the broker grant and metadata when it downgrades a QoS 1 subscription', async () => {
-  const broker = await peer({ onQosOneMessage() {} });
+  const broker = await peer({ onMessage() {} });
   const acknowledged = broker.client.subscribe('sensor', { qos: 1 });
   const userProperties: [string, string][] = [
     ['origin', 'broker'],
@@ -98,7 +98,7 @@ test('returns the broker grant and metadata when it downgrades a QoS 1 subscript
 });
 
 test('the first matched acknowledgment owns the exchange before its grant getter can reenter', async () => {
-  const broker = await peer({ onQosOneMessage() {} });
+  const broker = await peer({ onMessage() {} });
   const result = broker.client.subscribe('sensor', { qos: 1 });
   const granted = [0];
   Object.defineProperty(granted, 0, {

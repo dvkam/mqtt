@@ -12,8 +12,8 @@ import {
   type NativeWriteLimits,
 } from './nativeWriteBudget.js';
 import {
-  acknowledgedQos,
   connectPortable,
+  hasHandler,
   resolveKeepAlive,
   resolveReceiveMaximum,
   type PacketTransport,
@@ -92,9 +92,9 @@ export interface SessionOptions {
    * Pass a state from `createSessionState()` or a previous connection. Without one, a positive effective Session
    * Expiry Interval makes the client create a state in memory and expose it on the factory and session. A connection
    * with Clean Start false that the broker answers with Session Present true continues the exchanges before any new
-   * publication. The state also records the highest QoS at which
-   * the broker can deliver to the session. A connection with Clean Start false needs the handlers for that QoS, and
-   * `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens without them.
+   * publication. The state also records whether the
+   * broker can deliver to the session at QoS 1 or QoS 2. A connection with Clean Start false then needs `onMessage`, and
+   * `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens without it.
    */
   sessionState?: SessionState;
   /**
@@ -102,8 +102,7 @@ export interface SessionOptions {
    * Present true for a state without a session ends the connection with `ERR_MQTT_SESSION_MISSING` (MQTT-3.2.2-4). Set
    * it when a new process or a reloaded page has to keep the subscriptions and the queued messages of a session that an
    * earlier one opened. The broker can hold a subscription at any QoS then, so `connect()` rejects with
-   * `ERR_MQTT_INVALID_ARGUMENT` before the transport opens unless the client has `onUnhandledMessage`, or both
-   * `onQosOneMessage` and `onQosTwoMessage`. The state starts empty, so it knows nothing of the exchanges the earlier one left open. A
+   * `ERR_MQTT_INVALID_ARGUMENT` before the transport opens unless the client has `onMessage`. The state starts empty, so it knows nothing of the exchanges the earlier one left open. A
    * QoS 2 publication that gets the Packet Identifier of one of them is answered by the broker and never delivered, and
    * an inbound QoS 2 message whose handler already ran can reach the handler again. Without a `sessionExpiryInterval`
    * above 0 the broker ends the adopted session when the connection closes. With Clean Start true the option has no
@@ -131,7 +130,7 @@ function checkConnectString(value: unknown, name: 'clientId' | 'username'): void
 function captureSessionOptions(
   options: Readonly<SessionOptions>,
   clientId: string,
-  acknowledged: 0 | 1 | 2,
+  handlesMessages: boolean,
 ): Readonly<{
   cleanStart: boolean;
   sessionExpiryInterval: number | undefined;
@@ -175,22 +174,17 @@ function captureSessionOptions(
   // The broker delivers to the subscriptions of a resumed session, so the handlers for them have to exist before the first
   // PUBLISH arrives. MQTT has no answer that makes the broker keep a message for later: a PUBACK or PUBREC with an error
   // code ends the delivery (MQTT-4.4.0-2). Clean Start true makes the broker discard those subscriptions. Nothing tells
-  // the client what an adopted session holds, so it needs both handlers. An empty `clientId` is left to `claim`.
-  if (!cleanStart && adoptBrokerSession && clientId !== '' && binding?.holdsSession() === false && acknowledged < 2)
+  // the client what an adopted session holds, so it needs the handler. An empty `clientId` is left to `claim`.
+  if (!cleanStart && adoptBrokerSession && clientId !== '' && binding?.holdsSession() === false && !handlesMessages)
     throw new MqttError(
       'ERR_MQTT_INVALID_ARGUMENT',
-      'MQTT adoptBrokerSession needs onQosTwoMessage and onQosOneMessage, or onUnhandledMessage, because the session can hold a subscription at any QoS',
+      'MQTT adoptBrokerSession needs onMessage, because the session can hold a subscription at any QoS',
     );
   const deliveryQos = cleanStart ? 0 : (binding?.deliveryQos() ?? 0);
-  if (deliveryQos > acknowledged)
+  if (deliveryQos > 0 && !handlesMessages)
     throw new MqttError(
       'ERR_MQTT_INVALID_ARGUMENT',
-      'MQTT session can hold a QoS ' +
-        String(deliveryQos) +
-        ' subscription, which needs ' +
-        (deliveryQos === 2
-          ? 'onQosTwoMessage and onQosOneMessage, or onUnhandledMessage'
-          : 'onQosOneMessage or onUnhandledMessage'),
+      `MQTT session can hold a QoS ${String(deliveryQos)} subscription, which needs onMessage`,
     );
   const session = binding?.claim(clientId, cleanStart);
   if (session instanceof MqttError) throw session;
@@ -241,7 +235,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   onSessionState: (state: SessionState) => void,
 ): Promise<ClientSession<Bytes>> {
   const { name, supportsSharedSubscriptions = true, supportsPassword = true } = transport;
-  const { clientId, onDiagnostic, onSessionEnd, onQosOneMessage, onQosTwoMessage, onUnhandledMessage, signal } = options;
+  const { clientId, onDiagnostic, onSessionEnd, onMessage, signal } = options;
   const isAborted = (): boolean => signal?.aborted === true;
   const abortReason = () => {
     const reason: unknown = signal?.reason;
@@ -276,11 +270,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
     password = supportsPassword ? capturePassword(options.password) : undefined;
     will = captureWill(options.will);
     aliasMaximum = resolveOutboundTopicAliasMaximum(options.outboundTopicAliasMaximum);
-    sessionOptions = captureSessionOptions(
-      options,
-      clientId,
-      acknowledgedQos({ onQosOneMessage, onQosTwoMessage, onUnhandledMessage }),
-    );
+    sessionOptions = captureSessionOptions(options, clientId, hasHandler(onMessage));
   } catch (error) {
     if (isAborted()) throw abortReason();
     throw invalidOption(error, 'Invalid MQTT connection option');
@@ -488,15 +478,12 @@ async function connectOverBytes<Bytes extends Uint8Array>(
           ...sessionOptions,
           onSessionState,
           toBytes: platform.bytes,
-          onMessage: options.onMessage,
+          onMessage,
           onDiagnostic,
           onSessionEnd,
           ...publicationLimits,
           ...subscriptionLimits,
           timeoutMs,
-          onQosOneMessage,
-          onQosTwoMessage,
-          onUnhandledMessage,
         },
         acceptConnection,
       );

@@ -179,8 +179,7 @@ test.each(
         : await startWebSocketPacketPeer('fixed-reply', response);
     const controller = new AbortController();
     const onMessage = vi.fn<(packet: unknown) => void>();
-    const onQosOneMessage = vi.fn<(packet: unknown) => void>();
-    const options = { clientId: 'publish-strings', timeoutMs: 1000, signal: controller.signal, onMessage, onQosOneMessage };
+    const options = { clientId: 'publish-strings', timeoutMs: 1000, signal: controller.signal, onMessage };
     try {
       const factory =
         'host' in peer
@@ -192,7 +191,6 @@ test.each(
       const failure = await client.ping().catch((reason: unknown) => reason);
       expect(failure).toMatchObject({ code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x81, fatal: true });
       expect(onMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ topic: 'b' }));
-      expect(onQosOneMessage).not.toHaveBeenCalled();
       await expect(client.ping()).rejects.toBe(failure);
       await expect.poll(peer.connections).toBe(0);
       expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
@@ -259,8 +257,7 @@ test.each(adapters.flatMap((adapter) => [0, 1].map((qos) => ({ adapter, qos })))
         ? await startTcpPacketPeer('fixed-reply', response)
         : await startWebSocketPacketPeer('fixed-reply', response);
     const onMessage = vi.fn<(packet: unknown) => void>();
-    const onQosOneMessage = vi.fn<(packet: unknown) => void>();
-    const options = { clientId: 'publish-string-controls', timeoutMs: 1000, onMessage, onQosOneMessage };
+    const options = { clientId: 'publish-string-controls', timeoutMs: 1000, onMessage };
     try {
       const factory =
         'host' in peer
@@ -270,11 +267,8 @@ test.each(adapters.flatMap((adapter) => [0, 1].map((qos) => ({ adapter, qos })))
             : createWebSocketClient({ ...peer, ...options });
       const client = await factory.connect();
       await client.ping();
-      const received = qos === 0 ? onMessage : onQosOneMessage;
-      const other = qos === 0 ? onQosOneMessage : onMessage;
-      expect(received).toHaveBeenCalledTimes(1);
-      expect(other).not.toHaveBeenCalled();
-      const packet = received.mock.calls[0]?.[0];
+      expect(onMessage).toHaveBeenCalledTimes(1);
+      const packet = onMessage.mock.calls[0]?.[0];
       if (typeof packet !== 'object' || packet === null || !('payload' in packet) || !(packet.payload instanceof Uint8Array))
         throw new Error('Expected publication bytes');
       expect([...packet.payload]).toEqual(payload);

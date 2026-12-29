@@ -6,7 +6,7 @@
 \* Source: src/portable.ts (receiveQosOne, deliver, deliverQosOne, advanceInbound, startInbound, disconnect, fail)
 \* Tests: test/qos1-inbound.test.ts, test/receive-maximum.test.ts
 \* Mapping: Accept is receiveConnack accepting the CONNACK. Activate is open setting activation to active. Receive is
-\* receiveQosOne. Start is deliver, called from receiveQosOne or startInbound. HandlerSuccess is onQosOneMessage
+\* receiveQosOne. Start is deliver, called from receiveQosOne or startInbound. HandlerSuccess is onMessage
 \* settling. AckStart is deliverQosOne taking the publication out of the count and writing PUBACK. AckSettled is its
 \* finally block. Stop is disconnect. Fail is fail. HandlerFailure is the catch in deliverQosOne. Publications are
 \* numbered in arrival order. limit is the Receive Maximum, and TLC checks each value from 1 to 3.

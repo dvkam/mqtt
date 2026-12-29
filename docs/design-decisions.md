@@ -398,6 +398,26 @@ Consequences, added by the pull request author:
 - The `refused` event carries QoS 1 only, and the new `dropped` event QoS 2.
 - A client with a handler for QoS 1 accepts a Maximum Packet Size of 4 again, because only a refusing PUBACK takes 5 bytes.
 
+## One `onMessage` handler for every QoS
+
+Decided on 28 December 2026 (UTC). The owner chose the recommended option as one of four changes to make before the API is frozen.
+
+Question: how many message handlers do the client options have? There were four: `onMessage` for QoS 0, `onQosOneMessage`, `onQosTwoMessage` and `onUnhandledMessage` for what the other three left out.
+
+| Option | Trade-off |
+| --- | --- |
+| One `onMessage` that receives every QoS (chosen, recommended) | One option to learn, and it is the same type as the handler of a subscription. A client with it can never refuse or drop a message by mistake. A handler can read `messageId` at any QoS, and it is `undefined` at QoS 0. |
+| Keep the four handlers | Each handler has one literal `qos` in its type. The application has to know which handlers a QoS 2 subscription needs, and a message can still arrive at a QoS without one. |
+
+Reason given: the QoS is a promise between the client and the broker, and most applications process a message in the same way at each level. MQTT.js has one `message` event, Paho has one `messageArrived` callback, and the HiveMQ client for Java has one stream for all messages. None of them has a handler for each QoS.
+
+Consequences, added by the pull request author:
+
+- A subscription at QoS 1 or QoS 2 needs `onMessage` in the client options. This stays true for a subscription with its own handler, because the broker can send a message before SUBACK and after UNSUBSCRIBE (MQTT 5 sections 3.8.4 and 3.10.4).
+- The client awaits the handler before the acknowledgment at QoS 1 and QoS 2, and it does not wait at QoS 0, as before. At QoS 0 the broker expects no answer, and the client has no way to slow the broker down.
+- `SubscriptionHandler` and `SubscriptionMessage` are now `MessageHandler` and `ReceivedMessage`. `NodeMessage` and `BrowserMessage` name a received message of any QoS. The four types for one QoS on one platform are gone.
+- `MessageHandler` is a union of two function types, one that returns `void` and one that returns a promise. TypeScript then accepts `message => list.push(message)`, which the return type `void | Promise<void>` would refuse.
+
 ## The session journal is a segment of checksummed commit frames
 
 Written on 28 November 2026 (UTC), for [#14](https://github.com/dvkam/mqtt/issues/14). A design for the session journal was written in a working session, with options and a recommendation for each choice, and the pull requests for #14 follow it. The options below were not put to the owner as a question. The pull request author chose among them, and the owner has not accepted them yet. Status: in the pull request for `feat/journal-format`, not merged when this entry was written. That pull request adds the format and its recovery rules as functions over bytes. Nothing reads or writes a file yet, and no entry point exports the module.
@@ -511,6 +531,8 @@ Question: how does an application receive QoS 2 messages?
 | A new `onQosTwoMessage` handler with a `QosTwoMessage` type (chosen) | It mirrors `onQosOneMessage`, so each handler has one literal `qos` and existing callers change nothing. A QoS 2 subscription also delivers QoS 1 publications at QoS 1, so `subscribe(topic, { qos: 2 })` requires both handlers and rejects otherwise. |
 | One handler for QoS 1 and QoS 2 | One option to set, but `onQosOneMessage` promises `qos: 1` in its type, so widening it breaks callers, and a second combined handler would give QoS 1 two ways in. |
 | Require only `onQosTwoMessage` for a QoS 2 subscription | Fewer options for a caller whose publishers all use QoS 2. A QoS 1 publication on that subscription would then get no PUBACK, and with Receive Maximum 1 it would block every later QoS 1 and QoS 2 delivery. |
+
+Update, 28 December 2026: the entry "One `onMessage` handler for every QoS" replaces this choice.
 
 Reason given by the pull request author: the separate handler keeps the public types exact and adds no break, and the two-handler rule fails at `subscribe` instead of stalling the broker later.
 

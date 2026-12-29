@@ -1,6 +1,6 @@
 import type { BytePlatform } from './bytePlatform.js';
 import type { PublishMessage } from './messageProperties.js';
-import type { SubscriptionHandler, SubscriptionMessage } from './session.js';
+import type { MessageHandler, ReceivedMessage } from './session.js';
 import type { ReadonlyDeep } from './util/bytes.js';
 
 const plus = 0x2b;
@@ -38,7 +38,7 @@ function topicFilter(filter: string): string {
 /** Hands a message to one handler. `last` says that no other handler gets it, so the handler can own the bytes as they are. */
 export type Deliver = (
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler receives the bytes of `message` as its own writable payload (the handlers in test/types/public-client-types.ts fill it). A read-only parameter type would be false for bytes that are handed on as writable.
-  message: SubscriptionMessage,
+  message: ReceivedMessage,
   last: boolean,
 ) => void | Promise<void>;
 
@@ -50,16 +50,16 @@ export interface RouteTarget {
 
 /** Whether the bytes of `message` already have the type that `toBytes` makes, as in every message of the same platform. */
 function hasBytes<Bytes extends Uint8Array>(
-  message: ReadonlyDeep<SubscriptionMessage>,
+  message: ReadonlyDeep<ReceivedMessage>,
   toBytes: BytePlatform<Bytes>['bytes'],
-): message is SubscriptionMessage<Bytes> {
+): message is ReceivedMessage<Bytes> {
   const { payload, correlationData } = message;
   return toBytes(payload) === payload && (correlationData === undefined || toBytes(correlationData) === correlationData);
 }
 
 /** Give every call of `onMessage` its own message, with bytes that no other handler can change. */
 export function routeTarget<Bytes extends Uint8Array>(
-  onMessage: SubscriptionHandler<Bytes>,
+  onMessage: MessageHandler<Bytes>,
   toBytes: BytePlatform<Bytes>['bytes'],
 ): RouteTarget {
   return {
@@ -69,7 +69,7 @@ export function routeTarget<Bytes extends Uint8Array>(
       // The last handler can own the message itself.
       if (last && hasBytes(message, toBytes)) return onMessage(message);
       const { payload, correlationData, ...fields } = message;
-      const own: SubscriptionMessage<Bytes> = { ...fields, payload: toBytes(last ? payload : new Uint8Array(payload)) };
+      const own: ReceivedMessage<Bytes> = { ...fields, payload: toBytes(last ? payload : new Uint8Array(payload)) };
       if (correlationData !== undefined) own.correlationData = toBytes(last ? correlationData : new Uint8Array(correlationData));
       return onMessage(own);
     },
@@ -253,7 +253,7 @@ export type SessionRoutes = Pick<SubscriptionRoutes, keyof SubscriptionRoutes>;
  * handler still runs.
  */
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handlers receive the bytes of `message` as their own writable payload (the handlers in test/types/public-client-types.ts fill it). A read-only parameter type would be false for bytes that are handed on as writable.
-export function deliverTo(routes: readonly Readonly<Route>[], message: SubscriptionMessage): void | Promise<void> {
+export function deliverTo(routes: readonly Readonly<Route>[], message: ReceivedMessage): void | Promise<void> {
   const [only] = routes;
   if (only !== undefined && routes.length === 1) return only.deliver(message, true);
   const calls: Promise<void>[] = [];

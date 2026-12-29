@@ -1,6 +1,6 @@
 # Handlers for one subscription
 
-`subscribe()` accepts an `onMessage` handler for the messages of that subscription. The handlers in the client options receive every message that no subscription handler takes.
+`subscribe()` accepts an `onMessage` handler for the messages of that subscription. `onMessage` in the client options receives every message that no subscription handler takes.
 
 ```ts
 import { createTcpClient } from 'mqtt';
@@ -9,7 +9,6 @@ const client = await createTcpClient({
   host: 'localhost',
   clientId: 'dashboard',
   onMessage: (message) => console.log('Other message', message.topic),
-  onQosOneMessage: (message) => console.log('Other message', message.topic),
 }).connect();
 
 await client.subscribe('sensors/+/temperature', {
@@ -23,7 +22,7 @@ await client.subscribe('alerts/#', {
 });
 ```
 
-One handler receives the messages of every QoS, and `message.qos` says which one it was. The handlers in the client options still decide the highest QoS that the client can receive. A QoS 1 subscription needs `onQosOneMessage`, and a QoS 2 subscription needs `onQosTwoMessage` too, also when the subscription has its own handler. A message can always reach them, for example after the subscription ended. The one handler [`onUnhandledMessage`](qos1-receive.md#a-message-without-a-handler) can replace all of them.
+A handler receives the messages of every QoS, and `message.qos` says which one it was. A subscription at QoS 1 or QoS 2 needs `onMessage` in the client options too, because a message can always reach that one, for example after the subscription ended. [A message without a handler](qos1-receive.md#a-message-without-a-handler) says what the client does without it.
 
 ## When a handler starts and ends
 
@@ -62,7 +61,7 @@ The client keeps the handler with its filter, whatever the number of subscriptio
 
 ## Handlers and reconnecting
 
-The handlers belong to the MQTT session. A session that the broker resumed delivers to its subscriptions without a new SUBSCRIBE, so a [`sessionState`](reconnect.md#resuming-the-session) keeps the handlers for the next connection. They end when the broker starts a new session. A process that restarts has none, and its messages go to the handlers in the client options until it subscribes again. With `adoptBrokerSession`, the broker can still hold messages with the identifiers of the earlier process. The client then starts its own identifiers at a random number between 1 and 268,435,455, so it is very unlikely that such a message reaches a new handler.
+The handlers belong to the MQTT session. A session that the broker resumed delivers to its subscriptions without a new SUBSCRIBE, so a [`sessionState`](reconnect.md#resuming-the-session) keeps the handlers for the next connection. They end when the broker starts a new session. A process that restarts has none, and its messages go to the handler in the client options until it subscribes again. With `adoptBrokerSession`, the broker can still hold messages with the identifiers of the earlier process. The client then starts its own identifiers at a random number between 1 and 268,435,455, so it is very unlikely that such a message reaches a new handler.
 
 `createReconnectingClient` takes the handler in its subscription list:
 
@@ -71,7 +70,7 @@ import { createReconnectingClient, createTcpClient } from 'mqtt';
 
 const client = createReconnectingClient(
   createTcpClient,
-  { host: 'localhost', clientId: 'worker', onQosOneMessage: handle },
+  { host: 'localhost', clientId: 'worker', onMessage: handle },
   { subscriptions: [{ topic: 'commands/#', qos: 1, onMessage: (message) => run(message) }] },
 );
 ```

@@ -4,7 +4,7 @@ import { createTransportClient, type ByteTransport } from 'mqtt/portable';
 import type { WebSocketOptions } from 'mqtt/websocket';
 import type {
   BrowserClientOptions,
-  BrowserQosOneMessage,
+  BrowserMessage,
   BrowserSession,
   ClientDiagnostic,
   ClientFactory,
@@ -15,7 +15,6 @@ import type {
   PageReturn,
   ConnectionInfo,
   PublishOptions,
-  QosOneMessage,
   SessionEnd,
   SessionEndObserver,
   SubscribeOptions,
@@ -33,15 +32,12 @@ export type BrowserHasNoNodeGlobals = RequireTrue<
 type Received = Parameters<NonNullable<BrowserClientOptions['onMessage']>>[0];
 export type PackedPayloadIsSpecific = RequireFalse<IsAny<Received['payload']>>;
 export type PackedPayloadIsBytes = RequireTrue<Received['payload'] extends Uint8Array ? true : false>;
-type ReceivedQosOne = Parameters<NonNullable<BrowserClientOptions['onQosOneMessage']>>[0];
-export type PackedQosOnePayloadIsSpecific = RequireFalse<IsAny<ReceivedQosOne['payload']>>;
 export type PackedBrowserMessageNamesItsProperties = RequireTrue<
   Received extends import('mqtt/browser').MessageProperties ? true : false
 >;
-export type PackedQosOneMessage = RequireTrue<ReceivedQosOne extends QosOneMessage<Received> ? true : false>;
-export type BrowserQosOneCallbackUsesNamedMessage = RequireTrue<ReceivedQosOne extends BrowserQosOneMessage ? true : false>;
-export type NamedBrowserQosOneMatchesCallback = RequireTrue<BrowserQosOneMessage extends ReceivedQosOne ? true : false>;
-export type PackedQosIsZero = RequireTrue<Received['qos'] extends 0 ? true : false>;
+export type BrowserCallbackUsesNamedMessage = RequireTrue<Received extends BrowserMessage ? true : false>;
+export type NamedBrowserMessageMatchesCallback = RequireTrue<BrowserMessage extends Received ? true : false>;
+export type PackedMessageCoversEveryQos = RequireTrue<0 | 1 | 2 extends Received['qos'] ? true : false>;
 export type PackedSessionIsCommon = RequireTrue<BrowserSession extends ClientSession ? true : false>;
 export type BrowserOwnsTls = RequireTrue<
   Extract<'ca' | 'cert' | 'key' | 'agent', keyof BrowserClientOptions> extends never ? true : false
@@ -68,12 +64,6 @@ const options: BrowserClientOptions = {
   onMessage(message) {
     const bytes: Uint8Array = message.payload;
     bytes[0] = message.qos;
-  },
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `message` is typed `BrowserQosOneMessage`, and `Readonly<BrowserQosOneMessage>` still fails the rule, so the accepted type would be a hand-written list of the members used here, which has to change with every new use of `message`. The deep read-only type in `src/util/bytes.ts` is not part of the published package, which is all this file imports. `BrowserQosOneMessage` is declared in `src/browserClient.ts`.
-  async onQosOneMessage(message) {
-    const bytes: Uint8Array = message.payload;
-    bytes[0] = message.qos;
-    await Promise.resolve();
   },
 };
 export const factory: ClientFactory = createBrowserClient(options);

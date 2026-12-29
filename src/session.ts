@@ -49,37 +49,39 @@ export interface PublishOptions extends PublishProperties {
   signal?: AbortSignal;
 }
 
-/** A message for a subscription handler. It has the QoS the broker delivered it with. */
-export type SubscriptionMessage<Bytes extends Uint8Array = Uint8Array> =
+/** A received PUBLISH. `qos` is the QoS the broker delivered it with, and it tells the three members apart. */
+export type ReceivedMessage<Bytes extends Uint8Array = Uint8Array> =
   | PublishMessage<Bytes>
   | QosOneMessage<PublishMessage<Bytes>>
   | QosTwoMessage<PublishMessage<Bytes>>;
 
 /**
- * Receives the messages of one subscription. Every handler gets its own message, so it may change the fields and the
- * bytes. At QoS 1 and QoS 2 the client acknowledges the message after every handler of it returned or its promise
+ * Receives messages, either of one subscription or, as the client option, those that no subscription handler takes. Every
+ * handler gets its own message, so it may change the fields and the bytes. At QoS 1 and QoS 2 the client acknowledges the message after every handler of it returned or its promise
  * fulfilled. A handler that throws or rejects ends the session at every QoS.
+ *
+ * A function that returns another value, such as `(message) => list.push(message)`, is a handler too. The return type
+ * `void | Promise<void>` would refuse it.
  */
-export type SubscriptionHandler<Bytes extends Uint8Array = Uint8Array> = (
-  this: void,
+export type MessageHandler<Bytes extends Uint8Array = Uint8Array> =
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The application's handler receives `message` as its own message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type in this declaration would be false.
-  message: SubscriptionMessage<Bytes>,
-) => void | Promise<void>;
+  | ((this: void, message: ReceivedMessage<Bytes>) => void)
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The application's handler receives `message` as its own message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type in this declaration would be false.
+  | ((this: void, message: ReceivedMessage<Bytes>) => Promise<void>);
 
 /** Subscribe options. */
 export type SubscribeOptions<Bytes extends Uint8Array = Uint8Array> = SubscriptionFlags & {
   /**
-   * The highest QoS the broker may deliver at. 1 needs an `onQosOneMessage` handler. 2 needs `onQosTwoMessage` and
-   * `onQosOneMessage`, because the broker delivers a QoS 1 publication on a QoS 2 subscription at QoS 1.
-   * `onUnhandledMessage` can replace either of them. Defaults to 0.
+   * The highest QoS the broker may deliver at. 1 and 2 need `onMessage` in the client options, also when this subscription
+   * has its own handler, because the broker can send a message before SUBACK or after UNSUBSCRIBE. Defaults to 0.
    */
   qos?: 0 | 1 | 2;
   /**
-   * Receives the messages of this subscription instead of the handlers in the client options, from the SUBACK until the
-   * UNSUBACK. Those handlers receive every message that no subscription handler takes. A later `subscribe()` with the
+   * Receives the messages of this subscription instead of `onMessage` in the client options, from the SUBACK until the
+   * UNSUBACK. That one receives every message that no subscription handler takes. A later `subscribe()` with the
    * same filter replaces the handler, or removes it when it names none.
    */
-  onMessage?: SubscriptionHandler<Bytes>;
+  onMessage?: MessageHandler<Bytes>;
 };
 export interface DisconnectOptions {
   /** Wait for active QoS 1 and QoS 2 exchanges before writing DISCONNECT. Defaults to true. */

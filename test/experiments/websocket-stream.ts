@@ -122,7 +122,6 @@ function clientOf(kind: Kind, url: string, { receive, abortAfterMs, timeoutMs = 
     clientId: 'stream-comparison-' + kind,
     timeoutMs,
     onMessage: onPayload,
-    onQosOneMessage: onPayload,
     onSessionEnd: (event: Readonly<{ kind: string; error?: unknown }>): void =>
       ended?.(event.kind === 'error' ? outcomeOf(event.error) : event.kind),
     ...(abortAfterMs === undefined ? {} : { signal: AbortSignal.timeout(abortAfterMs) }),

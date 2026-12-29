@@ -2,7 +2,7 @@ import WebSocket from 'ws';
 import { expect, test, vi } from 'vitest';
 import { createWebSocketClient } from '../src/ws.js';
 import { startReceivePeer } from './experiments/receive-peer.js';
-import type { PublishMessage } from '../src/messageProperties.js';
+import type { ReceivedMessage } from '../src/session.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
 
 test.each([0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2_147_483_648, 4_294_967_296])(
@@ -100,7 +100,7 @@ test.each(['exact', 'ws-fragments', 'mqtt-split', 'coalesced'])(
         url: peer.url + '/?mode=' + mode,
         clientId: mode,
         maxWebSocketMessageBytes: mode === 'mqtt-split' ? 4 : mode === 'coalesced' ? 16 : 8,
-        onMessage(packet: ReadonlyDeep<PublishMessage<Buffer>>) {
+        onMessage(packet: ReadonlyDeep<ReceivedMessage<Buffer>>) {
           messages.push(packet.payload.toString());
         },
       }).connect();

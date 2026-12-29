@@ -19,8 +19,7 @@ async function connect(script: Readonly<ExchangeScript> = {}) {
   const peer = exchangeBroker(script);
   const session = await createTransportClient(peer.transport, {
     clientId: 'options',
-    onQosOneMessage: () => {},
-    onQosTwoMessage: () => {},
+    onMessage: () => {},
   }).connect();
   return { session, remote: peer.connection(0) };
 }

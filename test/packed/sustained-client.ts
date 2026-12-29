@@ -1,4 +1,4 @@
-import { createBrowserClient, type BrowserMessage, type SessionEnd } from 'mqtt/browser';
+import { createBrowserClient, type SessionEnd } from 'mqtt/browser';
 import { createMessageQueue } from '../experiments/message-queue.js';
 import { observeBrowserResources } from './sustained-resources.js';
 
@@ -47,17 +47,18 @@ async function runSession(
     keepAlive: 0,
     signal: controller.signal,
     timeoutMs,
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` already has a read-only type with an unknown payload, and the rule still reports it, because the Correlation Data of the message is a writable byte view. The deep read-only type is internal and this file imports only the published package, so the accepted type would be a hand-written copy of the message type.
-    onMessage(packet: Readonly<Omit<BrowserMessage, 'payload'>> & Readonly<{ payload: unknown }>) {
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The queue takes ownership of the message and its payload, which is a writable byte view. A read-only parameter type would be false.
+    onMessage(packet) {
+      const payload: unknown = packet.payload;
       if (packet.topic === 'load/midpoint') midpoint.finish();
       if (packet.topic === 'load/end') ended.finish();
       if (packet.topic !== 'load/data') return;
-      if (!(packet.payload instanceof Uint8Array)) throw new Error('Expected sustained publication bytes');
-      const sequence = packet.payload[0] ?? -1;
+      if (!(payload instanceof Uint8Array)) throw new Error('Expected sustained publication bytes');
+      const sequence = payload[0] ?? -1;
       ordered &&= sequence === received;
       received++;
       checksum += sequence;
-      queue.push({ ...packet, payload: packet.payload });
+      queue.push({ ...packet, payload });
       if (received === 8) started.finish();
     },
     onSessionEnd(event) {
@@ -226,14 +227,15 @@ async function runBatchNetwork(url: string, mode: 'iterator' | 'batch-16') {
       keepAlive: 0,
       signal: controller.signal,
       timeoutMs: 1000,
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` already has a read-only type with an unknown payload, and the rule still reports it, because the Correlation Data of the message is a writable byte view. The deep read-only type is internal and this file imports only the published package, so the accepted type would be a hand-written copy of the message type.
-      onMessage(packet: Readonly<Omit<BrowserMessage, 'payload'>> & Readonly<{ payload: unknown }>) {
+      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The queue takes ownership of the message and its payload, which is a writable byte view. A read-only parameter type would be false.
+      onMessage(packet) {
+        const payload: unknown = packet.payload;
         if (packet.topic === 'load/midpoint') midpoint.finish();
         if (packet.topic === 'load/end') end.finish();
         if (packet.topic !== 'load/data') return;
-        if (!(packet.payload instanceof Uint8Array)) throw new Error('Expected packed batch publication bytes');
+        if (!(payload instanceof Uint8Array)) throw new Error('Expected packed batch publication bytes');
         arrivals[offered++] = performance.now();
-        queue.push({ ...packet, payload: packet.payload });
+        queue.push({ ...packet, payload });
       },
       onSessionEnd(event) {
         if (event.kind === 'disconnect') queue.close();

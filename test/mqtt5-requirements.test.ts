@@ -85,7 +85,7 @@ test('resuming a session does not restore a Topic Alias from the previous connec
 
 test('a zero send quota still allows a ping, a subscription and the acknowledgments of both peers', async () => {
   const peer = exchangeBroker({ connack: () => ({ receiveMaximum: 1 }) });
-  const session = await createTransportClient(peer.transport, { clientId: 'quota', onQosOneMessage() {} }).connect();
+  const session = await createTransportClient(peer.transport, { clientId: 'quota', onMessage() {} }).connect();
   const remote = peer.connection(0);
   const first = session.publish('a', '1', { qos: 2 });
   const second = session.publish('b', '2', { qos: 1 });
@@ -129,8 +129,7 @@ test('a QoS 2 receiver finishes the exchange even with zero Message Expiry Inter
   const peer = exchangeBroker({ connack: () => ({ maximumPacketSize: 4 }) });
   const session = await createTransportClient(peer.transport, {
     clientId: 'receiver',
-    onQosOneMessage() {},
-    onQosTwoMessage() {},
+    onMessage() {},
   }).connect();
   const remote = peer.connection(0);
   // The broker sends a QoS 2 PUBLISH on t, identifier 7, with just the Message Expiry Interval property.
