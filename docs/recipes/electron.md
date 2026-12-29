@@ -145,7 +145,37 @@ On [resume](https://www.electronjs.org/docs/latest/api/power-monitor#event-resum
 
 Electron can deliver two notifications for the same wake. The example ignores another one while the first check is running. A notification after PINGRESP can start a new check. During a planned quit, disconnect before closing the session file.
 
-If the renderer owns a WebSocket, the page can stay visible through system sleep. In the [Linux guest](../system-sleep.md), the renderer lost its connection on suspend and scheduled a retry. The retry timer continued after wake. To skip the rest of that delay, have the main process send a wake notification to the window. Expose a callback through the preload that passes no IPC event or credentials to the page. Run the same `wake()` there with the renderer's client. [Page events](../page-lifecycle.md#system-sleep) alone can miss the return.
+If the renderer owns a WebSocket, the page can stay visible through system sleep. In the [Linux guest](../system-sleep.md), the renderer lost its connection on suspend and scheduled a retry. The retry timer continued after wake. [Page events](../page-lifecycle.md#system-sleep) alone can miss the return.
+
+To skip the rest of that delay, forward the notification from the main process after creating the window.
+
+```js
+function forwardWake() {
+  if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+    window.webContents.send('mqtt:wake');
+  }
+}
+powerMonitor.on('resume', forwardWake);
+window.once('closed', () => powerMonitor.off('resume', forwardWake));
+```
+
+In `preload.cjs`, use the [context bridge](https://www.electronjs.org/docs/latest/api/context-bridge) to expose only a callback and a way to remove it. The wrapper keeps the IPC event in the preload.
+
+```js
+contextBridge.exposeInMainWorld('mqttPower', {
+  onWake(callback) {
+    const listener = () => { callback(); };
+    ipcRenderer.on('mqtt:wake', listener);
+    return () => { ipcRenderer.off('mqtt:wake', listener); };
+  },
+});
+```
+
+In the renderer, define `wake()` and `checking` as in [the main process example](#own-the-session-in-the-main-process), using the renderer's own reconnecting client. Register once and call `stopWatching()` when you dispose of that client.
+
+```js
+const stopWatching = window.mqttPower.onWake(wake);
+```
 
 ## Package the application
 

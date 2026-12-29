@@ -1,5 +1,7 @@
 # MQTT connections after system sleep
 
+This check measured how soon Node and Electron detected a lost MQTT connection and reconnected after a Linux guest woke from system sleep.
+
 Keep the connection in [Electron's main process](recipes/electron.md#wake-after-sleep) when possible. A short sleep left its TCP connection usable in all five runs. A visible renderer lost its WebSocket in all five, without a page lifecycle event. If the renderer owns the connection, pass it the main process wake notification. A wake check also helps when TCP looks open but the broker no longer answers.
 
 ## What was measured
@@ -11,7 +13,9 @@ Node 26.13.0 and Electron 45.8.2 shared one Debian 12 guest in each run. Node us
 
 The tables give milliseconds as the median and the range. Time starts at the guest kernel's ACPI resume, before user code ran. Notice means the first `retrying` event, or `close` in MQTT.js. Connected means the next `connected` event, or `connect` in MQTT.js. The renderer reported the loss before sleep, so its notice column starts at Electron's `suspend` event. All figures include scheduling delays. They describe this guest, relay and broker.
 
-The wake check runs the [guide's function](recipes/electron.md#wake-after-sleep) on [powerMonitor resume](https://www.electronjs.org/docs/latest/api/power-monitor#event-resume) in Electron, on a forwarded notification in its renderer and on [PrepareForSleep(false)](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html) in Node. It starts a pending retry or pings an open session. Timer only means no explicit wake check. Socket errors still reach the client.
+The wake check runs the [guide's function](recipes/electron.md#wake-after-sleep) on [powerMonitor resume](https://www.electronjs.org/docs/latest/api/power-monitor#event-resume) in Electron, on a forwarded notification in its renderer and on [PrepareForSleep(false)](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html) in Node. It starts a pending retry or pings an open session. Socket errors still reach the client in every test.
+
+Compare the **Timer only** rows with **MQTT.js**. Neither client received a wake call in those rows. The **Wake check** rows show the effect of adding that call to `durable-mqtt`. An MQTT.js application can also act on wake. MQTT.js 5.18.1 exposes [`sendPing()`](https://github.com/mqttjs/MQTT.js/blob/v5.18.1/src/lib/client.ts#L3056-L3059) to send PINGREQ and [`reconnect()`](https://github.com/mqttjs/MQTT.js/blob/v5.18.1/src/lib/client.ts#L2288-L2317) to reconnect. The test did not call either method on wake.
 
 ## When the broker closes TCP
 
