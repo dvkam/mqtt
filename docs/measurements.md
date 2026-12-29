@@ -236,7 +236,7 @@ MQTT_TEST_PORT=18882 node "$consumer/bench/batch-delivery.ts"
 
 ### Topic validation allocations
 
-A publish topic cannot contain `+` or `#`. The valid name path now checks string constraints without splitting the topic into levels. Any valid UTF-16 string of at most 21,845 code units fits in 65,535 UTF-8 bytes, so short values skip the temporary encoding. Longer values still check the exact byte length. The tests cover single-level and multi-level wildcards, unpaired surrogates, and the byte boundary for ASCII, two-byte, three-byte, and astral characters.
+A publish topic cannot contain `+` or `#`. The first optimization checked string constraints without splitting the topic into levels. Any valid UTF-16 string of at most 21,845 code units fits in 65,535 UTF-8 bytes, so short values skipped the temporary encoding. Longer values still needed an exact byte count. The tests cover single-level and multi-level wildcards, unpaired surrogates, and the byte boundary for ASCII, two-byte, three-byte, and astral characters.
 
 The focused comparison used the preceding candidate with and without this topic change. The installed in-memory byte writer consumed 500,000 sequential QoS 0 publications per run with a fixed 16-byte payload after 10,000 warmup writes. The fixture counted every publication and checked the full wire vector every 1,024 writes. The paired TCP workload checked 100,000 echoes per run with the same broker configuration as above. Entries are medians of five runs with the range in parentheses. Latencies are in milliseconds.
 
@@ -411,6 +411,28 @@ The table gives median main thread instructions per publish, including kernel wo
 | TCP | 1 | 71,855 | 71,733 | 70,053 | 0.977 | 20/20 |
 
 The packed [QoS 1 benchmark](../test/bench/packed-qos1-qos2.ts) answers during the write. Six alternating pairs of 60,000 publishes after 10,000 warmups gave median rates of 190,159 and 197,183 publishes per second. The paired rate ratio was 1.037 (0.863 to 1.262). Two separate pairs with allocation sampling gave 4,034 and 3,349 bytes per publish. These rates exclude broker and network time.
+
+### Checking and sizing the PUBLISH topic together
+
+On 29 December 2026 the client combined validation of the Topic Name with counting its UTF-8 bytes. The session passes the count to admission and to the PUBLISH encoder. A queued publication keeps that count until its write. The public codec, resends and Topic Alias encoding still check their own input.
+
+On an i7-7500U running Node 26.13.0, three separate processes published 64-byte payloads to `comparison/topic`. Each round used a shuffled order or the reverse of the preceding round. In memory, each client sent 8,192 messages per round in bursts of 32 after 64,000 warmups. The writer returned a settled promise. Over loopback TCP two sets of client processes sent 4,096 messages per round after 32,000 warmups in bursts, or 1,024 after 12,000 warmups one at a time. The peer returned the PUBACKs or PUBRECs of a burst together and did the same for PUBCOMPs.
+
+The table gives median main thread instructions per publish including kernel work. The last columns compare the new build with `95d1a05` in the same round. The peer and the counter scripts are outside the repository.
+
+| Transport | Burst | QoS | `95d1a05` | Identical copy | New build | Median paired ratio | Fewer instructions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Memory | 32 | 0 | 9,124 | 9,204 | 6,988 | 0.766 | 12/12 |
+| Memory | 32 | 1 | 14,342 | 14,364 | 12,203 | 0.850 | 12/12 |
+| TCP | 32 | 0 | 14,875 | 14,925 | 12,891 | 0.873 | 23/24 |
+| TCP | 32 | 1 | 22,000 | 22,897 | 19,984 | 0.901 | 24/24 |
+| TCP | 32 | 2 | 40,113 | 40,286 | 38,846 | 0.962 | 22/24 |
+| TCP | 1 | 0 | 41,420 | 42,548 | 41,418 | 0.938 | 14/20 |
+| TCP | 1 | 1 | 69,836 | 70,509 | 67,901 | 0.967 | 20/20 |
+
+The TCP instruction counts fell most consistently in bursts at QoS 0 and QoS 1. The sequential QoS 0 medians were almost identical. Throughput over TCP varied widely, including between the two unchanged builds. These counts measure work on the client thread and do not predict broker throughput.
+
+In memory with the topic `sensor/Ä/温度/🚀`, the paired instruction ratio was 0.676 at QoS 0 and 0.776 at QoS 1. An earlier trial used a separate ASCII check and a TextEncoder fallback. With that Unicode topic and a 16-byte payload it used 17.7% more instructions than the baseline at QoS 0 and 12.6% more at QoS 1. The client uses the same loop for both kinds of topic.
 
 ### Forwarded and async promises
 

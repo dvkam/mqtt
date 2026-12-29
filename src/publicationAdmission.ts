@@ -114,7 +114,7 @@ export class PublicationAdmission {
    * than the packet limit rejects before the slot and byte checks, because no later retry can send it.
    */
   reserve(
-    topic: string,
+    topicBytes: number,
     payloadBytes: number,
     propertyBytes: number,
     qos: 0 | 1 | 2 = 0,
@@ -123,7 +123,7 @@ export class PublicationAdmission {
     // Only the outbox can place one head behind direct work with a full public wait queue.
     internal?: true,
   ): (() => void) | Waiting {
-    const size = publishSize(utf8Length(topic, this.maximumPacketSize), payloadBytes, propertyBytes, qos);
+    const size = publishSize(topicBytes, payloadBytes, propertyBytes, qos);
     if (size > this.maximumPacketSize) throw oversizedPacket();
     const blocked = wait && this.nativeDrain?.ready(size) === false;
     if (this.stopped) throw this.stopped;

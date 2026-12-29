@@ -44,13 +44,17 @@ function reportPacket(observer: DiagnosticObserver, direction: Direction, comman
 
 export function packetSender<Packet extends Readonly<{ cmd: Command }>, Result>(
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The returned function calls `send` on `transport`, which writes a packet to the connection. The rule accepts only a read-only type, and that would be false for this parameter.
-  transport: { send(packet: Packet, wait?: boolean): Result },
+  transport: { send(packet: Packet, wait?: boolean, topicBytes?: number): Result },
   observer: DiagnosticObserver | undefined,
-): (packet: Packet, wait?: boolean) => Result {
-  if (observer === undefined) return (packet, wait) => (wait === true ? transport.send(packet, true) : transport.send(packet));
-  return (packet, wait) => {
+): (packet: Packet, wait?: boolean, topicBytes?: number) => Result {
+  const send = (packet: Packet, wait?: boolean, topicBytes?: number) => {
+    if (topicBytes !== undefined) return transport.send(packet, wait, topicBytes);
+    return wait === true ? transport.send(packet, true) : transport.send(packet);
+  };
+  if (observer === undefined) return send;
+  return (packet, wait, topicBytes) => {
     const { cmd } = packet;
-    const sent = wait === true ? transport.send(packet, true) : transport.send(packet);
+    const sent = send(packet, wait, topicBytes);
     reportPacket(observer, 'outbound', cmd);
     return sent;
   };

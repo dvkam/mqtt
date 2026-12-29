@@ -23,7 +23,7 @@ import type {
   UncertainPublication,
   UnsubscribeResult,
 } from './session.js';
-import { validateTopic, validateTopicName } from './util/validateTopic.js';
+import { topicNameBytes, validateTopic } from './util/validateTopic.js';
 import { resolveConnectTimeout, resolveTimeout } from './timeout.js';
 import { isAbortSignal } from './util/signal.js';
 import { rejected } from './util/rejected.js';
@@ -77,7 +77,7 @@ export interface PacketTransport<Bytes extends Uint8Array = Uint8Array> {
   /** Whether this adapter can encode shared filters. Broker capabilities are separate. */
   readonly supportsSharedSubscriptions?: boolean;
   /** Write `packet`. The built-in adapters record a write-budget refusal against this same object. */
-  send(packet: ClientPacket, wait?: boolean): Promise<void>;
+  send(packet: ClientPacket, wait?: boolean, topicBytes?: number): Promise<void>;
   readonly nativeDrain?: Pick<NativeDrain, 'ready' | 'watch' | 'stop'>;
   /**
    * Call `onWrite` when the write of a SUBSCRIBE starts, after the write budget admitted it. The broker cannot have a
@@ -1188,7 +1188,8 @@ class PortableClient<Bytes extends Uint8Array> {
     try {
       if (this.closing) throw closingError();
       if (this.failure) throw this.failure;
-      if (!validateTopicName(topic)) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT topic name');
+      const topicBytes = topicNameBytes(topic);
+      if (topicBytes === undefined) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT topic name');
       const qos: unknown = options?.qos ?? 0;
       if (qos !== 0 && qos !== 1 && qos !== 2) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported MQTT publish QoS');
       const wait: unknown = options?.wait;
@@ -1208,9 +1209,17 @@ class PortableClient<Bytes extends Uint8Array> {
         this.publications.byteLimit,
         this.publications.packetLimit,
         qos,
+        topicBytes,
       );
       if (wait === true) publication.wait = true;
-      const admission = this.publications.reserve(topic, publication.payloadBytes, publication.propertyBytes, qos, wait, signal);
+      const admission = this.publications.reserve(
+        topicBytes,
+        publication.payloadBytes,
+        publication.propertyBytes,
+        qos,
+        wait,
+        signal,
+      );
       return typeof admission === 'function'
         ? this.startPublish(publication, admission, qos, signal)
         : this.publishAfter(admission, async (release) => this.startPublish(publication, release, qos, signal));
@@ -1241,7 +1250,7 @@ class PortableClient<Bytes extends Uint8Array> {
   ): Promise<void | PublishResult> {
     if (qos !== 0 && this.outbound) return this.outbound.enqueue(publication, release, signal);
     // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async arrow allocates a second promise for every QoS 0 publish. test/bench/promise-forwarding.ts measures about 97 bytes and 41 to 57 ns more for each awaited call (docs/measurements.md).
-    const write = () => this.sendPacket(publishPacket(publication), publication.wait);
+    const write = () => this.sendPacket(publishPacket(publication), publication.wait, publication.topicBytes);
     return this.resendPhase === undefined ? this.qosZeroWrites.run(write, release) : this.afterResends(write, release);
   }
 
@@ -1249,7 +1258,12 @@ class PortableClient<Bytes extends Uint8Array> {
   private writePublication(publication: OutgoingPublication, messageId: number) {
     const end = this.operations.publicationDeadline();
     try {
-      const sent = this.sendIdentified(publishPacket(publication, messageId), 'MQTT publication send failed', publication.wait);
+      const sent = this.sendIdentified(
+        publishPacket(publication, messageId),
+        'MQTT publication send failed',
+        publication.wait,
+        publication.topicBytes,
+      );
       return { sent, end };
     } catch (reason) {
       end();
@@ -1268,7 +1282,12 @@ class PortableClient<Bytes extends Uint8Array> {
       return this.operations.time(() => {
         const sent = dup
           ? this.resend(publishPacket(publication, messageId, true))
-          : this.sendIdentified(publishPacket(publication, messageId), 'MQTT publication send failed', publication.wait);
+          : this.sendIdentified(
+              publishPacket(publication, messageId),
+              'MQTT publication send failed',
+              publication.wait,
+              publication.topicBytes,
+            );
         return sent.then(answered);
       }, 'outbound-publish');
     };
@@ -1548,10 +1567,10 @@ class PortableClient<Bytes extends Uint8Array> {
   }
 
   // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every QoS 1 and QoS 2 publish. docs/measurements.md#fewer-objects-per-publish records the cost.
-  private sendIdentified(packet: ClientPacket, fallback: string, wait?: boolean): Promise<void> {
+  private sendIdentified(packet: ClientPacket, fallback: string, wait?: boolean, topicBytes?: number): Promise<void> {
     let sent: Promise<void>;
     try {
-      sent = this.sendPacket(packet, wait);
+      sent = this.sendPacket(packet, wait, topicBytes);
     } catch (reason) {
       // A transport can throw instead of returning a rejected promise. Both end the session.
       sent = Promise.reject(transportFailure(reason, fallback));

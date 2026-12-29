@@ -368,9 +368,9 @@ async function connectOverBytes<Bytes extends Uint8Array>(
       },
       supportsSharedSubscriptions,
       // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every packet. docs/measurements.md#fewer-objects-per-publish records the cost.
-      send(this: void, packet: ReadonlyDeep<ClientPacket>, wait?: boolean): Promise<void> {
+      send(this: void, packet: ReadonlyDeep<ClientPacket>, wait?: boolean, topicBytes?: number): Promise<void> {
         try {
-          const bytes = encodePacket(packet, supportsSharedSubscriptions, allocate);
+          const bytes = encodePacket(packet, supportsSharedSubscriptions, allocate, topicBytes);
           const wireBytes = bytes.length + (opened.frameOverhead?.(bytes.length) ?? 0);
           const traffic = packet.cmd === 'publish' ? 'publication' : 'control';
           let allowed = allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, traffic);

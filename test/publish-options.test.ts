@@ -1,3 +1,5 @@
+import { acknowledge, exchangeBroker } from './experiments/exchange-broker.js';
+import { createTransportClient } from '../src/portableClient.js';
 import { expect, test } from 'vitest';
 import { encodePacket, PacketDecoder, type ClientPacket } from '../src/codec.js';
 import { connectPortable, type PacketTransport } from '../src/portable.js';
@@ -252,5 +254,37 @@ test('capture keeps the QoS 2 level without adding it to a QoS 1 publication', (
   for (const options of [undefined, { retain: true }]) {
     expect(capturePublication('a', 'b', options, true, 100, 100, 2).qos).toBe(2);
     expect(capturePublication('a', 'b', options, true, 100, 100, 1)).not.toHaveProperty('qos');
+  }
+});
+
+test('checked topic lengths agree with the wire through the MQTT string limit', async () => {
+  const broker = exchangeBroker({ answer: acknowledge });
+  const session = await createTransportClient(broker.transport, { clientId: 'topic' }).connect();
+  const payload = Uint8Array.of(1, 2, 3);
+  const longest = 'a'.repeat(65_531) + '🚀';
+  const wire = broker.connection(0);
+  try {
+    for (const topic of ['', '+', 'meter/#', 'a\u0000b', '\ud800', '\udc00', '\ud800x', '\ud800\ud800', longest + 'a']) {
+      await expect(session.publish(topic, payload)).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+    }
+    expect(wire.frames).toHaveLength(0);
+    for (const topic of ['\u0001\u007f\u0080\u07ff\u0800\ud7ff\ue000\uffff', 'a/温度/🚀/é', longest]) {
+      const expected = encodePacket({ cmd: 'publish', topic, payload });
+      const sent = session.publish(topic, payload);
+      expect(session.status().publishing.pendingBytes).toBe(expected.length);
+      await sent;
+      expect(Uint8Array.from(wire.frames.at(-1) ?? [])).toEqual(expected);
+    }
+    const topic = 'meter/温度/🚀';
+    for (const qos of [1, 2] as const) {
+      const expected = encodePacket({ cmd: 'publish', topic, payload, qos, messageId: qos });
+      const frame = wire.frames.length;
+      const sent = session.publish(topic, payload, { qos });
+      expect(session.status().publishing.pendingBytes).toBe(expected.length);
+      await sent;
+      expect(Uint8Array.from(wire.frames[frame] ?? [])).toEqual(expected);
+    }
+  } finally {
+    await session.disconnect();
   }
 });
