@@ -91,6 +91,8 @@ MQTT.js acknowledges a message once the `message` listeners returned. It does no
 
 The broker sends that message again only when it keeps the session and the client resumes it. The example below uses the defaults, under which the broker drops the session at the end of the connection. An application that must not lose the message also needs a `sessionExpiryInterval` and [a resumed session](reconnect.md#resuming-the-session).
 
+MQTT.js can start another async listener before the previous one finishes. By default this client runs one handler at a time in arrival order. For independent messages, import [`parallel`](qos1-receive.md#parallel-delivery) from `durable-mqtt/delivery` and set `delivery: parallel(8)` in the client options. Up to eight handlers can overlap. Their effects can finish out of order. The client still sends acknowledgments in arrival order.
+
 With MQTT.js:
 
 ```js
