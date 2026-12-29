@@ -311,7 +311,7 @@ class PortableClient<Bytes extends Uint8Array> {
   private readonly delivery?: DeliveryOrder<Bytes>;
   readonly acknowledgments = joinAcknowledgments({
     busy: () => this.inboundUnsettled > 0,
-    write: (entries) => this.writeAcknowledgments(entries),
+    write: (entries): Promise<void> | undefined => this.writeAcknowledgments(entries),
     resume: () => {
       this.advanceInbound();
     },
@@ -1016,7 +1016,7 @@ class PortableClient<Bytes extends Uint8Array> {
   }
 
   private writeAcknowledgments(entries: readonly number[]): Promise<void> | undefined {
-    let refused = false;
+    const outcome = { refused: false };
     // They leave the Receive Maximum before the write, because the broker can send the next message in answer to it.
     this.inboundOutstanding -= entries.length;
     const written = this.operations.run(async () => {
@@ -1024,9 +1024,9 @@ class PortableClient<Bytes extends Uint8Array> {
       if (sent !== undefined) await sent;
       // `send` rejects with the error of the write budget, which ends the session.
       else if (entries.length === 1) await this.sendPacket(acknowledgment(entries));
-      else refused = true;
+      else outcome.refused = true;
     }, 'inbound-publish');
-    if (!refused) return written;
+    if (!outcome.refused) return written;
     this.inboundOutstanding += entries.length;
     return undefined;
   }

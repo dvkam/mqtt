@@ -19,11 +19,13 @@ On 29 December 2026 the agents changed when a client writes the PUBACK of a rece
 | --- | --- |
 | Write each PUBACK before the next handler starts. | At most one finished message lacks its PUBACK when the connection breaks. A burst of 32 messages costs 32 writes. |
 | Collect the PUBACKs for a fixed time. | The fewest writes. A single message waits for the timer, and a broker at its Receive Maximum waits with it. |
-| Write the PUBACKs of the messages that have finished by the end of the turn (chosen). | A burst needs one write and a single message is acknowledged as early as before. More finished messages can lack their PUBACK when the connection breaks. |
+| Write together the PUBACKs of the handlers that finish one after the other without waiting for I/O (chosen). | A burst needs one write. The PUBACK of a single message waits for at most a few microtasks. More finished messages can lack their PUBACK when the connection breaks. |
 
 [MQTT 5 section 4.6](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html) requires PUBACKs in the order of the publications (MQTT-4.6.0-2). It says nothing about the write that carries them. MQTT.js 5.18.1 also starts the next message before a PUBACK is on its way, but it writes each PUBACK on its own.
 
-A broker sends a message again when its PUBACK did not arrive, so a lost connection can now repeat every message of the burst that was not acknowledged. The Receive Maximum, 16 by default, still bounds that number. At QoS 1 a handler had to accept repeated messages before. A client with `onDiagnostic` still writes one PUBACK at a time, because each diagnostic reports the outcome of one write. [Measurements](measurements.md#joined-acknowledgments)
+A broker sends a message again when its PUBACK did not arrive, so a lost connection can now repeat every message of the burst that was not acknowledged. The Receive Maximum, 16 by default, still bounds that number. At QoS 1 a handler had to accept repeated messages before. With a session file the client still commits a finished QoS 2 delivery at once, and only its PUBREC waits for the PUBACKs before it.
+
+When the write budget has no room for all PUBACKs that wait, the client writes the first of them. The others stay in the Receive Maximum until a later write takes them. Before DISCONNECT it writes those that fit and leaves room for the DISCONNECT itself. [Measurements](measurements.md#joined-acknowledgments)
 
 ## Several packets in one WebSocket message
 

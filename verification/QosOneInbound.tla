@@ -2,22 +2,26 @@
 \* Rule: The default session runs one QoS 1 handler at a time, in arrival order. It holds at most as many publications
 \* as its Receive Maximum allows, and a publication leaves that count when its PUBACK is submitted. It keeps the PUBLISH
 \* packets that arrive between CONNACK and activation. One write carries the PUBACKs of every handler that succeeded since
-\* the write before, in arrival order, and one such write is pending at a time. The session writes PUBACK only after the
-\* handler succeeded, even during a drain, and never after DISCONNECT. Before a session ends it writes the PUBACKs that
-\* still wait. A handler failure during a graceful close does not retire the session.
-\* Source: src/portable.ts (receiveQosOne, deliver, deliverQosOne, settleQosOne, startInbound, writeAcknowledgments, end, abort, fail)
-\* Source: src/acknowledgments.ts (add, flush, take, settled)
+\* the write before, in arrival order, and one such write is pending at a time. When the write budget has too little room
+\* the write carries the first of them, and the others keep their place in the count. The session writes PUBACK only after
+\* the handler succeeded, even during a drain, and never after DISCONNECT. Before a session ends it writes the PUBACKs that
+\* still wait and fit. A handler failure during a graceful close does not retire the session.
+\* Source: src/portable.ts (receiveQosOne, deliver, deliverQosOne, settleQosOne, startInbound, writeAcknowledgments)
+\* Source: src/portable.ts (writeLastAcknowledgments, end, abort, fail)
+\* Source: src/acknowledgments.ts (add, flush, end, settled)
+\* Source: src/transportCore.ts (acknowledge)
 \* Tests: test/acknowledgments.test.ts, test/qos1-inbound.test.ts, test/qos2-inbound.test.ts, test/receive-maximum.test.ts
 \* Mapping: Accept is receiveConnack accepting the CONNACK. Activate is open setting activation to active. Receive is
 \* receiveQosOne. Start is deliver, called from startInbound. HandlerSuccess is onMessage settling and add keeping the
-\* entry in handled. AckStart is flush taking the entries out of the count and writing them. AckSettled is settled.
-\* Drain is disconnect. Stop is end taking the last entries before the DISCONNECT write. Fail is abort doing the same
-\* before it closes the transport. HandlerFailure is the catch in deliverQosOne or settleQosOne. Publications are numbered
-\* in arrival order. limit is the Receive Maximum, and TLC checks each value from 1 to 3.
+\* entry in handled. AckStart is flush taking entries out of the count and writing them. AckSettled is settled. narrow
+\* says that the write budget can lack room, and a write then carries any number of the first entries. Drain is disconnect.
+\* Stop is writeLastAcknowledgments before the DISCONNECT write. Fail is abort doing the same before it closes the
+\* transport. Both submit their writes in one step. HandlerFailure is the catch in deliverQosOne or settleQosOne.
+\* Publications are numbered in arrival order. limit is the Receive Maximum, and TLC checks each value from 1 to 3.
 \* Not modeled: ParallelDelivery covers concurrent handlers. A publication that no handler takes, which gets its PUBACK
 \* with an error code in the same order. Also Packet Identifier and DUP validation, redelivery after a reconnect, the
-\* handler deadline, the microtask that starts a write and the pause after slow handlers. The client starts a
-\* publication in the same turn that frees its place in the line, and here Start is a step of its own.
+\* handler deadline, the microtask that starts a write, the pause after slow handlers and a write that fails, which ends
+\* the session without another PUBACK. The client starts a publication in the same turn that frees its place in the line, and here Start is a step of its own.
 EXTENDS Naturals, Sequences
 CONSTANT Fault
 VARIABLE state
@@ -25,11 +29,14 @@ vars == <<state>>
 
 Arrivals == 5
 
-Init == \E limit \in 1..3 :
-  state = [limit |-> limit, status |-> "opening", handling |-> FALSE, current |-> 0, queue |-> <<>>, outstanding |-> 0,
+Init == \E limit \in 1..3, narrow \in BOOLEAN :
+  state = [limit |-> limit, narrow |-> narrow, status |-> "opening", handling |-> FALSE, current |-> 0, queue |-> <<>>, outstanding |-> 0,
            arrived |-> 0, handled |-> <<>>, succeeded |-> 0, acked |-> 0, writes |-> 0, violation |-> "none"]
 
 Open == {"active", "draining"}
+
+\* How many of the entries that wait the last write before the end of the session can carry.
+LastWrite == IF state.narrow THEN 0..Len(state.handled) ELSE {Len(state.handled)}
 
 Accept == /\ state.status = "opening"
           /\ state' = [state EXCEPT !.status = "accepted"]
@@ -40,8 +47,8 @@ Activate == /\ state.status = "accepted"
 Receive ==
     /\ state.status \in {"accepted", "active"} /\ state.arrived < Arrivals
     /\ IF state.outstanding >= state.limit /\ Fault # "budget"
-       THEN state' = [state EXCEPT !.status = "retired", !.queue = <<>>, !.handled = <<>>,
-                       !.acked = @ + Len(state.handled)]
+       THEN \E n \in LastWrite :
+              state' = [state EXCEPT !.status = "retired", !.queue = <<>>, !.handled = <<>>, !.acked = @ + n]
        ELSE state' = [state EXCEPT !.arrived = @ + 1, !.outstanding = @ + 1, !.queue = Append(@, state.arrived + 1)]
 
 \* The order fault takes the newest publication.
@@ -61,13 +68,17 @@ HandlerSuccess ==
 
 InOrder == \A i \in 1..Len(state.handled) : state.handled[i] = state.acked + i
 
-\* The write fault does not wait for the write before. The early fault acknowledges the message of a running handler.
+\* The write fault does not wait for the write before. The early fault acknowledges the message of a running handler. The
+\* credit fault takes entries out of the count that this write does not carry.
 AckStart ==
     /\ state.handled # <<>> \/ (Fault = "early" /\ state.handling)
     /\ state.writes = 0 \/ Fault = "write"
     /\ state.status \in Open \/ Fault = "late"
-    /\ state' = [state EXCEPT !.writes = @ + 1, !.outstanding = @ - Len(state.handled), !.handled = <<>>,
-                  !.acked = @ + Len(state.handled),
+    /\ \E n \in LastWrite :
+       /\ n > 0 \/ state.handled = <<>>
+       /\ state' = [state EXCEPT !.writes = @ + 1,
+                  !.outstanding = @ - (IF Fault = "credit" THEN Len(state.handled) ELSE n),
+                  !.handled = SubSeq(@, n + 1, Len(@)), !.acked = @ + n,
                   !.violation = IF state.status \notin Open THEN "late"
                                 ELSE IF state.handled = <<>> THEN "early"
                                 ELSE IF ~InOrder THEN "order" ELSE @]
@@ -80,18 +91,20 @@ Drain == /\ state.status = "active"
 
 \* The abandon fault drops the entries that wait.
 Stop == /\ state.status = "draining"
-        /\ state' = [state EXCEPT !.status = "stopping", !.handled = IF Fault = "late" THEN @ ELSE <<>>,
-                      !.acked = IF Fault = "abandon" THEN @ ELSE @ + Len(state.handled)]
+        /\ \E n \in LastWrite :
+             state' = [state EXCEPT !.status = "stopping", !.handled = IF Fault = "late" THEN @ ELSE <<>>,
+                        !.acked = IF Fault = "abandon" THEN @ ELSE @ + n]
 
 Fail == /\ state.status \in {"opening", "accepted", "active", "draining", "stopping"}
-        /\ state' = [state EXCEPT !.status = "retired", !.queue = <<>>, !.handled = <<>>,
-                      !.acked = @ + Len(state.handled)]
+        /\ \E n \in LastWrite :
+             state' = [state EXCEPT !.status = "retired", !.queue = <<>>, !.handled = <<>>, !.acked = @ + n]
 
 HandlerFailure ==
     /\ state.handling
     /\ (state.status = "active" \/ (state.status \in {"draining", "stopping"} /\ Fault = "force"))
-    /\ state' = [state EXCEPT !.status = "retired", !.handling = FALSE, !.queue = <<>>, !.handled = <<>>,
-                  !.acked = @ + Len(state.handled),
+    /\ \E n \in LastWrite :
+         state' = [state EXCEPT !.status = "retired", !.handling = FALSE, !.queue = <<>>, !.handled = <<>>,
+                  !.acked = @ + n,
                   !.violation = IF state.status \in {"draining", "stopping"} THEN "force" ELSE @]
 
 Next == Accept \/ Activate \/ Receive \/ Start \/ HandlerSuccess \/ AckStart \/ AckSettled
@@ -106,7 +119,7 @@ AckInOrder == state.violation # "order"
 AckAfterHandler == state.violation # "early"
 NoAckAfterStop == state.violation # "late"
 OneWrite == state.writes <= 1
-SuccessIsAcknowledged == state.status \in {"stopping", "retired"} => state.acked = state.succeeded
+SuccessIsAcknowledged == ~state.narrow /\ state.status \in {"stopping", "retired"} => state.acked = state.succeeded
 TerminalClearsQueue == (state.status \in {"draining", "stopping", "retired"}) => state.queue = <<>>
 GracefulCloseOwnsRetirement == state.violation # "force"
 =============================================================================

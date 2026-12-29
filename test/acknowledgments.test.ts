@@ -378,9 +378,9 @@ test('a failed write lets the packets that wait for it go on, and nothing follow
   let writes = 0;
   const acknowledgments = joinAcknowledgments({
     busy: () => false,
-    async write() {
+    write(): Promise<void> | undefined {
       writes += 1;
-      throw failure;
+      return Promise.reject(failure);
     },
     resume: () => {},
     fail(reason) {
