@@ -6,7 +6,7 @@ On 28 December 2026 the [package](../package.json) had no required runtime depen
 
 The [ws 8.23.2](https://github.com/websockets/ws/releases/tag/8.23.2) and [8.23.4](https://github.com/websockets/ws/releases/tag/8.23.4) release notes report denial of service fixes. The old optional peer range accepted 8.23.0. The optional peer minimum and the development pin now match at 8.23.4, so CI tests the lowest allowed version. The other change updates `@types/node` from 26.6.10 to 26.6.12, the patch already in the codec fixture. No other package version changed in the lock.
 
-A later update on 29 December 2026 moved TypeScript and tsrs from the beta to the stable 7.1 releases. It also updated Oxlint, Oxfmt, Vite, Playwright and pnpm. TypeScript 7.1.2 emits the same JavaScript as the beta, byte for byte. Oxlint 1.100.0 reported eight new findings, and the pull request fixed them in the code. The package installs none of these tools.
+A later update on 29 December 2026 moved TypeScript and tsrs from the beta to the stable 7.1 releases. It also updated Oxlint, Oxfmt, Vite and pnpm. TypeScript 7.1.2 emits the same JavaScript as the beta, byte for byte. Oxlint 1.100.0 reported eight new findings, and the pull request fixed them in the code. The package installs none of these tools.
 
 ## Development tools and the optional peer
 
@@ -23,7 +23,7 @@ The installed versions match the exact pins on Linux x64. The next column gives 
 | tsrs | 7.1.0 | 7.1.0, 2026-12-18 | Apache-2.0 | >=16.20 | 634,330 | Upgrade. Oxlint uses its type checker for the [type policy](type-policy.md). |
 | typescript | 7.1.2 | 7.1.2, 2026-12-17 | Apache-2.0 | >=16.20 | 608,322 | Upgrade. The build runs tsc. [API checks](../lint/publicApi.ts) and [lint](../lint/typePolicy.ts) import the compiler API. |
 | typescript-stable | 7.0.2 | 7.1.2, 2026-12-17 | Apache-2.0 | >=16.20 | 365,612 | Keep. This alias of TypeScript checks the oldest supported compiler in [browser builds](../test/packed/browser-build.ts) and [examples](../test/packed/quickstart-check.ts). |
-| playwright | 1.66.1 | 1.66.1, 2026-12-17 | Apache-2.0 | >=20 | 922,881 | Upgrade. The packed browser tests, playground and codec comparison launch browsers. |
+| playwright | 1.65.1 | 1.66.1, 2026-12-17 | Apache-2.0 | >=20 | 909,830 | Keep. The packed browser tests, playground and codec comparison launch browsers. |
 | vite | 8.4.6 | 8.4.6, 2026-12-24 | MIT | ^20.19 or >=22.12 | 657,516 | Upgrade. It builds the playground and the [browser](../test/packed/bundle-size.ts) and [server](../test/packed/ssr-check.ts) examples. |
 | vitest | 5.1.2 | 5.1.2, 2026-11-25 | MIT | ^22.12 or ^24 or >=26 | 734,789 | Keep. The test script and the tests use it. |
 | pnpm | 12.31.0 | 12.31.0, 2026-12-25 | MIT | >=18 | 1,317,389 | Upgrade. The packageManager field selects it for contributors and CI. |
@@ -125,4 +125,5 @@ Keep the browser's native WebSocket and ws in Node. In the [comparison](websocke
 
 ## Deferred updates
 
+- Playwright 1.66.1 emulates focus in every page, also when it connects with `noDefaults`. An emulated page never becomes hidden, so the [hidden tab check](../test/packed/page-lifecycle-hidden.ts) fails. Version 1.65.1 skips the emulation with that option. Before the update, drive that tab through a direct DevTools connection, as the check for a discarded tab does.
 - Keep the measured codec versions until a separate run compares all [fixed inputs](codec-comparison.md) on Node and Chromium. Moving to mqtt-packet 10 also needs the broker peers and the wire tests to agree on the bytes. Keep the recorded results for version 9.
