@@ -32,7 +32,7 @@
 \* tells it from a PUBLISH that is sent again. The transit configuration removes no guard of the client. It drops the
 \* assumption that this first PUBLISH arrives, and its violation of AcknowledgedIsDelivered is the known limit that
 \* docs/qos2.md describes.
-\* Not modeled: A publication that no handler takes. deliverQosTwo drops it and records it as delivered, as if a
+\* Not modeled: ParallelDelivery covers concurrent handlers. A publication that no handler takes. deliverQosTwo drops it and records it as delivered, as if a
 \* handler had fulfilled at once. Also the opening and accepted phases, QoS 1 publications in the same queue, the
 \* PUBCOMP for an unknown identifier, a session that continues after a protocol error or a failed handler, more
 \* than one handler that outlives its connection, the timeout of a handler and of a wait, the microtask turns

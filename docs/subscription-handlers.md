@@ -34,6 +34,8 @@ A handler receives the messages of every QoS, and `message.qos` says which one i
 
 ## Several handlers for one message
 
+With [parallel delivery](qos1-receive.md#parallel-delivery), these handlers together occupy one place in the limit. The same handler can run for several messages at once.
+
 When filters overlap, every matching handler gets the message. Each one gets its own object with its own `payload` and `correlationData`, so it can change them. The arrays in `userProperties` and `subscriptionIdentifiers` are read-only, and the handlers share them.
 
 At QoS 1 and QoS 2 the client sends the acknowledgment after all of them succeeded. They run at the same time. When one fails, the client waits for the others and then ends the session without the acknowledgment. The broker can deliver the message again after a resumed session, also to the handlers that succeeded. A QoS 0 handler that throws or rejects ends the session too.

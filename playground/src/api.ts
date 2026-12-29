@@ -1,3 +1,4 @@
+import { parallel, type DeliveryPolicy } from 'mqtt/delivery';
 import { enhancedAuthentication } from 'mqtt/auth';
 import {
   createBrowserClient,
@@ -53,6 +54,8 @@ export interface PlaygroundFields {
   readonly keepAlive: number;
   /** How many QoS 1 and QoS 2 messages the broker may send before it waits for an acknowledgment. */
   readonly receiveMaximum: number;
+  /** How many QoS 1 and QoS 2 deliveries can run at once. */
+  readonly concurrency: number;
   readonly filter: string;
   readonly subscribeQos: PlaygroundQos;
   readonly noLocal: boolean;
@@ -193,6 +196,7 @@ export interface PlaygroundApi {
   setWillTopic(willTopic: string): void;
   setKeepAlive(seconds: number): void;
   setReceiveMaximum(receiveMaximum: number): void;
+  setConcurrency(concurrency: number): void;
   setFilter(filter: string): void;
   setSubscribeQos(qos: PlaygroundQos): void;
   setNoLocal(noLocal: boolean): void;
@@ -230,6 +234,7 @@ const DEFAULT_FIELDS: PlaygroundFields = {
   willTopic: '',
   keepAlive: 60,
   receiveMaximum: 16,
+  concurrency: 1,
   filter: 'playground/#',
   subscribeQos: 0,
   noLocal: false,
@@ -254,6 +259,7 @@ type StoredFieldKey =
   | 'willTopic'
   | 'keepAlive'
   | 'receiveMaximum'
+  | 'concurrency'
   | 'filter'
   | 'subscribeQos'
   | 'topic'
@@ -266,6 +272,7 @@ const STORAGE_KEYS: Readonly<Record<StoredFieldKey, string>> = {
   willTopic: 'playground.will-topic',
   keepAlive: 'playground.keep-alive',
   receiveMaximum: 'playground.receive-maximum',
+  concurrency: 'playground.concurrency',
   filter: 'playground.filter',
   subscribeQos: 'playground.subscribe-qos',
   topic: 'playground.topic',
@@ -327,6 +334,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     willTopic: string;
     keepAlive: number;
     receiveMaximum: number;
+    concurrency: number;
     filter: string;
     subscribeQos: PlaygroundQos;
     noLocal: boolean;
@@ -377,6 +385,8 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
   if (storedWillTopic !== null) fields.willTopic = storedWillTopic;
   const storedKeepAlive = readStored(STORAGE_KEYS.keepAlive);
   if (storedKeepAlive !== null) fields.keepAlive = parseCount(storedKeepAlive, DEFAULT_FIELDS.keepAlive);
+  const storedConcurrency = readStored(STORAGE_KEYS.concurrency);
+  if (storedConcurrency !== null) fields.concurrency = parseCount(storedConcurrency, DEFAULT_FIELDS.concurrency);
   const storedReceiveMaximum = readStored(STORAGE_KEYS.receiveMaximum);
   if (storedReceiveMaximum !== null) fields.receiveMaximum = parseCount(storedReceiveMaximum, DEFAULT_FIELDS.receiveMaximum);
   const storedFilter = readStored(STORAGE_KEYS.filter);
@@ -624,6 +634,16 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
       }
       return false;
     }
+    let delivery: DeliveryPolicy;
+    try {
+      delivery = parallel(fields.concurrency);
+    } catch (error) {
+      status = { text: describeError(error), kind: 'error' };
+      appendLog('results', 'connect failed: ' + status.text, 'error');
+      withdrawRecovery();
+      emit();
+      return false;
+    }
     urlInvalid = false;
     status = { text: 'Connecting.', kind: 'info' };
     connectionState = 'waiting';
@@ -652,6 +672,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
       clientId: fields.clientId,
       keepAlive: fields.keepAlive,
       receiveMaximum: fields.receiveMaximum,
+      delivery,
       // Somebody watches the status line, so an unreachable address gets an answer before the default 30 seconds.
       connectTimeoutMs: 10_000,
       onDiagnostic,
@@ -711,6 +732,10 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     if (patch.keepAlive !== undefined) {
       fields.keepAlive = patch.keepAlive;
       persistField('keepAlive', String(patch.keepAlive));
+    }
+    if (patch.concurrency !== undefined) {
+      fields.concurrency = patch.concurrency;
+      persistField('concurrency', String(patch.concurrency));
     }
     if (patch.receiveMaximum !== undefined) {
       fields.receiveMaximum = patch.receiveMaximum;
@@ -776,6 +801,9 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     },
     setKeepAlive(keepAlive) {
       setFields({ keepAlive });
+    },
+    setConcurrency(concurrency) {
+      setFields({ concurrency });
     },
     setReceiveMaximum(receiveMaximum) {
       setFields({ receiveMaximum });

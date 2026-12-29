@@ -1,3 +1,4 @@
+import { setImmediate } from 'node:timers/promises';
 import { expect, test } from 'vitest';
 import { MqttError } from '../src/mqttError.js';
 import type { OutgoingPublication } from '../src/publication.js';
@@ -472,6 +473,7 @@ const cases: readonly Case[] = [
       // A handler can settle after its connection ended. The next connection of the session waits for it.
       const outlives = inbound.begin(4);
       const lost = inbound.begin(5);
+      const slow = inbound.begin(6);
       await disconnect(store, lease);
       const [next] = await connect(store, present);
       expect(next.inbound.phase(3)).toBe('delivered');
@@ -480,7 +482,15 @@ const cases: readonly Case[] = [
       inbound.delivered(4, outlives);
       await expect(outcome).resolves.toBe(true);
       expect(next.inbound.phase(4)).toBe('delivered');
+      let resumed = false;
+      void next.inbound.outcome(6).then(() => {
+        resumed = true;
+      });
       await disconnect(store, next);
+      inbound.delivered(6, slow);
+      await setImmediate();
+      expect(inbound.phase(6)).toBe('delivered');
+      expect(resumed).toBe(false);
       // A new session knows none of them, and a late outcome changes nothing in it.
       const [last] = await connect(store, absent);
       expect(last.inbound.phase(3)).toBeUndefined();

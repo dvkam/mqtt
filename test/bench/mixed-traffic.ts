@@ -7,7 +7,7 @@ import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { runMixedTrafficProbe } from '../experiments/mixed-traffic.ts';
 import { observeProbe } from '../experiments/mixed-traffic-metrics.ts';
-import { createTcpClient } from 'mqtt';
+import { createTcpClient, isMqttError } from 'mqtt';
 import { createWebSocketClient } from 'mqtt/ws';
 
 const packageUrl = new URL('../package.json', import.meta.resolve('mqtt'));
@@ -65,6 +65,8 @@ if (mode === undefined) {
     const repetition = Number(process.argv[3]);
     assert.ok(Number.isInteger(repetition) && repetition >= 1 && repetition <= repetitions, 'Unexpected repetition number');
     const rounds = Number(process.env['MQTT_MIXED_ROUNDS'] ?? 1000);
+    const window = process.env['MQTT_TEST_RECEIVE_MAXIMUM'];
+    const receiveMaximum = window === undefined ? undefined : Number(window);
     globalThis.gc();
     const startedAtUtc = new Date().toISOString();
     const initialMemory = process.memoryUsage();
@@ -73,7 +75,10 @@ if (mode === undefined) {
     const cpuStart = process.cpuUsage();
     let result;
     try {
-      result = await runMixedTrafficProbe({ transport: mode, rounds }, { createTcpClient, createWebSocketClient });
+      result = await runMixedTrafficProbe(
+        { transport: mode, rounds, receiveMaximum },
+        { createTcpClient, createWebSocketClient, isMqttError },
+      );
     } finally {
       delay.disable();
     }
@@ -84,6 +89,7 @@ if (mode === undefined) {
       JSON.stringify({
         kind: 'mixed-traffic',
         ...environment,
+        receiveMaximum,
         repetition,
         startedAtUtc,
         finishedAtUtc: new Date().toISOString(),

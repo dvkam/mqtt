@@ -4,6 +4,7 @@ import { fork, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { openSessionFile } from '../src/sessionFileEntry.js';
 import { enhancedAuthentication } from '../src/auth.js';
+import { parallel } from '../src/delivery.js';
 import { bindSessionState, createSessionState, registerSessionBinding } from '../src/sessionState.js';
 import { encodePacket } from '../src/codec.js';
 import { createReconnectingClient, type ReconnectEvent } from '../src/reconnect.js';
@@ -1030,6 +1031,50 @@ test('a handler of the file gets messages without an identifier, also after a su
   }
 });
 
+test('a waiting parallel delivery keeps the handler admitted at the native SUBSCRIBE write', async () => {
+  await using file = await openSessionFile(await location());
+  const hold = Promise.withResolvers<void>();
+  let first = true;
+  const peer = exchangeBroker({
+    immediate: true,
+    withholdSuback: () => true,
+    answer({ cmd, messageId = 0 }) {
+      if (cmd !== 'subscribe') return undefined;
+      const remote = peer.connection(0);
+      if (first) {
+        first = false;
+        for (const id of [1, 2, 3])
+          remote.deliver({ ...publication, messageId: id, subscriptionIdentifiers: [filterIdentifier('a/#')] });
+      }
+      remote.deliverBytes([...encodePacket({ cmd: 'suback', messageId, granted: [1] })]);
+      return undefined;
+    },
+  });
+  const calls: string[] = [];
+  const session = await createTransportClient(peer.transport, { ...settings, delivery: parallel(2), sessionState: file }).connect();
+  try {
+    await Promise.all(
+      ['first', 'second'].map(async (name) =>
+        session.subscribe('a/#', {
+          qos: 1,
+          async onMessage() {
+            calls.push(name);
+            await hold.promise;
+          },
+        }),
+      ),
+    );
+    expect(calls).toEqual(['first', 'first']);
+    peer.connection(0).deliver({ ...publication, messageId: 4, subscriptionIdentifiers: [filterIdentifier('a/#')] });
+    hold.resolve();
+    await expect.poll(() => peer.sent(0).slice(-4)).toEqual(['puback 1', 'puback 2', 'puback 3', 'puback 4']);
+    expect(calls).toEqual(['first', 'first', 'first', 'second']);
+  } finally {
+    hold.resolve();
+    await session.disconnect();
+  }
+});
+
 test('a message that arrives before the SUBACK never reaches the handler of a SUBSCRIBE that waits for the file', async () => {
   await using file = await openSessionFile(await location());
   const granted = [1, 0x80];
@@ -1351,6 +1396,43 @@ test('no other client can use the file between two attempts of a reconnecting cl
   expect(calls).toEqual([]);
 });
 
+test('a reconnecting client keeps its file while parallel handlers outlive the connection', async () => {
+  const { path, peer, wide, narrow } = await subscribedFile();
+  await using file = await openSessionFile(path);
+  const started: string[] = [];
+  const hold = Promise.withResolvers<void>();
+  const retrying = Promise.withResolvers<void>();
+  const options = { ...settings, sessionState: file, delivery: parallel(2) };
+  const client = createReconnectingClient((given: FileOptions) => createTransportClient(peer.transport, given), options, {
+    resume: true,
+    initialDelayMs: 30_000,
+    subscriptions: [wide, narrow].map((topic) => ({
+      topic,
+      qos: 2 as const,
+      async onMessage() {
+        started.push(topic);
+        await hold.promise;
+      },
+    })),
+    onReconnect(event) {
+      if (event.kind === 'retrying') retrying.resolve();
+    },
+  });
+  try {
+    await client.session();
+    expect(started).toEqual([wide, narrow]);
+    peer.connection(1).end();
+    await retrying.promise;
+    await expect(createTransportClient(peer.transport, { ...options, onMessage() {} }).connect()).rejects.toThrow(
+      /reconnecting client/,
+    );
+    expect(peer.connections).toHaveLength(2);
+  } finally {
+    hold.resolve();
+    await client.disconnect();
+  }
+});
+
 test('a file rejects an empty Client Identifier before the transport opens even with Clean Start', async () => {
   await using file = await openSessionFile(await location());
   const peer = exchangeBroker();
@@ -1473,6 +1555,51 @@ test.each([1, 2] as const)(
     await session.disconnect();
   },
 );
+
+test('a session file remembers a later parallel success while PUBREC waits for the first handler', async () => {
+  const path = await location();
+  const peer = exchangeBroker({ connack: (attempt) => ({ sessionPresent: attempt > 1 }) });
+  const delivery = parallel(2);
+  const first = Promise.withResolvers<void>();
+  const message = { cmd: 'publish', topic: 'topic', payload: 'work', qos: 2 } as const;
+  const store = await open(path);
+  const session = await createTransportClient(peer.transport, {
+    ...settings,
+    sessionState: store.binding.state,
+    delivery,
+    async onMessage({ messageId }) {
+      if (messageId === 1) await first.promise;
+    },
+  }).connect();
+  const before = store.batches();
+  peer.connection(0).deliver({ ...message, messageId: 1 });
+  peer.connection(0).deliver({ ...message, messageId: 2 });
+  await expect.poll(store.batches).toBeGreaterThan(before);
+  await store.idle();
+  expect(peer.sent(0)).toEqual([]);
+  await session.disconnect();
+  first.reject(new Error('interrupted'));
+  await store.shutdown();
+
+  await using file = await openSessionFile(path);
+  const called: number[] = [];
+  const resumed = await createTransportClient(peer.transport, {
+    ...settings,
+    sessionState: file,
+    delivery,
+    onMessage({ messageId }) {
+      if (messageId !== undefined) called.push(messageId);
+    },
+  }).connect();
+  try {
+    peer.connection(1).deliver({ ...message, messageId: 1, dup: true });
+    peer.connection(1).deliver({ ...message, messageId: 2, dup: true });
+    await expect.poll(() => peer.sent(1)).toEqual(['pubrec 1', 'pubrec 2']);
+    expect(called).toEqual([1]);
+  } finally {
+    await resumed.disconnect();
+  }
+});
 
 test('a QoS 2 handler that finishes after disconnect is recorded before the file closes', async () => {
   const path = await location();

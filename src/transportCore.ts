@@ -1,3 +1,4 @@
+import { deliveryProvider, type DeliveryOptions } from './deliveryBinding.js';
 import { authenticationProvider, type Authentication } from './authBinding.js';
 import { encodePacket as encodeWirePacket } from './codec.js';
 import type { ByteInbound, ByteTransport, ByteWriter } from './byteTransport.js';
@@ -43,6 +44,7 @@ export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array>
     Omit<
       PortableOptions<Bytes>,
       | 'createAuthentication'
+      | 'createDelivery'
       | 'will'
       | 'password'
       | 'cleanStart'
@@ -53,6 +55,7 @@ export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array>
       | 'toBytes'
     >,
     SessionOptions,
+    DeliveryOptions,
     NativeWriteLimits {
   /** The CONNECT password, at most 65,535 bytes. A string is sent as its UTF-8 bytes. */
   password?: string | Uint8Array;
@@ -241,12 +244,14 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   let receiveMaximum: number;
   let sessionOptions: ReturnType<typeof captureSessionOptions>;
   let aliasMaximum: number;
+  let createDelivery: ReturnType<typeof deliveryProvider>;
   let createAuthentication: ReturnType<typeof authenticationProvider>;
   try {
     checkAuthentication(options);
     createAuthentication = authenticationProvider(options.authentication);
     keepAlive = resolveKeepAlive(options.keepAlive);
     receiveMaximum = resolveReceiveMaximum(options.receiveMaximum);
+    createDelivery = deliveryProvider(options.delivery, receiveMaximum);
     checkConnectString(clientId, 'clientId');
     ({ username } = options);
     if (username !== undefined) checkConnectString(username, 'username');
@@ -474,6 +479,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
           maximumPacketSize: maxPacketBytes,
           ...sessionOptions,
           createAuthentication,
+          createDelivery,
           onSessionState,
           toBytes: platform.bytes,
           onMessage,

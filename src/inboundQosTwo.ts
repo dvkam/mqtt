@@ -29,10 +29,11 @@ export interface InboundQosTwo {
   /**
    * The outcome of the delivery that runs under `messageId`: true once its handler fulfilled, false once it failed. The
    * connection that got the PUBLISH again waits for it when an earlier connection started the handler. One connection
-   * uses the record at a time, so a later call replaces the wait of a connection that ended. That wait never settles,
-   * and neither does one whose delivery `clear` removed.
+   * uses the record at a time. A wait that outlives its connection never settles.
    */
   readonly outcome: (messageId: number) => Promise<boolean>;
+  /** A retired connection can no longer answer. Drop its waits while keeping the deliveries they waited for. */
+  readonly stopWaiting: () => void;
   /** The broker started a new session, which knows none of the publications. */
   readonly clear: () => void;
 }
@@ -42,13 +43,13 @@ export function inboundQosTwo(): InboundQosTwo {
   const handling = new Map<number, number>();
   const waiting = new Set<number>();
   let deliveries = 0;
-  // The token of the delivery whose outcome a connection waits for, and the function that tells it. A token is never 0
-  // and names one delivery, which settles once.
-  let awaited = 0;
-  let settle: (fulfilled: boolean) => void = () => {};
+  // Only a resumed connection that overlaps earlier handlers needs waiters. Each new wait replaces the old
+  // connection's wait for that identifier alone. The token check below guards both the record and the waiter.
+  let outcomes: Map<number, (fulfilled: boolean) => void> | undefined;
   return {
     begin(messageId) {
       deliveries += 1;
+      outcomes?.delete(messageId);
       waiting.delete(messageId);
       handling.set(messageId, deliveries);
       return deliveries;
@@ -57,12 +58,14 @@ export function inboundQosTwo(): InboundQosTwo {
       if (handling.get(messageId) !== token) return;
       handling.delete(messageId);
       waiting.add(messageId);
-      if (awaited === token) settle(true);
+      outcomes?.get(messageId)?.(true);
+      outcomes?.delete(messageId);
     },
     failed(messageId, token) {
       if (handling.get(messageId) !== token) return;
       handling.delete(messageId);
-      if (awaited === token) settle(false);
+      outcomes?.get(messageId)?.(false);
+      outcomes?.delete(messageId);
     },
     release(messageId) {
       if (waiting.delete(messageId)) return 'released';
@@ -73,12 +76,15 @@ export function inboundQosTwo(): InboundQosTwo {
       return handling.has(messageId) ? 'handling' : undefined;
     },
     async outcome(messageId) {
-      awaited = handling.get(messageId) ?? 0;
       return new Promise<boolean>((resolve) => {
-        settle = resolve;
+        (outcomes ??= new Map()).set(messageId, resolve);
       });
     },
+    stopWaiting() {
+      outcomes = undefined;
+    },
     clear() {
+      outcomes = undefined;
       handling.clear();
       waiting.clear();
     },

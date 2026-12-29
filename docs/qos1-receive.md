@@ -24,7 +24,7 @@ The client sends a Receive Maximum in CONNECT, 16 by default. The broker sends u
 
 A QoS 1 publication can arrive with successful CONNACK while the local CONNECT write is settling. The session keeps such publications, up to the Receive Maximum, and delivers them at activation. The handler can run before the connection promise resolves.
 
-Handlers run one at a time in arrival order, whatever the Receive Maximum is, and the PUBACKs leave in that order (MQTT-4.6.0-2). The publications behind the running handler wait in memory. A publication counts against the Receive Maximum until the client submits its PUBACK. The peer can receive that PUBACK before the native send callback completes and send another publication, so one more than `receiveMaximum` can be in memory until the write settles. The next handler starts after that. With the default, that is one delivery and up to 16 waiting publications. Native framing and packet size limits apply separately.
+By default handlers run one at a time in arrival order at every Receive Maximum, and the PUBACKs leave in that order (MQTT-4.6.0-2). The publications behind the running handler wait in memory. A publication counts against the Receive Maximum until the client submits its PUBACK. The peer can receive that PUBACK before the native send callback completes and send another publication, so one more than `receiveMaximum` can be in memory until the write settles. The next handler starts after that. With the default, that is one delivery and up to 16 waiting publications. Native framing and packet size limits apply separately.
 
 ### Choosing a Receive Maximum
 
@@ -35,17 +35,46 @@ Without a value in CONNECT, MQTT 5 section 3.1.2.11.3 makes the broker assume 65
 Change the value for these reasons.
 
 - A larger value costs memory. The waiting publications can hold `receiveMaximum` times `maxPacketBytes`, which is 16 MiB for the default of 16 publications and the default packet limit of 1 MiB. Lower `maxPacketBytes` when the messages are small. The broker then [discards a larger publication](tcp-packet-input.md#maximum-packet-size-in-connect) for this client without a notice.
-- A larger value does not run handlers in parallel. A handler that takes longer than the round trip limits the rate at any value.
+- Raising the Receive Maximum alone keeps one handler at a time. If each message waits for an independent operation, consider [parallel delivery](#parallel-delivery).
 - After a connection loss, the broker sends each unacknowledged message of the session again. More messages can therefore arrive twice with a larger value. Set 1 to repeat at most one.
-- `handlerTimeoutMs`, when you set it, covers one handler and does not include the time a publication waits. Without it, a handler that never settles blocks every later QoS 1 and QoS 2 message, and nothing reports it. Set a limit when a handler calls something that can hang.
+- `handlerTimeoutMs`, when you set it, covers one handler and does not include the time a publication waits. Without it, a handler that never settles holds back every later PUBACK and PUBREC, and nothing reports it. Set a limit when a handler calls something that can hang.
+
+## Parallel delivery
+
+Use `parallel(n)` when messages can be processed independently. For example, four writes to a database can overlap while the broker has up to eight messages outstanding. The [measurement with a 10 ms wait](measurements.md#parallel-delivery) shows how the handler limit and the receive window interact.
+
+```ts
+import { createTcpClient } from 'mqtt';
+import { parallel } from 'mqtt/delivery';
+
+const session = await createTcpClient({
+  host: 'localhost',
+  clientId: 'readings',
+  receiveMaximum: 8,
+  delivery: parallel(4),
+  handlerTimeoutMs: 10_000,
+}).connect();
+
+await session.subscribe('readings/+', { qos: 1, onMessage: store });
+```
+
+All client factories accept `delivery`. You can reuse the policy across connections. Each connection has its own limit. `parallel(n)` requires an integer from 1 to 65,535 and throws `ERR_MQTT_INVALID_ARGUMENT` otherwise. If the count exceeds `receiveMaximum` (16 by default), `connect()` rejects with that code before opening the transport. Omitting `delivery` and setting `parallel(1)` both use the serial path, which waits for the acknowledgment write before the next delivery.
+
+The client starts work in arrival order. A message takes one place, including [all its matching handlers](subscription-handlers.md#several-handlers-for-one-message). QoS 1 and 2 share the limit. QoS 0 still calls its handlers immediately and has no acknowledgment. A duplicate waiting on a QoS 2 handler from an earlier connection takes a place too.
+
+With a limit above one, a delivery frees its place when its handlers finish. If messages 2, 3 and 4 finish before message 1, later work can start while 1 runs. The client sends no acknowledgment for them until 1 succeeds. It then writes PUBACK and PUBREC in arrival order across both levels, waiting for each write to settle. This preserves the order required separately for each level by [MQTT-4.6.0-2 and MQTT-4.6.0-3](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html). It gives back receive credit on PUBACK or PUBCOMP submission. A slow first delivery can therefore fill the window. Pings and outbound exchanges can still proceed.
+
+`handlerTimeoutMs` covers the work on a message. The wait for a place and the wait for earlier acknowledgments use none of that time. The write has its own `timeoutMs`, starting when its turn arrives. With a session file the client starts committing each QoS 2 success as soon as the handler finishes, even while an earlier handler runs. The commit has its own operation deadline. PUBREC waits for the record to become durable.
+
+**Effects can finish out of order**, even on one topic. Keep the default if one update depends on another. Outside a disconnect drain a failure ends the connection without acknowledging that delivery or any later one. Work already started can still have effects. A resumed session can deliver unacknowledged messages again. Make effects safe to repeat and see [how the client remembers QoS 2 outcomes](qos2.md#handler-failures).
 
 ## Failure and close
 
-A handler rejection, inbound deadline, or failed PUBACK write retires the connection and preserves its first failure. An excess publication triggers a bounded attempt to send DISCONNECT with reason 0x93 before forcing transport closure. The public error keeps code 0x93 if that report cannot be written. Calling `disconnect()` stops new deliveries. A running handler that fulfills during the drain still gets its PUBACK before DISCONNECT. Nothing follows DISCONNECT (MQTT-3.14.4-1). The client does not wait for a running handler, which may itself await `disconnect()`.
+A handler rejection, inbound deadline, or failed PUBACK write retires the connection and preserves its first failure. An excess publication triggers a bounded attempt to send DISCONNECT with reason 0x93 before forcing transport closure. The public error keeps code 0x93 if that report cannot be written. Calling `disconnect()` stops new deliveries. A handler that fulfills during the drain can still get PUBACK if its turn comes before DISCONNECT. Nothing follows DISCONNECT (MQTT-3.14.4-1). The client does not wait for a running handler, which may itself await `disconnect()`.
 
 ### Known limit
 
-The client discards messages waiting behind the running handler. It leaves them and new PUBLISH packets unanswered during the drain. MQTT-4.5.0-2 requires acknowledgment regardless of whether the application processes a message, but sets no deadline. Acknowledging an unfinished delivery would lose the message. The broker can send it again when the session resumes.
+The client discards messages still waiting for a handler when the drain starts. It leaves them, new work and handlers that fail during the drain unanswered on this connection. A resumed QoS 2 duplicate can still need PUBREC for a delivery that already succeeded. It waits behind any earlier work that can still answer. Skipping an abandoned delivery releases no receive credit. The replies that do leave stay in arrival order. MQTT-4.5.0-2 requires acknowledgment regardless of whether the application processes a message, but sets no deadline. Acknowledging an unfinished delivery would lose the message. The broker can send it again when the session resumes.
 
 `disconnect()` does not wait for a running handler, because the handler itself may call it. A message whose acknowledgment did not go out arrives again when the session resumes. To make that rare at a planned stop, wait for your handlers and then for one round trip, such as `session.ping()`. The application still has to accept a repeated message.
 

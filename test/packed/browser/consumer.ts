@@ -1,3 +1,4 @@
+import { parallel } from 'mqtt/delivery';
 import { createBrowserClient, createReconnectingClient, watchPageLifecycle } from 'mqtt/browser';
 import { PacketDecoder, type WirePacket } from 'mqtt/codec';
 import { createTransportClient, type ByteTransport } from 'mqtt/portable';
@@ -54,6 +55,7 @@ const onSessionEnd: SessionEndObserver = (event) => {
 };
 
 const options: BrowserClientOptions = {
+  delivery: parallel(2),
   onSessionEnd,
   onDiagnostic: observer,
   url: 'wss://localhost/mqtt',

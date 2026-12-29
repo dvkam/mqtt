@@ -30,6 +30,8 @@ If the state held a session and a Clean Start went unanswered, `release` leaves 
 
 The lease has a session epoch. The epoch counts the broker sessions that the state has held. It goes up when a CONNACK with Session Present false replaces a session that the state held, and when a reconnecting client resets the state. A step through a lease of an earlier epoch changes nothing, and neither does a step through a lease that was released. There is one exception. A handler of an inbound QoS 2 message can settle after its connection ended, so `inbound.delivered` and `inbound.failed` still count, and the token of the delivery keeps them away from a later session. The client calls `answered` for a SUBSCRIBE that it never wrote before it calls `release`, so the last commit includes that.
 
+Several [parallel deliveries](qos1-receive.md#parallel-delivery) can still be running when their connection ends. A resumed connection waits for each earlier QoS 2 outcome separately. When its lease ends, `inbound.stopWaiting` detaches those waits. The identifiers and tokens remain so the handlers can still record their outcomes.
+
 ## What waits for a commit
 
 `commit()` returns undefined when every change is durable. Otherwise it returns a promise that fulfills once every change made before the call is durable. The client waits for it before it writes a packet that tells the broker something the state must not forget.

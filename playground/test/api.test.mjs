@@ -58,6 +58,7 @@ await test('every form field setter updates state and persists only nonsecret fi
   playground.setWillTopic('api/status');
   playground.setKeepAlive(30);
   playground.setReceiveMaximum(8);
+  playground.setConcurrency(4);
   playground.setFilter('api/#');
   playground.setSubscribeQos(2);
   playground.setNoLocal(true);
@@ -85,6 +86,7 @@ await test('every form field setter updates state and persists only nonsecret fi
     willTopic: 'api/status',
     keepAlive: 30,
     receiveMaximum: 8,
+    concurrency: 4,
     filter: 'api/#',
     subscribeQos: 2,
     noLocal: true,
@@ -126,6 +128,7 @@ await test('every form field setter updates state and persists only nonsecret fi
   assert.equal(restored.subscribeQos, 2);
   assert.equal(restored.keepAlive, 30);
   assert.equal(restored.receiveMaximum, 8);
+  assert.equal(restored.concurrency, 4);
   assert.equal(restored.topic, 'api/hello');
   assert.equal(restored.publishQos, 1);
   assert.equal(restored.username, '');
@@ -456,4 +459,23 @@ await test('each playground log keeps only its 200 most recent entries', async (
   assert.equal(results.length, 200);
   assert.match(results[0].text, /^publish 200 /u);
   assert.match(results.at(-1).text, /^publish 1 /u);
+});
+
+await test('the handler limit must fit the receive window and applies to the next connection', async () => {
+  const api = createPlayground();
+  assert.equal(api.getState().fields.concurrency, 1);
+  api.setConcurrency(0);
+  assert.equal(api.connect(), false);
+  assert.match(api.getState().status.text, /ERR_MQTT_INVALID_ARGUMENT/u);
+  api.setFields({ concurrency: 4, receiveMaximum: 2 });
+  api.connect();
+  const stopped = await waitForState(api, (state) => state.connectionState === 'idle');
+  assert.match(stopped.logs.reconnects[0].text, /ERR_MQTT_INVALID_ARGUMENT/u);
+  api.setReceiveMaximum(8);
+  api.connect();
+  await waitForState(api, (state) => state.connectionState === 'connected');
+  await api.subscribe({ qos: 2 });
+  await api.publish({ qos: 2, copies: 4 });
+  await waitForState(api, (state) => state.logs.messages.length === 4);
+  await api.disconnect();
 });

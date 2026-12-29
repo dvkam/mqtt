@@ -1,3 +1,4 @@
+import type { DeliveryOptions } from './deliveryBinding.js';
 import type { ByteInbound, ByteWriter, OpenContext } from './byteTransport.js';
 import type { DiagnosticObserver } from './diagnostics.js';
 import type { NativeWriteLimits } from './nativeWriteBudget.js';
@@ -18,7 +19,8 @@ export type BrowserMessage = ReceivedMessage;
 
 export type BrowserSession = ClientSession;
 
-export interface BrowserClientOptions extends PublicationLimits, SubscriptionLimits, NativeWriteLimits, SessionOptions {
+export interface BrowserClientOptions
+  extends PublicationLimits, SubscriptionLimits, NativeWriteLimits, SessionOptions, DeliveryOptions {
   url: string | URL;
   clientId: string;
   username?: string;
@@ -32,8 +34,8 @@ export interface BrowserClientOptions extends PublicationLimits, SubscriptionLim
   keepAlive?: number;
   /**
    * How many QoS 1 and QoS 2 publications the broker may send before the client acknowledged them, an integer from 1 to
-   * 65,535. The client sends it as the CONNECT Receive Maximum. Handlers run one at a time in arrival order, and the
-   * publications behind the running one wait in memory. They can take `receiveMaximum` times `maxPacketBytes`, which is
+   * 65,535. The client sends it as the CONNECT Receive Maximum. By default handlers run one at a time in arrival order.
+   * Waiting and running messages stay in memory. They can take `receiveMaximum` times `maxPacketBytes`, which is
    * 16 MiB with the defaults of both. Defaults to 16.
    */
   receiveMaximum?: number;
@@ -50,7 +52,7 @@ export interface BrowserClientOptions extends PublicationLimits, SubscriptionLim
   /**
    * How long a handler may take for one QoS 1 or QoS 2 message in milliseconds, an integer from 1 to 2,147,483,647. A
    * handler that takes longer ends the session with `ERR_MQTT_TIMEOUT`, and the broker can deliver the message again.
-   * Without a value a handler has no limit. Messages at QoS 1 and QoS 2 wait for the handler before them.
+   * Without a value a handler has no limit. The wait for a handler slot does not count.
    */
   handlerTimeoutMs?: number;
   /**
@@ -69,10 +71,10 @@ export interface BrowserClientOptions extends PublicationLimits, SubscriptionLim
   onDiagnostic?: DiagnosticObserver;
   onSessionEnd?: SessionEndObserver;
   /**
-   * Receives each message that no subscription handler takes, at every QoS. A subscription at QoS 1 or QoS 2 needs it or
-   * a handler of its own. At those levels the client acknowledges the message after the handler returned or its promise
-   * fulfilled, and it calls the handler for one message at a time. It does not wait for the handler at QoS 0. A handler
-   * that throws or rejects ends the session at every QoS.
+   * Receives each message that no subscription handler takes, at every QoS. A QoS 1 or QoS 2 subscription needs it
+   * unless it has its own handler. The client acknowledges these messages after the handlers fulfill.
+   * By default the client calls the handler for one such message at a time. It does not wait for the handler at QoS 0.
+   * A handler that throws or rejects ends the session at every QoS.
    *
    * Without any handler for a message, the client refuses it at QoS 1 with reason code 0x83 in PUBACK, accepts and drops
    * it at QoS 2, and drops it at QoS 0. `onDiagnostic` reports all three. The session goes on, and the broker does not

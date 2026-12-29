@@ -75,7 +75,9 @@ try {
     await page.selectOption('#mode', mode);
     if (url !== '') await page.fill('#url', url);
     await page.fill('#client-id', `playground-smoke-${mode}-${process.pid}`);
+    assert.equal(await page.inputValue('#concurrency'), '1');
     if (scripted) {
+      await page.fill('#concurrency', '4');
       await page.fill('#username', username);
       await page.fill('#password', password);
       await page.fill('#will-topic', `playground/${process.pid}/status`);

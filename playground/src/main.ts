@@ -28,6 +28,7 @@ const username = element('username', HTMLInputElement);
 const password = element('password', HTMLInputElement);
 const willTopic = element('will-topic', HTMLInputElement);
 const keepAlive = element('keep-alive', HTMLInputElement);
+const concurrency = element('concurrency', HTMLInputElement);
 const receiveMaximum = element('receive-maximum', HTMLInputElement);
 const connectButton = element('connect', HTMLButtonElement);
 const stateText = element('state', HTMLParagraphElement);
@@ -101,6 +102,7 @@ function render(state: Readonly<PlaygroundState>): void {
   if (password.value !== fields.password) password.value = fields.password;
   if (willTopic.value !== fields.willTopic) willTopic.value = fields.willTopic;
   if (!Object.is(keepAlive.valueAsNumber, fields.keepAlive)) keepAlive.value = numberText(fields.keepAlive);
+  if (!Object.is(concurrency.valueAsNumber, fields.concurrency)) concurrency.value = numberText(fields.concurrency);
   if (!Object.is(receiveMaximum.valueAsNumber, fields.receiveMaximum)) receiveMaximum.value = numberText(fields.receiveMaximum);
   if (filter.value !== fields.filter) filter.value = fields.filter;
   const nextSubQos = String(fields.subscribeQos);
@@ -212,6 +214,9 @@ willTopic.addEventListener('input', () => {
 });
 keepAlive.addEventListener('input', () => {
   playground.setKeepAlive(keepAlive.valueAsNumber);
+});
+concurrency.addEventListener('input', () => {
+  playground.setConcurrency(concurrency.valueAsNumber);
 });
 receiveMaximum.addEventListener('input', () => {
   playground.setReceiveMaximum(receiveMaximum.valueAsNumber);

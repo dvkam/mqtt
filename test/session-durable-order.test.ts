@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { parallel } from '../src/delivery.js';
 import { encodePacket } from '../src/codec.js';
 import { MqttError } from '../src/mqttError.js';
 import { connectPortable, type PacketTransport, type ReceivedPacket } from '../src/portable.js';
@@ -1286,4 +1287,64 @@ test('a pending delivery commit cannot extend the drain deadline', async () => {
   store.flush();
   await closing;
   expect(sent().slice(1)).toEqual(['disconnect']);
+});
+
+test('parallel replies wait for durable QoS 2 delivery even when a later QoS 1 handler already fulfilled', async () => {
+  const first = Promise.withResolvers<void>();
+  const { peer, sent, store, session } = await open(
+    {},
+    {
+      delivery: parallel(3),
+      async onMessage({ messageId }: Readonly<{ messageId?: number }>) {
+        if (messageId === 1) await first.promise;
+      },
+    },
+  );
+  const wire = peer.connection(0);
+  wire.deliver(inbound(1));
+  wire.deliver({ cmd: 'publish', topic: 'in', payload: 'x', qos: 1, messageId: 2 });
+  wire.deliver(inbound(3));
+  await settle();
+  expect(sent()).toEqual([]);
+  // The earlier handler is still running. A process restart can already remember the later success.
+  expect(store.commits()).toBe(2);
+  store.flush();
+  await settle();
+  expect(restarted(store).phase(3)).toBe('delivered');
+  expect(sent()).toEqual([]);
+  first.resolve();
+  await settle();
+  expect(sent()).toEqual([]);
+  expect(restarted(store).phase(1)).toBeUndefined();
+  store.flush();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(restarted(store).phase(1)).toBe('delivered');
+  expect(restarted(store).phase(3)).toBe('delivered');
+  expect(sent()).toEqual(['pubrec 1', 'puback 2', 'pubrec 3']);
+  const closing = session.disconnect();
+  await settle();
+  store.flush();
+  await closing;
+});
+
+test('a later QoS 2 commit failure ends the connection while the first handler is still running', async () => {
+  const first = Promise.withResolvers<void>();
+  const { peer, sent, store, ends } = await open(
+    {},
+    {
+      delivery: parallel(2),
+      async onMessage({ messageId }: Readonly<{ messageId?: number }>) {
+        if (messageId === 1) await first.promise;
+      },
+    },
+  );
+  peer.connection(0).deliver(inbound(1));
+  peer.connection(0).deliver(inbound(2));
+  await untilCommits(store, 2);
+  store.fail(new MqttError('ERR_MQTT_SESSION_STORE', 'commit failed'));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(ends).toMatchObject([{ kind: 'error', error: { code: 'ERR_MQTT_SESSION_STORE' } }]);
+  first.resolve();
+  await settle();
+  expect(sent()).toEqual(['disconnect']);
 });

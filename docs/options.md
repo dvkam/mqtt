@@ -31,6 +31,7 @@ The `authenticationMethod` and `authenticationData` fields of the [codec](codec.
 | `onSessionEnd` | None | Yes | Called once when the session [ends](public-types.md#session-end) | |
 | `onDiagnostic` | None | Yes | Receives [packet and session events](recipes/using-logs-to-debug.md) without payloads | |
 | `signal` | None | No | An `AbortSignal` that ends the connection | |
+| `delivery` | one delivery at a time | Yes | [`parallel(n)` from `mqtt/delivery`](qos1-receive.md#parallel-delivery) runs up to `n` QoS 1 and QoS 2 deliveries at once. Set `n` between 1 and `receiveMaximum`. | |
 | `receiveMaximum` | 16 | Yes | [Incoming QoS 1 and QoS 2 messages](qos1-receive.md#choosing-a-receive-maximum) that the broker may send before it waits for an acknowledgment | |
 | `connectTimeoutMs` | 30,000 | Yes | Limit for [one connection attempt](deadlines.md) in milliseconds | |
 | `timeoutMs` | 3,000 | No | Limit for [one operation](deadlines.md) of an open session in milliseconds | |

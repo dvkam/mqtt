@@ -5,6 +5,8 @@ mqtt/portable types = ./dist/portableClient.d.ts
 mqtt/portable import = ./dist/portableClient.js
 mqtt/auth types = ./dist/auth.d.ts
 mqtt/auth import = ./dist/auth.js
+mqtt/delivery types = ./dist/delivery.d.ts
+mqtt/delivery import = ./dist/delivery.js
 mqtt/codec types = ./dist/codec.d.ts
 mqtt/codec import = ./dist/codec.js
 mqtt/browser types = ./dist/browser.d.ts
@@ -126,6 +128,9 @@ mqtt/codec UserProperty
 mqtt/codec WillMessage
 mqtt/codec WirePacket
 mqtt/codec encodePacket
+mqtt/delivery DeliveryOptions
+mqtt/delivery DeliveryPolicy
+mqtt/delivery parallel
 mqtt/portable BrokerPacket
 mqtt/portable ByteClientOptions
 mqtt/portable ByteInbound
@@ -278,6 +283,7 @@ export type { MqttErrorCode } from './mqttError.js';
 export type { MqttErrorDetails } from './mqttError.js';
 
 ## browserClient.d.ts
+import type { DeliveryOptions } from './deliveryBinding.js';
 import type { DiagnosticObserver } from './diagnostics.js';
 import type { NativeWriteLimits } from './nativeWriteBudget.js';
 import type { PublicationLimits } from './publicationAdmission.js';
@@ -291,7 +297,7 @@ import { type SessionOptions } from './transportCore.js';
 import type { WillOptions } from './will.js';
 export type BrowserMessage = ReceivedMessage;
 export type BrowserSession = ClientSession;
-export interface BrowserClientOptions extends PublicationLimits, SubscriptionLimits, NativeWriteLimits, SessionOptions {
+export interface BrowserClientOptions extends PublicationLimits, SubscriptionLimits, NativeWriteLimits, SessionOptions, DeliveryOptions {
     url: string | URL;
     clientId: string;
     username?: string;
@@ -358,6 +364,21 @@ export { type BrokerPacket } from './wireCodec.js';
 export { type ClientPacket } from './wireCodec.js';
 export { type UserProperty } from './wireCodec.js';
 export { type WirePacket } from './wireCodec.js';
+
+## delivery.d.ts
+import { type DeliveryPolicy } from './deliveryBinding.js';
+export type { DeliveryOptions } from './deliveryBinding.js';
+export type { DeliveryPolicy } from './deliveryBinding.js';
+export declare function parallel(concurrency: number): DeliveryPolicy;
+
+## deliveryBinding.d.ts
+declare const brand: unique symbol;
+export interface DeliveryPolicy {
+    readonly [brand]: true;
+}
+export interface DeliveryOptions {
+    delivery?: DeliveryPolicy;
+}
 
 ## diagnostics.d.ts
 declare const commands: readonly ['auth', 'connack', 'connect', 'disconnect', 'pingreq', 'pingresp', 'puback', 'pubcomp', 'publish', 'pubrel', 'pubrec', 'suback', 'subscribe', 'unsuback', 'unsubscribe'];
@@ -899,12 +920,13 @@ export interface TcpClientOptions extends ByteClientOptions<Buffer> {
 export declare function createTcpClient(options: Readonly<TcpClientOptions>): ClientFactory<Buffer>;
 
 ## transportCore.d.ts
+import { type DeliveryOptions } from './deliveryBinding.js';
 import { type Authentication } from './authBinding.js';
 import { type NativeWriteLimits } from './nativeWriteBudget.js';
 import { type PortableOptions } from './portable.js';
 import { type WillOptions } from './will.js';
 import { type SessionState } from './sessionState.js';
-export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array> extends Omit<PortableOptions<Bytes>, 'createAuthentication' | 'will' | 'password' | 'cleanStart' | 'sessionExpiryInterval' | 'session' | 'onSessionState' | 'maximumPacketSize' | 'toBytes'>, SessionOptions, NativeWriteLimits {
+export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array> extends Omit<PortableOptions<Bytes>, 'createAuthentication' | 'createDelivery' | 'will' | 'password' | 'cleanStart' | 'sessionExpiryInterval' | 'session' | 'onSessionState' | 'maximumPacketSize' | 'toBytes'>, SessionOptions, DeliveryOptions, NativeWriteLimits {
     password?: string | Uint8Array;
     signal?: AbortSignal;
     maxPacketBytes?: number;

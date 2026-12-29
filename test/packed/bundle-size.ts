@@ -37,24 +37,32 @@ const entries = [
     source:
       'import {createBrowserClient} from "mqtt/browser"; export const open = (url, clientId) => createBrowserClient({url, clientId}).connect();',
     module: 'browserClient.js',
-    minifiedLimit: 107_700,
-    gzipLimit: 30_150,
+    minifiedLimit: 108_350,
+    gzipLimit: 30_350,
+  },
+  {
+    name: 'Browser with parallel delivery',
+    source:
+      'import {createBrowserClient} from "mqtt/browser"; import {parallel} from "mqtt/delivery"; export const open = (url, clientId, onMessage) => createBrowserClient({url, clientId, onMessage, delivery: parallel(4)}).connect();',
+    module: 'delivery.js',
+    minifiedLimit: 109_550,
+    gzipLimit: 30_700,
   },
   {
     name: 'Browser with authentication',
     source:
       'import {createBrowserClient} from "mqtt/browser"; import {enhancedAuthentication} from "mqtt/auth"; export const open = (url, clientId, provider) => createBrowserClient({url, clientId, authentication: enhancedAuthentication(provider)}).connect();',
     module: 'auth.js',
-    minifiedLimit: 112_000,
-    gzipLimit: 31_500,
+    minifiedLimit: 112_650,
+    gzipLimit: 31_750,
   },
   {
     name: 'Reconnecting browser',
     source:
       'import {createBrowserClient, createReconnectingClient} from "mqtt/browser"; export const open = (url, clientId) => createReconnectingClient(createBrowserClient, {url, clientId});',
     module: 'reconnect.js',
-    minifiedLimit: 114_150,
-    gzipLimit: 32_150,
+    minifiedLimit: 114_850,
+    gzipLimit: 32_350,
   },
   {
     name: 'Codec',
@@ -68,8 +76,8 @@ const entries = [
     source: 'export {createTcpClient} from "mqtt";',
     module: 'tcpClient.js',
     node: true,
-    minifiedLimit: 106_950,
-    gzipLimit: 30_150,
+    minifiedLimit: 107_550,
+    gzipLimit: 30_300,
   },
 ];
 
@@ -101,6 +109,7 @@ async function measure(root: string, entry: Readonly<(typeof entries)[number]>) 
   const dist = normalizePath(resolve(root, 'node_modules/mqtt/dist')) + '/';
   const modules = moduleIds.map(normalizePath);
   assert.ok(modules.includes(dist + entry.module), entry.name + ' must include the packed ' + entry.module);
+  assert.equal(modules.includes(dist + 'delivery.js'), entry.module === 'delivery.js');
   assert.equal(modules.includes(dist + 'auth.js'), entry.module === 'auth.js');
   assert.equal(modules.includes(dist + 'reconnect.js'), entry.module === 'reconnect.js');
   assert.deepEqual(dynamicImports, []);

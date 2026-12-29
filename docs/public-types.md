@@ -76,6 +76,7 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `MessageProperties` | `mqtt`, `mqtt/browser`, `mqtt/portable` | MQTT 5 properties of a received message. |
 | `UserProperty` | `mqtt`, `mqtt/browser`, `mqtt/codec` | One name and value pair in the order sent. |
 | `PublishMessage`, `ReceivedPacket` | `mqtt/portable` | A QoS 0 message and the union of packets a session can receive. |
+| `parallel`, `DeliveryOptions`, `DeliveryPolicy` | `mqtt/delivery` | Run [several handlers at once](qos1-receive.md#parallel-delivery) with ordered acknowledgments. |
 | `enhancedAuthentication`, `Authentication`, `AuthenticationProvider` | `mqtt/auth` | Create a reusable [authentication provider](authentication.md). |
 | `AuthenticationStart`, `AuthenticationExchange`, `AuthenticationInput`, `AuthenticationReply` | `mqtt/auth` | One exchange and the inputs and replies of its callbacks. |
 | `ReauthenticateOptions` | `mqtt/auth` | Cancellation and timeout for `session.reauthenticate()`. |
