@@ -320,18 +320,29 @@ const retryRefusals: ReadonlySet<number | undefined> = new Set([0x88, 0x89, 0x97
 // Broker DISCONNECT reasons that stop: Malformed Packet, Protocol Error, Not authorized, Session taken over, Use another
 // server and Server moved.
 const stopDisconnects: ReadonlySet<number | undefined> = new Set([0x81, 0x82, 0x87, 0x8e, 0x9c, 0x9d]);
-// The codes besides ERR_MQTT_REFUSED and ERR_MQTT_BROKER_DISCONNECT that retry. The reason code decides for those two.
-const retryCodes: ReadonlySet<MqttErrorCode> = new Set([
-  'ERR_MQTT_TRANSPORT',
-  'ERR_MQTT_TIMEOUT',
-  'ERR_MQTT_RECEIVE_LIMIT',
-  'ERR_MQTT_SESSION_CONFLICT',
-]);
+// Whether a failure with this code retries. The reason code decides for ERR_MQTT_REFUSED and ERR_MQTT_BROKER_DISCONNECT.
+const retries: Readonly<Record<MqttErrorCode, boolean>> = {
+  ERR_MQTT_CAPACITY: false,
+  ERR_MQTT_RECEIVE_LIMIT: true,
+  ERR_MQTT_TIMEOUT: true,
+  ERR_MQTT_REFUSED: false,
+  ERR_MQTT_PROTOCOL: false,
+  ERR_MQTT_BROKER_DISCONNECT: false,
+  ERR_MQTT_CLOSING: false,
+  ERR_MQTT_TRANSPORT: true,
+  ERR_MQTT_AUTHENTICATION: false,
+  ERR_MQTT_ABORTED: false,
+  ERR_MQTT_INVALID_ARGUMENT: false,
+  ERR_MQTT_SESSION_CONFLICT: true,
+  ERR_MQTT_SESSION_MISSING: false,
+  ERR_MQTT_SESSION_IN_USE: false,
+  ERR_MQTT_SESSION_STORE: false,
+};
 
 type StopReason = Extract<ReconnectEvent, { kind: 'stopped' }>['reason'];
 
 function isCode(code: unknown): code is MqttErrorCode {
-  return typeof code === 'string' && /^ERR_MQTT_[A-Z_]+$/u.test(code);
+  return typeof code === 'string' && Object.hasOwn(retries, code);
 }
 
 function describeFailure(stage: ReconnectFailure['stage'], error: unknown): ReconnectFailure {
@@ -356,7 +367,7 @@ function stopReason(error: Readonly<Error>, { code, reasonCode }: ReconnectFailu
   if (error instanceof MqttError) {
     if (code === 'ERR_MQTT_REFUSED') return retryRefusals.has(reasonCode) ? undefined : 'refused';
     if (code === 'ERR_MQTT_BROKER_DISCONNECT') return stopDisconnects.has(reasonCode) ? 'fatal' : undefined;
-    return code !== undefined && retryCodes.has(code) ? undefined : 'fatal';
+    return code !== undefined && retries[code] ? undefined : 'fatal';
   }
   // Node rejects an option of its own that is out of range, such as a port, with a RangeError on every attempt.
   return error instanceof RangeError ? 'fatal' : undefined;

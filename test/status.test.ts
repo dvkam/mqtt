@@ -224,6 +224,7 @@ const text: PropertyDescriptor = { value: 'https://host/?token=1' };
 test.each<[string, PropertyDescriptorMap]>([
   ['with other content', { code: text, reasonCode: text }],
   ['outside a byte', { code: { value: '' }, reasonCode: { value: 256 } }],
+  ['with another code', { code: { value: 'ERR_MQTT_DENIED_PAYROLL_NORTH' } }],
   ['with an object as the code', { code: { value: { url: 'https://host/?token=1', toString: () => 'ERR_MQTT_REFUSED' } } }],
   ['with a reason code that throws', { reasonCode: unreadable }],
   ['with a code that throws', { code: unreadable }],
