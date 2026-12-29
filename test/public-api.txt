@@ -866,6 +866,7 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
     readonly initialDelayMs?: number;
     readonly maxDelayMs?: number;
     readonly maxAttempts?: number;
+    readonly retryLogin?: readonly (0x86 | 0x87 | 0x8c)[];
     readonly stableAfterMs?: number;
     readonly createTimeoutMs?: number;
     readonly random?: () => number;

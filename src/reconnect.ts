@@ -239,6 +239,14 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
    */
   readonly maxAttempts?: number;
   /**
+   * Retry these CONNACK refusals when `create` can refresh the login on each attempt. Choose Bad User Name or Password
+   * (0x86), Not authorized (0x87) or Bad authentication method (0x8c). Without this option a refused login stops the
+   * client. Repeated failures can lock an account. With the default delays, refusals can continue at two to four per
+   * minute. To limit only refused logins, count them in `onReconnect` and call `disconnect()`. The `maxAttempts` limit
+   * counts all failures together.
+   */
+  readonly retryLogin?: readonly (0x86 | 0x87 | 0x8c)[];
+  /**
    * A session that lasts this many milliseconds after its `connected` event resets the attempt count when it ends.
    * A finite number of 0 or more. Defaults to `maxDelayMs`.
    */
@@ -374,10 +382,31 @@ function describeFailure(stage: ReconnectFailure['stage'], error: unknown): Reco
   return Object.freeze({ stage });
 }
 
-function stopReason(error: Readonly<Error>, { code, reasonCode }: ReconnectFailure): 'refused' | 'fatal' | undefined {
+function captureLoginRetries(value: unknown): readonly number[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) throw invalid('retryLogin must be an array');
+  const entries: readonly unknown[] = value;
+  const reasons: number[] = [];
+  for (const reason of entries) {
+    if (reason !== 0x86 && reason !== 0x87 && reason !== 0x8c)
+      throw invalid('retryLogin accepts only CONNACK reasons 0x86, 0x87 and 0x8c');
+    if (!reasons.includes(reason)) reasons.push(reason);
+  }
+  return reasons;
+}
+
+function stopReason(
+  error: Readonly<Error>,
+  { stage, code, reasonCode }: ReconnectFailure,
+  retryLogin: readonly number[] | undefined,
+): 'refused' | 'fatal' | undefined {
   if (error instanceof RetryableOpeningError) return undefined;
   if (error instanceof MqttError) {
-    if (code === 'ERR_MQTT_REFUSED') return retryRefusals.has(reasonCode) ? undefined : 'refused';
+    if (code === 'ERR_MQTT_REFUSED') {
+      if (stage === 'connect' && reasonCode !== undefined && retryLogin?.includes(reasonCode) === true && refusedConnack(error))
+        return undefined;
+      return retryRefusals.has(reasonCode) ? undefined : 'refused';
+    }
     if (code === 'ERR_MQTT_BROKER_DISCONNECT') return stopDisconnects.has(reasonCode) ? 'fatal' : undefined;
     return code !== undefined && retries[code] ? undefined : 'fatal';
   }
@@ -555,6 +584,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
   } = reconnect;
   // The types exclude the values that some of these checks catch, but a JavaScript caller can pass them.
   if (typeof maxAttempts !== 'number' || !(maxAttempts >= 0)) throw invalid('maxAttempts must be a number of 0 or more');
+  const retryLogin = captureLoginRetries(reconnect.retryLogin);
   const stableAfterMs = milliseconds(reconnect.stableAfterMs, maxDelayMs, 'stableAfterMs');
   const createTimeoutMs = resolveConnectTimeout(reconnect.createTimeoutMs);
   if (typeof random !== 'function') throw invalid('random must be a function');
@@ -696,7 +726,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     if (userSignal?.aborted === true) return;
     const { error } = event;
     failure = describeFailure(unsent ? 'create' : opened ? 'session' : 'connect', error);
-    const reason = unsent || fromHandler ? undefined : stopReason(error, failure);
+    const reason = unsent || fromHandler ? undefined : stopReason(error, failure, retryLogin);
     if (reason !== undefined) {
       stop(reason, error);
       return;

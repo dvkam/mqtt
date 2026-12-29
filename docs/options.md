@@ -59,7 +59,8 @@ The third argument of `createReconnectingClient` takes these options. [Reconnect
 | `resume` | false | No | Continue one MQTT session across connections. Needs `sessionExpiryInterval`. |
 | `initialDelayMs` | 1,000 | Yes | The ceiling of the first delay |
 | `maxDelayMs` | 30,000 | No | The highest ceiling. It doubles until it gets there. |
-| `maxAttempts` | `Infinity` | No | Attempts since the last stable session before the client stops |
+| `maxAttempts` | `Infinity` | No | Limit on all attempts since the last stable session, including network failures and login refusals |
+| `retryLogin` | None | No | Retry selected CONNACK reasons (0x86, 0x87 or 0x8C) with [fresh credentials](reconnect.md#fresh-credentials-for-each-attempt). To limit only refused logins, count them in `onReconnect`. |
 | `stableAfterMs` | `maxDelayMs` | No | How long a session must last after `connected` to reset the attempt count |
 | `createTimeoutMs` | 30,000 | No | How long a promise that `create` returned may take before the client retries |
 | `random` | `Math.random` | No | A source of numbers in [0, 1) for the delay. The client stops with reason `fatal` when it throws. |

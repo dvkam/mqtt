@@ -50,7 +50,9 @@ export function urlProblem(value: string): UrlProblem | undefined {
 
 function cause(error: unknown, context: FailureContext): string {
   if (isMqttError(error, 'ERR_MQTT_REFUSED')) {
-    if (error.reasonCode === 0x86 || error.reasonCode === 0x87) return 'Check the user name and the password.';
+    if (error.reasonCode === 0x86 || error.reasonCode === 0x87)
+      return 'Check the user name and password before trying again. Repeated failures can lock the account.';
+    if (error.reasonCode === 0x8c) return 'Check whether the broker accepts the selected authentication method.';
     if (error.reasonCode === 0x85) return 'The broker does not accept the client identifier. Change it.';
     if (busyRefusals.has(error.reasonCode)) return 'The broker is busy or over a limit.';
     return 'The broker refused the connection. Its log names the cause.';

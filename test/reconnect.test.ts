@@ -201,6 +201,106 @@ test.each([
   expect(vi.getTimerCount()).toBe(0);
 });
 
+test.each([0x86, 0x87, 0x8c] as const)('retryLogin retries a selected CONNACK refusal %i with fresh credentials', async (code) => {
+  const peer = broker({ connack: (attempt) => (attempt === 1 ? code : 0) });
+  const events: ReconnectEvent[] = [];
+  const retryLogin = [code];
+  let calls = 0;
+  const client = createReconnectingClient<ByteClientOptions>(
+    async (options) => {
+      const password = await Promise.resolve(++calls === 1 ? 'old' : 'new');
+      return createTransportClient(peer.transport, { ...options, password });
+    },
+    { clientId: 'rotating', username: 'gateway' },
+    {
+      retryLogin,
+      maxAttempts: 2,
+      random: () => 0,
+      onReconnect(event) {
+        events.push(event);
+      },
+    },
+  );
+  retryLogin.length = 0;
+  const pending = client.session();
+  pending.catch(() => {});
+  await vi.advanceTimersByTimeAsync(499);
+  expect(calls).toBe(1);
+  expect(events).toMatchObject([
+    { kind: 'retrying', delayMs: 500, attempt: 2, error: { code: 'ERR_MQTT_REFUSED', reasonCode: code } },
+  ]);
+  await vi.advanceTimersByTimeAsync(1);
+  await pending;
+  expect(peer.connections.map((connection) => connection.packets[0])).toMatchObject([
+    { cmd: 'connect', password: new TextEncoder().encode('old') },
+    { cmd: 'connect', password: new TextEncoder().encode('new') },
+  ]);
+  expect(events[1]).toMatchObject({ kind: 'connected', attempt: 2 });
+  await client.disconnect();
+});
+
+test('retryLogin keeps the transient defaults and stops at maxAttempts', async () => {
+  const peer = broker({ connack: (attempt) => (attempt === 1 ? 0x89 : 0x87) });
+  const { client, events } = reconnecting(peer.transport, { retryLogin: [0x87, 0x87], maxAttempts: 3 });
+  const pending = client.session().catch((error: unknown) => error);
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(events).toMatchObject([
+    { kind: 'retrying', delayMs: 500, attempt: 2 },
+    { kind: 'retrying', delayMs: 1000, attempt: 3 },
+    { kind: 'stopped', reason: 'exhausted' },
+  ]);
+  expect(await pending).toMatchObject({ code: 'ERR_MQTT_REFUSED', reasonCode: 0x87 });
+  expect(peer.connections).toHaveLength(3);
+});
+
+test('retryLogin preserves the subscriptions of a resumed session across a refused login', async () => {
+  const peer = broker({
+    connack: (attempt) => (attempt === 2 ? 0x86 : 0),
+    sessionPresent: (attempt) => attempt === 3,
+  });
+  const { client, events } = reconnecting(
+    peer.transport,
+    { resume: true, retryLogin: [0x86], subscriptions: [{ topic: 'a', qos: 1 }] },
+    { sessionExpiryInterval: 300 },
+  );
+  await client.session();
+  expect(peer.received(0).topics).toEqual(['a']);
+  peer.connections[0]?.end();
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(events.at(-1)).toMatchObject({ kind: 'connected', attempt: 3, resumed: true, subscriptions: [] });
+  expect(peer.received(2).commands).toEqual(['connect']);
+  expect(peer.connections[2]?.packets[0]).toMatchObject({ cleanStart: false });
+  await client.disconnect();
+});
+
+test('retryLogin leaves other refusals and a broker DISCONNECT with the selected code alone', async () => {
+  const denied = broker({ connack: () => 0x86 });
+  const first = reconnecting(denied.transport, { retryLogin: [0x87], maxAttempts: 1 });
+  await expect(first.client.session()).rejects.toMatchObject({ reasonCode: 0x86 });
+  expect(first.events).toMatchObject([{ kind: 'stopped', reason: 'refused' }]);
+  const peer = broker();
+  const { client, events } = reconnecting(peer.transport, { retryLogin: [0x87] });
+  await client.session();
+  peer.connections[0]?.deliver({ cmd: 'disconnect', reasonCode: 0x87 });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(events[1]).toMatchObject({
+    kind: 'stopped',
+    reason: 'fatal',
+    error: { code: 'ERR_MQTT_BROKER_DISCONNECT', reasonCode: 0x87 },
+  });
+});
+
+test.each([null, false, 0x86, '0x87', [0], [0x8b], [0x81], [0x86, 0x100], ['134'], [Number.NaN]].map((value) => ({ value })))(
+  'retryLogin rejects invalid input $value before opening',
+  ({ value }) => {
+    const peer = broker();
+    expect(() => {
+      Reflect.apply(reconnecting, undefined, [peer.transport, { retryLogin: value }]);
+    }).toThrow(expect.objectContaining({ code: 'ERR_MQTT_INVALID_ARGUMENT' }));
+    expect(peer.connections).toHaveLength(0);
+  },
+);
+
 test('retries after a CONNACK that says Server unavailable', async () => {
   const peer = broker({ connack: (connection) => (connection === 1 ? 0x88 : 0) });
   const { client, events } = reconnecting(peer.transport);

@@ -188,8 +188,10 @@ export const reconnectingWithHandler = createReconnectingClient(
 export const reconnectingTcp = createReconnectingClient(
   createTcpClient,
   { host: 'localhost', clientId: 'reconnecting' },
-  { subscriptions: [{ topic: 'sensor/+', qos: 0 }], maxAttempts: 5 },
+  { subscriptions: [{ topic: 'sensor/+', qos: 0 }], maxAttempts: 5, retryLogin: [0x86, 0x87, 0x8c] },
 );
+// @ts-expect-error Server shutting down is a DISCONNECT reason.
+createReconnectingClient(createTcpClient, { host: 'localhost', clientId: 'login' }, { retryLogin: [0x8b] });
 export const reconnectingWebSocket = createReconnectingClient(createWebSocketClient, {
   url: 'ws://localhost:8080',
   clientId: 'reconnecting',

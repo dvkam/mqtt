@@ -143,6 +143,31 @@ await test('every form field setter updates state and persists only nonsecret fi
   assert.equal(restored.password, '');
 });
 
+await test('the playground waits for corrected credentials after a refused login', async () => {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  try {
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(typeof address === 'object' && address !== null);
+    server.on('connection', (socket) => {
+      socket.once('message', () => {
+        socket.send(Uint8Array.of(0x20, 3, 0, 0x86, 0));
+      });
+    });
+    const playground = createPlayground();
+    playground.setFields({ mode: 'broker', url: `ws://127.0.0.1:${address.port}`, username: 'user' });
+    playground.setPassword('outdated');
+    assert.equal(playground.connect(), true);
+    const state = await waitForState(playground, (current) => current.connectionState === 'idle');
+    assert.match(state.status.text, /Repeated failures can lock the account/u);
+    assert.equal(state.recovery?.label, 'Connect again');
+    assert.match(state.logs.reconnects[0]?.text ?? '', /^stopped: refused ERR_MQTT_REFUSED reason 0x86/u);
+  } finally {
+    for (const socket of server.clients) socket.terminate();
+    server.close();
+  }
+});
+
 await test('a login with SCRAM sends the first message of the exchange and no password', async () => {
   const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
   try {
