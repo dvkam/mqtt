@@ -36,10 +36,12 @@ for (const hash of /** @type {const} */ (['SHA-256', 'SHA-512'])) {
 
     // EMQX draws a new nonce for each login, and some nonces hold the character 0x7f.
     const authentication = scram({ username, password, hash });
-    const shared = { clientId: 'packed-scram', username, authentication };
+    const shared = { clientId: 'packed-scram-' + algorithm, username, authentication };
     for (let round = 0; round < 40; round++) {
+      // A busy EMQX refuses an identifier with reason 0x89 while it still removes the last connection of that identifier.
+      const options = { ...shared, clientId: `${shared.clientId}-${round}` };
       const session = await (
-        round % 2 === 0 ? createTcpClient({ ...tcp, ...shared }) : createWebSocketClient({ url, ...shared })
+        round % 2 === 0 ? createTcpClient({ ...tcp, ...options }) : createWebSocketClient({ url, ...options })
       ).connect();
       assert.equal(session.connection.authenticationMethod, 'SCRAM-' + hash);
       await session.disconnect();
@@ -62,7 +64,7 @@ for (const hash of /** @type {const} */ (['SHA-256', 'SHA-512'])) {
     const session = await client.session();
     await session.reauthenticate();
     assert.equal((await session.publish('packed/scram', 'x', { qos: 1 })).reasonCode, 0x10);
-    await call('/clients/packed-scram', { method: 'DELETE', token });
+    await call('/clients/' + shared.clientId, { method: 'DELETE', token });
     await again.promise;
     await client.disconnect();
 
@@ -71,7 +73,10 @@ for (const hash of /** @type {const} */ (['SHA-256', 'SHA-512'])) {
       { username, password: 'wrong', hash },
       { username: 'nobody', password, hash },
     ])
-      await assert.rejects(createTcpClient({ ...tcp, clientId: 'packed-scram', authentication: scram(wrong) }).connect(), refused);
+      await assert.rejects(
+        createTcpClient({ ...tcp, clientId: shared.clientId + '-wrong', authentication: scram(wrong) }).connect(),
+        refused,
+      );
   } finally {
     await call(authenticator, { method: 'DELETE', token });
   }

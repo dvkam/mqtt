@@ -1,5 +1,7 @@
 import { createHash, createHmac, pbkdf2Sync, randomBytes } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, expect, test, vi } from 'vitest';
+import { enhancedAuthentication } from '../src/auth.js';
 import { encodePacket, PacketDecoder, type WirePacket } from '../src/codec.js';
 import { createReconnectingClient, createTransportClient, type ByteTransport } from '../src/portableClient.js';
 import { scram, type ScramOptions } from '../src/scram.js';
@@ -259,6 +261,54 @@ test.each([
   ['a second challenge', { challenges: 2 }, 'The broker sent a second SCRAM challenge'],
 ])('refuses %s', async (_, options: BrokerOptions, message) => {
   await expect(connect(options)).rejects.toMatchObject({ code: 'ERR_MQTT_AUTHENTICATION', message });
+});
+
+test('an abort while the key is derived ends the connection, and no answer follows', async () => {
+  const derivation = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const original = crypto.subtle.deriveKey.bind(crypto.subtle);
+  vi.spyOn(crypto.subtle, 'deriveKey').mockImplementation(async (...given) => {
+    started.resolve();
+    await derivation.promise;
+    return original(...given);
+  });
+  const { transport, log } = scramBroker();
+  const abort = new AbortController();
+  const sign = vi.spyOn(crypto.subtle, 'sign');
+  const opening = createTransportClient(transport, {
+    clientId: 'c',
+    keepAlive: 0,
+    signal: abort.signal,
+    authentication: scram(login),
+  }).connect();
+  await started.promise;
+  abort.abort();
+  await expect(opening).rejects.toBe(abort.signal.reason);
+  derivation.resolve();
+  // The exchange ends with the import of the key that checks the signature of the broker.
+  await vi.waitFor(() => {
+    expect(sign).toHaveBeenCalledTimes(3);
+  });
+  await delay(20);
+  expect(log.filter((entry) => entry.startsWith('c='))).toEqual([]);
+});
+
+test('an application cannot pass a changed failure through the client', async () => {
+  const failure: unknown = await connect({ change: () => '' }).catch((error: unknown) => error);
+  const provider = enhancedAuthentication({
+    method: 'SCRAM-SHA-256',
+    start() {
+      throw Object.assign(failure instanceof Error ? failure : new Error(), { message: 'secret' });
+    },
+  });
+  const { transport } = scramBroker();
+  const second = createTransportClient(transport, { clientId: 'c', keepAlive: 0, authentication: provider }).connect();
+  await expect(second).rejects.toThrow('MQTT authentication failed');
+});
+
+test('a failure of Web Crypto shows no detail', async () => {
+  vi.spyOn(crypto.subtle, 'deriveKey').mockRejectedValue(new Error('detail'));
+  await expect(connect({})).rejects.toMatchObject({ code: 'ERR_MQTT_AUTHENTICATION', message: 'MQTT authentication failed' });
 });
 
 test('refuses invalid options at once, without repeating a secret', () => {

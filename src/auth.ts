@@ -114,7 +114,8 @@ function createFlow(host: AuthHost, method: string, start: AuthenticationProvide
     host.fail(new ProtocolInputError('Unexpected MQTT authentication packet', 0x82), 0x82);
   };
   const failed = (reason?: unknown): void => {
-    host.fail(reason instanceof AuthenticationFailure ? reason : authenticationError(), 0x83);
+    const known = reason instanceof AuthenticationFailure;
+    host.fail(known ? new MqttError('ERR_MQTT_AUTHENTICATION', reason.message) : authenticationError(), 0x83);
   };
   // The old identity is still active until the first AUTH starts the renewal on the wire.
   const rejectPreparation = (error: Readonly<MqttError>): void => {

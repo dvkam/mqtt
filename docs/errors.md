@@ -40,7 +40,7 @@ When the decoder rejects broker input with a `ProtocolInputError`, the session s
 
 | Code | Cause | `fatal` | `reasonCode` |
 | --- | --- | --- | --- |
-| `ERR_MQTT_AUTHENTICATION` | The [authentication provider](authentication.md) failed, supplied invalid data or rejected the final proof. Provider errors can contain credentials and are omitted. With [`scram`](authentication.md#log-in-with-scram) the message names the step that failed. | `false` while preparing the first AUTH of a renewal, otherwise `true` | None |
+| `ERR_MQTT_AUTHENTICATION` | The [authentication provider](authentication.md) failed, supplied invalid data or rejected the final proof. Provider errors can contain credentials and are omitted. With [`scram`](authentication.md#log-in-with-scram) the message says what was wrong with the broker's answer. | `false` while preparing the first AUTH of a renewal, otherwise `true` | None |
 | `ERR_MQTT_SESSION_IN_USE` | Another renewal is in progress on the same connection. | `false` | None |
 | `ERR_MQTT_CAPACITY` | Pending verification exceeded its input limit, or AUTH exceeded the broker or transport limit. | `false` for an initial renewal packet larger than the broker limit, otherwise `true` | None |
 | `ERR_MQTT_TIMEOUT`, `ERR_MQTT_ABORTED` | The renewal timed out or its signal aborted. | `true` after the first AUTH, otherwise `false` | None |
