@@ -226,7 +226,7 @@ The state includes the Client Identifier the broker assigned. When passing a sta
 
 A reconnecting client's `sessionState` is available while it waits and after it stops. With `resume: true`, the client sends the assigned identifier on later attempts, including a reset. Without `resume`, it still starts a fresh session by default and exposes the latest state. Stop the client before using the state in another factory.
 
-With `cleanStart: false`, pass the handlers the session's subscriptions need, even if they had handlers for individual filters. A missing handler, a missing state, a state in use or a mismatched identifier causes `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. [Inbound QoS 1](qos1-receive.md#resumed-sessions) A broker that [resumes a session the state does not hold](#a-session-that-the-state-does-not-hold) gets a normal DISCONNECT.
+With `cleanStart: false`, pass `onMessage` when the session can hold a QoS 1 or QoS 2 subscription without a handler of its own. A missing `onMessage`, a missing state, a state in use or a mismatched identifier causes `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. [Inbound QoS 1](qos1-receive.md#resumed-sessions) A broker that [resumes a session the state does not hold](#a-session-that-the-state-does-not-hold) gets a normal DISCONNECT.
 
 Read `sessionState.inFlight` before `connect()` when you need the list. A CONNACK with Session Present false empties it, and a one-shot factory reports no `puback`, `pubrec` or `pubcomp` events.
 

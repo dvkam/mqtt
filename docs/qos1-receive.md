@@ -57,6 +57,7 @@ A QoS 1 or QoS 2 message can arrive that no handler takes. `subscribe()` at QoS 
 
 - A subscription of this client that ended. The broker can still send messages that it had queued (MQTT 5 section 3.10.4).
 - A subscription of an earlier process whose filter was not named in the [`handlers` of the session file](subscription-handlers.md#after-a-process-restart).
+- A subscription of this client that has no handler of its own, on a later connection without `onMessage`. The client prevents this for QoS 1 and QoS 2 as [resumed sessions](#resumed-sessions) describes, and not for a subscription at QoS 0.
 - A subscription that the broker assigned, or that another program made under the same Client Identifier.
 
 MQTT-4.5.0-2 reads "The Client MUST acknowledge any Publish packet it receives according to the applicable QoS rules regardless of whether it elects to process the Application Message that it contains". The session goes on in both cases, and the client answers as follows.
@@ -91,7 +92,9 @@ MQTT-3.2.0-1 reads "The Server MUST send a CONNACK with a 0x00 (Success) Reason 
 
 ### Resumed sessions
 
-A broker session that resumes still has its subscriptions, so the broker delivers at their granted QoS as soon as it sent CONNACK. The [session state](reconnect.md#resuming-the-session) records the highest QoS at which the broker can deliver to the session. That is the highest QoS that a SUBACK granted or that a SUBSCRIBE without a SUBACK requested. When it is above 0, a connection with `cleanStart: false` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens, unless the client has `onMessage` or the state has the handler of a subscription. A CONNACK with Session Present false resets the record. A connection with Clean Start true skips the check, because the broker then discards the subscriptions. An unsubscribe does not lower the record.
+A broker session that resumes still has its subscriptions, so the broker delivers at their granted QoS as soon as it sent CONNACK. The [session state](reconnect.md#resuming-the-session) keeps the handlers of the subscriptions. For the subscriptions without a handler of their own it records the highest QoS at which the broker can deliver. That is the highest QoS that a SUBACK granted or that a SUBSCRIBE without a SUBACK requested. When it is above 0, a connection with `cleanStart: false` and without `onMessage` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. A CONNACK with Session Present false resets the record. A connection with Clean Start true skips the check, because the broker then discards the subscriptions. An unsubscribe does not lower the record.
+
+A [session file](session-file.md) does not say which subscriptions had a handler. After a restart one named handler is enough for the check, either in `handlers` or in the `subscriptions` of a reconnecting client. If you name only `alerts/#` and the earlier process also subscribed to `commands/#`, the client connects and refuses the QoS 1 messages of `commands/#`. Name every filter or set `onMessage`.
 
 The client asks for the handler before it connects because a message that it refuses or drops does not come again.
 

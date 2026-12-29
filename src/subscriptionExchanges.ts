@@ -36,6 +36,8 @@ interface Entry {
   kind: SubscriptionAckKind;
   requestedQos: 0 | 1 | 2;
   accepted: boolean;
+  /** Called right before the write of the command. */
+  sent: RouteChange['sent'] | undefined;
   /** Called once the broker answered or the command ended without an answer. */
   settled: RouteChange['settle'] | undefined;
   /** Called with the reason code of a valid acknowledgment, even when the write of the command never completes. */
@@ -97,6 +99,7 @@ export class SubscriptionExchanges {
       kind,
       requestedQos,
       accepted: false,
+      sent: change?.sent,
       settled: change?.settle,
       answered,
       resolve,
@@ -115,6 +118,11 @@ export class SubscriptionExchanges {
         entry.settled?.(false);
       },
     };
+  }
+
+  /** The client writes the command next. */
+  sent(messageId: number): void {
+    this.entries.get(messageId)?.sent?.();
   }
 
   accept(packet: Receipt): 0x81 | 0x82 | undefined {

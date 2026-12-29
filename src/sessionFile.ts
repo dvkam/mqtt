@@ -13,7 +13,7 @@ import {
   type SessionLease,
 } from './sessionState.js';
 import type { MessageHandler } from './session.js';
-import { maxIdentifier, routeTarget, SubscriptionRoutes, type RouteTarget, type SessionRoutes } from './subscriptionRoutes.js';
+import { maxIdentifier, routeTarget, SubscriptionRoutes, type FilterTarget, type SessionRoutes } from './subscriptionRoutes.js';
 import type { Batch, Change, Reply, Snapshot } from './sessionFileWorker.js';
 import type { ReadonlyDeep } from './util/bytes.js';
 import { validateMqttString, validateTopic, validateTopicName } from './util/validateTopic.js';
@@ -70,11 +70,14 @@ function isHandler(value: unknown): value is MessageHandler<Buffer> {
 }
 
 /** The checked handlers, each with its filter. */
-function captureHandlers({ handlers = [] }: Readonly<SessionFileOptions>): readonly (readonly [string, RouteTarget])[] {
-  const targets = new Map<string, RouteTarget>();
+function captureHandlers({ handlers = [] }: Readonly<SessionFileOptions>): readonly FilterTarget[] {
+  const targets = new Map<FilterTarget[0], FilterTarget[1]>();
   const list: unknown = handlers;
   if (!Array.isArray(list)) throw invalid('MQTT session file handlers must be an array');
-  for (const { topic, onMessage } of handlers) {
+  for (const entry of handlers) {
+    const given: unknown = entry;
+    if (typeof given !== 'object' || given === null) throw invalid('An MQTT session file handler must be an object');
+    const { topic, onMessage } = entry;
     if (!validateTopic(topic)) throw invalid('Invalid topic filter in the MQTT session file handlers');
     if (!isHandler(onMessage)) throw invalid('MQTT onMessage must be a function');
     if (targets.has(topic)) throw invalid('The MQTT session file handlers name a topic filter twice');
@@ -84,12 +87,12 @@ function captureHandlers({ handlers = [] }: Readonly<SessionFileOptions>): reado
 }
 
 /**
- * The Subscription Identifier of a filter, the FNV-1a hash of its characters. A restarted process gets the same one
+ * The Subscription Identifier of a filter, the FNV-1a hash of its UTF-8 bytes. A restarted process gets the same one
  * without a record of it. When two filters share one, the client compares the topic of a message with both.
  */
 export function filterIdentifier(filter: string): number {
   let value = 0x811c9dc5;
-  for (let index = 0; index < filter.length; index++) value = Math.imul(value ^ filter.charCodeAt(index), 0x01000193);
+  for (const byte of Buffer.from(filter)) value = Math.imul(value ^ byte, 0x01000193);
   return ((value >>> 0) % maxIdentifier) + 1;
 }
 
@@ -111,7 +114,7 @@ const maximumPacketSize = 268435460;
 function restore(
   path: string,
   routes: SessionRoutes,
-  handlers: readonly (readonly [string, RouteTarget])[],
+  handlers: readonly FilterTarget[],
   { client, qos, pending, exchanges, delivered }: ReadonlyDeep<Snapshot>,
   events: Readonly<SessionEvents>,
 ): SessionBinding {
@@ -135,11 +138,10 @@ function restore(
     subscriptionIdentifiersAvailable: true,
     sharedSubscriptionAvailable: true,
   });
-  routes.adopt();
-  for (const [topic, target] of handlers) routes.restore(topic, target);
+  routes.adopt(handlers);
   lease.setCleanStartPending(pending);
   // No SUBACK from the old process can lower its last unanswered request.
-  lease.granted(qos);
+  lease.granted(qos, true);
   for (const { id, topic, tag, packet } of exchanges) {
     if (!validateTopicName(topic)) throw fileError(path, 'Invalid stored topic');
     if (packet === null) {
@@ -176,13 +178,21 @@ interface Journal {
   readonly unavailable: (clientId: string) => MqttError | undefined;
 }
 
+/** The reconnecting client that uses the file. */
+interface Attachment {
+  readonly attach: NonNullable<SessionBinding['file']>['attach'];
+  readonly detach: () => void;
+  readonly fallbackQos: SessionBinding['fallbackQos'];
+  /** The broker resumed the session. The client reads the messages behind the CONNACK after this call. */
+  readonly resumed: () => void;
+}
+
 function bind(
   memory: SessionBinding,
   { note, reset, commit, unavailable }: Journal,
   state: Readonly<SessionFile>,
   beginFirstConnect: SessionFileStore['beginFirstConnect'],
-  attach: NonNullable<SessionBinding['file']>['attach'],
-  detach: () => void,
+  { attach, detach, fallbackQos, resumed }: Readonly<Attachment>,
 ): { binding: SessionFileStore['binding']; inUse: () => boolean } {
   let current: SessionLease | undefined;
   const binding = {
@@ -190,6 +200,7 @@ function bind(
     state,
     file: { attach },
     detach,
+    fallbackQos,
     drop() {
       current = undefined;
       reset();
@@ -226,7 +237,9 @@ function bind(
         },
         resume(connection) {
           const result = lease.resume(connection);
-          if (!connection.sessionPresent && !(result instanceof MqttError)) note({ kind: 'clear' });
+          if (result instanceof MqttError) return result;
+          if (connection.sessionPresent) resumed();
+          else note({ kind: 'clear' });
           return result;
         },
         record(publication, id) {
@@ -273,16 +286,16 @@ function bind(
             return result;
           },
         },
-        requested(qos) {
-          lease.requested(qos);
+        requested(qos, handled) {
+          lease.requested(qos, handled);
           if (qos !== 0) note({ kind: 'subscription' });
         },
-        answered(qos) {
-          lease.answered(qos);
+        answered(qos, handled) {
+          lease.answered(qos, handled);
           if (qos !== 0) note({ kind: 'subscription' });
         },
-        granted(qos) {
-          lease.granted(qos);
+        granted(qos, handled) {
+          lease.granted(qos, handled);
           if (qos !== 0) note({ kind: 'subscription' });
         },
         release(): Promise<void> | undefined {
@@ -407,6 +420,8 @@ export async function openSessionStore(path: string, given: Readonly<SessionFile
   ready = undefined;
   let first = snapshot.first;
   let observer: Readonly<SessionEvents> | undefined;
+  // The handlers of the reconnecting client that uses the file.
+  let offered: readonly FilterTarget[] = [];
   let memory: SessionBinding;
   try {
     if (first !== null && (first === '' || !validateMqttString(first))) throw fileError(path, 'Invalid first CONNECT identifier');
@@ -511,24 +526,35 @@ export async function openSessionStore(path: string, given: Readonly<SessionFile
     close,
     [Symbol.asyncDispose]: close,
   });
-  const { binding, inUse } = bind(
-    memory,
-    journal,
-    state,
-    beginFirstConnect,
-    (events, subscriptions: readonly SessionFileSubscription[]) => {
+  const { binding, inUse } = bind(memory, journal, state, beginFirstConnect, {
+    attach(events, subscriptions: readonly SessionFileSubscription[]) {
       // A reset by this client would still reach the disk and delete what the next process has to continue.
       if (closed) throw closedFile();
       if (observer || inUse()) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT session file already has a client: ' + path);
+      const targets: FilterTarget[] = [];
+      for (const { topic, onMessage } of subscriptions) {
+        if (!isHandler(onMessage)) continue;
+        if (handlers.some(([filter, { handler }]: FilterTarget) => filter === topic && handler !== onMessage))
+          throw invalid('The MQTT session file has another handler for the subscription ' + topic);
+        targets.push([topic, routeTarget(onMessage, nodeBytes)]);
+      }
       observer = events;
-      if (!memory.holdsSession()) return;
-      for (const { topic, onMessage } of subscriptions)
-        if (isHandler(onMessage)) routes.restore(topic, routeTarget(onMessage, nodeBytes));
+      offered = targets;
     },
-    () => {
+    detach() {
       observer = undefined;
+      offered = [];
     },
-  );
+    fallbackQos() {
+      // The file does not say which subscriptions had handlers. One name shows that the application knows them.
+      const unnamed = routes.completable && handlers.length === 0 && offered.length === 0;
+      const known = memory.fallbackQos();
+      return unnamed && snapshot.qos > known ? snapshot.qos : known;
+    },
+    resumed() {
+      routes.complete(offered);
+    },
+  });
   return {
     binding,
     created: state.created,

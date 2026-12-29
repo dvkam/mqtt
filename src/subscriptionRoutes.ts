@@ -44,6 +44,9 @@ export interface RouteTarget {
   readonly deliver: Deliver;
 }
 
+/** A filter and the handler of its subscription. */
+export type FilterTarget = readonly [filter: string, target: RouteTarget];
+
 /** Whether the bytes of `message` already have the type that `toBytes` makes, as in every message of the same platform. */
 function hasBytes<Bytes extends Uint8Array>(
   message: ReadonlyDeep<ReceivedMessage>,
@@ -77,6 +80,13 @@ export interface Route extends RouteTarget {
   readonly identified: boolean;
 }
 
+/** A SUBSCRIBE or UNSUBSCRIBE without an answer. */
+interface PendingCommand {
+  /** The handler that it brings, or undefined when it brings none or can no longer take effect. */
+  route: Route | undefined;
+  sent: boolean;
+}
+
 /** What the client knows about one filter while it has a handler or an unanswered command. */
 interface FilterState {
   /** The filter that a topic must match. */
@@ -90,10 +100,18 @@ interface FilterState {
   route: Route | undefined;
   /** Whether the broker accepted `route`. */
   confirmed: boolean;
-  /** The handler of the last SUBSCRIBE without an answer that can still take effect. */
+  /**
+   * The handler of the first SUBSCRIBE that the client sent and that has no answer. The broker answers commands in order,
+   * so a message that arrives before the SUBACK most likely belongs to this one.
+   */
   candidate: Route | undefined;
-  /** The commands without an answer by their number, each with the handler it brings. */
-  readonly pending: Map<number, Route | undefined>;
+  /**
+   * Whether the broker can hold messages of this filter without an identifier although `route` has one. An earlier
+   * SUBSCRIBE had none, or an earlier process made it and this one cannot tell.
+   */
+  ambiguous: boolean;
+  /** The commands without an answer by their number. */
+  readonly pending: Map<number, PendingCommand>;
   /** The last command that the broker accepted. */
   applied: number;
 }
@@ -102,6 +120,8 @@ interface FilterState {
 export interface RouteChange {
   /** The Subscription Identifier to send, 0 for none. */
   readonly identifier: number;
+  /** The client writes the command next, so the broker can send messages for it. */
+  readonly sent: () => void;
   /**
    * The broker accepted or refused the command, or its connection ended without an answer, which is undefined. Only the
    * first call counts.
@@ -125,12 +145,12 @@ export class SubscriptionRoutes {
   private commands = 0;
   private lastIdentifier = 0;
   /**
-   * Whether the session can hold a subscription that was made without an identifier and has no handler here. A PUBLISH
-   * without an identifier then belongs to that one, and not to a handler whose subscription has an identifier.
+   * Whether the session can hold a subscription without an identifier. A PUBLISH without one then belongs to that one, and
+   * not to a handler whose subscription always had an identifier.
    */
   private unidentified = false;
-  /** Whether an earlier process made the subscriptions, so that this one cannot tell which had an identifier. */
-  private restored = false;
+  /** Whether an earlier process made the subscriptions and no client of this one named the handlers of its filters. */
+  private incomplete = false;
 
   /**
    * A session that outlives the process needs the identifier of a filter again after a restart, so its store supplies
@@ -149,25 +169,15 @@ export class SubscriptionRoutes {
     if (target === undefined || !identifiers) this.unidentified = true;
     if (target === undefined) return this.unsubscribe(filter);
     const state = this.filter(filter);
-    const candidate: Route = { ...target, identified: identifiers };
-    // The broker may send matching messages before the SUBACK (MQTT 5 section 3.8.4).
     if (identifiers) this.name(filter, state);
-    state.candidate = candidate;
-    return this.change(filter, state, candidate);
+    else state.ambiguous = true;
+    return this.change(filter, state, { ...target, identified: identifiers });
   }
 
   /** An UNSUBSCRIBE is about to be sent. */
   unsubscribe(filter: string): RouteChange | undefined {
     const state = this.filters.get(filter);
     return state === undefined ? undefined : this.change(filter, state);
-  }
-
-  /** Set the handler of a subscription that the session already has, for example because an earlier process made it. */
-  restore(filter: string, target: Readonly<RouteTarget>): void {
-    const state = this.filter(filter);
-    const { identified = true } = state.route ?? {};
-    if (identified) this.name(filter, state);
-    state.route = { ...target, identified };
   }
 
   /**
@@ -193,14 +203,17 @@ export class SubscriptionRoutes {
       }
       return routes;
     }
-    const onlyUnidentified = identifiers && (this.unidentified || (this.restored && fallback));
-    for (const { route: accepted, candidate, pattern } of this.filters.values()) {
+    const anyRoute = !identifiers || !this.unidentified;
+    let possible: Route[] | undefined;
+    for (const { route: accepted, candidate, pattern, ambiguous } of this.filters.values()) {
       const route = accepted ?? candidate;
-      if (route === undefined || (onlyUnidentified && route.identified) || !matchesTopic(pattern, topic)) continue;
-      if (routes === undefined) routes = [route];
-      else routes.push(route);
+      if (route === undefined) continue;
+      const certain = anyRoute || !route.identified;
+      if ((!certain && (fallback || !ambiguous)) || !matchesTopic(pattern, topic)) continue;
+      if (certain) (routes ??= []).push(route);
+      else (possible ??= []).push(route);
     }
-    return routes;
+    return routes ?? possible;
   }
 
   /** The broker started a session without subscriptions. */
@@ -208,13 +221,38 @@ export class SubscriptionRoutes {
     this.filters.clear();
     this.identified.clear();
     this.unidentified = false;
-    this.restored = false;
+    this.incomplete = false;
   }
 
-  /** The client continues a broker session whose subscriptions an earlier process made. */
-  adopt(): void {
+  /** The client continues a broker session whose subscriptions an earlier process made, and `handlers` belong to them. */
+  adopt(handlers: readonly FilterTarget[]): void {
     this.clear();
-    this.restored = true;
+    this.unidentified = true;
+    this.incomplete = true;
+    for (const [filter, target] of handlers) this.restore(filter, target);
+  }
+
+  /**
+   * A client that resumed the adopted session names the handlers of its filters. Only the first one that has any fills the
+   * gaps. After that this process knows the subscriptions, and a new filter needs an accepted SUBSCRIBE.
+   */
+  complete(handlers: readonly FilterTarget[]): void {
+    if (!this.incomplete || handlers.length === 0) return;
+    this.incomplete = false;
+    const known = new Set(this.filters.keys());
+    for (const [filter, target] of handlers) if (!known.has(filter)) this.restore(filter, target);
+  }
+
+  /** Whether `complete` can still add the handler of a subscription that an earlier process made. */
+  get completable(): boolean {
+    return this.incomplete;
+  }
+
+  private restore(filter: string, target: Readonly<RouteTarget>): void {
+    const state = this.filter(filter);
+    state.ambiguous = true;
+    this.name(filter, state);
+    state.route = { ...target, identified: true };
   }
 
   private filter(filter: string): FilterState {
@@ -226,6 +264,7 @@ export class SubscriptionRoutes {
         route: undefined,
         confirmed: false,
         candidate: undefined,
+        ambiguous: false,
         pending: new Map(),
         applied: 0,
       };
@@ -247,9 +286,19 @@ export class SubscriptionRoutes {
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `change` counts the command in `state`, which the table shares between the commands of a filter. The rule accepts only a read-only type, and that would be false for this parameter.
   private change(filter: string, state: FilterState, target?: Route): RouteChange {
     const command = ++this.commands;
-    state.pending.set(command, target);
+    const pending: PendingCommand = { route: target, sent: false };
+    state.pending.set(command, pending);
+    const choose = (): void => {
+      state.candidate = undefined;
+      for (const { route, sent } of state.pending.values()) if (sent) state.candidate ??= route;
+    };
     return {
       identifier: target?.identified === true ? state.identifier : 0,
+      // The broker may send matching messages before the SUBACK (MQTT 5 section 3.8.4).
+      sent: () => {
+        pending.sent = true;
+        choose();
+      },
       settle: (accepted) => {
         if (!state.pending.delete(command)) return;
         if (accepted === true && command > state.applied) {
@@ -257,13 +306,12 @@ export class SubscriptionRoutes {
           state.route = target;
           state.confirmed = target !== undefined;
           // The broker handled the earlier commands before this one, so their handlers never take effect.
-          for (const earlier of state.pending.keys()) if (earlier < command) state.pending.set(earlier, undefined);
-        } else if (accepted === undefined && target !== undefined && command > state.applied && !state.confirmed) {
+          for (const [earlier, entry] of state.pending) if (earlier < command) entry.route = undefined;
+        } else if (accepted === undefined && pending.sent && target !== undefined && command > state.applied && !state.confirmed) {
           // The broker can hold the subscription although no SUBACK arrived. Its messages would find no handler later.
           state.route = target;
         }
-        state.candidate = undefined;
-        for (const candidate of state.pending.values()) if (candidate !== undefined) state.candidate = candidate;
+        choose();
         if (state.route === undefined && state.pending.size === 0 && this.filters.get(filter) === state) this.forget(filter, state);
       },
     };

@@ -480,6 +480,7 @@ Consequences, added by the pull request author:
 - A message goes to the handlers that its subscriptions had when it arrived, also when it waited while one of them ended.
 - A filter keeps its Subscription Identifier when it gets another handler, and the handler of a new filter stays when the connection ends before the SUBACK.
 - A session file takes the handlers of the earlier process in `openSessionFile()`, because the broker can deliver before any `subscribe()` call. The option is not part of the client factories, because a session in memory already has its handlers.
+- A connection that can resume a session needs `onMessage` only if a QoS 1 or QoS 2 subscription without a handler of its own exists. After a restart the client cannot check that every filter is named, because the file does not record them.
 - The identifier of a filter in a file is a hash of 28 bits. The alternative was a record of the numbers in the file, which needs a commit before each SUBSCRIBE at QoS 0 too. Two filters with the same hash that both match a topic can get a message twice.
 - The `dropped` event also reports QoS 0.
 

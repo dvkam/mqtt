@@ -319,6 +319,59 @@ describe('a client without onMessage', () => {
   });
 });
 
+describe('a resumed session without onMessage', () => {
+  const resumable = { clientId: 'handlers', sessionExpiryInterval: 60, cleanStart: false };
+
+  test('a stored message without an identifier reaches the handler after its filter got one', async () => {
+    const { calls, record } = recorder();
+    const peer = exchangeBroker({
+      connack: (index) => ({ sessionPresent: index > 1, subscriptionIdentifiersAvailable: index > 1 }),
+    });
+    const options = { ...resumable, sessionState: createSessionState() };
+    const first = await createTransportClient(peer.transport, options).connect();
+    await first.subscribe('a/#', { qos: 1, onMessage: record('old') });
+    await first.disconnect();
+    const second = await createTransportClient(peer.transport, options).connect();
+    await second.subscribe('a/#', { qos: 1, onMessage: record('new') });
+    peer.connection(1).deliverBytes(publish('a/b', { qos: 1, messageId: 7 }));
+    await settle();
+    expect(calls).toEqual(['new a/b 1']);
+    expect(peer.sent(1)).toEqual(['subscribe', 'puback 7']);
+    await second.disconnect();
+  });
+
+  test('it can resume when only subscriptions with a handler existed, also after the last one ended', async () => {
+    const peer = exchangeBroker({ connack: (index) => ({ sessionPresent: index > 1 }) });
+    const options = { ...resumable, sessionState: createSessionState() };
+    const first = await createTransportClient(peer.transport, options).connect();
+    await first.subscribe('a', { qos: 1, onMessage() {} });
+    const removing = first.unsubscribe('a');
+    await settle();
+    peer.connection(0).deliverBytes(unsuback(2));
+    await removing;
+    peer.connection(0).end();
+    await settle();
+    const second = await createTransportClient(peer.transport, options).connect();
+    expect(second.connection.sessionPresent).toBe(true);
+    await second.disconnect();
+  });
+
+  test('a handler of another subscription does not allow a resume without onMessage', async () => {
+    const peer = exchangeBroker({ connack: (index) => ({ sessionPresent: index > 1 }) });
+    const options = { ...resumable, sessionState: createSessionState() };
+    const first = await createTransportClient(peer.transport, { ...options, onMessage() {} }).connect();
+    await first.subscribe('a', { qos: 1 });
+    await first.subscribe('z', { qos: 2, onMessage() {} });
+    await first.disconnect();
+    await expect(createTransportClient(peer.transport, options).connect()).rejects.toMatchObject({
+      code: 'ERR_MQTT_INVALID_ARGUMENT',
+      message:
+        'MQTT session can hold a QoS 1 subscription, which needs a handler. Set onMessage, or name the subscriptions in the handlers of openSessionFile()',
+    });
+    expect(peer.connections).toHaveLength(1);
+  });
+});
+
 describe('the size of a SUBSCRIBE with an identifier', () => {
   // 1 header byte, 1 length byte, 2 identifier bytes, 1 property length byte, 2 property bytes, 3 filter bytes, 1 option
   // byte.

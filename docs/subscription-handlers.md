@@ -26,7 +26,7 @@ A handler receives the messages of every QoS, and `message.qos` says which one i
 
 ## When a handler starts and ends
 
-- The handler takes effect when the client reads the SUBACK. A message that the broker sends before it, such as a retained one, already reaches the handler. If the broker refuses the subscription, there is no handler.
+- The handler takes effect when the client reads the SUBACK. A message that the broker sends before it, such as a retained one, already reaches the handler. When two `subscribe()` calls for one new filter wait at the same time, such a message goes to the handler of the first one. If the broker refuses the subscription, there is no handler.
 - If the connection ends before the SUBACK, `subscribe()` rejects, but the broker can hold the subscription. The handler of a new filter then stays with the session, so that a resumed session does not lose its messages. Subscribe again to get an answer.
 - `unsubscribe()` ends it when the client reads the UNSUBACK. You can call and await `unsubscribe()` inside the handler.
 - A second `subscribe()` with the same filter replaces the handler, or removes it when it names none. The old handler stays until the broker accepts the new subscription.
@@ -40,7 +40,7 @@ At QoS 1 and QoS 2 the client sends the acknowledgment after all of them succeed
 
 ## How the client finds the handler
 
-A SUBSCRIBE with a handler carries a Subscription Identifier when the broker supports them. The broker names the identifier in each PUBLISH for the subscription, so the client looks the handler up directly. It also checks that the filter matches the topic. A filter keeps its identifier until its subscription ends, also when it gets another handler. Every SUBSCRIBE without a handler stays without an identifier. When the session has one, a PUBLISH without an identifier belongs to it and goes to the handler in the client options.
+A SUBSCRIBE with a handler carries a Subscription Identifier when the broker supports them. The broker names the identifier in each PUBLISH for the subscription, so the client looks the handler up directly. It also checks that the filter matches the topic. A filter keeps its identifier until its subscription ends, also when it gets another handler. Every SUBSCRIBE without a handler stays without an identifier. When the session has one, a PUBLISH without an identifier belongs to it and goes to the handler in the client options. A filter that got its identifier only later can still have stored messages without one. They reach its handler when the client options have none.
 
 Some brokers do not support identifiers. `session.connection.subscriptionIdentifiersAvailable` is then false, and the client compares each topic with every filter that has a handler. Two things differ then:
 
@@ -99,9 +99,9 @@ await session.subscribe('commands/#', { qos: 1, onMessage });
 
 Subscribe on every start, as in the example. The earlier process could have stopped before its SUBSCRIBE, and MQTT lets a client repeat a subscription.
 
-A reconnecting client with `resume: true` takes the handlers from its `subscriptions`, so it needs no `handlers`. In both cases name every filter that the earlier process gave a handler. The file does not record the filters, so the client cannot tell that one is missing. A message of a missing one is [a message without a handler](qos1-receive.md#a-message-without-a-handler) unless `onMessage` in the client options receives it.
+A reconnecting client with `resume: true` takes the handlers from its `subscriptions`, so it needs no `handlers`. It uses them once the broker resumed the session, and only the first such client after the file opened does so. Later the process knows its subscriptions, and a new filter gets its handler when the broker accepts the SUBSCRIBE. If you use both, name the same function for the same filter. The client otherwise throws `ERR_MQTT_INVALID_ARGUMENT`. In both cases name every filter that the earlier process gave a handler. The file does not record the filters, so the client cannot tell that one is missing. A message of a missing one is [a message without a handler](qos1-receive.md#a-message-without-a-handler) unless `onMessage` in the client options receives it.
 
-With a session file, the identifier of a filter is a hash of the filter. A restarted process therefore finds the same handler without a record of the number. Such an identifier takes up to 4 bytes in each PUBLISH, while other sessions count from 1. Two filters can have the same hash. With 100 filters the chance is about 1 in 54,000. The client then compares the topic with both. Only if both match one topic and the broker sends a copy for each of them, each handler gets the message twice.
+With a session file, the identifier of a filter is the FNV-1a hash of its UTF-8 bytes in the range of identifiers. A restarted process therefore finds the same handler without a record of the number. Such an identifier takes up to 4 bytes in each PUBLISH, while other sessions count from 1. Two filters can have the same hash. With 100 filters the chance is about 1 in 54,000. The client then compares the topic with both. Only if both match one topic and the broker sends a copy for each of them, each handler gets the message twice.
 
 A message without an identifier can belong to a subscription that the earlier process made without a handler. It goes to `onMessage` in the client options. Without that option the client compares the topic with every filter that has a handler, as it does when the broker supports no identifiers.
 

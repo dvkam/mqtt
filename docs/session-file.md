@@ -51,7 +51,7 @@ The file keeps outstanding QoS 1 and QoS 2 publications, their order, tags, Pack
 
 A file gives every filter the same Subscription Identifier in each process, so a message that the broker kept [finds its handler](subscription-handlers.md#after-a-process-restart) after a restart. The reconnecting client sends every configured subscription on its first connection after a restart, even with Session Present true. Only this process knows which subscriptions succeeded.
 
-Before writing a QoS 1 or 2 SUBSCRIBE, the client commits the requested QoS. The broker can deliver before SUBACK. If the process stops after the commit, even before the write, resuming the session requires `onMessage` or a subscription handler. Without one, `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before opening the transport. A QoS 0 subscription needs no commit.
+Before writing a QoS 1 or 2 SUBSCRIBE, the client commits the requested QoS. The broker can deliver before SUBACK. If the process stops after the commit, even before the write, the next process needs `onMessage` or a [named subscription handler](subscription-handlers.md#after-a-process-restart) to resume the session. Without either, `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before opening the transport. A QoS 0 subscription needs no commit.
 
 A QoS 1 message can arrive again. For QoS 2 the client commits a successful delivery before sending PUBREC. If a process dies after your handler performs an external action and before that commit, the handler can run again. Use an application identifier and record it with the action when that matters.
 

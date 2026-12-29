@@ -534,6 +534,30 @@ const cases: readonly Case[] = [
       await disconnect(store, renewed);
     },
   ],
+  [
+    'only a subscription without a handler of its own needs the handler of the client options',
+    async (create) => {
+      const store = await create();
+      const [lease] = await connect(store);
+      lease.requested(2, true);
+      lease.granted(2, true);
+      expect([store.binding.deliveryQos(), store.binding.fallbackQos()]).toEqual([2, 0]);
+      lease.requested(1);
+      expect(store.binding.fallbackQos()).toBe(1);
+      lease.answered(1);
+      lease.answered(2, true);
+      expect([store.binding.deliveryQos(), store.binding.fallbackQos()]).toEqual([2, 0]);
+      lease.granted(1);
+      await disconnect(store, lease);
+      expect(store.binding.fallbackQos()).toBe(1);
+      const [fresh] = await connect(store, absent);
+      expect(store.binding.fallbackQos()).toBe(0);
+      fresh.granted(1);
+      await disconnect(store, fresh);
+      store.binding.drop();
+      expect(store.binding.fallbackQos()).toBe(0);
+    },
+  ],
 ];
 
 /** The rules for a store without a commit. */

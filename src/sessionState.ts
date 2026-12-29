@@ -126,13 +126,14 @@ export interface SessionLease {
   readonly routes: SessionRoutes;
   /**
    * The client writes a SUBSCRIBE at `qos` next. The broker can hold that subscription from then on, also when its SUBACK
-   * never arrives. The QoS therefore counts until `answered`.
+   * never arrives. The QoS therefore counts until `answered`. `handled` says whether the subscription has a handler of its
+   * own.
    */
-  readonly requested: (qos: 0 | 1 | 2) => void;
+  readonly requested: (qos: 0 | 1 | 2, handled?: boolean) => void;
   /** The SUBSCRIBE at `qos` got its SUBACK, or the client refused it before its write. */
-  readonly answered: (qos: 0 | 1 | 2) => void;
+  readonly answered: (qos: 0 | 1 | 2, handled?: boolean) => void;
   /** A SUBACK of this session granted `qos`. */
-  readonly granted: (qos: 0 | 1 | 2) => void;
+  readonly granted: (qos: 0 | 1 | 2, handled?: boolean) => void;
   readonly deliveryQos: SessionBinding['deliveryQos'];
   /**
    * Absent on a store that keeps nothing durable, such as the state in memory. Returns undefined when every change made
@@ -178,8 +179,11 @@ export interface SessionBinding {
    * false and `drop` reset it to 0.
    */
   readonly deliveryQos: () => 0 | 1 | 2;
-  /** Whether the state has a handler for a subscription of the session. */
-  readonly hasHandlers: () => boolean;
+  /**
+   * The same for the subscriptions without a handler of their own. Above 0, a connection that can resume the session needs
+   * `onMessage` in the client options. The routes hold the handlers of the other subscriptions.
+   */
+  readonly fallbackQos: () => 0 | 1 | 2;
   /** Whether the state holds a session: a connection with it accepted a CONNACK, and no `drop` followed. */
   readonly holdsSession: () => boolean;
   /** An unanswered Clean Start may have replaced the session that the state holds. */
@@ -364,6 +368,7 @@ export function bindSessionState(
   let releases: Stored = new Map();
   const inbound = inboundQosTwo();
   const subscriptions = subscriptionQos();
+  const unhandled = subscriptionQos();
   let epoch = 0;
   const inFlight = (): UncertainPublication[] => {
     const list: UncertainPublication[] = [];
@@ -438,6 +443,7 @@ export function bindSessionState(
             inbound.clear();
             routes.clear();
             subscriptions.clear();
+            unhandled.clear();
             // MQTT-3.2.2-5: the broker replaced the session that the state held, so the next epoch starts. A state that
             // held none gets its first session in the epoch it has.
             if (owner !== undefined) leaseEpoch = epoch += 1;
@@ -477,14 +483,20 @@ export function bindSessionState(
         inbound,
         routes,
         deliveryQos: subscriptions.deliveryQos,
-        requested(qos) {
-          if (leaseEpoch === epoch) subscriptions.requested(qos);
+        requested(qos, handled = false) {
+          if (leaseEpoch !== epoch) return;
+          subscriptions.requested(qos);
+          if (!handled) unhandled.requested(qos);
         },
-        answered(qos) {
-          if (leaseEpoch === epoch) subscriptions.answered(qos);
+        answered(qos, handled = false) {
+          if (leaseEpoch !== epoch) return;
+          subscriptions.answered(qos);
+          if (!handled) unhandled.answered(qos);
         },
-        granted(qos) {
-          if (leaseEpoch === epoch) subscriptions.granted(qos);
+        granted(qos, handled = false) {
+          if (leaseEpoch !== epoch) return;
+          subscriptions.granted(qos);
+          if (!handled) unhandled.granted(qos);
         },
         release() {
           if (released) return undefined;
@@ -505,7 +517,7 @@ export function bindSessionState(
       };
     },
     deliveryQos: subscriptions.deliveryQos,
-    hasHandlers: () => !routes.empty,
+    fallbackQos: unhandled.deliveryQos,
     holdsSession: () => owner !== undefined,
     requiresCleanStart: () => requiresCleanStart,
     drop() {
@@ -515,6 +527,7 @@ export function bindSessionState(
       inbound.clear();
       routes.clear();
       subscriptions.clear();
+      unhandled.clear();
       owner = undefined;
       requiresCleanStart = false;
       epoch += 1;

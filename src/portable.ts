@@ -775,6 +775,7 @@ class PortableClient<Bytes extends Uint8Array> {
     if (subscribing && !this.wildcardSubscriptions && /[+#]/.test(topic))
       throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Broker does not support wildcard subscriptions');
     const target = onMessage === undefined ? undefined : this.target(onMessage);
+    const handled = target !== undefined;
     const change = subscribing
       ? this.routes.subscribe(topic, target, this.subscriptionIdentifiers)
       : this.routes.unsubscribe(topic);
@@ -782,8 +783,8 @@ class PortableClient<Bytes extends Uint8Array> {
     try {
       reservation = this.subscriptions.reserve(topic, subscribing ? 'suback' : 'unsuback', qos, change, (reasonCode) => {
         if (!subscribing) return;
-        this.subscriptionQos?.answered(qos);
-        if (reasonCode === 0 || reasonCode === 1 || reasonCode === 2) this.subscriptionQos?.granted(reasonCode);
+        this.subscriptionQos?.answered(qos, handled);
+        if (reasonCode === 0 || reasonCode === 1 || reasonCode === 2) this.subscriptionQos?.granted(reasonCode, handled);
       });
     } catch (error) {
       change?.settle(false);
@@ -800,7 +801,9 @@ class PortableClient<Bytes extends Uint8Array> {
       if (retainHandling !== undefined) packet.retainHandling = retainHandling;
     }
     return this.operations.run(async () => {
-      if (subscribing) this.subscriptionQos?.requested(qos);
+      if (subscribing) this.subscriptionQos?.requested(qos, handled);
+      // Durable state delays the write, and `sendDurably` then reports it.
+      if (this.durableTurns === undefined) this.subscriptions.sent(messageId);
       try {
         const sent = this.sendIdentified(packet, subscribing ? 'MQTT subscription send failed' : 'MQTT unsubscribe send failed');
         const [{ reasonCode, reasonString, userProperties }] = await Promise.all([reservation.acknowledged, sent]);
@@ -817,7 +820,7 @@ class PortableClient<Bytes extends Uint8Array> {
         });
       } catch (reason) {
         // The write budget refused the SUBSCRIBE before its write, so the broker holds nothing for it.
-        if (subscribing && takeNativeBudgetFailure(packet, reason) !== undefined) this.subscriptionQos?.answered(qos);
+        if (subscribing && takeNativeBudgetFailure(packet, reason) !== undefined) this.subscriptionQos?.answered(qos, handled);
         throw reason;
       } finally {
         reservation.release();
@@ -1316,6 +1319,7 @@ class PortableClient<Bytes extends Uint8Array> {
         // call has no wait, and its change may not be durable either.
         if (this.writesEnded) throw this.writesEnded;
         if (delivery) this.advanceExchange(packet.cmd, packet.messageId);
+        else if (packet.cmd === 'subscribe') this.subscriptions.sent(packet.messageId);
       }
       await send(packet, waitForDrain);
     };
