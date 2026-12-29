@@ -45,6 +45,7 @@ const topic = element('topic', HTMLInputElement);
 const payload = element('payload', HTMLInputElement);
 const publishQos = element('publish-qos', HTMLSelectElement);
 const retain = element('retain', HTMLInputElement);
+const tag = element('tag', HTMLInputElement);
 const copies = element('copies', HTMLInputElement);
 const wait = element('wait', HTMLInputElement);
 const publishButton = element('publish', HTMLButtonElement);
@@ -113,6 +114,7 @@ function render(state: Readonly<PlaygroundState>): void {
   const nextPubQos = String(fields.publishQos);
   if (publishQos.value !== nextPubQos) publishQos.value = nextPubQos;
   if (retain.checked !== fields.retain) retain.checked = fields.retain;
+  if (tag.value !== fields.tag) tag.value = fields.tag;
   if (wait.checked !== fields.wait) wait.checked = fields.wait;
   if (!Object.is(copies.valueAsNumber, fields.copies)) copies.value = numberText(fields.copies);
   if (drain.checked !== fields.drain) drain.checked = fields.drain;
@@ -241,6 +243,9 @@ publishQos.addEventListener('change', () => {
 });
 retain.addEventListener('change', () => {
   playground.setRetain(retain.checked);
+});
+tag.addEventListener('input', () => {
+  playground.setTag(tag.value);
 });
 wait.addEventListener('change', () => {
   playground.setWait(wait.checked);

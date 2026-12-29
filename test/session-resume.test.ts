@@ -1313,7 +1313,18 @@ test.each([false, true])('the reconnecting client retries a lost Clean Start wit
   expect(peer.connection(lostAt).packets[0]).toMatchObject({ cleanStart: true });
   const last = events.at(-1);
   expect(last?.kind === 'connected' ? last.dropped : undefined).toEqual(
-    reset ? [{ topic: 'old', messageId: 1, qos: 1, acknowledged: false }] : undefined,
+    reset
+      ? [
+          {
+            topic: 'old',
+            messageId: 1,
+            qos: 1,
+            acknowledged: false,
+            payload: new TextEncoder().encode('x'),
+            options: { qos: 1 },
+          },
+        ]
+      : undefined,
   );
   peer.connection(lostAt).end();
   await vi.advanceTimersByTimeAsync(2000);

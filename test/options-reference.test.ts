@@ -160,7 +160,7 @@ test('the code uses the defaults that docs/options.md states', () => {
 });
 
 test('docs/publishing.md lists every option of publish()', () => {
-  const properties = members('PublishProperties');
+  const properties = new Map([...members('PublishProperties'), ...members('PublicationTag')]);
   const own = members('PublishOptions');
   expect(properties.size).toBeGreaterThan(5);
   const documented = rows('docs/publishing.md', '## Options');

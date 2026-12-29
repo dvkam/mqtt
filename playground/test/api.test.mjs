@@ -68,6 +68,7 @@ await test('every form field setter updates state and persists only nonsecret fi
   playground.setPayload('secret-payload');
   playground.setPublishQos(1);
   playground.setRetain(true);
+  playground.setTag('order-7');
   playground.setWait(true);
   playground.setCopies(3);
   playground.setDrain(false);
@@ -94,6 +95,7 @@ await test('every form field setter updates state and persists only nonsecret fi
     payload: 'secret-payload',
     publishQos: 1,
     retain: true,
+    tag: 'order-7',
     wait: true,
     copies: 3,
     drain: false,
@@ -197,7 +199,13 @@ await test('every scripted broker interaction works end to end through Playgroun
   assert.equal(playground.retryNow(), false, 'retryNow() returns false while connected');
 
   // Drop with an unacknowledged QoS 1 publish, recover immediately, and observe resubscription and retained Will.
-  const unacked = playground.publish({ topic: 'playground/unacknowledged', payload: 'lost', qos: 1, retain: false });
+  const unacked = playground.publish({
+    topic: 'playground/unacknowledged',
+    payload: 'lost',
+    qos: 1,
+    retain: false,
+    tag: 'order-7',
+  });
   assert.equal(playground.drop(), true);
   const failedUnacked = await unacked;
   assert.equal(failedUnacked.ok, false);
@@ -212,6 +220,8 @@ await test('every scripted broker interaction works end to end through Playgroun
       state.logs.reconnects.some((entry) => entry.text.includes('connected generation 2')) &&
       state.logs.messages.some((entry) => entry.text === 'api/e2e/status [QoS 0, retained] offline'),
   );
+
+  assert.ok(playground.getState().logs.reconnects.some(({ text }) => /playground\/unacknowledged #\d+ tag order-7$/u.test(text)));
 
   const disc = await playground.disconnect({ drain: true, sendWill: false });
   assert.deepEqual(disc, { ok: true });

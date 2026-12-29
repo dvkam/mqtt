@@ -5,9 +5,11 @@ import { fileURLToPath } from 'node:url';
 import { openSessionFile } from '../src/sessionFileEntry.js';
 import { bindSessionState, createSessionState, registerSessionBinding } from '../src/sessionState.js';
 import { encodePacket } from '../src/codec.js';
-import { createReconnectingClient } from '../src/reconnect.js';
+import { createReconnectingClient, type ReconnectEvent } from '../src/reconnect.js';
+import { capturePublication } from '../src/publication.js';
 import type { ByteClientOptions } from '../src/transportCore.js';
 import { createTransportClient } from '../src/portableClient.js';
+import { createTcpClient } from '../src/tcpClient.js';
 import { acknowledge, exchangeBroker } from './experiments/exchange-broker.js';
 import { mkdtemp, readFile, rm, writeFile, stat, symlink, truncate } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -82,7 +84,7 @@ test.each(['empty', 'garbage', 'foreign', 'newer', 'damaged'])('a %s file is nev
   else {
     if (kind !== 'foreign') await (await open(path)).shutdown();
     using db = new DatabaseSync(path);
-    if (kind === 'newer') db.exec('PRAGMA user_version=2');
+    if (kind === 'newer') db.exec('PRAGMA user_version=3');
     else if (kind === 'damaged') db.exec('DELETE FROM session');
     else db.exec("CREATE TABLE notes (value TEXT); INSERT INTO notes VALUES ('keep me')");
   }
@@ -328,12 +330,12 @@ test('a publication survives process death after the worker acknowledges its com
   expect(next.binding.state.inFlight).toEqual([{ topic: 'plant/7', messageId: 7, qos: 2, acknowledged: false }]);
 });
 
-test('open rejects a damaged publication even if the SQLite pages are readable', async () => {
+test.each(['checksum = checksum + 1', "tag = 'other'"])('open rejects a publication damaged by %s', async (damage) => {
   const path = await location();
   writeUntil(path, 'ack');
   {
     using db = new DatabaseSync(path);
-    db.exec('UPDATE outgoing SET checksum = checksum + 1');
+    db.exec('UPDATE outgoing SET ' + damage);
   }
   await expect(open(path)).rejects.toMatchObject({ code: 'ERR_MQTT_SESSION_STORE' });
 });
@@ -1041,3 +1043,57 @@ test.each(['after', 'before'] as const)(
     await expect(store.binding.state.close()).rejects.toBe(failure);
   },
 );
+
+async function openWithPublication(path: string): Promise<SessionFileStore> {
+  const store = await open(path);
+  const lease = store.binding.claim('client');
+  if (lease instanceof MqttError) throw lease;
+  lease.resume(connectionInfo());
+  lease.record(capturePublication('meter', '1', { tag: 'row-1' }, true, 5000, 5000, 1), 1);
+  await lease.commit?.();
+  await lease.release();
+  return store;
+}
+
+test('a reset before a failed attempt reaches the disk before close resolves', async () => {
+  const path = await location();
+  await (await openWithPublication(path)).shutdown();
+  const state = await openSessionFile(path);
+  const events: ReconnectEvent[] = [];
+  const client = createReconnectingClient(
+    () => {
+      throw new Error('No transport');
+    },
+    { clientId: 'client', sessionExpiryInterval: 600, sessionState: state },
+    { resume: true, onReconnect: (event) => void events.push(event) },
+  );
+  client.resetSession();
+  await expect(client.session()).rejects.toThrow('No transport');
+  await client.disconnect();
+  expect(events).toMatchObject([{ kind: 'stopped', dropped: [{ tag: 'row-1' }] }]);
+  await state.close();
+  expect((await open(path)).binding.state.inFlight).toEqual([]);
+});
+
+test('close reports a reset that the file could not save', async () => {
+  const store = await openWithPublication(await location());
+  store.fail(new Error('No space'));
+  expect(store.binding.drop()).toMatchObject([{ tag: 'row-1' }]);
+  await expect(store.binding.state.close()).rejects.toThrow('No space');
+});
+
+test('a client cannot take a file that is closing, so it cannot reset the stored session', async () => {
+  const path = await location();
+  await (await openWithPublication(path)).shutdown();
+  const state = await openSessionFile(path);
+  const closing = state.close();
+  expect(() =>
+    createReconnectingClient(
+      createTcpClient,
+      { host: 'localhost', clientId: 'client', sessionExpiryInterval: 600, sessionState: state },
+      { resume: true },
+    ),
+  ).toThrow('MQTT session file is closed');
+  await closing;
+  expect((await open(path)).binding.state.inFlight).toMatchObject([{ tag: 'row-1' }]);
+});

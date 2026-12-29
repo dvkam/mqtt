@@ -2,7 +2,7 @@ import { inboundQosTwo, type InboundQosTwo } from './inboundQosTwo.js';
 import { MqttError } from './mqttError.js';
 import type { OutgoingPublication } from './publication.js';
 import { publishSize } from './publicationAdmission.js';
-import type { ConnectionInfo, UncertainPublication } from './session.js';
+import type { ConnectionInfo, DroppedPublication, UncertainPublication } from './session.js';
 import { utf8Length } from './util/utf8.js';
 import { SubscriptionRoutes, type SessionRoutes } from './subscriptionRoutes.js';
 import type { ReadonlyDeep } from './util/bytes.js';
@@ -49,14 +49,19 @@ export interface SessionState {
 /** What a connection reports to a reconnecting client about the stored publications of their shared session. */
 export interface SessionEvents {
   /** The broker replaced the session and the connection discarded its publications. */
-  readonly dropped: (publications: readonly UncertainPublication[]) => void;
+  readonly dropped: (publications: readonly DroppedPublication[]) => void;
   /** The broker answered a publication that the connection continued after it resumed the session. */
-  readonly resent: (kind: 'puback' | 'pubrec' | 'pubcomp', topic: string, messageId: number, reasonCode: number) => void;
+  readonly resent: (
+    kind: 'puback' | 'pubrec' | 'pubcomp',
+    publication: Readonly<Pick<OutgoingPublication, 'topic' | 'tag'>>,
+    messageId: number,
+    reasonCode: number,
+  ) => void;
 }
 
 /**
  * A stored exchange that a resumed session continues. `released` is true for a QoS 2 publication that has its PUBREC,
- * which continues with PUBREL and whose publication keeps only the topic.
+ * which continues with PUBREL and whose publication keeps only the topic and the tag.
  */
 export type StoredExchange = readonly [messageId: number, publication: OutgoingPublication, released: boolean];
 
@@ -100,7 +105,7 @@ export interface SessionLease {
   /** A PUBACK arrived. `resent` says whether the connection sent the publication again after a resume. */
   readonly settle: (messageId: number, reasonCode: number, resent: boolean) => void;
   /**
-   * A PUBREC arrived for a QoS 2 publication. A reason below 0x80 keeps its topic and Packet Identifier for the PUBREL
+   * A PUBREC arrived for a QoS 2 publication. A reason below 0x80 keeps its topic, tag and Packet Identifier for the PUBREL
    * and drops its payload. Any other reason ends the exchange.
    */
   readonly received: (messageId: number, reasonCode: number, resent: boolean) => void;
@@ -179,7 +184,7 @@ export interface SessionBinding {
    * and return the publications. The state then holds no session until a connection with it accepts a CONNACK. A lease
    * that is held ends.
    */
-  readonly drop: () => readonly UncertainPublication[];
+  readonly drop: () => readonly DroppedPublication[];
 }
 
 const bindings = new WeakMap<object, SessionBinding>();
@@ -272,17 +277,17 @@ function exchanges(
       },
       recorded: (messageId) => publications.get(messageId),
       settle(messageId, reasonCode, resent) {
-        const topic = resent ? publications.get(messageId)?.topic : undefined;
+        const publication = resent ? publications.get(messageId) : undefined;
         publications.delete(messageId);
-        if (topic !== undefined) events?.resent('puback', topic, messageId, reasonCode);
+        if (publication !== undefined) events?.resent('puback', publication, messageId, reasonCode);
       },
       received(messageId, reasonCode, resent) {
         const publication = publications.get(messageId);
         if (publication === undefined) return;
-        const { topic } = publication;
+        const { topic, tag } = publication;
         publications.delete(messageId);
-        if (reasonCode < 128)
-          releases.set(messageId, {
+        if (reasonCode < 128) {
+          const released: OutgoingPublication = {
             topic,
             payload: noPayload,
             payloadBytes: 0,
@@ -290,13 +295,16 @@ function exchanges(
             properties: undefined,
             propertyBytes: 1,
             qos: 2,
-          });
-        if (resent) events?.resent('pubrec', topic, messageId, reasonCode);
+          };
+          if (tag !== undefined) released.tag = tag;
+          releases.set(messageId, released);
+        }
+        if (resent) events?.resent('pubrec', publication, messageId, reasonCode);
       },
       completed(messageId, reasonCode, resent) {
-        const topic = resent ? releases.get(messageId)?.topic : undefined;
+        const publication = resent ? releases.get(messageId) : undefined;
         releases.delete(messageId);
-        if (topic !== undefined) events?.resent('pubcomp', topic, messageId, reasonCode);
+        if (publication !== undefined) events?.resent('pubcomp', publication, messageId, reasonCode);
       },
       forget(messageId) {
         publications.delete(messageId);
@@ -331,6 +339,14 @@ export function subscriptionQos() {
   };
 }
 
+/** What every report about a stored publication names. */
+function named(
+  { topic, tag }: Readonly<Pick<OutgoingPublication, 'topic' | 'tag'>>,
+  messageId: number,
+): Pick<UncertainPublication, 'topic' | 'messageId' | 'tag'> {
+  return tag === undefined ? { topic, messageId } : { topic, messageId, tag };
+}
+
 /** Bind a new in-memory store, with `events` for a reconnecting client. */
 export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBinding {
   let events = observer;
@@ -344,8 +360,31 @@ export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBin
   let epoch = 0;
   const inFlight = (): UncertainPublication[] => {
     const list: UncertainPublication[] = [];
-    for (const [messageId, { topic }] of releases) list.push({ topic, messageId, qos: 2, acknowledged: true });
-    for (const [messageId, { topic, qos = 1 }] of publications) list.push({ topic, messageId, qos, acknowledged: false });
+    for (const [messageId, publication] of releases) list.push({ ...named(publication, messageId), qos: 2, acknowledged: true });
+    for (const [messageId, publication] of publications)
+      list.push({ ...named(publication, messageId), qos: publication.qos ?? 1, acknowledged: false });
+    return list;
+  };
+  // The caller clears the maps next, so the copies that `record` made can leave without another copy.
+  const giveUp = (): DroppedPublication[] => {
+    const list: DroppedPublication[] = [];
+    for (const [messageId, publication] of releases) list.push({ ...named(publication, messageId), qos: 2, acknowledged: true });
+    for (const [messageId, publication] of publications) {
+      const { payload, retain, properties, tag, qos = 1 } = publication;
+      const options: DroppedPublication['options'] = { qos };
+      if (tag !== undefined) options.tag = tag;
+      if (retain) options.retain = true;
+      list.push({
+        ...named(publication, messageId),
+        qos,
+        acknowledged: false,
+        payload,
+        options:
+          properties === undefined
+            ? options
+            : Object.assign(options, Object.fromEntries(Object.entries(properties).filter(([, value]) => value !== undefined))),
+      });
+    }
     return list;
   };
   let claimed = false;
@@ -387,7 +426,7 @@ export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBin
           if (!connection.sessionPresent) {
             unansweredCleanStart = false;
             requiresCleanStart = false;
-            events?.dropped(inFlight());
+            events?.dropped(giveUp());
             clear();
             inbound.clear();
             routes.clear();
@@ -462,7 +501,7 @@ export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBin
     holdsSession: () => owner !== undefined,
     requiresCleanStart: () => requiresCleanStart,
     drop() {
-      const dropped = inFlight();
+      const dropped = giveUp();
       publications = new Map();
       releases = new Map();
       inbound.clear();

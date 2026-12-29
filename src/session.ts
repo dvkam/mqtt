@@ -1,6 +1,6 @@
 import type { SessionState } from './sessionState.js';
 import type { PublishMessage } from './messageProperties.js';
-import type { PublishProperties } from './publication.js';
+import type { PublicationTag, PublishProperties } from './publication.js';
 import type { SubscriptionFlags } from './subscriptionFlags.js';
 /**
  * A QoS 1 or QoS 2 publication the session had written when it ended before its publish promise settled. The publish
@@ -21,7 +21,27 @@ export interface UncertainPublication {
    * session sends that PUBREL again. False when no PUBACK or PUBREC arrived, or when it refused the publication.
    */
   readonly acknowledged: boolean;
+  /** The `tag` of its publish call. Absent when the call had none. */
+  readonly tag?: string;
 }
+
+/**
+ * A stored QoS 1 or QoS 2 publication that the client gave up, because the broker no longer has the session. When
+ * `acknowledged` is false the client hands over its copy, so `publish(topic, payload, options)` sends the message again.
+ * When it is true the broker has the message, and the client dropped the payload at the PUBREC.
+ */
+export type DroppedPublication = Omit<UncertainPublication, 'acknowledged' | 'qos'> &
+  (
+    | {
+        readonly acknowledged: false;
+        readonly qos: 1 | 2;
+        /** The bytes that the publication was sent with. They belong to the receiver of the event. */
+        readonly payload: Uint8Array;
+        /** What the publication was sent with: its QoS, tag, retain flag and properties. */
+        readonly options: PublishProperties & PublicationTag & { qos: 1 | 2 };
+      }
+    | { readonly acknowledged: true; readonly qos: 2; readonly payload?: never; readonly options?: never }
+  );
 
 /**
  * Why a session ended. `uncertain` lists the QoS 1 and QoS 2 publications in flight, and is absent when there were none.
@@ -36,7 +56,7 @@ export type SessionEndObserver = (this: void, event: SessionEnd) => void | Promi
  * Publish options. A signal that is already aborted rejects the call before anything is sent. At QoS 1 and QoS 2 a later
  * abort withdraws a publication that is still queued. At QoS 0 a later abort has no effect.
  */
-export interface PublishOptions extends PublishProperties {
+export interface PublishOptions extends PublishProperties, PublicationTag {
   /**
    * 0 sends the message once without an acknowledgment. 1 waits for the broker's PUBACK. 2 waits for the PUBCOMP that ends
    * the PUBLISH, PUBREC, PUBREL and PUBCOMP exchange, and the promise rejects with `ERR_MQTT_REFUSED` when the PUBREC

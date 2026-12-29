@@ -85,10 +85,10 @@ function restore(
   lease.setCleanStartPending(pending);
   // No SUBACK from the old process can lower its last unanswered request.
   lease.granted(qos);
-  for (const { id, topic, packet } of exchanges) {
+  for (const { id, topic, tag, packet } of exchanges) {
     if (!validateTopicName(topic)) throw fileError(path, 'Invalid stored topic');
     if (packet === null) {
-      lease.record(capturePublication(topic, '', undefined, true, 0, maximumPacketSize, 2), id);
+      lease.record(capturePublication(topic, '', { tag: tag ?? undefined }, true, 0, maximumPacketSize, 2), id);
       lease.received(id, 0, false);
       continue;
     }
@@ -105,7 +105,8 @@ function restore(
       publish.dup === true
     )
       throw fileError(path, 'Invalid stored PUBLISH');
-    lease.record(capturePublication(topic, publish.payload, publish, true, maximumPacketSize, maximumPacketSize, publish.qos), id);
+    const options = { ...publish, tag: tag ?? undefined };
+    lease.record(capturePublication(topic, publish.payload, options, true, maximumPacketSize, maximumPacketSize, publish.qos), id);
   }
   for (const id of delivered) lease.inbound.delivered(id, lease.inbound.begin(id));
   void lease.release();
@@ -115,12 +116,14 @@ function restore(
 interface Journal {
   readonly note: (change: ReadonlyDeep<Change | { kind: 'pending'; pending: boolean } | { kind: 'subscription' }>) => void;
   readonly commit: NonNullable<SessionLease['commit']>;
+  /** Clear the stored session and commit it at once. `close()` reports a failure of that commit. */
+  readonly reset: () => void;
   readonly unavailable: (clientId: string) => MqttError | undefined;
 }
 
 function bind(
   memory: SessionBinding,
-  { note, commit, unavailable }: Journal,
+  { note, reset, commit, unavailable }: Journal,
   state: Readonly<SessionFile>,
   beginFirstConnect: SessionFileStore['beginFirstConnect'],
   attach: (events: Readonly<SessionEvents>) => void,
@@ -134,7 +137,7 @@ function bind(
     detach,
     drop() {
       current = undefined;
-      note({ kind: 'clear' });
+      reset();
       return memory.drop();
     },
     claim(clientId, cleanStart) {
@@ -174,10 +177,10 @@ function bind(
         record(publication, id) {
           if (current !== lease) return;
           lease.record(publication, id);
-          const { topic, payload, qos = 1, retain, properties } = publication;
+          const { topic, tag, payload, qos = 1, retain, properties } = publication;
           // Only the encoder's new buffer may be transferred. The application and the resend map both keep their bytes.
           const packet = encodePacket({ cmd: 'publish', topic, payload, qos, retain, dup: false, messageId: id, ...properties });
-          note({ kind: 'publish', id, topic, packet: packet.buffer });
+          note({ kind: 'publish', id, topic, tag: tag ?? null, packet: packet.buffer });
         },
         received(id, code, resent) {
           if (current !== lease) return;
@@ -279,6 +282,8 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
   let newDelivery = false;
   let savingDelivery = false;
   let lostDelivery = false;
+  // The application takes the publications that a reset drops. After a restart the file must not report them again.
+  let savedReset: Promise<void> | undefined;
   let batches = 0;
   let changes: Change[] = [];
   let pending = false;
@@ -352,8 +357,8 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
       dropped(publications) {
         observer?.dropped(publications);
       },
-      resent(kind, topic, messageId, reasonCode) {
-        observer?.resent(kind, topic, messageId, reasonCode);
+      resent(kind, publication, messageId, reasonCode) {
+        observer?.resent(kind, publication, messageId, reasonCode);
       },
     });
   } catch (error) {
@@ -362,9 +367,10 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
     throw fileError(path, error);
   }
   pending = snapshot.pending;
+  const closedFile = (): MqttError => new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT session file is closed: ' + path);
   const journal: Journal = {
     unavailable(clientId) {
-      if (closed) return new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT session file is closed: ' + path);
+      if (closed) return closedFile();
       if (failure) return failure instanceof MqttError ? failure : fileError(path, failure);
       if (first !== null && first !== clientId)
         return new MqttError(
@@ -388,6 +394,11 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
         }
         changes.push(change);
       }
+    },
+    reset() {
+      journal.note({ kind: 'clear' });
+      savedReset = journal.commit();
+      savedReset?.catch(() => {});
     },
     commit(): Promise<void> | undefined {
       if (failure) return Promise.reject(failure);
@@ -419,6 +430,7 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
       setImmediate(resolve);
     });
     await shutdown();
+    await savedReset;
     if (lostDelivery && failure) throw failure instanceof MqttError ? failure : fileError(path, failure);
   };
   // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost developer experience. An async close would wrap the shared promise. Callers could no longer compare the promises of close and async disposal as 'a session file has one owner until close' does in test/session-file.test.ts.
@@ -448,6 +460,8 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
     state,
     beginFirstConnect,
     (events) => {
+      // A reset by this client would still reach the disk and delete what the next process has to continue.
+      if (closed) throw closedFile();
       if (observer || inUse()) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT session file already has a client: ' + path);
       observer = events;
     },

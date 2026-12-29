@@ -111,7 +111,7 @@ The event's `generation` counts the sessions that connected, starting at 1. A fa
 
 ## Lost publications
 
-When a session ends, every pending publish rejects with the session's error. A QoS 1 or QoS 2 publication that was written but whose exchange did not end may or may not have reached the broker. The next `connected` event lists it in `previous.uncertain` with its topic, Packet Identifier and `qos`. Its `acknowledged` field is true when the broker accepted it, and only then is it known that the broker has the message. At QoS 1 that is a PUBACK with a reason below 0x80 that arrived before the write settled. At QoS 2 it is a PUBREC with a reason below 0x80. The exchange did not finish in that case, so the broker may not have released the message to subscribers. [QoS 2](qos2.md#when-the-session-ends-first) Without `resume`, the client sends nothing for the publication again. A publication that was still queued was never written and is not listed. `onSessionEnd` receives the same `uncertain` list.
+When a session ends, every pending publish rejects with the session's error. A QoS 1 or QoS 2 publication that was written but whose exchange did not end may or may not have reached the broker. The next `connected` event lists it in `previous.uncertain` with its topic, Packet Identifier, `qos` and the [`tag`](publishing.md#name-a-message) of its publish call. Its `acknowledged` field is true when the broker accepted it, and only then is it known that the broker has the message. At QoS 1 that is a PUBACK with a reason below 0x80 that arrived before the write settled. At QoS 2 it is a PUBREC with a reason below 0x80. The exchange did not finish in that case, so the broker may not have released the message to subscribers. [QoS 2](qos2.md#when-the-session-ends-first) Without `resume`, the client sends nothing for the publication again. A publication that was still queued was never written and is not listed. `onSessionEnd` receives the same `uncertain` list.
 
 To be sure that a message arrives, keep it in the application until its `publish()` fulfills, and publish it again on the next session when the call rejected with a fatal error. The broker can then have it twice, so put an identifier in the payload. The [reliable service recipe](recipes/reliable-service.md) does this.
 
@@ -131,7 +131,7 @@ const client = createReconnectingClient(
     resume: true,
     subscriptions: [{ topic: 'commands/sensor-7/#', qos: 1 }],
     onReconnect(event) {
-      if (event.kind === 'connected') for (const lost of event.dropped ?? []) console.warn('Dropped', lost.topic);
+      if (event.kind === 'connected') for (const lost of event.dropped ?? []) console.warn('Dropped', lost.topic, lost.tag);
       if ((event.kind === 'puback' || event.kind === 'pubrec') && event.reasonCode >= 0x80)
         console.warn('Refused', event.topic, event.reasonCode);
     },
@@ -144,7 +144,7 @@ Until a session has connected, each attempt sends the factory's `cleanStart` fla
 | CONNACK | What the client does |
 | --- | --- |
 | Session Present true | Before any new publication, it continues each stored exchange with its Packet Identifier. It first sends PUBREL for each QoS 2 publication that has its PUBREC, in the order the PUBRECs arrived. The broker's Receive Maximum holds no PUBREL back. It then sends each other publication again with DUP set, in the order of the first writes and within the Receive Maximum. The `connected` event lists them in `resent`, with `resumed: true`. Its `subscriptions` is empty unless the client had to subscribe, as [Sessions](#sessions) describes. After the `connected` event, a `puback` event reports the broker's answer to each QoS 1 publication, and `pubrec` and `pubcomp` events report its answers to each QoS 2 publication. New publications and subscriptions get other Packet Identifiers. |
-| Session Present false | The broker lost the session. The client drops the stored publications and the inbound QoS 2 Packet Identifiers without sending anything for them, makes the `subscriptions` again and lists the dropped publications in the event's `dropped`. Their outcome is unknown, and `previous.uncertain` also lists those the previous session had written. |
+| Session Present false | The broker lost the session. The client drops the stored publications and the inbound QoS 2 Packet Identifiers without sending anything for them, makes the `subscriptions` again and lists the [dropped publications](#dropped-publications) in the event's `dropped`. Their outcome is unknown, and `previous.uncertain` also lists those the previous session had written. |
 | Session Present true, and a stored publication is larger than the new Maximum Packet Size | The client sends no PUBLISH. It writes DISCONNECT with reason 0, so the broker keeps the session and discards the Will, and the attempt fails with `ERR_MQTT_SESSION_CONFLICT`. The client keeps the stored publication and retries under the policy below. |
 | Session Present true, and the broker's Maximum QoS is now below the QoS of a stored PUBLISH | The same conflict, because that PUBLISH cannot be sent again. A QoS 2 publication that has its PUBREC continues with PUBREL and has no conflict. |
 | Session Present true, a stored publication is retained, and CONNACK sets Retain Available 0 | The same conflict, because the broker no longer accepts the retained publication. |
@@ -153,7 +153,40 @@ Until a session has connected, each attempt sends the factory's `cleanStart` fla
 
 If an attempt reads Session Present false and ends before reporting `connected`, the next `connected` event still lists the discarded publications in `dropped`, even if that connection resumes a session.
 
-The original publish promise rejected when its session ended, and the client does not settle it again. A caller reads the outcome of a continued publication from its events. A `puback` event ends a QoS 1 publication. A `pubrec` event with a reason of 0x80 or above ends a QoS 2 publication that the broker refused, and a `pubcomp` event ends one that the broker released. If the resumed session ends first, the publication is in `previous.uncertain` of the next `connected` event and stays stored.
+### Dropped publications
+
+`dropped` lists the publications that the client gave up, because the broker answered Session Present false or because you called `resetSession()`. The `stopped` event has the same field for publications that no `connected` event could report. An entry has one of two forms:
+
+| `acknowledged` | What is known | What the entry carries |
+| --- | --- | --- |
+| false | No answer that accepts the message arrived. The broker may have it or not. | `payload` and `options`, ready for a new `publish()` |
+| true, only at QoS 2 | A PUBREC arrived, so the broker had the message. It may have lost it together with the session. | Neither, because the client drops the payload at the PUBREC |
+
+Publish an entry again if a repeated message does no harm:
+
+```ts
+import { createReconnectingClient, createTcpClient } from 'mqtt';
+
+const client = createReconnectingClient(
+  createTcpClient,
+  { host: 'broker.example', clientId: 'reconnect-dropped', sessionExpiryInterval: 3600 },
+  {
+    resume: true,
+    onReconnect(event) {
+      if (event.kind !== 'connected') return;
+      for (const lost of event.dropped ?? []) {
+        if (!lost.acknowledged) event.session.publish(lost.topic, lost.payload, { ...lost.options, wait: true }).catch(console.error);
+      }
+    },
+  },
+);
+```
+
+Do not log a complete `connected` or `stopped` event, because `dropped` contains payloads. The bytes belong to your code. `payload` is always a `Uint8Array`, also when you published a string. `options` holds the QoS, the tag, the retain flag and the properties. It does not hold `wait` or `signal`. A Message Expiry Interval has the value of the first call, so subtract the time that has passed if it matters. An event exists only in memory. A process that ends before it handled the event loses the list, so keep a message that must arrive in [your own outbox](recipes/reliable-service.md).
+
+### Outcome of a continued publication
+
+The original publish promise rejected when its session ended, and the client does not settle it again. A caller reads the outcome of a continued publication from its events, which repeat its `tag`. A `puback` event ends a QoS 1 publication. A `pubrec` event with a reason of 0x80 or above ends a QoS 2 publication that the broker refused, and a `pubcomp` event ends one that the broker released. If the resumed session ends first, the publication is in `previous.uncertain` of the next `connected` event and stays stored.
 
 `client.resetSession()` makes the next attempt start a new session. That attempt drops the stored publications, lists them in `dropped` of the next `connected` event and sends Clean Start true until a session connects, so the client makes the subscriptions again. A connected session keeps running. Call it, for example, from `onReconnect` after a `retrying` event whose error is `ERR_MQTT_SESSION_CONFLICT`. Without `resume`, it has no effect.
 

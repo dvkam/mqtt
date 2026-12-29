@@ -63,6 +63,8 @@ export interface PlaygroundFields {
   readonly payload: string;
   readonly publishQos: PlaygroundQos;
   readonly retain: boolean;
+  /** Your own name for a QoS 1 or QoS 2 message, which the reports about it repeat. Empty sends none. */
+  readonly tag: string;
   /** Waits for a place when the publication limit is full, instead of failing with `ERR_MQTT_CAPACITY`. */
   readonly wait: boolean;
   /** How many copies one publish sends at once, from 1 to 1,000. */
@@ -143,6 +145,7 @@ export interface PublishInput {
   readonly payload?: string;
   readonly qos?: PlaygroundQos;
   readonly retain?: boolean;
+  readonly tag?: string;
   readonly wait?: boolean;
   readonly copies?: number;
 }
@@ -199,6 +202,7 @@ export interface PlaygroundApi {
   setPayload(payload: string): void;
   setPublishQos(qos: PlaygroundQos): void;
   setRetain(retain: boolean): void;
+  setTag(tag: string): void;
   setWait(wait: boolean): void;
   setCopies(copies: number): void;
   setDrain(drain: boolean): void;
@@ -233,6 +237,7 @@ const DEFAULT_FIELDS: PlaygroundFields = {
   payload: 'Hello',
   publishQos: 0,
   retain: false,
+  tag: '',
   wait: false,
   copies: 1,
   drain: true,
@@ -329,6 +334,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     payload: string;
     publishQos: PlaygroundQos;
     retain: boolean;
+    tag: string;
     wait: boolean;
     copies: number;
     drain: boolean;
@@ -467,7 +473,8 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     if (end === undefined) return 'none';
     if (end.kind === 'disconnect') return 'disconnect';
     const uncertain = (end.uncertain ?? []).map(
-      (publication) => `${publication.topic} #${String(publication.messageId)}${publication.acknowledged ? ' acknowledged' : ''}`,
+      ({ topic, messageId, tag, acknowledged }) =>
+        `${topic} #${String(messageId)}${tag === undefined ? '' : ` tag ${tag}`}${acknowledged ? ' acknowledged' : ''}`,
     );
     return `${describeError(end.error)}; uncertain publications: ${uncertain.length === 0 ? 'none' : uncertain.join(', ')}`;
   };
@@ -539,7 +546,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
       case 'pubcomp':
         appendLog(
           'reconnects',
-          `${event.kind.toUpperCase()} reason 0x${event.reasonCode.toString(16)} for ${event.topic} #${String(event.messageId)}, sent again after the resume`,
+          `${event.kind.toUpperCase()} reason 0x${event.reasonCode.toString(16)} for ${event.topic} #${String(event.messageId)}${event.tag === undefined ? '' : ` tag ${event.tag}`}, sent again after the resume`,
           event.reasonCode < 0x80 ? 'ok' : 'error',
         );
         emit();
@@ -708,6 +715,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     if (patch.retainHandling !== undefined) fields.retainHandling = patch.retainHandling;
     if (patch.ownHandler !== undefined) fields.ownHandler = patch.ownHandler;
     if (patch.retain !== undefined) fields.retain = patch.retain;
+    if (patch.tag !== undefined) fields.tag = patch.tag;
     if (patch.wait !== undefined) fields.wait = patch.wait;
     if (patch.copies !== undefined) fields.copies = patch.copies;
     if (patch.drain !== undefined) fields.drain = patch.drain;
@@ -778,6 +786,9 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     },
     setRetain(retain) {
       setFields({ retain });
+    },
+    setTag(tag) {
+      setFields({ tag });
     },
     setWait(wait) {
       setFields({ wait });
@@ -870,13 +881,14 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
           ...(publishOptions.payload === undefined ? {} : { payload: publishOptions.payload }),
           ...(publishOptions.qos === undefined ? {} : { publishQos: publishOptions.qos }),
           ...(publishOptions.retain === undefined ? {} : { retain: publishOptions.retain }),
+          ...(publishOptions.tag === undefined ? {} : { tag: publishOptions.tag }),
           ...(publishOptions.wait === undefined ? {} : { wait: publishOptions.wait }),
           ...(publishOptions.copies === undefined ? {} : { copies: publishOptions.copies }),
         });
       const currentTopic = fields.topic;
       const currentPayload = fields.payload;
       const level = fields.publishQos;
-      const { retain: currentRetain, wait, copies } = fields;
+      const { retain: currentRetain, tag, wait, copies } = fields;
       const active = session;
       if (active === undefined) {
         appendLog('results', `publish ${currentTopic} failed: Not connected.`, 'error');
@@ -891,7 +903,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
       }
       const outcomes = await Promise.allSettled(
         Array.from({ length: copies }, async () =>
-          active.publish(currentTopic, currentPayload, { qos: level, retain: currentRetain, wait }),
+          active.publish(currentTopic, currentPayload, { qos: level, retain: currentRetain, wait, ...(tag === '' ? {} : { tag }) }),
         ),
       );
       const failures = new Map<string, number>();

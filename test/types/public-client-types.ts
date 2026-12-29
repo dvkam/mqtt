@@ -4,6 +4,7 @@ import type {
   MessageHandler,
   ClientFactory,
   ClientSession,
+  DroppedPublication,
   MessageProperties,
   PublishProperties,
   PublishResult,
@@ -11,6 +12,7 @@ import type {
   SessionEnd,
   SessionState,
   TcpClientOptions,
+  UncertainPublication,
   UserProperty,
 } from '../../dist/index.js';
 
@@ -254,6 +256,24 @@ export type SessionStateIsBranded = RequireFalse<
 export type SessionStateListsUncertainPublications = RequireTrue<
   SessionState['inFlight'] extends readonly { readonly topic: string; readonly messageId: number }[] ? true : false
 >;
+type Dropped = Extract<DroppedPublication, { acknowledged: false }>;
+export type DroppedPayloadIsWritable = RequireTrue<Same<Uint8Array, Dropped['payload']>>;
+/** `lost.options` goes into a new publish as it is, and `acknowledged` tells whether there is a payload. */
+export async function publishAgain(session: Readonly<ClientSession>, event: ReconnectEvent): Promise<void> {
+  if (event.kind !== 'connected' && event.kind !== 'stopped') return;
+  for (const lost of event.dropped ?? []) {
+    if (lost.acknowledged) {
+      const nothing: undefined = lost.payload;
+      console.log(nothing);
+      continue;
+    }
+    const answer: PublishResult = await session.publish(lost.topic, lost.payload, lost.options);
+    const tag: string | undefined = lost.tag;
+    console.log(answer.reasonCode, tag);
+  }
+}
+export type UncertainPublicationNamesTheTag = RequireTrue<Same<string | undefined, UncertainPublication['tag']>>;
+export type AcknowledgmentNamesTheTag = RequireTrue<Same<string | undefined, Extract<ReconnectEvent, { kind: Ack }>['tag']>>;
 export type ConnectedEventReportsResumption = RequireTrue<Same<boolean, Extract<ReconnectEvent, { kind: 'connected' }>['resumed']>>;
 type Ack = 'puback' | 'pubrec' | 'pubcomp';
 type AckCodes = { [Kind in Ack]: Extract<ReconnectEvent, { kind: Kind }>['reasonCode'] };
