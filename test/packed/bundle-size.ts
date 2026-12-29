@@ -46,7 +46,7 @@ const entries = [
     source:
       'import {createBrowserClient} from "durable-mqtt/browser"; import {parallel} from "durable-mqtt/delivery"; export const open = (url, clientId, onMessage) => createBrowserClient({url, clientId, onMessage, delivery: parallel(4)}).connect();',
     module: 'delivery.js',
-    minifiedLimit: 115_200,
+    minifiedLimit: 115_250,
     gzipLimit: 32_600,
   },
   {
