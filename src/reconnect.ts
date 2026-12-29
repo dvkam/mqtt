@@ -391,6 +391,8 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
   for (const entry of subscriptions) intents.push(captureIntent(entry));
   const userSignal = options.signal;
   checkConnectionSignal(userSignal);
+  // An abort reaches a signal of its own, even when another listener on the caller's signal stops the event.
+  const ownSignal = userSignal === undefined ? undefined : AbortSignal.any([userSignal]);
   const userEnd = options.onSessionEnd;
   if (resume && !isSessionExpiryInterval(options.sessionExpiryInterval, 1))
     throw invalid('resume needs a sessionExpiryInterval from 1 to 4294967295');
@@ -451,7 +453,7 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
     stopError = error;
     clearTimeout(timer);
     timer = undefined;
-    userSignal?.removeEventListener('abort', onUserAbort);
+    ownSignal?.removeEventListener('abort', onUserAbort);
     opening?.abort(error);
     next.reject(error);
     release();
@@ -481,11 +483,7 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
       stop('disconnect', closed());
       return;
     }
-    if (userSignal?.aborted === true) {
-      // Another listener on the caller's signal can stop event propagation.
-      onUserAbort();
-      return;
-    }
+    if (userSignal?.aborted === true) return;
     const { error } = event;
     const reason = stopReason(error);
     if (reason !== undefined) {
@@ -496,6 +494,7 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
       stop('exhausted', error);
       return;
     }
+    if (state === 'connected') next = waiter();
     // The application's function runs before the state changes, so a call from it cannot start a second attempt.
     let share: number;
     try {
@@ -505,7 +504,6 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
       return;
     }
     if (stopped()) return;
-    if (state === 'connected') next = waiter();
     state = 'waiting';
     // From attempt 1,025 the power of two is Infinity, and zero times Infinity is NaN.
     const ceiling = initialDelayMs === 0 ? 0 : Math.min(maxDelayMs, initialDelayMs * 2 ** Math.max(0, attempt - 1));
@@ -631,7 +629,7 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
     })();
   }
 
-  userSignal?.addEventListener('abort', onUserAbort, { once: true });
+  ownSignal?.addEventListener('abort', onUserAbort, { once: true });
   // The first attempt starts after this function returns, so an onReconnect that refers to the returned client can run.
   queueMicrotask(() => {
     if (userSignal?.aborted === true) onUserAbort();

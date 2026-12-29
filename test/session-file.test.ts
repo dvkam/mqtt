@@ -987,8 +987,7 @@ test('a QoS 2 handler that finishes after disconnect is recorded before the file
     await expect.poll(() => deliveries).toHaveLength(1);
     await session.disconnect();
     handler.resolve();
-    // The client records the delivery once the promise of the handler settled.
-    await new Promise((resolve) => setImmediate(resolve));
+    // The file closes at once, before the client saw that the handler settled.
   }
   await using file = await openSessionFile(path);
   const peer = exchangeBroker({
@@ -1005,4 +1004,27 @@ test('a QoS 2 handler that finishes after disconnect is recorded before the file
   await expect.poll(() => peer.sent(0)).toContain('pubrec 7');
   expect(deliveries).toEqual(['first process']);
   await session.disconnect();
+});
+
+test('close() reports that the delivery of a late handler could not be saved', async () => {
+  const store = await openSessionStore(await location());
+  const { state } = store.binding;
+  const handler = Promise.withResolvers<void>();
+  const message = { cmd: 'publish', topic: 'topic', payload: 'once', qos: 2, messageId: 7 } as const;
+  const peer = exchangeBroker({ answer: ({ cmd }) => (cmd === 'connect' ? [message] : undefined) });
+  const started = Promise.withResolvers<void>();
+  const session = await createTransportClient(peer.transport, {
+    ...settings,
+    sessionState: state,
+    async onMessage() {
+      started.resolve();
+      await handler.promise;
+    },
+  }).connect();
+  await started.promise;
+  await session.disconnect();
+  const failure = new MqttError('ERR_MQTT_SESSION_STORE', 'The disk is full');
+  store.fail(failure);
+  handler.resolve();
+  await expect(store.binding.state.close()).rejects.toBe(failure);
 });

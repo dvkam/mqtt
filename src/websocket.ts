@@ -44,6 +44,8 @@ export async function openMqttWebSocket(url: string | ReadonlyDeep<URL>, signal?
     socket.addEventListener('close', failed);
     socket.addEventListener('error', failed);
     signal?.addEventListener('abort', aborted, { once: true });
+    // Reading the caller's URL can abort the attempt before the listener exists.
+    if (signal?.aborted === true) aborted();
   });
   if (outcome === 'open') return socket;
   // The caller's own abort reason, read when the abort was observed, passes through unchanged, whatever its type.

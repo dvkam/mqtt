@@ -746,16 +746,47 @@ test('a random that throws stops the client with its error', async () => {
   await expect(client.session()).rejects.toBe(failure);
 });
 
-test('an abort that another listener hides still stops the client', async () => {
+test('session() inside random returns the promise of the next session', async () => {
   const peer = broker();
-  const controller = new AbortController();
-  controller.signal.addEventListener('abort', (event: Readonly<Pick<Event, 'stopImmediatePropagation'>>) => {
-    event.stopImmediatePropagation();
+  const seen: unknown[] = [];
+  const { client } = reconnecting(peer.transport, {
+    random() {
+      seen.push(client.session());
+      return 0;
+    },
   });
-  const { client, events } = reconnecting(peer.transport, {}, { signal: controller.signal });
   await client.session();
-  controller.abort();
+  peer.connections[0]?.end();
   await vi.advanceTimersByTimeAsync(0);
-  expect(events.at(-1)).toMatchObject({ kind: 'stopped', reason: 'aborted' });
-  await expect(client.session()).rejects.toBe(controller.signal.reason);
+  const next = client.session();
+  await vi.advanceTimersByTimeAsync(500);
+  await next;
+  expect(seen).toHaveLength(1);
+  expect(seen[0]).toBe(next);
+  await client.disconnect();
 });
+
+test.each(['connected', 'waiting', 'inside random'] as const)(
+  'an abort that another listener hides stops the client while %s',
+  async (when) => {
+    const peer = broker();
+    const controller = new AbortController();
+    controller.signal.addEventListener('abort', (event: Readonly<Pick<Event, 'stopImmediatePropagation'>>) => {
+      event.stopImmediatePropagation();
+    });
+    const random = (): number => {
+      if (when === 'inside random') controller.abort();
+      return 0;
+    };
+    const { client, events } = reconnecting(peer.transport, { random }, { signal: controller.signal });
+    await client.session();
+    if (when !== 'connected') peer.connections[0]?.end();
+    await vi.advanceTimersByTimeAsync(0);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(events.at(-1)).toMatchObject({ kind: 'stopped', reason: 'aborted' });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(peer.connections).toHaveLength(1);
+    await expect(client.session()).rejects.toBe(controller.signal.reason);
+  },
+);
