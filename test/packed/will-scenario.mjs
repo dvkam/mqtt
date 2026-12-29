@@ -1,5 +1,22 @@
 /** @typedef {Pick<Readonly<import('mqtt/browser').BrowserClientOptions>, 'clientId' | 'signal' | 'will' | 'onMessage'>} WillClientOptions */
 
+/**
+ * Connects the device. EMQX refuses an identifier with reason 0x89 while it still removes the last connection that had it,
+ * so this tries again for up to five seconds.
+ */
+async function connectDevice(/** @type {() => import('mqtt').ClientFactory} */ create) {
+  for (let left = 50; ; left--) {
+    try {
+      return await create().connect();
+    } catch (error) {
+      if (left === 0 || !(error instanceof Error && 'reasonCode' in error && error.reasonCode === 0x89)) throw error;
+      await new Promise((resolve) => {
+        setTimeout(resolve, 100);
+      });
+    }
+  }
+}
+
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `options` holds an AbortSignal and a Will with byte views, so `Readonly<WillClientOptions>` still fails the rule. The deep read-only type is internal and this file imports only the published package, so the accepted type would be a hand-written copy of the option type.
 export async function checkWills(/** @type {(options: WillClientOptions) => import('mqtt').ClientFactory} */ create) {
   const decoded = new TextDecoder();
@@ -20,17 +37,19 @@ export async function checkWills(/** @type {(options: WillClientOptions) => impo
       await observer.subscribe(topic);
       const start = messages.length;
       const signal = new AbortController();
-      const device = await create({
-        clientId: 'packed-will-device',
-        signal: signal.signal,
-        will: {
-          topic,
-          payload: 'offline',
-          qos: mode === 'with-will' ? 2 : 1,
-          payloadFormatIndicator: 1,
-          contentType: 'text/plain',
-        },
-      }).connect();
+      const device = await connectDevice(() =>
+        create({
+          clientId: 'packed-will-device',
+          signal: signal.signal,
+          will: {
+            topic,
+            payload: 'offline',
+            qos: mode === 'with-will' ? 2 : 1,
+            payloadFormatIndicator: 1,
+            contentType: 'text/plain',
+          },
+        }),
+      );
       /** @type {ReturnType<typeof setTimeout> | undefined} */
       let timer;
       try {
@@ -52,7 +71,7 @@ export async function checkWills(/** @type {(options: WillClientOptions) => impo
           await device.disconnect(mode === 'with-will' ? { reasonCode: 4 } : undefined);
           if (mode === 'graceful') {
             // If the first connection leaked, taking over its identifier makes the broker publish its Will.
-            await (await create({ clientId: 'packed-will-device' }).connect()).disconnect();
+            await (await connectDevice(() => create({ clientId: 'packed-will-device' }))).disconnect();
           }
         }
         timer = setTimeout(
