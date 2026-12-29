@@ -20,7 +20,7 @@ A connection claims the state before its transport opens and gets a lease. One l
 | `inbound.begin`, `inbound.failed` | When the handler of an inbound QoS 2 message starts, and when it fails. A store writes nothing for them. |
 | `inbound.delivered` | When that handler fulfilled. |
 | `inbound.release` | When the PUBREL arrives. |
-| `requested` | Before a SUBSCRIBE is written. Its QoS counts until `answered`. The second argument says whether the subscription has a handler of its own. |
+| `requested` | Before a SUBSCRIBE is written. Its QoS counts until `answered`, which the client also calls when the session ended before the write. The second argument says whether the subscription has a handler of its own. |
 | `answered` | When the SUBACK arrives, or when the client refused the SUBSCRIBE before its write. |
 | `granted` | When a SUBACK grants a QoS. |
 | `commit` | Before each packet of the next table. A store that keeps nothing durable has no `commit`. |

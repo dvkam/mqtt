@@ -120,8 +120,8 @@ export interface RouteChange {
   /** The client writes the command next, so the broker can send messages for it. */
   readonly sent: () => void;
   /**
-   * The broker accepted or refused the command, or its connection ended without an answer, which is undefined. Only the
-   * first call counts.
+   * The broker accepted or refused the command, or its connection ended without an answer, which is undefined. A command
+   * that was never sent counts as refused. Only the first call counts.
    */
   readonly settle: (accepted: boolean | undefined) => void;
 }
@@ -156,7 +156,6 @@ export class SubscriptionRoutes {
     if (target === undefined) return this.unsubscribe(filter);
     const state = this.filter(filter);
     if (identifiers) this.name(filter, state);
-    else state.ambiguous = true;
     return this.change(filter, state, { ...target, identified: identifiers });
   }
 
@@ -261,10 +260,11 @@ export class SubscriptionRoutes {
           state.confirmed = target !== undefined;
           // The broker handled the earlier commands before this one, so their handlers never take effect.
           for (const [earlier, entry] of state.pending) if (earlier < command) entry.route = undefined;
-        } else if (accepted === undefined && pending.sent && target !== undefined && command > state.applied && !state.confirmed) {
+        } else if (accepted === undefined && target !== undefined && command > state.applied && !state.confirmed) {
           // The broker can hold the subscription although no SUBACK arrived. Its messages would find no handler later.
           state.route = target;
         }
+        if (accepted !== false && target?.identified === false) state.ambiguous = true;
         choose();
         if (state.route === undefined && state.pending.size === 0 && this.filters.get(filter) === state) this.forget(filter, state);
       },

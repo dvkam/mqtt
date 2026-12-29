@@ -91,3 +91,29 @@ test('retirement rejects pending ownership with its first cause and fences reser
   ]);
   expect(() => registry.reserve('a')).toThrow(failure);
 });
+
+test('a command that ends before its write settles as refused, and one that was written without an answer', async () => {
+  const registry = new SubscriptionExchanges({});
+  const outcomes: unknown[] = [];
+  const reserve = (name: string) =>
+    registry.reserve(name, 'suback', 0, {
+      identifier: 0,
+      sent() {},
+      settle(accepted) {
+        outcomes.push([name, accepted]);
+      },
+    });
+  const [withheld, written, answered] = [reserve('withheld'), reserve('written'), reserve('answered')];
+  registry.sent(written.messageId);
+  // A broker can guess the identifier of a SUBSCRIBE that it never got.
+  expect(registry.accept({ cmd: 'suback', messageId: answered.messageId, granted: [0] })).toBeUndefined();
+  expect([withheld, written, answered].map((command) => command.written())).toEqual([false, true, true]);
+  const ended = [withheld, written].map(async ({ acknowledged }) => acknowledged.catch((reason: unknown) => reason));
+  registry.retire(new Error('ended'));
+  await expect(Promise.all(ended)).resolves.toEqual([new Error('ended'), new Error('ended')]);
+  expect(outcomes.slice(0, 3)).toEqual([
+    ['answered', true],
+    ['withheld', false],
+    ['written', undefined],
+  ]);
+});

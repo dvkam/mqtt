@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 import { portablePlatform } from '../src/portablePlatform.js';
 import type { MessageHandler, ReceivedMessage } from '../src/session.js';
-import { filterIdentifier, StoredRoutes } from '../src/storedRoutes.js';
+import { filterIdentifier, StoredRoutes, type FilterTarget } from '../src/storedRoutes.js';
 import { deliverTo, matchesTopic, routeTarget, SubscriptionRoutes, type RouteTarget } from '../src/subscriptionRoutes.js';
 
 // MQTT 5 section 4.7. The examples of the specification come first.
@@ -140,10 +140,9 @@ describe('the routes of a session', () => {
     const routes = new SubscriptionRoutes();
     const first = routes.subscribe('a', target('first'), true);
     const second = routes.subscribe('a', target('second'), true);
-    const unsent = routes.subscribe('a', target('unsent'), true);
     first?.sent();
     second?.sent();
-    for (const change of [first, second, unsent]) change?.settle(undefined);
+    for (const change of [first, second]) change?.settle(undefined);
     expect(handlers(routes, 'a', 1)).toEqual(['second']);
     // An unanswered command changes nothing once the broker accepted a handler.
     routes.subscribe('a', target('accepted'), true)?.settle(true);
@@ -272,23 +271,40 @@ describe('the routes of a session', () => {
     expect(handlers(routes, 'a', 1)).toEqual(['second']);
   });
 
-  test('only the first client of an adopted session fills in handlers, and it keeps those that exist', () => {
+  test('an adopted session takes its handlers once, from the list or from the first client', () => {
+    const known = (routes: Readonly<Pick<StoredRoutes, 'match'>>) =>
+      ['a', 'b', 'c'].filter((topic) => routes.match({ topic }, false, false) !== undefined);
+    const bind = (...filters: readonly string[]): FilterTarget[] => filters.map((filter) => [filter, target(filter)]);
     const routes = new StoredRoutes();
-    routes.complete([['a', target('without a session')]]);
-    expect(routes.empty).toBe(true);
-    routes.adopt([['a', target('given')]]);
+    routes.complete(bind('a'));
+    expect([known(routes), routes.unnamed([])]).toEqual([[], false]);
+    routes.adopt(bind('a'));
+    routes.complete(bind('a', 'b'));
+    expect([known(routes), routes.unnamed([])]).toEqual([['a'], false]);
+    routes.adopt(undefined);
+    expect([routes.unnamed([]), routes.unnamed(bind('a'))]).toEqual([true, false]);
+    routes.complete(bind('a', 'b'));
+    routes.complete(bind('c'));
+    expect([known(routes), routes.unnamed([])]).toEqual([['a', 'b'], false]);
+    // This client named nothing, so the subscriptions of the earlier process keep needing the client options.
+    routes.adopt(undefined);
     routes.complete([]);
-    expect(routes.completable).toBe(true);
-    routes.complete([
-      ['a', target('later')],
-      ['b', target('added')],
-    ]);
-    routes.complete([['c', target('too late')]]);
-    expect(['a', 'b', 'c'].map((topic) => routes.match({ topic }, false, false)?.[0]?.handler)).toEqual([
-      'given',
-      'added',
-      undefined,
-    ]);
+    routes.complete(bind('c'));
+    expect([known(routes), routes.unnamed(bind('c'))]).toEqual([[], true]);
+    routes.clear();
+    expect(routes.unnamed([])).toBe(false);
+  });
+
+  test('a SUBSCRIBE without an identifier that failed does not change who gets messages', () => {
+    const routes = new SubscriptionRoutes();
+    routes.subscribe('a', target('numbered'), true)?.settle(true);
+    routes.subscribe('+', undefined, true);
+    const renewed = () => routes.subscribe('a', target('new'), false);
+    renewed()?.settle(false);
+    expect(routes.match({ topic: 'a' }, true, false)).toBeUndefined();
+    // Without an answer the broker can have replaced the subscription.
+    renewed()?.settle(undefined);
+    expect(routes.match({ topic: 'a' }, true, false)).toMatchObject([{ handler: 'numbered' }]);
   });
 
   test('a filter that got an identifier later can still have stored messages without one', () => {

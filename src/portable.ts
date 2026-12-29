@@ -819,8 +819,9 @@ class PortableClient<Bytes extends Uint8Array> {
           userProperties,
         });
       } catch (reason) {
-        // The write budget refused the SUBSCRIBE before its write, so the broker holds nothing for it.
-        if (subscribing && takeNativeBudgetFailure(packet, reason) !== undefined) this.subscriptionQos?.answered(qos, handled);
+        // The session ended or the write budget refused the SUBSCRIBE before its write, so the broker holds nothing for it.
+        if (subscribing && (!reservation.written() || takeNativeBudgetFailure(packet, reason) !== undefined))
+          this.subscriptionQos?.answered(qos, handled);
         throw reason;
       } finally {
         reservation.release();

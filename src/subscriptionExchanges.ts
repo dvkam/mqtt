@@ -36,6 +36,8 @@ interface Entry {
   kind: SubscriptionAckKind;
   requestedQos: 0 | 1 | 2;
   accepted: boolean;
+  /** Whether the write of the command started, so that the broker can have it. */
+  written: boolean;
   /** Called right before the write of the command. */
   sent: RouteChange['sent'] | undefined;
   /** Called once the broker answered or the command ended without an answer. */
@@ -99,6 +101,7 @@ export class SubscriptionExchanges {
       kind,
       requestedQos,
       accepted: false,
+      written: false,
       sent: change?.sent,
       settled: change?.settle,
       answered,
@@ -110,6 +113,8 @@ export class SubscriptionExchanges {
     return {
       messageId,
       acknowledged,
+      /** Whether the broker can have the command. An acknowledgment settles that, whatever caused it. */
+      written: () => entry.written || entry.accepted,
       release: () => {
         if (this.entries.get(messageId) !== entry) return;
         this.entries.delete(messageId);
@@ -122,7 +127,10 @@ export class SubscriptionExchanges {
 
   /** The client writes the command next. */
   sent(messageId: number): void {
-    this.entries.get(messageId)?.sent?.();
+    const entry = this.entries.get(messageId);
+    if (entry === undefined) return;
+    entry.written = true;
+    entry.sent?.();
   }
 
   accept(packet: Receipt): 0x81 | 0x82 | undefined {
@@ -162,7 +170,7 @@ export class SubscriptionExchanges {
     for (const entry of this.entries.values()) {
       entry.reject(this.failure);
       entry.identifier.release();
-      entry.settled?.(undefined);
+      entry.settled?.(entry.written ? undefined : false);
     }
     this.entries.clear();
     this.bytes = 0;

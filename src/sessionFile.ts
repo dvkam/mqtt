@@ -50,8 +50,9 @@ export interface SessionFileHandler {
 export interface SessionFileOptions {
   /**
    * The handlers of the subscriptions in the stored session. The broker can deliver to them as soon as it accepted the
-   * connection, before any `subscribe()` call. Name every filter that has a handler of its own. A reconnecting client
-   * takes them from its `subscriptions`. The client ignores them while the file holds no session.
+   * connection, before any `subscribe()` call. Name every filter that has a handler of its own. Without this option, a
+   * reconnecting client that resumes the session first takes them from its `subscriptions`. The client ignores them while
+   * the file holds no session.
    */
   readonly handlers?: readonly SessionFileHandler[];
 }
@@ -71,7 +72,8 @@ function isHandler(value: unknown): value is MessageHandler<Buffer> {
 }
 
 /** The checked handlers, each with its filter. */
-function captureHandlers({ handlers = [] }: Readonly<SessionFileOptions>): readonly FilterTarget[] {
+function captureHandlers({ handlers }: Readonly<SessionFileOptions>): readonly FilterTarget[] | undefined {
+  if (handlers === undefined) return undefined;
   const targets = new Map<FilterTarget[0], FilterTarget[1]>();
   const list: unknown = handlers;
   if (!Array.isArray(list)) throw invalid('MQTT session file handlers must be an array');
@@ -105,7 +107,7 @@ const maximumPacketSize = 268435460;
 function restore(
   path: string,
   routes: Pick<StoredRoutes, keyof StoredRoutes>,
-  handlers: readonly FilterTarget[],
+  handlers: readonly FilterTarget[] | undefined,
   { client, qos, pending, exchanges, delivered }: ReadonlyDeep<Snapshot>,
   events: Readonly<SessionEvents>,
 ): SessionBinding {
@@ -525,8 +527,9 @@ export async function openSessionStore(path: string, given: Readonly<SessionFile
       const targets: FilterTarget[] = [];
       for (const { topic, onMessage } of subscriptions) {
         if (!isHandler(onMessage)) continue;
-        if (handlers.some(([filter, { handler }]: FilterTarget) => filter === topic && handler !== onMessage))
-          throw invalid('The MQTT session file has another handler for the subscription ' + topic);
+        const conflicts = ([filter, { handler }]: FilterTarget): boolean => filter === topic && handler !== onMessage;
+        if (handlers?.some(conflicts) === true || targets.some(conflicts))
+          throw invalid('MQTT session file got two different handlers for the subscription ' + topic);
         targets.push([topic, routeTarget(onMessage, nodeBytes)]);
       }
       observer = events;
@@ -538,9 +541,8 @@ export async function openSessionStore(path: string, given: Readonly<SessionFile
     },
     fallbackQos() {
       // The file does not say which subscriptions had handlers. One name shows that the application knows them.
-      const unnamed = routes.completable && handlers.length === 0 && offered.length === 0;
       const known = memory.fallbackQos();
-      return unnamed && snapshot.qos > known ? snapshot.qos : known;
+      return snapshot.qos > known && routes.unnamed(offered) ? snapshot.qos : known;
     },
     resumed() {
       routes.complete(offered);

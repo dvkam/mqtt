@@ -15,46 +15,52 @@ export function filterIdentifier(filter: string): number {
 
 /** The subscription handlers of a session that outlives the process. */
 export class StoredRoutes extends SubscriptionRoutes {
-  /** Whether an earlier process made the subscriptions and no client of this one named the handlers of its filters. */
-  private incomplete = false;
-
-  /** Whether `complete` can still add the handler of a subscription that an earlier process made. */
-  get completable(): boolean {
-    return this.incomplete;
-  }
+  /**
+   * What this process knows about the subscriptions of an earlier one. `open` lasts until a client resumed the session.
+   * `unnamed` says that nobody named a handler for them.
+   */
+  private adopted: 'open' | 'unnamed' | undefined;
 
   override clear(): void {
     super.clear();
-    this.incomplete = false;
-  }
-
-  /** The client continues a broker session whose subscriptions an earlier process made, and `handlers` belong to them. */
-  adopt(handlers: readonly FilterTarget[]): void {
-    this.clear();
-    this.unidentified = true;
-    this.incomplete = true;
-    for (const [filter, target] of handlers) this.restore(filter, target);
+    this.adopted = undefined;
   }
 
   /**
-   * A client that resumed the adopted session names the handlers of its filters. Only the first one that has any fills the
-   * gaps. After that this process knows the subscriptions, and a new filter needs an accepted SUBSCRIBE.
+   * The client continues a broker session whose subscriptions an earlier process made. `handlers` belong to them. Without
+   * that list, `complete` can supply it.
+   */
+  adopt(handlers: readonly FilterTarget[] | undefined): void {
+    this.clear();
+    this.unidentified = true;
+    if (handlers === undefined) this.adopted = 'open';
+    else this.restore(handlers);
+  }
+
+  /**
+   * A client resumed the session, and `handlers` are those of its subscriptions. From here on this process can change the
+   * subscriptions, so a later client needs an accepted SUBSCRIBE for each handler.
    */
   complete(handlers: readonly FilterTarget[]): void {
-    if (!this.incomplete || handlers.length === 0) return;
-    this.incomplete = false;
-    const known = new Set(this.filters.keys());
-    for (const [filter, target] of handlers) if (!known.has(filter)) this.restore(filter, target);
+    if (this.adopted === 'open') this.restore(handlers);
+  }
+
+  /** Whether an earlier process can have made subscriptions that have no handler, also after `complete(handlers)`. */
+  unnamed(handlers: readonly FilterTarget[]): boolean {
+    return this.adopted === 'unnamed' || (this.adopted === 'open' && handlers.length === 0);
   }
 
   protected override chooseIdentifier(filter: string): number {
     return filterIdentifier(filter);
   }
 
-  private restore(filter: string, target: Readonly<RouteTarget>): void {
-    const state = this.filter(filter);
-    state.ambiguous = true;
-    this.name(filter, state);
-    state.route = { ...target, identified: true };
+  private restore(handlers: readonly FilterTarget[]): void {
+    this.adopted = handlers.length === 0 ? 'unnamed' : undefined;
+    for (const [filter, target] of handlers) {
+      const state = this.filter(filter);
+      state.ambiguous = true;
+      this.name(filter, state);
+      state.route = { ...target, identified: true };
+    }
   }
 }
