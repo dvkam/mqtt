@@ -1,5 +1,5 @@
 // The Worker that cloudflare.ts bundles and runs. Each path is one check, and its answer is JSON.
-import { createTcpClient, type ClientFactory } from 'durable-mqtt';
+import { createTcpClient, type ClientFactory, type ClientSession } from 'durable-mqtt';
 import { createBrowserClient } from 'durable-mqtt/browser';
 
 /** The part of a request that this Worker reads. */
@@ -91,13 +91,37 @@ async function answer(request: Question, env: Bindings): Promise<Response> {
 
 export class Relay {
   readonly #env: Bindings;
+  readonly #received: string[] = [];
+  #session: Promise<ClientSession> | undefined;
 
   constructor(_context: unknown, env: Bindings) {
     this.#env = env;
   }
 
   async fetch(request: Question): Promise<Response> {
-    return answer(request, this.#env);
+    return new URL(request.url).pathname === '/kept' ? this.#publishAgain() : answer(request, this.#env);
+  }
+
+  /** Uses one session for all requests and answers with every message that came back on it. */
+  async #publishAgain(): Promise<Response> {
+    this.#session ??= this.#open();
+    const session = await this.#session;
+    await session.publish('cloudflare/kept', `message ${this.#received.length + 1}`, { qos: 1 });
+    await session.ping();
+    return Response.json(this.#received);
+  }
+
+  async #open(): Promise<ClientSession> {
+    const session = await createTcpClient({
+      host: '127.0.0.1',
+      port: this.#env.TCP_PORT,
+      clientId: 'kept',
+      onMessage: ({ payload }) => {
+        this.#received.push(payload.toString());
+      },
+    }).connect();
+    await session.subscribe('cloudflare/kept', { qos: 1 });
+    return session;
   }
 }
 

@@ -32,9 +32,9 @@ export default {
 
 Set `compatibility_date` in your Wrangler configuration to 2026-08-04 or later. From that date Workers have the Node modules that the TCP client needs. An older date needs the flag `nodejs_compat`. Keep the user name and the password in [secrets](https://developers.cloudflare.com/workers/configuration/secrets/). A WebSocket client needs none of the Node modules.
 
-- **Answer after the PUBACK.** `publish()` at QoS 1 fulfills when the broker has the message. If you answer the request before that, Cloudflare can stop the Worker while the message is on its way.
+- **Answer after the PUBACK.** `publish()` at QoS 1 fulfills when the broker has accepted the message. If you answer the request before that, Cloudflare can stop the Worker while the message is on its way. Reason code 16 says that nobody was subscribed. To know that a subscriber processed the message, let it send an answer.
 - **Open one connection for each request.** Workers do not let one request [use a socket that another one opened](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/), so a client in a global variable fails in the next request. Connecting costs a TCP handshake, a TLS handshake and one round trip for CONNECT. If you publish from many requests, a [queue](https://developers.cloudflare.com/queues/) can collect the messages for one connection.
-- **The session ends with the request.** Without `sessionExpiryInterval` the broker keeps nothing. The message is safe once the PUBACK arrived. When `publish()` rejects, the broker may or may not have it. Let the caller send it again with the same application identifier in the payload.
+- **The session ends with the request.** The client asks the broker to keep no session, although a broker can decide otherwise. When `publish()` rejects, the broker may or may not have the message. Let the caller send it again with the same application identifier in the payload.
 
 ## What is different from Node
 
@@ -55,4 +55,4 @@ A Worker cannot stay connected without a request. A [Durable Object](https://dev
 
 ## What CI checks
 
-[The check](../../test/packed/cloudflare.ts) bundles the program above with Wrangler and runs it in workerd, the runtime of Workers, against Mosquitto over TLS. It also sends messages at all three QoS levels over TCP and a WebSocket, from a Worker and from a Durable Object, and tries a certificate for another host. Nothing is deployed, so the limits and the network of Cloudflare are not part of it.
+[The check](../../test/packed/cloudflare.ts) bundles the program above with Wrangler and runs it in workerd, the runtime of Workers, against Mosquitto over TLS. It also sends messages at all three QoS levels over TCP and a WebSocket, from a Worker and from a Durable Object. One session in a Durable Object serves two requests. The check also tries a certificate for another host. Nothing is deployed, so the limits and the network of Cloudflare are not part of it. Neither is the removal or the restart of a Durable Object.

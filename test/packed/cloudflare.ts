@@ -70,11 +70,10 @@ const wrangler = (name: string) =>
 
 mkdirSync(root, { recursive: true });
 writeFileSync(join(root, 'package.json'), '{"private":true,"type":"module"}\n');
-execFileSync(
-  'npm',
-  ['install', '--ignore-scripts', '--no-audit', '--no-fund', 'wrangler@' + wranglerVersion, '@cloudflare/workerd-linux-64'],
-  { cwd: root, stdio: 'inherit' },
-);
+execFileSync('npm', ['install', '--ignore-scripts', '--no-audit', '--no-fund', 'wrangler@' + wranglerVersion], {
+  cwd: root,
+  stdio: 'inherit',
+});
 symlinkSync(join(resolve(consumer), 'node_modules/durable-mqtt'), join(root, 'node_modules/durable-mqtt'));
 cpSync(join(import.meta.dirname, 'cloudflare-worker.ts'), join(root, 'client.ts'));
 writeFileSync(
@@ -173,7 +172,14 @@ try {
       stdio: 'inherit',
     }),
   );
-  await Promise.all([tcp, tls, webSocket, client, guide].map(listening));
+  await Promise.race([
+    Promise.all([tcp, tls, webSocket, client, guide].map(listening)),
+    // This rejects too when a program cannot start.
+    ...processes.map(async (child) => {
+      await once(child, 'exit');
+      throw new Error(child.spawnfile + ' ended too early');
+    }),
+  ]);
   const ask = async (port: number, path: string, request: Readonly<{ object?: boolean; body?: string }> = {}): Promise<unknown> => {
     const response = await fetch(`http://127.0.0.1:${port}${path}`, {
       method: request.body === undefined ? 'GET' : 'POST',
@@ -189,6 +195,9 @@ try {
     assert.deepEqual(await ask(client, path), ['qos 0', 'qos 1', 'qos 2'], path);
     assert.deepEqual(await ask(client, path, { object: true }), ['qos 0', 'qos 1', 'qos 2'], path + ' in a Durable Object');
   }
+  // A Durable Object can keep a session open between two requests.
+  assert.deepEqual(await ask(client, '/kept', { object: true }), ['message 1']);
+  assert.deepEqual(await ask(client, '/kept', { object: true }), ['message 1', 'message 2']);
   assert.equal(await ask(client, '/ca'), 'ERR_MQTT_INVALID_ARGUMENT');
   assert.equal(await ask(client, '/tls'), 'connected');
   // The same broker with the same certificate, by an address that the certificate does not name.
