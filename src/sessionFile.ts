@@ -214,15 +214,15 @@ function bind(
         },
         requested(qos) {
           lease.requested(qos);
-          note({ kind: 'subscription' });
+          if (qos !== 0) note({ kind: 'subscription' });
         },
         answered(qos) {
           lease.answered(qos);
-          note({ kind: 'subscription' });
+          if (qos !== 0) note({ kind: 'subscription' });
         },
         granted(qos) {
           lease.granted(qos);
-          note({ kind: 'subscription' });
+          if (qos !== 0) note({ kind: 'subscription' });
         },
         release(): Promise<void> | undefined {
           if (current === lease) {

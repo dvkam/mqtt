@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { encodePacket } from '../src/codec.js';
 import { MqttError } from '../src/mqttError.js';
 import { createTransportClient, type ByteClientOptions, type SessionEnd } from '../src/portableClient.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
@@ -160,6 +161,116 @@ test('a committing store neither delivers nor acknowledges coalesced packets fro
   expect(store.changes()).toEqual([]);
   expect(receive).not.toHaveBeenCalled();
   expect(peer.connection(0).frames).toEqual([[0xe0, 0]]);
+});
+
+test.each([1, 2] as const)('a QoS %i subscription holds its place until the requested QoS is durable', async (qos) => {
+  const { store, session, sent } = await open({}, { onMessage() {}, maxPendingSubscriptions: 1, maxPendingSubscriptionBytes: 9 });
+  const first = track(session.subscribe('a', { qos }));
+  await settle();
+  expect(sent()).toEqual([]);
+  expect(store.reopen().binding.deliveryQos()).toBe(0);
+  await expect(session.subscribe('b')).rejects.toThrow('MQTT subscription capacity exceeded');
+  store.flush();
+  expect(store.reopen().binding.deliveryQos()).toBe(qos);
+  await expect(first.promise).resolves.toMatchObject({ grantedQos: qos });
+  const commits = store.commits();
+  await session.subscribe('b');
+  expect(store.commits()).toBe(commits);
+  expect(sent()).toEqual(['subscribe', 'subscribe']);
+});
+
+test('a later UNSUBSCRIBE, SUBSCRIBE or PUBLISH cannot pass a SUBSCRIBE waiting for its commit', async () => {
+  const { store, session, peer, sent } = await open({ answer: acknowledge }, { onMessage() {} });
+  const first = session.subscribe('a', { qos: 1 });
+  const removed = session.unsubscribe('a');
+  const next = session.subscribe('b');
+  const published = session.publish('b', 'x');
+  await settle();
+  expect(sent()).toEqual([]);
+  // The next commit makes both requests durable and returns undefined in the same turn.
+  store.flushInNextCommit();
+  const last = session.subscribe('c', { qos: 2 });
+  await settle();
+  expect(sent()).toEqual(['subscribe', 'unsubscribe', 'subscribe', 'publish b qos 0 id undefined', 'subscribe']);
+  peer.connection(0).deliverBytes([...encodePacket({ cmd: 'unsuback', messageId: 2, granted: [0] })]);
+  await Promise.all([first, removed, next, published, last]);
+});
+
+test.each([1, 2] as const)('a QoS %i PUBLISH cannot pass a SUBSCRIBE when its commit finishes both', async (qos) => {
+  const { store, session, sent } = await open({ answer: acknowledge }, { onMessage() {} });
+  const subscribed = session.subscribe('a', { qos });
+  store.flushInNextCommit();
+  const published = session.publish('a', 'x', { qos });
+  await settle();
+  expect(sent().slice(0, 2)).toEqual(['subscribe', `publish a qos ${String(qos)} id 2`]);
+  store.flush();
+  await Promise.all([subscribed, published]);
+});
+
+test('a packet stays behind a SUBSCRIBE that waits for a later commit than the SUBSCRIBE before it', async () => {
+  const { store, session, sent } = await open({ answer: acknowledge }, { onMessage() {} });
+  const first = session.subscribe('a', { qos: 1 });
+  await settle();
+  store.flush();
+  // The first wait ends after this call, while the second one still needs a commit of its own.
+  const second = session.subscribe('b', { qos: 2 });
+  await settle();
+  expect(sent()).toEqual(['subscribe']);
+  const published = session.publish('b', 'x');
+  await settle();
+  expect(sent()).toEqual(['subscribe']);
+  store.flush();
+  await Promise.all([first, second, published]);
+  expect(sent()).toEqual(['subscribe', 'subscribe', 'publish b qos 0 id undefined']);
+});
+
+test('a QoS 0 PUBLISH does not wait for the commit of a PUBREC', async () => {
+  const { store, session, peer, sent } = await open({}, { onMessage() {} });
+  peer.connection(0).deliver({ cmd: 'publish', topic: 'in', payload: 'm', qos: 2, messageId: 9 });
+  await settle();
+  expect(sent()).toEqual([]);
+  await session.publish('a', 'x');
+  expect(sent()).toEqual(['publish a qos 0 id undefined']);
+  store.flush();
+  await settle();
+  expect(sent()).toEqual(['publish a qos 0 id undefined', 'pubrec 9']);
+});
+
+test.each(['timeout', 'end', 'failure'] as const)('%s while committing the request prevents SUBSCRIBE', async (cause) => {
+  const { store, peer, session, sent, ends } = await open({}, { onMessage() {}, timeoutMs: 50 });
+  const pending = track(session.subscribe('a', { qos: 2 }));
+  const later = track(session.unsubscribe('a'));
+  await settle();
+  expect(sent()).toEqual([]);
+  const failure = new Error('The disk is gone');
+  if (cause === 'timeout') await vi.advanceTimersByTimeAsync(50);
+  else if (cause === 'end') peer.connection(0).end();
+  else store.fail(failure);
+  const expected = { timeout: { code: 'ERR_MQTT_TIMEOUT' }, end: { code: 'ERR_MQTT_TRANSPORT' }, failure };
+  await expect(pending.promise).rejects.toMatchObject(expected[cause]);
+  await expect(later.promise).rejects.toMatchObject(expected[cause]);
+  store.flush();
+  await settle();
+  expect(ends).toMatchObject([{ kind: 'error', error: expected[cause] }]);
+  expect(sent().filter((cmd) => cmd !== 'disconnect')).toEqual([]);
+});
+
+test('MQTT-3.14.4-1: no subscription or waiting publish follows DISCONNECT during a commit', async () => {
+  const { store, peer, session, sent } = await open({ hold: ({ cmd }) => cmd === 'disconnect' }, { onMessage() {} });
+  const subscribed = track(session.subscribe('a', { qos: 1 }));
+  const published = track(session.publish('a', 'x'));
+  const closing = track(session.disconnect({ drain: false }));
+  await settle();
+  store.flush();
+  await settle();
+  expect(sent()).toEqual(['disconnect']);
+  peer.releaseWrites();
+  await settle();
+  store.flush();
+  await closing.promise;
+  await expect(subscribed.promise).rejects.toMatchObject({ code: 'ERR_MQTT_CLOSING' });
+  await expect(published.promise).rejects.toMatchObject({ code: 'ERR_MQTT_CLOSING' });
+  expect(sent()).toEqual(['disconnect']);
 });
 
 test.each([1, 2] as const)('the record of a QoS %i publication is durable before its first PUBLISH', async (qos) => {

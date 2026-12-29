@@ -21,6 +21,13 @@ for (const name of ['mqtt/browser', 'mqtt/portable', 'mqtt/ws', 'mqtt/codec']) a
 guard.deregister();
 const { openSessionFile } = await import('mqtt/session-file');
 
+function killWriter() {
+  process.kill(process.pid, 'SIGKILL');
+  // Another thread may take the signal. Never continue to the next packet.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
+  throw new Error('The process survived SIGKILL');
+}
+
 const host = '127.0.0.1';
 const port = Number(process.env['MQTT_TEST_PORT'] ?? 1883);
 const [, , directory, route, level] = process.argv;
@@ -50,10 +57,7 @@ if (directory !== undefined && route !== undefined) {
         async write(bytes) {
           // Stop before PUBLISH or PUBREL on send, before PUBACK or PUBREC on receive.
           if ((bytes[0] ?? 0) >>> 4 === cut) {
-            process.kill(process.pid, 'SIGKILL');
-            // Another thread may take the signal. Never fall through to socket.write.
-            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
-            throw new Error('The process survived SIGKILL');
+            killWriter();
           }
           if (!socket.write(bytes)) await once(socket, 'drain');
         },
@@ -75,6 +79,7 @@ if (directory !== undefined && route !== undefined) {
   if (sending) await session.publish(topic, 'payload', { qos });
   else {
     await session.subscribe(topic, { qos });
+    if (route === 'subscribe') killWriter();
     process.send?.('ready');
     await setTimeout(8000);
   }
@@ -82,7 +87,7 @@ if (directory !== undefined && route !== undefined) {
 } else {
   const root = mkdtempSync(join(tmpdir(), 'mqtt-packed-'));
   try {
-    for (const direction of ['send', 'receive'])
+    for (const direction of ['send', 'receive', 'subscribe'])
       for (const q of [1, 2]) {
         assert.ok(q === 1 || q === 2);
         const name = direction + String(q);
@@ -105,7 +110,7 @@ if (directory !== undefined && route !== undefined) {
           const child = fork(import.meta.filename, [root, direction, String(q)], { timeout: 10000 });
           const died = once(child, 'exit');
           try {
-            if (!sending) {
+            if (direction === 'receive') {
               assert.equal((await Promise.race([once(child, 'message'), died]))[0], 'ready');
               await peer.publish(topic, 'payload', { qos: q });
             }
@@ -117,7 +122,20 @@ if (directory !== undefined && route !== undefined) {
           await using file = await openSessionFile(path);
           assert.equal(file.created, false);
           if (sending) assert.deepEqual(file.inFlight, [{ topic, messageId: 1, qos: q, acknowledged: q === 2 }]);
-          else assert.equal(readFileSync(path + '.seen', 'utf8'), 'received\n');
+          else if (direction === 'receive') assert.equal(readFileSync(path + '.seen', 'utf8'), 'received\n');
+          else {
+            await peer.publish(topic, 'payload', { qos: q });
+            await assert.rejects(
+              createTcpClient({
+                host,
+                port,
+                clientId: topic,
+                sessionState: file,
+                sessionExpiryInterval: 120,
+              }).connect(),
+              { code: 'ERR_MQTT_INVALID_ARGUMENT' },
+            );
+          }
           const restored = await createTcpClient({
             host,
             port,
@@ -137,7 +155,7 @@ if (directory !== undefined && route !== undefined) {
               assert.ok(performance.now() < until, 'No barrier or an unfinished exchange for ' + name);
               await setTimeout(10);
             }
-            assert.deepEqual(received, !sending && q === 2 ? ['barrier'] : ['payload', 'barrier']);
+            assert.deepEqual(received, direction === 'receive' && q === 2 ? ['barrier'] : ['payload', 'barrier']);
             console.log('The packed client recovered after SIGKILL during ' + direction + ' at QoS ' + String(q) + '.');
           } finally {
             await restored.disconnect();

@@ -1242,26 +1242,34 @@ class PortableClient<Bytes extends Uint8Array> {
    * of the next delivery and return undefined, and the PUBRECs would then leave out of order (MQTT-4.6.0-3).
    */
   private sendDurably(send: PacketTransport<Bytes>['send']): PacketTransport<Bytes>['send'] {
-    // The last wait that has not ended.
-    let turn: Promise<void> | undefined;
+    // A restarted client needs a handler as soon as the broker can deliver at the requested QoS, even before SUBACK.
+    // Later subscription changes and publishes must not pass that SUBSCRIBE. Inbound replies have their own order.
+    const turns: Record<'delivery' | 'subscription', Promise<void> | undefined> = {
+      delivery: undefined,
+      subscription: undefined,
+    };
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` goes to `PacketTransport.send`, and the transport receives it as its own with writable fields and a writable payload (`packetTransport` in test/types/mutable-contracts.ts replaces the payload). A read-only parameter type would be false.
     return async (packet, waitForDrain) => {
-      if (packet.cmd === 'pubrec' || packet.cmd === 'pubcomp') {
-        // The callers have deadlines of their own.
-        const wait = this.commitAfter(turn, undefined);
+      const delivery = packet.cmd === 'pubrec' || packet.cmd === 'pubcomp';
+      if (delivery || packet.cmd === 'subscribe' || packet.cmd === 'unsubscribe' || packet.cmd === 'publish') {
+        const order = delivery ? 'delivery' : 'subscription';
+        const earlier = turns[order];
+        // QoS 0 cannot raise the highest QoS the broker may deliver. The callers have deadlines of their own.
+        const commit = delivery || (packet.cmd === 'subscribe' && (packet.qos ?? 0) > 0);
+        const wait = commit ? this.commitAfter(earlier, undefined) : earlier;
         if (wait !== undefined) {
           const ended = wait.catch(ignore);
-          turn = ended;
+          turns[order] = ended;
           try {
             await wait;
           } finally {
-            if (turn === ended) turn = undefined;
+            if (turns[order] === ended) turns[order] = undefined;
           }
         }
         // MQTT-3.14.4-1: nothing follows a DISCONNECT that became due during the wait. A session that ended before the
         // call has no wait, and its change may not be durable either.
         if (this.writesEnded) throw this.writesEnded;
-        this.advanceExchange(packet.cmd, packet.messageId);
+        if (delivery) this.advanceExchange(packet.cmd, packet.messageId);
       }
       await send(packet, waitForDrain);
     };
