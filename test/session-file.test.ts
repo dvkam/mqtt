@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { fork, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { openSessionFile } from '../src/sessionFileEntry.js';
+import { enhancedAuthentication } from '../src/auth.js';
 import { bindSessionState, createSessionState, registerSessionBinding } from '../src/sessionState.js';
 import { encodePacket } from '../src/codec.js';
 import { createReconnectingClient, type ReconnectEvent } from '../src/reconnect.js';
@@ -693,6 +694,51 @@ test('a failed file commit ends the connection and stops reconnecting', async ()
   await using file = await openSessionFile(path);
   expect(file.clientId).toBe('client');
   expect(file.inFlight).toEqual([]);
+});
+
+test('a provider failure before CONNECT preserves the restored publication until a verified retry', async () => {
+  const path = await location();
+  writeUntil(path, 'ack');
+  await using file = await openSessionFile(path);
+  const stored = file.inFlight;
+  expect(stored).toMatchObject([{ topic: 'plant/7', messageId: 7, qos: 2, acknowledged: false }]);
+  const method = 'example';
+  const peer = exchangeBroker({ connack: () => ({ sessionPresent: true, authenticationMethod: method }), answer: acknowledge });
+  let attempts = 0;
+  const authentication = enhancedAuthentication({
+    method,
+    start() {
+      if (++attempts === 1) throw new Error('Token service unavailable');
+      return { challenge: () => ({}), verify: () => {} };
+    },
+  });
+  const events: string[] = [];
+  let afterFailure: typeof stored = [];
+  const client = createReconnectingClient(
+    (options: FileOptions) => createTransportClient(peer.transport, { ...options, authentication }),
+    { ...settings, sessionState: file },
+    {
+      resume: true,
+      maxAttempts: 2,
+      initialDelayMs: 1,
+      onReconnect(event) {
+        events.push(event.kind);
+        if ('dropped' in event) events.push('dropped');
+        if (event.kind === 'retrying') afterFailure = file.inFlight;
+        if (event.kind === 'connected') events.push(String(event.resent?.[0]?.messageId));
+      },
+    },
+  );
+  try {
+    await client.session();
+    expect(peer.connection(0).packets).toEqual([]);
+    expect(afterFailure).toEqual(stored);
+    await expect.poll(() => events).toEqual(['retrying', 'connected', '7', 'pubrec', 'pubcomp']);
+    expect(file.inFlight).toEqual([]);
+  } finally {
+    await client.disconnect();
+  }
+  expect(events).not.toContain('dropped');
 });
 
 test.each([true, false])('the reconnecting client reports restored exchanges with Session Present %s', async (sessionPresent) => {
