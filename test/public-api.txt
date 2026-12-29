@@ -5,6 +5,8 @@ mqtt/portable types = ./dist/portableClient.d.ts
 mqtt/portable import = ./dist/portableClient.js
 mqtt/auth types = ./dist/auth.d.ts
 mqtt/auth import = ./dist/auth.js
+mqtt/scram types = ./dist/scram.d.ts
+mqtt/scram import = ./dist/scram.js
 mqtt/delivery types = ./dist/delivery.d.ts
 mqtt/delivery import = ./dist/delivery.js
 mqtt/request types = ./dist/request.d.ts
@@ -216,6 +218,8 @@ mqtt/request RequesterOptions
 mqtt/request RespondOptions
 mqtt/request createRequester
 mqtt/request respond
+mqtt/scram ScramOptions
+mqtt/scram scram
 mqtt/session-file SessionFile
 mqtt/session-file SessionFileHandler
 mqtt/session-file SessionFileOptions
@@ -927,6 +931,17 @@ export interface RespondOptions<Bytes extends Uint8Array = Uint8Array> {
     readonly qos?: 0 | 1 | 2;
 }
 export declare function respond<Bytes extends Uint8Array>(client: (this: void) => ReplyClient<Bytes>, handler: RequestHandler<Bytes>, options: RespondOptions<Bytes>): MessageHandler<Bytes>;
+
+## scram.d.ts
+import { type Authentication } from './auth.js';
+export interface ScramOptions {
+    readonly username: string;
+    readonly password: string;
+    readonly hash?: 'SHA-256' | 'SHA-512';
+    readonly minIterations?: number;
+    readonly maxIterations?: number;
+}
+export declare function scram(options: ScramOptions): Authentication;
 
 ## session.d.ts
 import type { ReauthenticateOptions } from './authBinding.js';

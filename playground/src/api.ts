@@ -1,5 +1,6 @@
 import { parallel, type DeliveryPolicy } from 'mqtt/delivery';
-import { enhancedAuthentication } from 'mqtt/auth';
+import { enhancedAuthentication, type Authentication } from 'mqtt/auth';
+import { scram } from 'mqtt/scram';
 import {
   createBrowserClient,
   createReconnectingClient,
@@ -51,6 +52,8 @@ export interface PlaygroundFields {
   readonly clientId: string;
   readonly username: string;
   readonly password: string;
+  /** Logs in to the real broker with SCRAM-SHA-256, so the password stays in the page. */
+  readonly scram: boolean;
   readonly willTopic: string;
   /** Seconds. 0 turns automatic pings off. */
   readonly keepAlive: number;
@@ -199,6 +202,7 @@ export interface PlaygroundApi {
   setClientId(clientId: string): void;
   setUsername(username: string): void;
   setPassword(password: string): void;
+  setScram(scram: boolean): void;
   setWillTopic(willTopic: string): void;
   setKeepAlive(seconds: number): void;
   setReceiveMaximum(receiveMaximum: number): void;
@@ -241,6 +245,7 @@ const DEFAULT_FIELDS: PlaygroundFields = {
   clientId: 'playground',
   username: '',
   password: '',
+  scram: false,
   willTopic: '',
   keepAlive: 60,
   receiveMaximum: 16,
@@ -347,6 +352,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     clientId: string;
     username: string;
     password: string;
+    scram: boolean;
     willTopic: string;
     keepAlive: number;
     receiveMaximum: number;
@@ -661,9 +667,13 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
       }
       return false;
     }
+    const { username, password } = fields;
+    const withScram = fields.scram && !scriptedSession;
     let delivery: DeliveryPolicy;
+    let login: Authentication | undefined;
     try {
       delivery = parallel(fields.concurrency);
+      if (withScram) login = scram({ username, password });
     } catch (error) {
       status = { text: describeError(error), kind: 'error' };
       appendLog('results', 'connect failed: ' + status.text, 'error');
@@ -696,6 +706,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
             }),
           }
         : {}),
+      ...(login === undefined ? {} : { authentication: login }),
       clientId: fields.clientId,
       keepAlive: fields.keepAlive,
       receiveMaximum: fields.receiveMaximum,
@@ -711,8 +722,8 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
         else appendLog('results', 'session ended: disconnect');
         emit();
       },
-      ...(fields.username === '' ? {} : { username: fields.username }),
-      ...(fields.password === '' ? {} : { password: fields.password }),
+      ...(username === '' ? {} : { username }),
+      ...(password === '' || withScram ? {} : { password }),
       ...(fields.willTopic === '' ? {} : { will: { topic: fields.willTopic, payload: 'offline', retain: true } }),
     };
     const reconnect: ReconnectOptions = { initialDelayMs, onReconnect };
@@ -752,6 +763,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     }
     if (patch.username !== undefined) fields.username = patch.username;
     if (patch.password !== undefined) fields.password = patch.password;
+    if (patch.scram !== undefined) fields.scram = patch.scram;
     if (patch.willTopic !== undefined) {
       fields.willTopic = patch.willTopic;
       persistField('willTopic', patch.willTopic);
@@ -822,6 +834,9 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     },
     setPassword(password) {
       setFields({ password });
+    },
+    setScram(enabled) {
+      setFields({ scram: enabled });
     },
     setWillTopic(willTopic) {
       setFields({ willTopic });

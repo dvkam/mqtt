@@ -1,8 +1,11 @@
 // Drives every playground interaction headlessly through createPlayground() without a browser or DOM.
 // Run from the repository root after installing the packed tarball into playground.
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { test } from 'node:test';
 import { setImmediate as macrotask } from 'node:timers/promises';
+import { PacketDecoder } from 'mqtt/codec';
+import { WebSocketServer } from 'ws';
 import { createPlayground } from '../src/api.ts';
 
 /**
@@ -58,6 +61,7 @@ await test('every form field setter updates state and persists only nonsecret fi
   playground.setClientId('api-client');
   playground.setUsername('secret-user');
   playground.setPassword('secret-pass');
+  playground.setScram(true);
   playground.setWillTopic('api/status');
   playground.setKeepAlive(30);
   playground.setReceiveMaximum(8);
@@ -86,6 +90,7 @@ await test('every form field setter updates state and persists only nonsecret fi
     clientId: 'api-client',
     username: 'secret-user',
     password: 'secret-pass',
+    scram: true,
     willTopic: 'api/status',
     keepAlive: 30,
     receiveMaximum: 8,
@@ -136,6 +141,40 @@ await test('every form field setter updates state and persists only nonsecret fi
   assert.equal(restored.publishQos, 1);
   assert.equal(restored.username, '');
   assert.equal(restored.password, '');
+});
+
+await test('a login with SCRAM sends the first message of the exchange and no password', async () => {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  try {
+    await once(server, 'listening');
+    const address = server.address();
+    assert.ok(typeof address === 'object' && address !== null);
+    const playground = createPlayground();
+    playground.setFields({ mode: 'broker', url: `ws://127.0.0.1:${address.port}`, username: 'user', scram: true });
+    assert.equal(playground.connect(), false);
+    assert.match(playground.getState().status.text, /The SCRAM password must not be empty/u);
+    playground.setPassword('secret-pass');
+    /** @type {Promise<import('ws').RawData>} */
+    const received = new Promise((resolve) => {
+      server.once('connection', (socket) => {
+        socket.once('message', resolve);
+      });
+    });
+    assert.equal(playground.connect(), true);
+    const data = await received;
+    assert.ok(Buffer.isBuffer(data));
+    const connect = new PacketDecoder().push(data).find(({ cmd }) => cmd === 'connect');
+    assert.ok(connect?.cmd === 'connect');
+    assert.equal(connect.username, 'user');
+    assert.equal(connect.password, undefined);
+    assert.equal(connect.authenticationMethod, 'SCRAM-SHA-256');
+    assert.match(new TextDecoder().decode(connect.authenticationData), /^n,,n=user,r=/u);
+    assert.ok(!data.includes('secret-pass'));
+    await playground.disconnect();
+  } finally {
+    for (const socket of server.clients) socket.terminate();
+    server.close();
+  }
 });
 
 await test('broker URL validation reports errors, focuses URL when unrecoverable, and offers ws:// recovery', () => {
@@ -213,7 +252,7 @@ await test('every scripted broker interaction works end to end through Playgroun
 
   assert.equal(playground.retryNow(), false, 'retryNow() returns false while connected');
 
-  // An answer can arrive before the PUBACK of its request, so that publication can still be open here.
+  // The call ends with the answer, whose publication can still wait for its PUBACK here.
   await macrotask();
   // Drop with an unacknowledged QoS 1 publish, recover immediately, and observe resubscription and retained Will.
   const unacked = playground.publish({

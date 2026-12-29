@@ -228,7 +228,7 @@ jobs:
         run: |
           consumer="$RUNNER_TEMP/mqtt-consumer"
           mkdir "$consumer"
-          cp test/packed/{broker.mjs,will.mjs,will-scenario.mjs,publish-properties.mjs,session-state.ts,emqx-restart.ts} test/bench/wire-bytes.ts "$consumer/"
+          cp test/packed/{broker.mjs,will.mjs,will-scenario.mjs,publish-properties.mjs,scram.mjs,session-state.ts,emqx-restart.ts} test/bench/wire-bytes.ts "$consumer/"
           printf '{"private":true,"type":"module"}\n' > "$consumer/package.json"
           npm install --prefix "$consumer" --engine-strict --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP"/mqtt-artifact/*.tgz "ws@$(node -p "require('./package.json').devDependencies.ws")"
           timeout 120 docker pull "$(bash test/packed/emqx-container.sh --image)"

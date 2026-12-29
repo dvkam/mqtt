@@ -83,6 +83,7 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `RequestProperties` | `mqtt/request` | The PUBLISH properties that a request and a reply can set. |
 | `enhancedAuthentication`, `Authentication`, `AuthenticationProvider` | `mqtt/auth` | Create a reusable [authentication provider](authentication.md). |
 | `AuthenticationStart`, `AuthenticationExchange`, `AuthenticationInput`, `AuthenticationReply` | `mqtt/auth` | One exchange and the inputs and replies of its callbacks. |
+| `scram`, `ScramOptions` | `mqtt/scram` | Log in with [SCRAM-SHA-256 or SCRAM-SHA-512](authentication.md#log-in-with-scram). |
 | `ReauthenticateOptions` | `mqtt/auth` | Cancellation and timeout for `session.reauthenticate()`. |
 | `AuthPacket` | `mqtt/codec` | An AUTH packet in either direction, including the required Authentication Method. |
 | `BrokerPacket`, `ClientPacket` | `mqtt/portable`, `mqtt/codec` | Packets sent by the broker and by the client, respectively. |

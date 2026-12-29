@@ -65,6 +65,14 @@ const entries = [
     gzipLimit: 34_100,
   },
   {
+    name: 'Browser with SCRAM',
+    source:
+      'import {createBrowserClient} from "mqtt/browser"; import {scram} from "mqtt/scram"; export const open = (url, clientId, username, password) => createBrowserClient({url, clientId, username, authentication: scram({username, password})}).connect();',
+    module: 'scram.js',
+    minifiedLimit: 117_000,
+    gzipLimit: 33_450,
+  },
+  {
     name: 'Browser with authentication',
     source:
       'import {createBrowserClient} from "mqtt/browser"; import {enhancedAuthentication} from "mqtt/auth"; export const open = (url, clientId, provider) => createBrowserClient({url, clientId, authentication: enhancedAuthentication(provider)}).connect();',
@@ -127,7 +135,8 @@ async function measure(root: string, entry: Readonly<(typeof entries)[number]>) 
   assert.ok(modules.includes(dist + entry.module), entry.name + ' must include the packed ' + entry.module);
   assert.equal(modules.includes(dist + 'delivery.js'), entry.module === 'delivery.js' || entry.module === 'batch.js');
   assert.equal(modules.includes(dist + 'batch.js'), entry.module === 'batch.js');
-  assert.equal(modules.includes(dist + 'auth.js'), entry.module === 'auth.js');
+  assert.equal(modules.includes(dist + 'auth.js'), entry.module === 'auth.js' || entry.module === 'scram.js');
+  assert.equal(modules.includes(dist + 'scram.js'), entry.module === 'scram.js');
   assert.equal(modules.includes(dist + 'request.js'), entry.module === 'request.js');
   assert.equal(modules.includes(dist + 'reconnect.js'), entry.module === 'reconnect.js' || entry.module === 'request.js');
   assert.deepEqual(dynamicImports, []);
