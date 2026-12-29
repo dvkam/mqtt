@@ -66,7 +66,7 @@ With a limit above one, a delivery frees its place when its handlers finish. If 
 
 `handlerTimeoutMs` covers the work on a message. The wait for a place and the wait for earlier acknowledgments use none of that time. The write has its own `timeoutMs`, starting when its turn arrives. With a session file the client starts committing each QoS 2 success as soon as the handler finishes, even while an earlier handler runs. The commit has its own operation deadline. PUBREC waits for the record to become durable.
 
-**Effects can finish out of order**, even on one topic. Keep the default if one update depends on another. A failure ends the connection without acknowledging that delivery or any later one. Work already started can still have effects. A resumed session can deliver unacknowledged messages again. Make effects safe to repeat and see [how the client remembers QoS 2 outcomes](qos2.md#handler-failures).
+**Effects can finish out of order**, even on one topic. Keep the default if one update depends on another. Outside a disconnect drain a failure ends the connection without acknowledging that delivery or any later one. Work already started can still have effects. A resumed session can deliver unacknowledged messages again. Make effects safe to repeat and see [how the client remembers QoS 2 outcomes](qos2.md#handler-failures).
 
 ## Failure and close
 
@@ -74,7 +74,7 @@ A handler rejection, inbound deadline, or failed PUBACK write retires the connec
 
 ### Known limit
 
-The client discards messages waiting behind the running handler. It leaves them and new PUBLISH packets unanswered during the drain. MQTT-4.5.0-2 requires acknowledgment regardless of whether the application processes a message, but sets no deadline. Acknowledging an unfinished delivery would lose the message. The broker can send it again when the session resumes.
+The client discards messages still waiting for a handler when the drain starts. It leaves them, new work and handlers that fail during the drain unanswered on this connection. A resumed QoS 2 duplicate can still need PUBREC for a delivery that already succeeded. It waits behind any earlier work that can still answer. Skipping an abandoned delivery releases no receive credit. The replies that do leave stay in arrival order. MQTT-4.5.0-2 requires acknowledgment regardless of whether the application processes a message, but sets no deadline. Acknowledging an unfinished delivery would lose the message. The broker can send it again when the session resumes.
 
 `disconnect()` does not wait for a running handler, because the handler itself may call it. A message whose acknowledgment did not go out arrives again when the session resumes. To make that rare at a planned stop, wait for your handlers and then for one round trip, such as `session.ping()`. The application still has to accept a repeated message.
 

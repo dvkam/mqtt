@@ -365,3 +365,43 @@ test('the drain can still answer a resumed delivery without starting new handler
   expect(calls).toEqual([7]);
   expect(peer.sent(1).slice(1)).toEqual(['pubrec 7', 'pubcomp 7', 'disconnect']);
 });
+
+test.each(['waiting', 'failed QoS 1', 'failed QoS 2', 'failed earlier handler'])(
+  'the drain skips a delivery that can no longer answer (%s) but waits for running handlers',
+  async (kind) => {
+    const peer = exchangeBroker({ connack: (attempt) => ({ sessionPresent: attempt > 1 }) });
+    const { onMessage, calls, finish } = handlers();
+    const options = {
+      clientId: 'p',
+      sessionExpiryInterval: 60,
+      sessionState: createSessionState(),
+      delivery: parallel(2),
+      onMessage,
+    };
+    await createTransportClient(peer.transport, options).connect();
+    const earlier = kind === 'failed earlier handler';
+    const first = peer.connection(0);
+    first.deliver(publish(7, 2));
+    if (earlier) first.deliver(publish(8, 2));
+    first.end();
+    await finish(7);
+    const next = await createTransportClient(peer.transport, { ...options, cleanStart: false }).connect();
+    const wire = peer.connection(1);
+    const publishing = next.publish('out', 'x', { qos: 1 });
+    await settle();
+    wire.deliver(publish(8, kind === 'failed QoS 1' ? 1 : 2, earlier));
+    wire.deliver(publish(9, 2));
+    if (kind === 'waiting') wire.deliver(publish(10, 2));
+    const closing = next.disconnect();
+    await settle();
+    wire.deliver(publish(7, 2, true));
+    await finish(9);
+    expect(peer.sent(1)).toEqual(['publish out qos 1 id 1']);
+    await finish(8, kind === 'waiting' ? undefined : new Error('failed'));
+    expect(calls).toEqual([7, 8, 9]);
+    expect(peer.sent(1).slice(1)).toEqual([...(kind === 'waiting' ? ['pubrec 8'] : []), 'pubrec 9', 'pubrec 7']);
+    wire.deliver({ cmd: 'puback', messageId: 1, reasonCode: 0 });
+    await Promise.all([closing, publishing]);
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);

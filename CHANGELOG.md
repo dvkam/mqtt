@@ -6,6 +6,7 @@ Each release lists what an application notices: new features, changed behavior a
 
 Nothing is on npm yet. The first release will contain the following.
 
+- Pass `delivery: parallel(4)` from [`mqtt/delivery`](docs/qos1-receive.md#parallel-delivery) to run up to four QoS 1 and QoS 2 deliveries together. Effects can finish in any order. PUBACK and PUBREC still leave in arrival order. The default stays at one delivery at a time.
 - On Node, pass a [session file](docs/session-file.md) from `openSessionFile` in `mqtt/session-file` as `sessionState` to resume after a process restart. A file defaults to Clean Start false. Opening can fail with `ERR_MQTT_SESSION_IN_USE` or `ERR_MQTT_SESSION_STORE`. A failed commit ends the connection.
 - The option `adoptBrokerSession` is gone. A client continues a session only with the state of that session. Pass a session file to continue it in a new process, or connect with `cleanStart: true` to replace it.
 - Pass an [authentication provider](docs/authentication.md) from `mqtt/auth` to any factory. Use `session.reauthenticate()` to renew credentials. Session test doubles need this method. A failed provider gives `ERR_MQTT_AUTHENTICATION`.

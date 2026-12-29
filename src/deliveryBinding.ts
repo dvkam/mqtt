@@ -15,7 +15,8 @@ export interface DeliveryOptions {
 }
 
 export type WriteReply = () => Promise<void>;
-export type Ready = (write: WriteReply, durable?: boolean) => void;
+/** A delivery abandoned during disconnect has no reply on this connection. */
+export type Ready = (write?: WriteReply, durable?: boolean) => void;
 
 export interface DeliveryHost<Bytes extends Uint8Array> {
   readonly operations: { readonly run: Operations['run'] };

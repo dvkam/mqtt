@@ -19,14 +19,15 @@ export function parallel(concurrency: number): DeliveryPolicy {
 }
 
 interface Reply {
-  write?: WriteReply;
+  // Undefined waits for an outcome. Null means disconnect abandoned the delivery without an answer.
+  write?: WriteReply | null;
   readonly repeat?: number;
 }
 
 function order<Bytes extends Uint8Array>(limit: number, host: DeliveryHost<Bytes>): DeliveryOrder<Bytes> {
   // Reserve the reply before any user code runs. Only work waiting for a handler keeps its message here.
   // The writer keeps the reply until its write settles, even if a later handler fills its own reply first.
-  const waiting = new FifoQueue<() => void>();
+  const waiting = new FifoQueue<(discard: boolean) => void>();
   const replies = new FifoQueue<Reply>();
   const repeats = new Map<number, Reply>();
   let head: Reply | undefined;
@@ -39,7 +40,7 @@ function order<Bytes extends Uint8Array>(limit: number, host: DeliveryHost<Bytes
       const start = waiting.shift();
       if (!start) return;
       running += 1;
-      start();
+      start(false);
     }
   }
 
@@ -60,8 +61,8 @@ function order<Bytes extends Uint8Array>(limit: number, host: DeliveryHost<Bytes
             await host.answer({ cmd: 'pubrec', messageId: repeat, reasonCode: 0 });
           }
         } else {
-          if (!write) return;
-          await host.operations.run(write, 'inbound-publish');
+          if (write === undefined) return;
+          if (write !== null) await host.operations.run(write, 'inbound-publish');
         }
         head = replies.shift();
       }
@@ -75,7 +76,12 @@ function order<Bytes extends Uint8Array>(limit: number, host: DeliveryHost<Bytes
     if (retired) return;
     const reply: Reply = {};
     append(reply);
-    waiting.push(() => {
+    waiting.push((discard) => {
+      if (discard) {
+        reply.write = null;
+        if (head === reply) void drain();
+        return;
+      }
       host.deliver(packet, (write, durable) => {
         if (retired) return;
         running -= 1;
@@ -84,7 +90,7 @@ function order<Bytes extends Uint8Array>(limit: number, host: DeliveryHost<Bytes
         if (durable === true && head !== reply) {
           void host.commitStep('inbound-publish').then(
             () => {
-              reply.write = write;
+              reply.write = write ?? null;
               if (head === reply) void drain();
             },
             (reason: unknown) => {
@@ -92,7 +98,7 @@ function order<Bytes extends Uint8Array>(limit: number, host: DeliveryHost<Bytes
             },
           );
         } else {
-          reply.write = write;
+          reply.write = write ?? null;
           if (head === reply) void drain();
         }
         pump();
@@ -129,9 +135,9 @@ function order<Bytes extends Uint8Array>(limit: number, host: DeliveryHost<Bytes
       repeats.delete(messageId);
     },
     close() {
-      // The client stops admitting new work. During the drain it can still need to answer a resumed
-      // QoS 2 delivery that an earlier connection handled.
-      waiting.clear();
+      // Only abandoned deliveries can be skipped. An earlier running handler still holds its place
+      // ahead of a resumed QoS 2 delivery that needs an answer during the drain.
+      for (let discard = waiting.shift(); discard; discard = waiting.shift()) discard(true);
     },
     retire,
   };

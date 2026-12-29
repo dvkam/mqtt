@@ -926,6 +926,7 @@ class PortableClient<Bytes extends Uint8Array> {
       else await this.operations.run(write, 'inbound-publish');
     } catch (reason) {
       this.failInbound(reason);
+      if (this.closing) ready?.();
     } finally {
       if (!ready) this.advanceInbound();
     }
@@ -957,7 +958,11 @@ class PortableClient<Bytes extends Uint8Array> {
         if (this.writesEnded) return;
       }
       if (deliver) {
-        if (this.closing) return;
+        if (this.closing) {
+          this.inboundRoutes.delete(packet);
+          ready?.();
+          return;
+        }
         const handled = this.handleQosTwo(packet, inbound);
         await (this.handlers === undefined || this.failure !== undefined
           ? handled
@@ -977,6 +982,7 @@ class PortableClient<Bytes extends Uint8Array> {
       else await this.operations.run(write, 'inbound-publish');
     } catch (reason) {
       this.failInbound(reason);
+      if (this.closing) ready?.();
     } finally {
       if (!ready) this.advanceInbound();
     }

@@ -9,7 +9,7 @@
 \* the durable wait before PUBREC. Submit and Written bracket the operation deadline of one ordered reply.
 \* Complete models PUBCOMP submission. Stop covers failed work, write failure, timeout or transport loss.
 \* Not modeled: Serial delivery, activation, disconnect drain, retries, duplicate identifiers and session resume.
-\* QosOneInbound and QosTwoInbound cover the serial path. Tests cover resumed waits and repeated PUBREC.
+\* QosOneInbound and QosTwoInbound cover the serial path. DeliveryDrain covers disconnect. Tests cover resumed waits and repeated PUBREC.
 EXTENDS Naturals, FiniteSets, Sequences
 CONSTANT Fault
 VARIABLE s
