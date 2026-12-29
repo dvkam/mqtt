@@ -63,7 +63,7 @@ try {
 }
 ```
 
-With a [reconnecting client](reconnect.md#resuming-the-session), use `resume: true` and forward the attempt options to the factory. The file belongs to that client through retry delays. It starts fresh work after restoring subscriptions. A factory that selects another session state cannot send from this box. A direct connection owns the file until its lease ends. Closing while a client owns it rejects with `ERR_MQTT_INVALID_ARGUMENT`. Disconnect first. Offline admission, expiry and result reporting continue after disconnect.
+With a [reconnecting client](reconnect.md#resuming-the-session), use `resume: true` and forward the attempt options to the factory. The file belongs to that client through retry delays. It sends queued outbox entries after restoring subscriptions. A handler that runs before SUBACK can already publish through `currentSession()` or [respond](request-response.md). These direct replies do not enter the outbox. A factory that selects another session state cannot send from this box. A direct connection owns the file until its lease ends. Closing while a client owns it rejects with `ERR_MQTT_INVALID_ARGUMENT`. Disconnect first. Offline admission, expiry and result reporting continue after disconnect.
 
 Each entry starts queued. Before sending, the worker commits a link between its sequence and an MQTT Packet Identifier. The outbox shares the broker's Receive Maximum, the client's pending publication limits and the native write budget with direct traffic. One waiting outbox entry can join the admission queue even when the public wait queue is full. Outbox publications use the full topic. Direct publishes can still use Topic Aliases. There is no ordering guarantee between `add` and `session.publish`.
 

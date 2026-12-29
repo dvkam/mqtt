@@ -8,7 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
 import { openOutbox, OutboxSettledError, type OutboxResult, type Outbox } from '../src/outbox.js';
 import { createTransportClient } from '../src/portableClient.js';
-import { createReconnectingClient, type ReconnectEvent } from '../src/reconnect.js';
+import { createReconnectingClient, type ReconnectEvent, type ReconnectingClient } from '../src/reconnect.js';
+import { respond } from '../src/request.js';
 import type { ByteClientOptions } from '../src/transportCore.js';
 import { encodePacket } from '../src/codec.js';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -662,6 +663,76 @@ test('a reconnecting sender waits for subscription restoration and rejects a sec
     await client.session();
     await expect.poll(() => peer.sent(0)).toEqual(['subscribe', 'publish reading qos 1 id 2']);
     await expect.poll(() => box.stats().bytes).toBe(0);
+  } finally {
+    await client.disconnect();
+  }
+});
+
+test.each(['currentSession', 'respond'])('%s can reply before SUBACK while the outbox waits', async (method) => {
+  const results: OutboxResult[] = [];
+  await using box = await openOutbox(await location(), {
+    onResults(page) {
+      results.push(...page);
+    },
+  });
+  await box.add('reading', 'v', { id: 'a' });
+  const peer = exchangeBroker({ withholdSuback: () => true, answer: acknowledge });
+  const client: ReconnectingClient = createReconnectingClient(
+    (options: FileOptions) => createTransportClient(peer.transport, options),
+    { ...settings, sessionState: box },
+    {
+      resume: true,
+      subscriptions: [
+        {
+          topic: 'cmd',
+          qos: 1,
+          onMessage:
+            method === 'respond'
+              ? respond(
+                  () => client,
+                  () => 'ok',
+                  {
+                    allow: (topic) => topic === 'reply',
+                    onReplyError(error) {
+                      throw error;
+                    },
+                  },
+                )
+              : async () => {
+                  const session = await client.currentSession();
+                  await session.publish('reply', 'ok', { qos: 1 });
+                },
+        },
+      ],
+    },
+  );
+  try {
+    await expect.poll(() => peer.sent(0)).toEqual(['subscribe']);
+    const wire = peer.connection(0);
+    const subscription = wire.packets.find((packet) => packet.cmd === 'subscribe');
+    assert(subscription?.subscriptionIdentifier !== undefined);
+    wire.deliverBytes([
+      ...encodePacket({
+        cmd: 'publish',
+        topic: 'cmd',
+        payload: Uint8Array.of(1),
+        messageId: 9,
+        qos: 1,
+        subscriptionIdentifiers: [subscription.subscriptionIdentifier],
+        responseTopic: 'reply',
+        correlationData: Uint8Array.of(7),
+      }),
+    ]);
+    const early = ['subscribe', 'publish reply qos 1 id 2', 'puback 9'];
+    await expect.poll(() => peer.sent(0)).toEqual(early);
+    const reply = wire.packets.find((packet) => packet.cmd === 'publish');
+    expect(reply?.correlationData).toEqual(method === 'respond' ? Uint8Array.of(7) : undefined);
+    expect(box.stats()).toMatchObject({ sender: 'connecting', queued: 1, linked: 0 });
+    expect(results).toEqual([]);
+    wire.deliverBytes([...encodePacket({ cmd: 'suback', messageId: 1, granted: [1] })]);
+    await client.session();
+    await expect.poll(() => results).toMatchObject([{ id: 'a', kind: 'accepted' }]);
+    expect(peer.sent(0)).toEqual([...early, 'publish reading qos 1 id 3']);
   } finally {
     await client.disconnect();
   }
