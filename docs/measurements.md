@@ -380,6 +380,22 @@ The packed in-memory [QoS 0](../test/bench/packed-qos0.ts) and [QoS 1 and 2](../
 
 The spread was wide. The paired throughput ratio ranged from 1.059 to 1.815 at QoS 1 and from 0.948 to 1.565 at QoS 2. These loops measure the client in isolation. They do not predict the speed of a round trip through a broker.
 
+### Storage for outgoing TCP frames
+
+On 29 December 2026 a Node 26.13.0 CPU profile of `2431139` on an i7-7500U sampled `FrameWriter` more often than any other JavaScript function. It accounted for 1,912 of 11,530 samples at QoS 0 and 2,029 of 18,504 at QoS 1. Each process published 64-byte payloads to `comparison/topic` in bursts of 32 over loopback TCP, with 32,000 warmups and 192,000 further publishes. The 80 µs sampling interval included startup. The peer answered each QoS 1 burst with one write containing all 32 PUBACKs.
+
+The TCP client now reserves consecutive ranges in a private 4 KiB buffer for ordinary PUBLISH frames from 65 to 1,024 bytes. Each range is written once. The client starts a fresh buffer when the next frame will not fit. The public codec and custom byte transports still get separate buffers. The packed client-only benchmarks use a custom byte transport, so they cannot measure this saving.
+
+The same peer acknowledged QoS 2 bursts with one write for PUBRECs and one for PUBCOMPs. In two runs of 12 rounds, each client process warmed up with 32,000 publishes and then sent 4,096 per round. Each round shuffled the three clients or reversed the previous order. The table shows median main thread instructions per publish, including kernel work. The last columns compare the paired counts with the baseline and count how often the new client used fewer instructions. The local peer and counter scripts are outside the repository.
+
+| QoS | `2431139` | Identical copy | TCP with shared storage | Median paired ratio | Wins |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 0 | 16,721 | 16,788 | 15,037 | 0.889 | 24/24 |
+| 1 | 26,726 | 27,863 | 25,048 | 0.922 | 20/24 |
+| 2 | 41,442 | 42,746 | 40,069 | 0.959 | 19/24 |
+
+In a local test that held the first write through 10,000 subsequent publications, its 85-byte frame kept 4,096 bytes alive. The current buffer held another 4,096 bytes. A 1 KiB buffer needed three allocations for 32 such frames. A 16 KiB buffer kept four times as much memory as the chosen size for the delayed write. A pending write can keep each older buffer it references alive. The native write budget still counts the bytes submitted to the socket.
+
 ### Forwarded and async promises
 
 `promise-function-async` asks for an `async` function wherever a function returns a promise, and `require-await` asks an `async` function to wait for something or to return a promise. [The benchmark](../test/bench/promise-forwarding.ts) measures what each form costs for a call that returns a promise it was given, which is what the QoS 0 publish path and a transport writer do. It has no client and no I/O. Three runs under Node 26.13.0 on Linux x64, 4,000,000 calls per timing and 100,000 calls per allocation reading:

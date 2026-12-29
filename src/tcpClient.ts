@@ -2,7 +2,7 @@ import { createConnection, isIP } from 'node:net';
 import tls, { type ConnectionOptions } from 'node:tls';
 import type { ByteInbound, ByteWriter, OpenContext } from './byteTransport.js';
 import type { ClientFactory } from './session.js';
-import { nodePlatform } from './nodePlatform.js';
+import { nodePlatform, publicationFrames } from './nodePlatform.js';
 import { createByteClient, flushNativeWrites, type ByteClientOptions, type ByteWriterWithFlush } from './transportCore.js';
 import { MqttError } from './mqttError.js';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
@@ -44,7 +44,7 @@ export function createTcpClient(options: Readonly<TcpClientOptions>): ClientFact
       },
     },
     options,
-    nodePlatform,
+    { ...nodePlatform, publicationFrames },
   );
 }
 

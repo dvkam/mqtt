@@ -4,10 +4,12 @@ import type { FramerOptions, PacketFramer } from './packetFramer.js';
 export type FramerFactoryOptions = Omit<FramerOptions, 'allocate'>;
 
 /**
- * What differs between platforms on the inbound path: how the framer allocates each packet and which byte type the
- * session delivers. The core imports no platform, so it bundles for Node and for a browser.
+ * The core imports no platform, so it bundles for Node and for a browser. Each platform supplies its own framing
+ * and payload type.
  */
 export interface BytePlatform<Bytes extends Uint8Array> {
+  /** Only a native writer that never exposes or detaches a frame may share storage between writes. */
+  readonly publicationFrames?: () => (size: number) => Uint8Array<ArrayBuffer>;
   /** Create the framer for one connection. */
   readonly framer: (options: FramerFactoryOptions) => PacketFramer;
   /** View a decoded payload or byte property as `Bytes` without copying. */

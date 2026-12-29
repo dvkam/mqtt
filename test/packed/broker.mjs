@@ -224,6 +224,24 @@ try {
   // The client announces its 4,096 bytes in CONNECT. The broker discards the larger publication, so the next echo arrives.
   await client.publish('ci/echo', 'x'.repeat(5000), publishOptions);
   await echo('after the oversized publication');
+  // Keep the burst out of the timed loop. Its frames cross two 4 KiB buffer boundaries.
+  const burst = Array.from({ length: 16 }, (_, index) =>
+    Buffer.from(Uint8Array.from({ length: 200 + 45 * index }, (_value, offset) => index + offset)),
+  );
+  /** @type {Buffer[]} */
+  const echoes = [];
+  await client.subscribe('ci/burst', {
+    onMessage({ payload }) {
+      echoes.push(payload);
+    },
+  });
+  const writes = [];
+  for (const payload of burst) writes.push(client.publish('ci/burst', payload));
+  await Promise.all(writes);
+  // EMQX may still have deliveries queued when it answers a ping.
+  const deadline = performance.now() + 3000;
+  while (echoes.length < burst.length && performance.now() < deadline) await delay(10);
+  assert.deepEqual(echoes, burst);
   const cancellation = new Error('packed active cancellation');
   await client.unsubscribe('ci/echo');
   const ping = client.ping().catch((/** @type {unknown} */ error) => error);

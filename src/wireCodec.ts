@@ -313,8 +313,8 @@ class FrameWriter {
   readonly frame: Uint8Array<ArrayBuffer>;
   offset = 0;
 
-  constructor(size: number) {
-    this.frame = new Uint8Array(size);
+  constructor(size: number, allocate?: (size: number) => Uint8Array<ArrayBuffer>) {
+    this.frame = allocate === undefined ? new Uint8Array(size) : allocate(size);
   }
 
   byte(value: number): void {
@@ -476,6 +476,15 @@ export function encodePacket(
   packet: Readonly<WirePacket>,
   { sharedSubscriptions = false }: Readonly<{ sharedSubscriptions?: boolean }> = {},
 ): Uint8Array<ArrayBuffer> {
+  return encodeFrame(packet, sharedSubscriptions);
+}
+
+/** Keep the allocator out of the public codec options. A caller owns the entire buffer returned by encodePacket. */
+export function encodeFrame(
+  packet: ReadonlyDeep<WirePacket>,
+  sharedSubscriptions: boolean,
+  allocate?: (size: number) => Uint8Array<ArrayBuffer>,
+): Uint8Array<ArrayBuffer> {
   const fields = packetFields[packet.cmd];
   if (!fields) throw new Error('Unsupported MQTT encoder field or packet');
   // Object.keys would allocate an array for every packet.
@@ -564,7 +573,7 @@ export function encodePacket(
       }
       const payloadSize = binarySize(payload, 268_435_455);
       const remaining = topicSize + (messageId === undefined ? 0 : 2) + variableSize(propertySize) + propertySize + payloadSize;
-      const writer = new FrameWriter(1 + variableSize(remaining) + remaining);
+      const writer = new FrameWriter(1 + variableSize(remaining) + remaining, allocate);
       writer.byte(header);
       writer.variable(remaining);
       writer.string(name);
@@ -787,9 +796,10 @@ class Reader {
 export function encodeWithInboundTopicAliasMaximum(
   maximum: number,
   packet: ReadonlyDeep<ClientPacket>,
-  options: Readonly<{ sharedSubscriptions?: boolean }>,
+  sharedSubscriptions: boolean,
+  allocate?: (size: number) => Uint8Array<ArrayBuffer>,
 ): Uint8Array<ArrayBuffer> {
-  const original = encodePacket(packet, options);
+  const original = encodeFrame(packet, sharedSubscriptions, allocate);
   if (packet.cmd !== 'connect') return original;
   const reader = new Reader(original);
   const header = reader.byte();
