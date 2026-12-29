@@ -229,6 +229,7 @@ Browser projects can use `durable-mqtt/browser` with the DOM library and no Node
 | Which messages can arrive twice? | [Delivery at QoS 1](https://github.com/dvkam/mqtt/blob/main/docs/qos1-receive.md), [QoS 2](https://github.com/dvkam/mqtt/blob/main/docs/qos2.md) |
 | How long does a call wait? | [Deadlines](https://github.com/dvkam/mqtt/blob/main/docs/deadlines.md) |
 | Which rules of MQTT 5 does the client follow, and what is left out? | [Profile and requirements](https://github.com/dvkam/mqtt/blob/main/docs/mqtt5-profile.md) |
+| Where should an Electron app keep the connection? | [Electron main process and preload](https://github.com/dvkam/mqtt/blob/main/docs/recipes/electron.md) |
 | How do I test without a broker, or use another transport? | [Custom transports](https://github.com/dvkam/mqtt/blob/main/docs/recipes/using-custom-transports.md) |
 | How fast is it? | [Comparison with other clients](https://github.com/dvkam/mqtt/blob/main/docs/client-comparison.md) |
 
