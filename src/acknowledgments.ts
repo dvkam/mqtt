@@ -17,6 +17,8 @@ export interface AcknowledgmentHost {
    * a handler.
    */
   readonly write: (entries: readonly number[]) => Promise<void>;
+  /** A write has completed. */
+  readonly wrote: () => void;
   /** The write that `pause` asked to wait for has settled. */
   readonly resume: () => void;
   readonly fail: (reason: unknown) => void;
@@ -104,6 +106,7 @@ export function joinAcknowledgments(host: Readonly<AcknowledgmentHost>): Acknowl
   }
 
   function settled(): void {
+    host.wrote();
     if (paused && entries.length === 0) {
       paused = false;
       host.resume();

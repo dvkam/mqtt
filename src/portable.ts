@@ -316,6 +316,9 @@ class PortableClient<Bytes extends Uint8Array> {
       this.transport.acknowledgments?.room(entries, () => this.closing !== undefined || this.failure !== undefined) ?? 1,
     // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and a suspended call for every read that brings a QoS 1 message. docs/measurements.md#one-read-buffer-and-one-promise-for-each-write records the cost.
     write: (entries) => this.operations.time(() => this.submitAcknowledgments(entries), 'inbound-publish'),
+    wrote: () => {
+      this.wrote = true;
+    },
     resume: () => {
       this.advanceInbound();
     },
@@ -1007,7 +1010,6 @@ class PortableClient<Bytes extends Uint8Array> {
     const { acknowledgments } = this.transport;
     // They leave the Receive Maximum before the write, because the broker can send the next message in answer to it.
     this.inboundOutstanding -= entries.length;
-    this.wrote = true;
     return acknowledgments === undefined || this.onDiagnostic !== undefined
       ? this.submitObserved(entries)
       : acknowledgments.write(entries);
