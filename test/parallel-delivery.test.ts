@@ -59,26 +59,26 @@ test('the policy validates the count and connect rejects a forged policy or a co
   await client.disconnect();
 });
 
-test.each([1, 2])('parallel(%i) keeps coalesced deliveries until activation and a single slot waits for the write', async (n) => {
-  const peer = exchangeBroker({
-    answer: ({ cmd }) => (cmd === 'connect' ? [publish(1), publish(2)] : undefined),
-    hold: ({ cmd }) => cmd === 'puback',
-  });
-  const { onMessage, calls, finish } = handlers();
-  const session = await createTransportClient(peer.transport, { clientId: 'p', delivery: parallel(n), onMessage }).connect();
-  expect(calls).toEqual(n === 1 ? [1] : [1, 2]);
-  await finish(1);
-  expect(calls).toHaveLength(n);
-  peer.releaseWrites();
-  await settle();
-  expect(calls).toEqual([1, 2]);
-  await finish(2);
-  peer.releaseWrites();
-  await session.disconnect();
-});
+test.each([1, 2])(
+  'parallel(%i) keeps coalesced deliveries until activation, and a slot is free during the PUBACK write',
+  async (n) => {
+    const peer = exchangeBroker({
+      answer: ({ cmd }) => (cmd === 'connect' ? [publish(1), publish(2)] : undefined),
+      hold: ({ cmd }) => cmd === 'puback',
+    });
+    const { onMessage, calls, finish } = handlers();
+    const session = await createTransportClient(peer.transport, { clientId: 'p', delivery: parallel(n), onMessage }).connect();
+    expect(calls).toEqual(n === 1 ? [1] : [1, 2]);
+    await finish(1);
+    expect(calls).toEqual([1, 2]);
+    await finish(2);
+    peer.releaseWrites();
+    await session.disconnect();
+  },
+);
 
-test('four handlers can finish in reverse while the first write holds all later PUBACKs in arrival order', async () => {
-  const peer = exchangeBroker({ hold: ({ cmd, messageId }) => cmd === 'puback' && messageId === 8 });
+test('four handlers can finish in reverse, and their PUBACKs leave in arrival order in one write', async () => {
+  const peer = exchangeBroker({ hold: ({ cmd, messageId }) => cmd === 'puback' && messageId === 1 });
   const { onMessage, calls, finish } = handlers();
   const session = await createTransportClient(peer.transport, {
     clientId: 'p',
@@ -97,13 +97,14 @@ test('four handlers can finish in reverse while the first write holds all later 
   expect(calls).toEqual([8, 7, 6, 5, 4, 3, 2, 1]);
   expect(wire.frames).toEqual([]);
   await finish(8);
-  expect(wire.frames).toEqual([[0x40, 2, 0, 8]]);
+  const first = [8, 7, 6, 5, 4, 3, 2, 1].flatMap((id) => [0x40, 2, 0, id]);
+  expect(wire.frames).toEqual([first]);
   wire.deliver(publish(9));
   await finish(9);
   expect(wire.frames).toHaveLength(1);
   peer.releaseWrites();
   await vi.advanceTimersByTimeAsync(0);
-  expect(wire.frames).toEqual(calls.map((id) => [0x40, 2, 0, id]));
+  expect(wire.frames).toEqual([first, [0x40, 2, 0, 9]]);
   await session.disconnect();
 });
 

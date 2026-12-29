@@ -22,7 +22,7 @@ export function parallel(concurrency: number): DeliveryPolicy {
 
 interface Reply {
   // Undefined waits for an outcome. Null means disconnect abandoned the delivery without an answer.
-  write?: WriteReply | null;
+  write?: WriteReply | number | null;
   readonly repeat?: number;
 }
 
@@ -34,16 +34,21 @@ function order<Bytes extends Uint8Array>(limit: number, host: DeliveryHost<Bytes
   const repeats = new Map<number, Reply>();
   let head: Reply | undefined;
   let running = 0;
+  let pumping = false;
   let active = false;
   let retired = false;
 
   function pump(): void {
+    // A handler that returns no promise finishes inside `start`, and its place goes to this loop.
+    if (pumping) return;
+    pumping = true;
     while (active && running < limit) {
       const start = waiting.shift();
-      if (!start) return;
+      if (!start) break;
       running += 1;
       start(false);
     }
+    pumping = false;
   }
 
   function append(reply: Readonly<Reply>): void {
@@ -58,13 +63,25 @@ function order<Bytes extends Uint8Array>(limit: number, host: DeliveryHost<Bytes
       while (head) {
         const { repeat, write } = head;
         if (repeat !== undefined) {
+          const earlier = host.acknowledgments.written();
+          if (earlier !== undefined) await earlier;
+          // The PUBREL can arrive during the wait, and the session can end.
           if (repeats.get(repeat) === head) {
             repeats.delete(repeat);
             await host.answer({ cmd: 'pubrec', messageId: repeat, reasonCode: 0 });
           }
         } else {
           if (write === undefined) return;
-          if (write !== null) await host.operations.run(write, 'inbound-publish');
+          // The client writes the PUBACKs together and in order, so none has to wait here for the one before.
+          if (typeof write === 'number') host.acknowledgments.add(write);
+          else if (write !== null) {
+            const earlier = host.acknowledgments.written();
+            // A slow write must not extend the crash window of a finished QoS 2 delivery, so its commit starts now.
+            if (earlier !== undefined) await Promise.all([earlier, host.commitStep('inbound-publish')]);
+            // The session can end during the wait, and nothing follows its DISCONNECT.
+            if (retired) return;
+            await host.operations.run(write, 'inbound-publish');
+          }
         }
         head = replies.shift();
       }
@@ -88,7 +105,7 @@ function order<Bytes extends Uint8Array>(limit: number, host: DeliveryHost<Bytes
         if (retired) return;
         running -= 1;
         // A slow predecessor must not extend the crash window of a finished QoS 2 delivery. Start its
-        // commit now. At the head the ordinary durable writer already does this before sending PUBREC.
+        // commit now. At the head `drain` or the ordinary durable writer already does this before sending PUBREC.
         if (durable === true && head !== reply) {
           void host.commitStep('inbound-publish').then(
             () => {

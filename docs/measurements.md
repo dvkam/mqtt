@@ -26,6 +26,7 @@ Keep workload, environment, tool versions, individual observations, summary and 
 | Mixed traffic preview                  | [Six observations](baseline/mixed-traffic-probe.md) and [method](mixed-traffic-probe.md)                  | QoS 0 bursts, capacity rejection, ping, subscriptions, delayed echoes and same-process metrics       |
 | Property decoding | [Three runs before and after](property-decoding.md#measurements) | Node decode throughput for packets with and without properties; no allocation or browser measurement |
 | Parallel delivery | [Slow handlers and control packets](#parallel-delivery) | QoS 1 deliveries with one or four handlers, and the QoS 0 mixed traffic probe |
+| Joined acknowledgments | [QoS 1 messages that arrive in bursts](#joined-acknowledgments) | Rate, CPU time and instructions for each received message, with MQTT.js |
 | Inbound receive window | [Receive Maximum over a 20 ms link](#inbound-receive-window) | QoS 1 and QoS 2 delivery rate for five values, with MQTT.js at the same values |
 | Packet identifier allocator            | [Set and bitset observations](baseline/packet-id-allocator.md)                                            | Sparse and nearly full occupancy, five repetitions per variant                                       |
 
@@ -174,6 +175,52 @@ MQTT_TEST_QOS=1 MQTT_TEST_RECEIVE_MAXIMUM=64 node bench/inbound-window.ts
 ```
 
 Copy the [runner](../test/bench/inbound-window.ts) to a `bench` directory next to the installed package. The broker configuration needs `max_queued_messages 0` and `max_inflight_messages 0`. Set `MQTT_TEST_MQTTJS` to the entry of an installed MQTT.js to compare it, and `MQTT_TEST_RTT_MS` to change the round trip.
+
+### Joined acknowledgments
+
+On 29 December 2026 a packed TCP client received QoS 1 messages of 64 bytes from a peer in another process, which wrote each burst at once and waited for its PUBACKs. The build with [joined acknowledgments](qos1-receive.md#flow-control) at commit 19a2ba1 ran against the build before it, commit 95d1a05, and MQTT.js 5.18.1. The Receive Maximum was the length of the burst. The runs used Node 26.13.0 on loopback on a laptop with an i7-7500U, which has two cores. Other programs ran on it too. Each cell shows the median of three rotated runs and their range.
+
+| Messages in a burst | Handler | Client | Messages/s | CPU µs per message |
+| ---: | --- | --- | ---: | ---: |
+| 32 | sync | before | 46,243 (37,626 to 46,721) | 23.0 (22.3 to 27.7) |
+| 32 | sync | joined | 101,335 (88,211 to 144,269) | 8.3 (5.5 to 8.5) |
+| 32 | sync | MQTT.js | 51,696 (51,142 to 55,912) | 18.6 (18.3 to 19.4) |
+| 32 | async | before | 44,918 (36,669 to 48,418) | 23.7 (21.3 to 24.6) |
+| 32 | async | joined | 94,822 (86,384 to 115,097) | 8.7 (6.9 to 9.2) |
+| 32 | async | MQTT.js | 42,320 (35,939 to 45,421) | 23.0 (21.1 to 26.5) |
+| 4 | sync | before | 27,903 (25,098 to 29,443) | 33.9 (29.3 to 36.2) |
+| 4 | sync | joined | 38,217 (38,048 to 39,640) | 21.5 (20.9 to 21.6) |
+| 4 | sync | MQTT.js | 26,980 (24,192 to 28,487) | 31.8 (30.8 to 32.8) |
+| 1 | sync | before | 12,518 (12,185 to 14,523) | 58.7 (56.9 to 65.2) |
+| 1 | sync | joined | 12,248 (9,254 to 14,696) | 67.3 (56.7 to 76.8) |
+| 1 | sync | MQTT.js | 13,230 (12,280 to 14,104) | 59.1 (55.9 to 64.4) |
+
+The async handler waits for one resolved promise. The ranges for single messages overlap, so the timing is inconclusive there.
+
+Time varies on a shared machine, and the number of CPU instructions varies less. `perf stat` counted them for the whole process at two message counts, and the difference divided by the added messages leaves out the start. The table gives the medians of three runs of the same builds.
+
+| Messages in a burst | Client | User instructions per message | Kernel instructions per message |
+| ---: | --- | ---: | ---: |
+| 32 | before | 25,681 | 18,119 |
+| 32 | joined | 14,585 | 1,494 |
+| 32 | MQTT.js | 38,003 | 17,858 |
+| 1 | before | 35,948 | 33,819 |
+| 1 | joined | 37,880 | 34,014 |
+| 1 | MQTT.js | 50,606 | 34,174 |
+
+A message that arrives alone costs about 3 percent more instructions than before.
+
+The gain needs messages that arrive together. Mosquitto 2.0.22 writes each message with a system call of its own. With Mosquitto the change lowered the PUBACK writes from 1.0 to between 0.2 and 0.3 per message, and the CPU time stayed within the variation between runs. MQTT.js leaves Nagle's algorithm on. The runner turns it off for MQTT.js, because its PUBACKs otherwise wait for the peer's TCP and it received 748 messages per second.
+
+```sh
+mkdir -p "$consumer/bench"
+cp test/bench/inbound-burst.ts "$consumer/bench/"
+MQTT_TEST_BURST=32 node "$consumer/bench/inbound-burst.ts" peer &
+MQTT_TEST_BURST=32 MQTT_TEST_HANDLER=async node "$consumer/bench/inbound-burst.ts"
+perf stat -e instructions:u,instructions:k env MQTT_TEST_BURST=32 MQTT_TEST_ITERATIONS=32000 node "$consumer/bench/inbound-burst.ts"
+```
+
+Set `MQTT_TEST_MQTTJS` to the entry of an installed MQTT.js to compare it.
 
 ### Parallel delivery
 

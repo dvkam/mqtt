@@ -11,6 +11,22 @@ Two terms used below:
 - The inbound rules are what the client does with each packet the broker sends: which packet types it accepts, how it shapes QoS 0 and QoS 1 messages, how it handles AUTH, and how it closes. At 351f172 the Node clients apply them in `src/nodePacketListener.ts` and `src/nodePacketInput.ts`, and the browser client has its own in `src/browserClient.ts` and `src/browserTransport.ts`.
 - A packet-level seam is a public hook for a custom transport that sends and receives decoded MQTT packets instead of bytes.
 
+## One write for the acknowledgments of a burst
+
+On 29 December 2026 the agents changed when a client writes the PUBACK of a received message. The owner had asked for a client that uses much less CPU time. A profile of a burst of QoS 1 messages showed one system call for each PUBACK, and each handler waited for the PUBACK write of the message before it.
+
+| Option | Consequence |
+| --- | --- |
+| Write each PUBACK before the next handler starts. | At most one finished message lacks its PUBACK when the connection breaks. A burst of 32 messages costs 32 writes. |
+| Collect the PUBACKs for a fixed time. | The fewest writes. A single message waits for the timer, and a broker at its Receive Maximum waits with it. |
+| Write together the PUBACKs of the handlers that finish one after the other without waiting for I/O (chosen). | A burst needs one write. The PUBACK of a single message waits for at most a few microtasks. More finished messages can lack their PUBACK when the connection breaks. |
+
+[MQTT 5 section 4.6](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html) requires PUBACKs in the order of the publications (MQTT-4.6.0-2). It says nothing about the write that carries them. MQTT.js 5.18.1 also starts the next message before a PUBACK is on its way, but it writes each PUBACK on its own.
+
+A broker sends a message again when its PUBACK did not arrive, so a lost connection can now repeat every message of the burst that was not acknowledged. The Receive Maximum, 16 by default, still bounds that number. At QoS 1 a handler had to accept repeated messages before. With a session file the client still commits a finished QoS 2 delivery at once, and only its PUBREC waits for the PUBACKs before it.
+
+One write carries at most 16 KiB of PUBACKs, the limit of a [joined WebSocket message](#several-packets-in-one-websocket-message). When the write budget has no room for all PUBACKs that wait, the client writes the first of them. The others stay in the Receive Maximum until a later write takes them. A group always leaves room for a DISCONNECT behind it, because a broker that gets none can publish the Will. [Measurements](measurements.md#joined-acknowledgments)
+
 ## Several packets in one WebSocket message
 
 On 29 December 2026 the agents chose how the two WebSocket clients send a burst. [#157](https://github.com/dvkam/mqtt/issues/157) left this open when it joined the writes of one turn over TCP.

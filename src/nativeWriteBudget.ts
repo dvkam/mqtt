@@ -1,5 +1,11 @@
 import { MqttError } from './mqttError.js';
 
+/**
+ * The most bytes of several packets that share one write. It bounds the copy, and a broker can limit the length of a
+ * WebSocket message.
+ */
+export const joinedBytes = 16 * 1024;
+
 export type WriteTraffic = 'publication' | 'control';
 
 export interface NativeWriteLimits {

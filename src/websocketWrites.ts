@@ -1,7 +1,5 @@
+import { joinedBytes } from './nativeWriteBudget.js';
 import type { ReadonlyBytes } from './util/bytes.js';
-
-/** Bounds the copy and the length of a joined message, because a broker can limit the length. */
-const JOINED_BYTES = 16 * 1024;
 
 /**
  * Joins the packets of one synchronous burst, because each WebSocket message costs far more than a small packet. MQTT 5
@@ -50,7 +48,7 @@ export function joinWrites<Chunk extends ReadonlyBytes>(
         queueMicrotask(endBurst);
         return send(chunk);
       }
-      const full = size + chunk.length > JOINED_BYTES ? release() : undefined;
+      const full = size + chunk.length > joinedBytes ? release() : undefined;
       chunks.push(chunk);
       size += chunk.length;
       const joined = (sent ??= new Promise((resolve) => {
@@ -58,7 +56,7 @@ export function joinWrites<Chunk extends ReadonlyBytes>(
       }));
       full?.();
       // A long packet gains nothing from waiting, and it would hold back the write budget until the turn ends.
-      if (size >= JOINED_BYTES) flush();
+      if (size >= joinedBytes) flush();
       return joined;
     },
   };

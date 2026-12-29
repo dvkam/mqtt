@@ -231,17 +231,19 @@ test('publications that arrive in one chunk with CONNACK wait for the session an
   expect(answers(connection.frames)).toEqual(['PUBACK 1', 'PUBREC 2', 'PUBACK 3']);
 });
 
-test('the next handler waits until the acknowledgment before it is written', async () => {
+test('the next handler runs during the acknowledgment write, and its own acknowledgment waits for that write', async () => {
   const { connection, handler, releaseWrites } = await receiver({ receiveMaximum: 3 }, { hold: ({ cmd }) => cmd === 'puback' });
   connection.deliver(publish(1));
   connection.deliver(publish(2));
   await settle();
   await handler.finish();
   expect(answers(connection.frames)).toEqual(['PUBACK 1']);
-  expect(handler.calls).toEqual(['m1']);
+  expect(handler.calls).toEqual(['m1', 'm2']);
+  await handler.finish();
+  expect(answers(connection.frames)).toEqual(['PUBACK 1']);
   releaseWrites();
   await settle();
-  expect(handler.calls).toEqual(['m1', 'm2']);
+  expect(answers(connection.frames)).toEqual(['PUBACK 1', 'PUBACK 2']);
 });
 
 test('disconnect() drops the waiting publications and acknowledges none of them', async () => {

@@ -38,7 +38,7 @@ export async function notifyObserver<Event>(observer: (event: Event) => void | P
   }
 }
 
-function reportPacket(observer: DiagnosticObserver, direction: Direction, command: Command): void {
+export function reportPacket(observer: DiagnosticObserver, direction: Direction, command: Command): void {
   if (allowedCommands.has(command)) void notifyObserver(observer, { kind: 'packet', direction, command });
 }
 
