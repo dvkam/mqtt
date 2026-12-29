@@ -48,8 +48,8 @@ export interface ByteWriter {
   /**
    * Take the chunk before returning, and write the chunks in call order. A writer may keep a chunk until the turn ends to
    * join it with others. `bufferedBytes` counts it meanwhile, and a graceful `close` writes it first. Settle when the
-   * native layer took it. The core does not wait for one write before it starts the next. After a write that fails, reject the writes
-   * that follow, because the broker must not get a packet without the ones before it.
+   * native layer took it. The core does not wait for one write before it starts the next. After a write that fails, reject
+   * the writes that follow, because the broker must not get a packet without the ones before it.
    */
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The writer owns the chunk and may hand it to a native API that keeps it, so the parameter stays a writable `Uint8Array<ArrayBuffer>`. `WriterBytesAreWritable` in test/types/mutable-contracts.ts pins that type, and `ReadonlyBytes` would make every adapter copy or assert before `socket.write`.
   write(chunk: Uint8Array<ArrayBuffer>): Promise<void>;
