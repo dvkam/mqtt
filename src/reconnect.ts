@@ -275,8 +275,6 @@ export interface ReconnectStatus {
    * the next attempt. 0 before the first attempt.
    */
   readonly attempt: number;
-  /** The number of all attempts so far. Unlike `attempt`, it never starts again. */
-  readonly totalAttempts: number;
   /** The time until the next attempt in milliseconds, while the client waits. */
   readonly retryInMs?: number;
   /** The last failure. Absent while a session is connected and before anything failed. */
@@ -299,6 +297,12 @@ export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
    * `ERR_MQTT_CLOSING` after a disconnect.
    */
   session(): Promise<ClientSession<Bytes>>;
+  /**
+   * The session of the latest attempt, never that of a later one. It fulfills once the broker accepted the connection, which
+   * is before the subscriptions are made, and rejects when the attempt fails. After the session ended, it still returns that
+   * session, whose calls reject. A message handler can use it to publish on the connection that delivered the message.
+   */
+  currentSession(): Promise<ClientSession<Bytes>>;
   /**
    * Starts the next attempt now when the client waits for its retry timer, and clears that timer. The attempt counts
    * toward `maxAttempts` as one the timer started would. Returns true when it started an attempt. While an attempt
@@ -568,10 +572,12 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
   let generation = 0;
   // The number of attempts since the last stable session.
   let attempt = 0;
-  let totalAttempts = 0;
   let next = waiter<Bytes>();
   // Whether `next` still belongs to the session that connected last.
   let taken = false;
+  // The session of the latest attempt. A call before the first attempt already gets the promise of that attempt.
+  let latest = waiter<Bytes>();
+  let started = false;
   let current: Readonly<ClientSession<Bytes>> | undefined;
   let sessionState: SessionState | undefined;
   let assignedClientId: string | undefined;
@@ -643,6 +649,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     ownSignal?.removeEventListener('abort', onUserAbort);
     opening?.abort(error);
     next.reject(error);
+    latest.reject(error);
     release();
     const lost = takeDropped();
     report(reason === 'disconnect' ? { kind: 'stopped', reason, ...lost } : { kind: 'stopped', reason, error, ...lost });
@@ -725,7 +732,9 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     if (stopped()) return;
     state = 'connecting';
     attempt++;
-    totalAttempts++;
+    if (started) latest = waiter();
+    started = true;
+    const accepted = latest;
     // A CONNECT that reaches the broker can start a new session there even when its CONNACK never arrives. The client
     // therefore knows nothing about the subscriptions until this attempt reads Session Present true.
     const known = subscribed;
@@ -734,6 +743,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     const end = (event: SessionEnd, unsent = false): void => {
       if (thisAttempt.ended) return;
       thisAttempt.ended = true;
+      accepted.reject(event.kind === 'error' ? event.error : closed());
       sessionState = factory?.sessionState ?? sessionState;
       // A refused CONNACK is the exception. The broker processes Clean Start only for a CONNECT that it accepts (MQTT 5
       // section 3.1.4), so it started no session and the client still knows what it knew. Once connect() resolved, the
@@ -800,6 +810,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       if (superseded()) return;
       opening = undefined;
       current = session;
+      accepted.resolve(session);
       sessionState = session.sessionState;
       connectedAt = performance.now();
       const resumed = session.connection.sessionPresent;
@@ -851,6 +862,9 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       if (state === 'connected' && current?.status().state === 'ended') renew();
       return stopError === undefined ? next.promise : Promise.reject(stopError);
     },
+    async currentSession() {
+      return latest.promise;
+    },
     get sessionState() {
       return sessionState;
     },
@@ -865,7 +879,6 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
         state,
         generation,
         attempt: state === 'waiting' ? attempt + 1 : attempt,
-        totalAttempts,
         ...(state === 'waiting' ? { retryInMs: Math.max(0, retryAt - performance.now()) } : {}),
         ...(failure === undefined ? {} : { failure }),
         ...(stoppedBy === undefined ? {} : { stopReason: stoppedBy }),

@@ -1,4 +1,4 @@
-import { encodePacket, PacketDecoder } from 'mqtt/codec';
+import { encodePacket, PacketDecoder, type WirePacket } from 'mqtt/codec';
 import type { ByteInbound, ByteTransport, ReadonlyBytes } from 'mqtt/portable';
 
 /** Whether an MQTT topic filter matches a topic name. A filter that starts with a wildcard matches no `$` topic. */
@@ -22,6 +22,23 @@ export interface ScriptedBroker {
   drop(): boolean;
 }
 
+type Publish = Extract<WirePacket, { cmd: 'publish' }>;
+
+/** The properties that a broker sends on unchanged (MQTT 5 section 3.3.2.3). */
+type Forwarded = Pick<Publish, 'payloadFormatIndicator' | 'contentType' | 'responseTopic' | 'correlationData' | 'userProperties'>;
+
+function forwarded(packet: Readonly<Forwarded>): Forwarded {
+  const { payloadFormatIndicator, contentType, responseTopic, correlationData, userProperties } = packet;
+  return {
+    ...(payloadFormatIndicator === undefined ? {} : { payloadFormatIndicator }),
+    ...(contentType === undefined ? {} : { contentType }),
+    ...(responseTopic === undefined ? {} : { responseTopic }),
+    // The bytes belong to the write that brought them, and the message can wait or stay retained.
+    ...(correlationData === undefined ? {} : { correlationData: correlationData.slice() }),
+    ...(userProperties === undefined ? {} : { userProperties }),
+  };
+}
+
 interface ApplicationMessage {
   readonly topic: string;
   readonly payload: ReadonlyBytes;
@@ -29,6 +46,7 @@ interface ApplicationMessage {
   readonly retain: boolean;
   /** The Client Identifier of the publisher, which No Local compares. */
   readonly from: string;
+  readonly properties: Readonly<Forwarded>;
 }
 
 interface Subscription {
@@ -41,7 +59,7 @@ interface Subscription {
 /**
  * A broker that runs in the page and serves one connection at a time. It accepts CONNECT, grants ordinary subscriptions with
  * their options and Subscription Identifiers, acknowledges PUBLISH at QoS 1 and 2, answers PINGREQ and sends each PUBLISH to
- * the subscriptions it matches. It sends no more unacknowledged messages than the client's Receive Maximum allows.
+ * the subscriptions it matches, with the properties that a broker forwards. It sends no more unacknowledged messages than the client's Receive Maximum allows.
  *
  * It keeps the last retained message of each topic until the page closes, sends it to a new subscription with the retain
  * flag set, and removes it for a retained message with an empty payload. It publishes the Will at once when a connection
@@ -84,19 +102,19 @@ export function scriptedBroker(): ScriptedBroker {
         return taken;
       };
       const deliver = (message: ApplicationMessage, subscription: Subscription, stored: boolean): void => {
-        const { topic, payload } = message;
+        const { topic, payload, properties } = message;
         if (subscription.noLocal && message.from === clientId) return;
         const retain = stored || (subscription.retainAsPublished && message.retain);
         const identifiers = subscription.identifier === undefined ? {} : { subscriptionIdentifiers: [subscription.identifier] };
         const qos = message.qos < subscription.granted ? message.qos : subscription.granted;
         if (qos === 0) {
-          send(encodePacket({ cmd: 'publish', topic, payload, retain, ...identifiers }));
+          send(encodePacket({ cmd: 'publish', topic, payload, retain, ...properties, ...identifiers }));
           return;
         }
         const publish = (): void => {
           const messageId = takeId();
           inFlight.set(messageId, qos === 1 ? 'puback' : 'pubrec');
-          send(encodePacket({ cmd: 'publish', topic, payload, qos, messageId, retain, ...identifiers }));
+          send(encodePacket({ cmd: 'publish', topic, payload, qos, messageId, retain, ...properties, ...identifiers }));
         };
         if (inFlight.size < receiveMaximum) publish();
         else pending.push(publish);
@@ -152,7 +170,7 @@ export function scriptedBroker(): ScriptedBroker {
                 receiveMaximum = packet.receiveMaximum ?? 65_535;
                 if (packet.will !== undefined) {
                   const { topic, payload, qos = 0, retain = false } = packet.will;
-                  will = { topic, payload: payload.slice(), qos, retain, from: clientId };
+                  will = { topic, payload: payload.slice(), qos, retain, from: clientId, properties: forwarded(packet.will) };
                 }
                 send(
                   encodePacket({
@@ -189,6 +207,7 @@ export function scriptedBroker(): ScriptedBroker {
                 break;
               case 'publish': {
                 const { topic, payload, retain = false } = packet;
+                const properties = forwarded(packet);
                 const refused = topic === 'playground/refused';
                 if (packet.qos === 1 || packet.qos === 2) {
                   const { qos, messageId } = packet;
@@ -203,8 +222,8 @@ export function scriptedBroker(): ScriptedBroker {
                   // A QoS 2 PUBLISH with a known identifier is the same message again.
                   if (refused || (qos === 2 && received.has(messageId))) break;
                   if (qos === 2) received.add(messageId);
-                  accept({ topic, payload, qos, retain, from: clientId });
-                } else if (!refused) accept({ topic, payload, qos: 0, retain, from: clientId });
+                  accept({ topic, payload, qos, retain, from: clientId, properties });
+                } else if (!refused) accept({ topic, payload, qos: 0, retain, from: clientId, properties });
                 break;
               }
               case 'disconnect':

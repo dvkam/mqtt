@@ -274,26 +274,12 @@ export interface RespondOptions<Bytes extends Uint8Array = Uint8Array> {
 }
 
 /**
- * The session of the connection that is open at the call. A reconnecting client also delivers while it subscribes, and then
- * gives one promise to that attempt and to all that follow until one connects.
- */
-async function receivingSession<Bytes extends Uint8Array>(client: ReplyClient<Bytes>): Promise<Readonly<ClientSession<Bytes>>> {
-  if (!('session' in client)) return client;
-  const { state, totalAttempts } = client.status();
-  if (state === 'connecting' || state === 'connected') {
-    const session = await client.session();
-    if (client.status().totalAttempts === totalAttempts) return session;
-  }
-  throw new MqttError('ERR_MQTT_TRANSPORT', 'The connection of the MQTT request ended before its reply');
-}
-
-/**
  * Make a message handler that publishes what `handler` returns to the Response Topic of the message, with its Correlation
  * Data. The client acknowledges a QoS 1 or QoS 2 request after the broker accepted the reply. After a lost connection the
  * same request can arrive again, so `handler` has to accept that.
  *
- * `client` returns the client that receives the requests. For a reconnecting client return the client itself, because the
- * promise of its `session()` can belong to a later connection, which must not get the reply.
+ * `client` returns the client that receives the requests. For a reconnecting client return the client itself. The promise of
+ * its `session()` can belong to a later connection, which must not get the reply.
  */
 export function respond<Bytes extends Uint8Array>(
   client: (this: void) => ReplyClient<Bytes>,
@@ -310,7 +296,10 @@ export function respond<Bytes extends Uint8Array>(
     const token = correlationData === undefined ? undefined : new Uint8Array(correlationData);
     const allowed = responseTopic !== undefined && allow(responseTopic, message);
     // Taken before the handler runs. After slow work another connection can be open.
-    const target = allowed ? receivingSession(client()) : undefined;
+    const receiver = allowed ? client() : undefined;
+    const target =
+      receiver === undefined ? undefined : Promise.resolve('currentSession' in receiver ? receiver.currentSession() : receiver);
+    // The handler can still run when the attempt fails.
     target?.catch(() => {});
     const reply = await handler(message);
     if (reply === undefined || target === undefined || responseTopic === undefined) return;

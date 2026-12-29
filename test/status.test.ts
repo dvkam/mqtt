@@ -153,35 +153,21 @@ test('a reconnecting client reports its state, the next attempt and the last fai
     { clientId: 'r' },
     { random: () => 0, initialDelayMs: 1000 },
   );
-  expect(client.status()).toEqual({ state: 'connecting', generation: 0, attempt: 0, totalAttempts: 0 });
+  expect(client.status()).toEqual({ state: 'connecting', generation: 0, attempt: 0 });
   await settle();
   const waiting = client.status();
-  expect(waiting).toEqual({
-    state: 'waiting',
-    generation: 0,
-    attempt: 2,
-    totalAttempts: 1,
-    retryInMs: 500,
-    failure: { stage: 'create' },
-  });
+  expect(waiting).toEqual({ state: 'waiting', generation: 0, attempt: 2, retryInMs: 500, failure: { stage: 'create' } });
   expect(Object.isFrozen(waiting)).toBe(true);
   await vi.advanceTimersByTimeAsync(200);
   expect(client.status().retryInMs).toBe(300);
   failing = false;
   client.retryNow();
-  expect(client.status()).toEqual({
-    state: 'connecting',
-    generation: 0,
-    attempt: 2,
-    totalAttempts: 2,
-    failure: { stage: 'create' },
-  });
+  expect(client.status()).toEqual({ state: 'connecting', generation: 0, attempt: 2, failure: { stage: 'create' } });
   await client.session();
   expect(client.status()).toEqual({
     state: 'connected',
     generation: 1,
     attempt: 2,
-    totalAttempts: 2,
     session: { ...ended, state: 'active' },
   });
   peer.connection(0).deliver({ cmd: 'disconnect', reasonCode: 0x8b });
@@ -209,7 +195,7 @@ test('a stopped client keeps the numbers of a session that still drains', async 
   expect(client.status()).toMatchObject({ state: 'stopped', session: { state: 'closing', publishing: { pending: 1 } } });
   peer.connection(0).deliver({ cmd: 'puback', messageId: 1, reasonCode: 0 });
   await Promise.all([publishing, closing]);
-  expect(client.status()).toEqual({ state: 'stopped', generation: 1, attempt: 1, totalAttempts: 1, stopReason: 'disconnect' });
+  expect(client.status()).toEqual({ state: 'stopped', generation: 1, attempt: 1, stopReason: 'disconnect' });
 });
 
 test('a refused connection names the reason code of the broker', async () => {
@@ -223,7 +209,6 @@ test('a refused connection names the reason code of the broker', async () => {
     state: 'stopped',
     generation: 0,
     attempt: 1,
-    totalAttempts: 1,
     failure: { stage: 'connect', code: 'ERR_MQTT_REFUSED', reasonCode: 0x87 },
     stopReason: 'refused',
   });
@@ -251,7 +236,6 @@ test.each<[string, PropertyDescriptorMap]>([
     state: 'stopped',
     generation: 0,
     attempt: 1,
-    totalAttempts: 1,
     failure: { stage: 'connect' },
     stopReason: 'fatal',
   });

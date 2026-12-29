@@ -864,7 +864,6 @@ export interface ReconnectStatus {
     readonly state: 'connecting' | 'connected' | 'waiting' | 'stopped';
     readonly generation: number;
     readonly attempt: number;
-    readonly totalAttempts: number;
     readonly retryInMs?: number;
     readonly failure?: ReconnectFailure;
     readonly stopReason?: 'aborted' | 'disconnect' | 'exhausted' | 'fatal' | 'refused';
@@ -873,6 +872,7 @@ export interface ReconnectStatus {
 export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
     readonly sessionState?: SessionState | undefined;
     session(): Promise<ClientSession<Bytes>>;
+    currentSession(): Promise<ClientSession<Bytes>>;
     retryNow(): boolean;
     status(): ReconnectStatus;
     disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;

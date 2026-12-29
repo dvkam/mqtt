@@ -371,6 +371,8 @@ test.each([0, 30_000])('a reply stays on the connection of its request with stab
     peer.connection(attempt).deliverBytes(request({ responseTopic: 'back/1', subscriptionIdentifiers: [1] }));
     await settle();
     expect(handler).toHaveBeenCalledTimes(attempt + 1);
+    // The reply does not wait for the SUBACK. The handler would keep it in memory until some later attempt connects.
+    expect(published(peer.connection(attempt)).map(({ topic }) => topic)).toEqual(['back/1']);
     if (attempt === 2) withhold = false;
     peer.connection(attempt).end();
     await vi.advanceTimersByTimeAsync(400);

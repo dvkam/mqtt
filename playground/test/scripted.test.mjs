@@ -66,6 +66,55 @@ await test('a topic filter matches as MQTT 4.7 defines', () => {
   assert.equal(matches('$SYS/#', '$SYS/uptime'), true);
 });
 
+await test('forwards the properties of a message at every QoS, also when it is retained or a Will', async () => {
+  const { connect } = harness();
+  const properties = {
+    payloadFormatIndicator: 1,
+    contentType: 'text/plain',
+    responseTopic: 'back/1',
+    correlationData: Uint8Array.of(1, 2),
+    userProperties: [['key', 'value']],
+  };
+  const { writer, received } = await connect();
+  await writer.write(encodePacket({ cmd: 'subscribe', messageId: 1, topics: ['t'], qos: 2 }));
+  for (const qos of [0, 1, 2])
+    await writer.write(
+      encodePacket({
+        cmd: 'publish',
+        topic: 't',
+        payload: empty,
+        ...(qos === 0 ? {} : { qos, messageId: qos }),
+        ...properties,
+        // The interval counts down in a broker, and this one does not keep time.
+        messageExpiryInterval: 5,
+      }),
+    );
+  await writer.write(encodePacket({ cmd: 'publish', topic: 'kept', payload: Uint8Array.of(1), retain: true, ...properties }));
+  await writer.write(encodePacket({ cmd: 'subscribe', messageId: 2, topics: ['kept'], qos: 0 }));
+  await macrotask();
+  const seen = received.filter(({ cmd }) => cmd === 'publish');
+  assert.deepEqual(
+    seen.map(({ topic, qos = 0 }) => [topic, qos]),
+    [
+      ['t', 0],
+      ['t', 1],
+      ['t', 2],
+      ['kept', 0],
+    ],
+  );
+  for (const { payloadFormatIndicator, contentType, responseTopic, correlationData, userProperties } of seen)
+    assert.deepEqual(
+      {
+        payloadFormatIndicator,
+        contentType,
+        responseTopic,
+        correlationData: Uint8Array.from(correlationData),
+        userProperties: userProperties.map((pair) => [...pair]),
+      },
+      properties,
+    );
+});
+
 await test('the Packet Identifier of a delivery runs from 1 to 65,535 and then starts at 1 again', async () => {
   const { writer, received } = await harness().connect();
   await writer.write(encodePacket({ cmd: 'subscribe', messageId: 1, topics: ['t'], qos: 1 }));

@@ -32,6 +32,7 @@ Nothing is on npm yet. The first release will contain the following.
 - A protocol error during the drain replaces the requested DISCONNECT reason with the error code. Before CONNACK the client tries to report the error without delaying the rejection of `connect()`.
 - Over WebSocket, the packets of one turn share a message of up to 16 KiB. A broker that accepts only one packet for each message does not follow MQTT 5.
 - `create` in `createReconnectingClient` can return a promise, for example to fetch a new token or a signed URL for each attempt. The options it gets always have a `signal`. `createTimeoutMs` limits the wait.
+- `currentSession()` of a reconnecting client returns the session of [the latest attempt](docs/reconnect.md#sessions), so a message handler can publish on the connection that delivered the message. Test doubles of the client need this method.
 - `status()` on a session and on a reconnecting client returns the [current state](docs/reconnect.md#read-the-current-state): the connection state, the last failure without its text, and how many messages wait or have no acknowledgment. Test doubles of both need this method.
 - Automatic Keep Alive, reconnecting with restored subscriptions, and resuming an MQTT session within one process.
 - `createReconnectingClient` now retries temporary failures indefinitely by default, including before the first connection. Set `maxAttempts: 10` to keep the previous limit.

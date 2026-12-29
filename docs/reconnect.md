@@ -133,6 +133,8 @@ The event's `generation` counts the sessions that connected, starting at 1. A fa
 
 `session()` returns the same promise until that session ends. After an end, it returns the promise of the next session. A session object stays tied to its connection. Once the session ends, its calls reject with its error, so call `session()` again. Calls made while the client waits are not queued.
 
+`currentSession()` returns the session of the latest attempt and never waits for a later one. It fulfills once the broker accepted the connection, which is before the subscriptions are made, and it rejects when the attempt fails. Use it in a message handler that has to publish on the connection that delivered the message. A session that the broker resumed can deliver messages before `session()` fulfills. If that attempt fails, a handler that waits for `session()` would keep its data until a later attempt connects.
+
 ## Lost publications
 
 When a session ends, every pending publish rejects with the session's error. A QoS 1 or QoS 2 publication that was written but whose exchange did not end may or may not have reached the broker. The next `connected` event lists it in `previous.uncertain` with its topic, Packet Identifier, `qos` and the [`tag`](publishing.md#name-a-message) of its publish call. Its `acknowledged` field is true when the broker accepted it, and only then is it known that the broker has the message. At QoS 1 that is a PUBACK with a reason below 0x80 that arrived before the write settled. At QoS 2 it is a PUBREC with a reason below 0x80. The exchange did not finish in that case, so the broker may not have released the message to subscribers. [QoS 2](qos2.md#when-the-session-ends-first) Without `resume`, the client sends nothing for the publication again. A publication that was still queued was never written and is not listed. `onSessionEnd` receives the same `uncertain` list.
@@ -335,7 +337,6 @@ export function health() {
 | `state` | `connecting` until the subscriptions are made, `connected`, `waiting` between two attempts, or `stopped` |
 | `generation` | The number of `connected` events so far |
 | `attempt` | The attempt since the last stable session. While the client waits, it is the next one, as in the `retrying` event. |
-| `totalAttempts` | The number of all attempts so far. It never starts again, so it shows how often a device reconnects. |
 | `retryInMs` | The time until the next attempt, only while the client waits |
 | `failure` | The `stage` of the last failure, which is `create`, `connect` or `session`, with the `code` and `reasonCode` of an [`MqttError`](errors.md). It goes away when a session connects. |
 | `stopReason` | The reason of the `stopped` event |
