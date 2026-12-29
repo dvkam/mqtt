@@ -8,7 +8,7 @@ The speeds of this client, MQTT.js and Opifex overlap at every QoS, so none of t
 
 This client had the lowest sampled bytes per message at every QoS, and its highest run stayed below the lowest run of each other client. It also had the lowest median latency for a single message at QoS 1 and QoS 2. There it was faster than MQTT.js in 10 and in 12 of the 12 rounds.
 
-At QoS 1 it needed more CPU time per message than MQTT.js in nine of the twelve rounds, with a median difference of 14 µs. The size of the difference depends on the workload. When the same bursts ran for up to three seconds in one process, it was 5 to 7 µs in six pairs of runs. Six other pairs called the two clients directly instead of through the adapter, with 12,000 messages before the measurement and 32,000 in it. There the result depended on the direction. Neither trial has a script here, and both used the code from before the last change to the acknowledgments.
+At QoS 1 it needed more CPU time per message than MQTT.js in nine of the twelve rounds, with a median difference of 14 µs, the average of the two middle rounds. The size of the difference depends on the workload. When the same bursts ran for up to three seconds in one process, the median difference of six pairs of runs was 5 to 7 µs. Single pairs ranged from 28 µs less to 39 µs more. Six other pairs called the two clients directly instead of through the adapter, with 12,000 messages before the measurement and 32,000 in it. There the result depended on the direction. Neither trial has a script here, and both used the code from before the last change to the acknowledgments.
 
 | QoS 1, direct calls | This client | MQTT.js | Median of the paired differences |
 | --- | ---: | ---: | ---: |
@@ -60,7 +60,7 @@ This matters most for a process that sends a few messages and exits, and on a sl
 | CPU time until then | 164 ms (131 to 258) | 307 ms (263 to 551) |
 | Memory of the process at that point | 59.9 MiB (59.7 to 60.3) | 82.4 MiB (81.3 to 82.9) |
 | Connections per second, one after another | 1,384 (973 to 1,883) | 1,352 (1,327 to 1,735) |
-| CPU time for each of them | 708 µs (612 to 967) | 737 µs (658 to 840) |
+| CPU time for each of them | 708 µs (612 to 966) | 737 µs (658 to 840) |
 | V8 heap for each idle connection | 12.1 KiB (12.1 to 12.1) | 14.1 KiB (14.1 to 14.2) |
 | Memory for each idle connection | 55.4 KiB (52.9 to 56.7) | 56.4 KiB (56.1 to 57.4) |
 
