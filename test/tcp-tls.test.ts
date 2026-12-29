@@ -195,6 +195,8 @@ test('TLS setup forwards only supported fields and requires certificate verifica
   const controller = new AbortController();
   const cause = new Error('End the configured TLS attempt');
   const ca = Buffer.from('fixture authority');
+  const buffer: unknown = expect.any(Function);
+  const callback: unknown = expect.any(Function);
   const broaderSettings: tls.ConnectionOptions = {
     ca,
     rejectUnauthorized: false,
@@ -210,6 +212,7 @@ test('TLS setup forwards only supported fields and requires certificate verifica
       .connect()
       .catch((reason: unknown) => reason);
     expect(connections).toHaveBeenCalledExactlyOnceWith({
+      onread: { buffer, callback },
       host: 'broker.example',
       port: 8883,
       ca,

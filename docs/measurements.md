@@ -26,6 +26,7 @@ Keep workload, environment, tool versions, individual observations, summary and 
 | Mixed traffic preview                  | [Six observations](baseline/mixed-traffic-probe.md) and [method](mixed-traffic-probe.md)                  | QoS 0 bursts, capacity rejection, ping, subscriptions, delayed echoes and same-process metrics       |
 | Property decoding | [Three runs before and after](property-decoding.md#measurements) | Node decode throughput for packets with and without properties; no allocation or browser measurement |
 | Parallel delivery | [Slow handlers and control packets](#parallel-delivery) | QoS 1 deliveries with one or four handlers, and the QoS 0 mixed traffic probe |
+| Reading and writing over TCP | [One read buffer and one promise for each write](#one-read-buffer-and-one-promise-for-each-write) | Instructions for each message and memory for each connection |
 | Joined acknowledgments | [QoS 1 messages that arrive in bursts](#joined-acknowledgments) | Rate, CPU time and instructions for each received message, with MQTT.js |
 | Inbound receive window | [Receive Maximum over a 20 ms link](#inbound-receive-window) | QoS 1 and QoS 2 delivery rate for five values, with MQTT.js at the same values |
 | Packet identifier allocator            | [Set and bitset observations](baseline/packet-id-allocator.md)                                            | Sparse and nearly full occupancy, five repetitions per variant                                       |
@@ -480,6 +481,27 @@ The table gives median main thread instructions per publish including kernel wor
 The TCP instruction counts fell most consistently in bursts at QoS 0 and QoS 1. The sequential QoS 0 medians were almost identical. Throughput over TCP varied widely, including between the two unchanged builds. These counts measure work on the client thread and do not predict broker throughput.
 
 In memory with the topic `sensor/Ä/温度/🚀`, the paired instruction ratio was 0.676 at QoS 0 and 0.776 at QoS 1. An earlier trial used a separate ASCII check and a TextEncoder fallback. With that Unicode topic and a 16-byte payload it used 17.7% more instructions than the baseline at QoS 0 and 12.6% more at QoS 1. The client uses the same loop for both kinds of topic.
+
+### One read buffer and one promise for each write
+
+On 29 December 2026 the TCP and TLS clients started to read into a buffer of their own through the [`onread` option](https://nodejs.org/docs/latest-v26.x/api/net.html#new-netsocketoptions) of Node. Before, Node allocated a buffer of 64 KiB for each read, shortened it and called a stream listener. The client copies what it keeps before the next read, so every read can use the same buffer. It starts with 4 KiB. The first read that fills it replaces it with one of 64 KiB, which the connection then keeps.
+
+The same change removes the second promise of each TCP write and of each PUBACK write. An `async` function that returns a promise creates another one and needs more microtasks to settle it.
+
+The packed client of `7f0532a` and the client with both changes ran on an i7-7500U with Node 26.13.0 against a loopback peer in another process. The messages had 64 bytes. `perf stat` counted the instructions of the whole client process at two message counts. The difference divided by the added messages leaves out the start. Each cell is the median of three runs in alternating order, with the range. The peers and the counter scripts are outside the repository.
+
+| Work | Burst | Instructions per message before | After | Change |
+| --- | ---: | ---: | ---: | ---: |
+| Receive at QoS 1 | 1 | 71,639 (71,554 to 71,999) | 63,871 (63,705 to 64,798) | -10.8% |
+| Receive at QoS 1 | 32 | 16,086 (16,061 to 16,089) | 14,828 (14,418 to 14,833) | -7.8% |
+| Publish at QoS 1 | 1 | 64,917 (64,109 to 65,006) | 60,113 (59,542 to 61,208) | -7.4% |
+| Publish at QoS 1 | 32 | 19,856 (19,843 to 26,872) | 18,962 (18,880 to 18,980) | -4.5% |
+| Publish at QoS 0 | 1 | 32,134 (29,059 to 32,676) | 31,892 (31,599 to 31,921) | -0.8% |
+| Publish at QoS 0 | 32 | 13,557 (13,420 to 13,878) | 13,481 (13,064 to 13,848) | -0.6% |
+
+The QoS 0 ranges overlap. These publishes bring no answer to read, and the second promise is a small part of their cost.
+
+A process that opened 1,000 connections and published once on each grew by 49.1 KiB for each connection before (39.7 to 49.8) and by 52.8 KiB after (52.7 to 53.0). A first version with a buffer of 64 KiB for every connection grew by 92.0 KiB, so the client starts with the small one.
 
 ### Forwarded and async promises
 

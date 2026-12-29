@@ -429,8 +429,14 @@ async function connectOverBytes<Bytes extends Uint8Array>(
           // Reading the counter of a custom transport can end the connection.
           return forcedClose === undefined ? count : 0;
         },
-        async write(entries) {
-          await opened.write(encodeAcknowledgments(entries, acknowledgmentBytes(entries, entries.length)));
+        // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every read that brings a QoS 1 message. docs/measurements.md#one-read-buffer-and-one-promise-for-each-write records the cost.
+        write(entries) {
+          try {
+            // A custom transport written in JavaScript can return something other than a promise.
+            return Promise.resolve(opened.write(encodeAcknowledgments(entries, acknowledgmentBytes(entries, entries.length))));
+          } catch (reason) {
+            return rejected(reason);
+          }
         },
       },
       // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every packet. docs/measurements.md#fewer-objects-per-publish records the cost.
