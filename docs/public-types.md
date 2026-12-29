@@ -19,7 +19,7 @@ From 1.0 on, a minor release keeps the documented uses of the API working. It ca
 - A field or a method of an object that the client creates, such as an error, an event, a result, a session or `session.connection`.
 - An export or an entry point.
 
-Enhanced authentication is one example. It would add the AUTH packet, and the client would accept options that it rejects today.
+For example, adding AUTH to the codec widens the packet unions. Include an `auth` case in exhaustive switches.
 
 Code that follows these rules keeps compiling and running:
 
@@ -76,6 +76,7 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `MessageProperties` | `mqtt`, `mqtt/browser`, `mqtt/portable` | MQTT 5 properties of a received message. |
 | `UserProperty` | `mqtt`, `mqtt/browser`, `mqtt/codec` | One name and value pair in the order sent. |
 | `PublishMessage`, `ReceivedPacket` | `mqtt/portable` | A QoS 0 message and the union of packets a session can receive. |
+| `AuthPacket` | `mqtt/codec` | An AUTH packet in either direction, including the required Authentication Method. |
 | `BrokerPacket`, `ClientPacket` | `mqtt/portable`, `mqtt/codec` | Packets sent by the broker and by the client, respectively. |
 | `PacketDecoder`, `encodePacket`, `WirePacket`, `WillMessage` | `mqtt/codec` | Incremental decoding, packet encoding, the packet union and the Will carried by CONNECT. |
 | `WebSocketClientOptions` | `mqtt/ws` | Pass the URL, optional `tls` and `agent`, session options and local write budget here. |

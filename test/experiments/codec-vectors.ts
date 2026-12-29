@@ -23,7 +23,7 @@ export const invalid = {
   badReason: '400400018400',
 };
 
-// AUTH with an omitted success code is valid MQTT 5, outside the public codec profile.
+// An omitted success code also leaves out the required Authentication Method.
 export const auth = 'f000';
 
 const empty = { cmd: 'publish', topic: 'a', payload: new Uint8Array(), retain: false };

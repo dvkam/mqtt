@@ -103,6 +103,7 @@ mqtt/browser createReconnectingClient
 mqtt/browser createSessionState
 mqtt/browser isMqttError
 mqtt/browser watchPageLifecycle
+mqtt/codec AuthPacket
 mqtt/codec BrokerPacket
 mqtt/codec ClientPacket
 mqtt/codec PacketDecoder
@@ -292,6 +293,7 @@ export type { ReadonlyBytes } from './util/bytes.js';
 export type { WillMessage } from './will.js';
 export { encodePacket } from './wireCodec.js';
 export { PacketDecoder } from './wireCodec.js';
+export { type AuthPacket } from './wireCodec.js';
 export { type BrokerPacket } from './wireCodec.js';
 export { type ClientPacket } from './wireCodec.js';
 export { type UserProperty } from './wireCodec.js';
@@ -451,7 +453,7 @@ import type { MessageHandler } from './session.js';
 import { type PublicationLimits } from './publicationAdmission.js';
 import { type SubscriptionLimits } from './subscriptionExchanges.js';
 export type ReceivedPacket<Bytes extends Uint8Array = Uint8Array> = Exclude<BrokerPacket, {
-    cmd: 'publish';
+    cmd: 'publish' | 'auth';
 }> | PublishMessage<Bytes> | QosOneMessage<PublishMessage<Bytes>> | QosTwoMessage<PublishMessage<Bytes>>;
 export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends PublicationLimits, SubscriptionLimits {
     clientId: string;
@@ -865,7 +867,19 @@ type Acknowledgment<Command extends string> = Properties & {
     reasonCode: number;
     reasonString?: string;
 };
-export type WirePacket = (Properties & {
+export type AuthPacket = Properties & {
+    cmd: 'auth';
+    authenticationMethod: string;
+    authenticationData?: Uint8Array;
+    reasonString?: string;
+} & ({
+    reasonCode: 0;
+} | {
+    reasonCode: 0x18;
+} | {
+    reasonCode: 0x19;
+});
+export type WirePacket = AuthPacket | (Properties & {
     cmd: 'connect';
     clientId: string;
     cleanStart?: boolean;
@@ -873,6 +887,8 @@ export type WirePacket = (Properties & {
     receiveMaximum?: number;
     maximumPacketSize?: number;
     sessionExpiryInterval?: number;
+    authenticationMethod?: string;
+    authenticationData?: Uint8Array;
     username?: string;
     password?: Uint8Array;
     will?: WillMessage;
@@ -941,9 +957,15 @@ export declare const clientOnlyCommands: readonly ["connect", "subscribe", "unsu
 export declare const brokerOnlyCommands: readonly ["connack", "suback", "unsuback", "pingresp"];
 export type ClientPacket = Exclude<WirePacket, {
     cmd: (typeof brokerOnlyCommands)[number];
+} | {
+    cmd: 'auth';
+    reasonCode: 0;
 }>;
 export type BrokerPacket = Exclude<WirePacket, {
     cmd: (typeof clientOnlyCommands)[number];
+} | {
+    cmd: 'auth';
+    reasonCode: 0x19;
 }>;
 export declare function encodePacket(packet: Readonly<WirePacket>, { sharedSubscriptions }?: Readonly<{
     sharedSubscriptions?: boolean;

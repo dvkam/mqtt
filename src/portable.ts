@@ -58,9 +58,9 @@ export type { BrokerPacket, ClientPacket } from './wireCodec.js';
 export type { MessageProperties, PublishMessage } from './messageProperties.js';
 export type { QosOneMessage, QosTwoMessage } from './session.js';
 
-/** What a transport delivers: the codec's broker packets and received messages with `Bytes` payloads. */
+/** What a transport delivers: the codec's broker packets except AUTH and received messages with `Bytes` payloads. */
 export type ReceivedPacket<Bytes extends Uint8Array = Uint8Array> =
-  | Exclude<BrokerPacket, { cmd: 'publish' }>
+  | Exclude<BrokerPacket, { cmd: 'publish' | 'auth' }>
   | PublishMessage<Bytes>
   | QosOneMessage<PublishMessage<Bytes>>
   | QosTwoMessage<PublishMessage<Bytes>>;

@@ -291,7 +291,7 @@ describe.each(platforms)('the core over %s', (_name, makePeer, platform, buffers
     const peer = makePeer();
     const { ended, onSessionEnd } = sessionEnd();
     await connectWith(peer.transport, { clientId: 'conformance', onSessionEnd }).connect();
-    peer.send({ cmd: 'auth', reasonCode: 0x18 });
+    peer.send({ cmd: 'auth', reasonCode: 0x18, properties: { authenticationMethod: 'a' } });
     expect(endError(await ended).message).toBe('Unexpected MQTT AUTH');
     await vi.waitFor(() => {
       expect(peer.received).toEqual(['connect', 'disconnect']);
@@ -420,7 +420,7 @@ describe('the core over a transport it closes', () => {
     const controller = new AbortController();
     const { ended, onSessionEnd } = sessionEnd();
     await nodeClient(peer.transport, { clientId: 'auth', signal: controller.signal, onSessionEnd }).connect();
-    peer.send({ cmd: 'auth', reasonCode: 0x18 });
+    peer.send({ cmd: 'auth', reasonCode: 0x18, properties: { authenticationMethod: 'a' } });
     await ended;
     await vi.waitFor(() => {
       expect(peer.closes).toEqual([true]);

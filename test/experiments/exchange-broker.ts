@@ -148,6 +148,7 @@ export function exchangeBroker(script: Readonly<ExchangeScript> = {}) {
           let pending = false;
           let failure: Error | undefined;
           for (const packet of decoder.push(bytes)) {
+            if (packet.cmd === 'auth' && packet.reasonCode === 0) continue;
             if (packet.cmd === 'connack' || packet.cmd === 'suback' || packet.cmd === 'unsuback' || packet.cmd === 'pingresp')
               continue;
             connection.packets.push(packet);

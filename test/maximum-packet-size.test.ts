@@ -28,6 +28,7 @@ function broker(maximumPacketSize: number | undefined, withhold = false) {
             return Promise.resolve();
           }
           for (const packet of decoder.push(bytes)) {
+            if (packet.cmd === 'auth' && packet.reasonCode === 0) continue;
             if (packet.cmd === 'connack' || packet.cmd === 'suback' || packet.cmd === 'unsuback' || packet.cmd === 'pingresp')
               continue;
             writes.push({ bytes: bytes.byteLength, cmd: packet.cmd, packet });

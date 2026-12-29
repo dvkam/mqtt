@@ -156,7 +156,11 @@ const brokerPackets: [string, Packet, unknown][] = [
       userProperties: userPropertyPairs,
     },
   ],
-  ['AUTH', { cmd: 'auth', reasonCode: 0 }, { cmd: 'auth', reasonCode: 0 }],
+  [
+    'AUTH',
+    { cmd: 'auth', reasonCode: 0, properties: { authenticationMethod: 'a' } },
+    { cmd: 'auth', reasonCode: 0, authenticationMethod: 'a' },
+  ],
 ];
 
 function decode(bytes: readonly number[], split: number) {

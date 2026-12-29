@@ -88,6 +88,7 @@ function broker(script: Readonly<Script> = {}) {
           if (script.hold?.(index, bytes.byteLength) === true) await new Promise<void>(() => {});
           pending += bytes.byteLength;
           for (const packet of decoder.push(bytes)) {
+            if (packet.cmd === 'auth' && packet.reasonCode === 0) continue;
             if (packet.cmd === 'connack' || packet.cmd === 'suback' || packet.cmd === 'unsuback' || packet.cmd === 'pingresp')
               continue;
             connection.packets.push(packet);

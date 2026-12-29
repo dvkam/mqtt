@@ -4,6 +4,7 @@ export type { WillMessage } from './will.js';
 export {
   encodePacket,
   PacketDecoder,
+  type AuthPacket,
   type BrokerPacket,
   type ClientPacket,
   type UserProperty,

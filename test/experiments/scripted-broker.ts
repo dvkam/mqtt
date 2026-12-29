@@ -71,6 +71,7 @@ export function broker(script: Readonly<Script> = {}) {
         bufferedBytes: 0,
         async write(bytes: ReadonlyBytes) {
           for (const packet of decoder.push(bytes)) {
+            if (packet.cmd === 'auth' && packet.reasonCode === 0) continue;
             if (packet.cmd === 'connack' || packet.cmd === 'suback' || packet.cmd === 'unsuback' || packet.cmd === 'pingresp')
               continue;
             if (packet.cmd === 'subscribe' && script.failSubscribeWrite?.(index) === true)

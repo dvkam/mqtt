@@ -40,7 +40,7 @@ Transport details live in the [TCP packet input guide](tcp-packet-input.md), [TC
 The following MQTT 5 features are not implemented in this preview:
 
 - MQTT 3.1.1 protocol support.
-- Enhanced Authentication (`AUTH` packet, CONNECT or CONNACK Authentication Method and Authentication Data), tracked under [#17](https://github.com/dvkam/mqtt/issues/17).
+- The client exchange for Enhanced Authentication. The [codec](codec.md#supported-profile) supports AUTH and the authentication properties on CONNECT and CONNACK. The exchange is tracked under [#17](https://github.com/dvkam/mqtt/issues/17).
 - Automatic redirect following, tracked under [#16](https://github.com/dvkam/mqtt/issues/16).
 - Multi-filter `subscribe()` or `unsubscribe()` calls, and Subscription Identifiers that the application chooses.
 - CONNECT Request Problem Information, Request Response Information and User Properties on the high-level client factories (`mqtt/codec` supports CONNECT User Properties directly).
@@ -85,7 +85,7 @@ Before the first CONNACK is accepted, `PortableClient` (`src/portable.ts`) handl
 | Client-to-server packets (`CONNECT`, `SUBSCRIBE`, `UNSUBSCRIBE`, `PINGREQ`) | Terminal | Rejected at framing and [`src/inboundPackets.ts`](../src/inboundPackets.ts) with `ProtocolInputError` (`reasonCode: 0x82`). The client attempts DISCONNECT `0x82` and closes the transport. | [`src/packetFramer.ts`](../src/packetFramer.ts), [`src/inboundPackets.ts`](../src/inboundPackets.ts), [`test/broker-packet-direction.test.ts`](../test/broker-packet-direction.test.ts) |
 | Malformed header, Remaining Length, UTF-8 or property bytes | Terminal | The decoder reports `ProtocolInputError` with reason `0x81` for malformed bytes or `0x82` for a disallowed value. The client attempts DISCONNECT with that code and closes the transport. | [`src/wireCodec.ts`](../src/wireCodec.ts), [`test/codec.test.ts`](../test/codec.test.ts), [`test/property-decode-parity.test.ts`](../test/property-decode-parity.test.ts) |
 
-Enhanced Authentication (`AUTH`) is out of profile in this preview; its exchange and credential lifecycle belong to [#17](https://github.com/dvkam/mqtt/issues/17).
+The [codec](codec.md#supported-profile) handles AUTH packets. The client exchange and credential lifecycle belong to [#17](https://github.com/dvkam/mqtt/issues/17).
 
 ## Legacy MQTT 3.1.1 refusal matrix
 
@@ -251,7 +251,7 @@ The count includes rules that apply to both peers. A conditional rule is out of 
 | `MQTT-3.14.4-1` | Implemented | No packet may follow a local DISCONNECT on the same connection. The client stops further writes. | [malformed-packet](../test/malformed-packet.test.ts), [concurrent-subscriptions](../test/concurrent-subscriptions.test.ts) |
 | `MQTT-3.14.4-2` | Implemented | The sender must close the connection after DISCONNECT. The client closes even if the peer ignores the handshake. | [malformed-packet](../test/malformed-packet.test.ts), [websocket-core-changes](../test/websocket-core-changes.test.ts) |
 | `MQTT-3.15.1-1` | Implemented | AUTH must have zero reserved bits. The client must close on a malformed header even though it never authenticates this way. | [malformed-packet](../test/malformed-packet.test.ts) |
-| `MQTT-3.15.2-1` | Out of profile | An AUTH sender must use a defined Authentication Reason Code. This client sends no AUTH. | [authentication](../test/authentication.test.ts) |
+| `MQTT-3.15.2-1` | Out of profile | The standalone codec enforces the three defined reason codes. The client sends no AUTH. | [AUTH codec](../test/auth-codec.test.ts) |
 | `MQTT-3.15.2-2` | Out of profile | A Reason String must not make AUTH exceed the packet limit. This client sends no AUTH. | [authentication](../test/authentication.test.ts) |
 | `MQTT-3.15.2-3` | Out of profile | A User Property must not make AUTH exceed the packet limit. This client sends no AUTH. | [authentication](../test/authentication.test.ts) |
 

@@ -41,7 +41,15 @@ type Acknowledgment<Command extends string> = Properties & {
   reasonString?: string;
 };
 
+export type AuthPacket = Properties & {
+  cmd: 'auth';
+  authenticationMethod: string;
+  authenticationData?: Uint8Array;
+  reasonString?: string;
+} & ({ reasonCode: 0 } | { reasonCode: 0x18 } | { reasonCode: 0x19 });
+
 export type WirePacket =
+  | AuthPacket
   | (Properties & {
       cmd: 'connect';
       clientId: string;
@@ -50,6 +58,8 @@ export type WirePacket =
       receiveMaximum?: number;
       maximumPacketSize?: number;
       sessionExpiryInterval?: number;
+      authenticationMethod?: string;
+      authenticationData?: Uint8Array;
       username?: string;
       password?: Uint8Array;
       will?: WillMessage;
@@ -110,13 +120,12 @@ export type WirePacket =
   | { cmd: 'pingresp' };
 
 /**
- * A broker packet as `decodeFramedPacket` returns it for the clients. It adds AUTH and the Topic Alias for the client's
+ * A broker packet as `decodeFramedPacket` returns it for the clients. It adds the Topic Alias for the client's
  * input policy. The public `mqtt/codec` entry does not export it.
  */
 export type FramedPacket =
   | Exclude<WirePacket, { cmd: 'publish' }>
-  | (Extract<WirePacket, { cmd: 'publish' }> & { topicAlias?: number })
-  | { cmd: 'auth'; reasonCode: number };
+  | (Extract<WirePacket, { cmd: 'publish' }> & { topicAlias?: number });
 
 /** The packets only a client sends. A broker that sends one breaks the direction rule in MQTT 5 section 2.1.2. */
 export const clientOnlyCommands = [
@@ -131,10 +140,10 @@ export const brokerOnlyCommands = ['connack', 'suback', 'unsuback', 'pingresp'] 
 const clientOnly: ReadonlySet<string> = new Set(clientOnlyCommands);
 
 /** Every packet a client may write. `encodePacket` accepts each member. */
-export type ClientPacket = Exclude<WirePacket, { cmd: (typeof brokerOnlyCommands)[number] }>;
+export type ClientPacket = Exclude<WirePacket, { cmd: (typeof brokerOnlyCommands)[number] } | { cmd: 'auth'; reasonCode: 0 }>;
 
 /** Every packet a broker may send inside the public codec profile. */
-export type BrokerPacket = Exclude<WirePacket, { cmd: (typeof clientOnlyCommands)[number] }>;
+export type BrokerPacket = Exclude<WirePacket, { cmd: (typeof clientOnlyCommands)[number] } | { cmd: 'auth'; reasonCode: 0x19 }>;
 
 export function isClientOnlyCommand(command: string): command is (typeof clientOnlyCommands)[number] {
   return clientOnly.has(command);
@@ -151,6 +160,7 @@ const disconnectReasons = new Set([
 ]);
 const acknowledgmentFields = ['cmd', 'messageId', 'reasonCode', 'reasonString', 'userProperties'];
 const packetFields: Partial<Record<string, readonly string[]>> = {
+  auth: ['cmd', 'reasonCode', 'authenticationMethod', 'authenticationData', 'reasonString', 'userProperties'],
   connect: [
     'cmd',
     'clientId',
@@ -159,6 +169,8 @@ const packetFields: Partial<Record<string, readonly string[]>> = {
     'receiveMaximum',
     'maximumPacketSize',
     'sessionExpiryInterval',
+    'authenticationMethod',
+    'authenticationData',
     'username',
     'password',
     'userProperties',
@@ -241,7 +253,11 @@ function uint32(value: number, minimum = 0): Uint8Array<ArrayBuffer> {
 }
 
 function binary(value: ReadonlyBytes): Uint8Array<ArrayBuffer> {
-  return join([uint16(value.byteLength), value]);
+  const length = binarySize(value, 65_535);
+  const writer = new FrameWriter(length + 2);
+  writer.uint16(length);
+  writer.bytes(value, length);
+  return writer.frame;
 }
 
 function variable(value: number): Uint8Array<ArrayBuffer> {
@@ -407,8 +423,18 @@ function properties(packet: ReadonlyDeep<Exclude<WirePacket, { cmd: 'pingreq' | 
     if (packet.topicAliasMaximum !== undefined) parts.push(Uint8Array.of(0x22), uint16(packet.topicAliasMaximum));
     if (packet.sessionExpiryInterval !== undefined) parts.push(Uint8Array.of(0x11), uint32(packet.sessionExpiryInterval));
     if (packet.serverKeepAlive !== undefined) parts.push(Uint8Array.of(0x13), uint16(packet.serverKeepAlive));
-    if (packet.authenticationMethod !== undefined) parts.push(Uint8Array.of(0x15), utf8(packet.authenticationMethod));
-    if (packet.authenticationData !== undefined) parts.push(Uint8Array.of(0x16), binary(packet.authenticationData));
+  }
+  if (packet.cmd === 'auth' || packet.cmd === 'connect' || packet.cmd === 'connack') {
+    const { authenticationMethod, authenticationData } = packet;
+    if (
+      packet.cmd === 'auth' ||
+      (packet.cmd === 'connect' && authenticationData !== undefined) ||
+      authenticationMethod !== undefined
+    )
+      parts.push(Uint8Array.of(0x15), utf8(requireMethod(authenticationMethod)));
+    if (authenticationData !== undefined) parts.push(Uint8Array.of(0x16), binary(authenticationData));
+  }
+  if (packet.cmd === 'connack') {
     if (packet.responseInformation !== undefined) parts.push(Uint8Array.of(0x1a), utf8(packet.responseInformation));
     if (packet.retainAvailable !== undefined) parts.push(Uint8Array.of(0x25, packet.retainAvailable ? 1 : 0));
     if (packet.maximumPacketSize !== undefined) parts.push(Uint8Array.of(0x27), uint32(packet.maximumPacketSize, 1));
@@ -424,18 +450,24 @@ function properties(packet: ReadonlyDeep<Exclude<WirePacket, { cmd: 'pingreq' | 
   if ((packet.cmd === 'connack' || packet.cmd === 'disconnect') && packet.serverReference !== undefined)
     parts.push(Uint8Array.of(0x1c), utf8(packet.serverReference));
   if (
-    (packet.cmd === 'suback' ||
-      packet.cmd === 'unsuback' ||
-      packet.cmd === 'puback' ||
-      packet.cmd === 'pubrec' ||
-      packet.cmd === 'pubrel' ||
-      packet.cmd === 'pubcomp' ||
-      packet.cmd === 'connack' ||
-      packet.cmd === 'disconnect') &&
+    packet.cmd !== 'connect' &&
+    packet.cmd !== 'publish' &&
+    packet.cmd !== 'subscribe' &&
+    packet.cmd !== 'unsubscribe' &&
     packet.reasonString !== undefined
   )
     parts.push(Uint8Array.of(0x1f), utf8(packet.reasonString));
   return propertySection(parts);
+}
+
+function requireMethod(method: string | undefined): string {
+  if (typeof method !== 'string') throw new ProtocolInputError('Missing MQTT Authentication Method', 0x82);
+  return method;
+}
+
+function authReason(code: number): 0 | 0x18 | 0x19 {
+  if (code !== 0 && code !== 0x18 && code !== 0x19) throw new ProtocolInputError('Invalid AUTH reason code', 0x82);
+  return code;
 }
 
 /** MQTT 5 preview profile. Unsupported packet forms and properties are rejected. */
@@ -617,6 +649,10 @@ export function encodePacket(
       return Uint8Array.of(0xc0, 0);
     case 'pingresp':
       return Uint8Array.of(0xd0, 0);
+    case 'auth':
+      header = 0xf0;
+      body = join([Uint8Array.of(authReason(packet.reasonCode)), properties(packet)]);
+      break;
     case 'disconnect': {
       const reasonCode = packet.reasonCode ?? 0;
       if (reasonCode !== 0 && !disconnectReasons.has(reasonCode)) throw new Error('Invalid DISCONNECT reason code');
@@ -836,7 +872,7 @@ export function encodePublishWithBoundAlias(
 
 const publicHeaders: ReadonlySet<number> = new Set([
   0x10, 0x20, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x3a, 0x3b, 0x3c, 0x3d, 0x40, 0x50, 0x62, 0x70, 0x82, 0x90, 0xa2, 0xb0, 0xc0,
-  0xd0, 0xe0,
+  0xd0, 0xe0, 0xf0,
 ]);
 
 function validateHeader(header: number): void {
@@ -850,14 +886,7 @@ function decodeFrame(frame: Uint8Array): WirePacket {
   const header = frame[0];
   // A byte view yields undefined only past its end, so this is the bounds check.
   if (header === undefined) throw new ProtocolInputError('Truncated MQTT field', 0x81);
-  const packet = decodeBody(header, frame, 1, true);
-  // validateHeader already rejects the fixed headers outside the public profile. The guard narrows the type.
-  if (!inPublicProfile(packet)) throw new Error('Unsupported MQTT packet or invalid fixed-header flags');
-  return packet;
-}
-
-function inPublicProfile(packet: ReadonlyDeep<FramedPacket>): packet is WirePacket {
-  return packet.cmd !== 'auth';
+  return decodeBody(header, frame, 1, true);
 }
 
 /**
@@ -885,6 +914,7 @@ function decodeBody(header: number, bytes: Uint8Array, start: number, checkInbou
       if ((flags & 1) !== 0 || ((flags & 0x38) !== 0 && !hasWill) || willQos === 3) throw new Error('Unsupported CONNECT flags');
       const keepAlive = reader.uint16();
       const props = reader.properties('connect');
+      if (props.authenticationData !== undefined) requireMethod(props.authenticationMethod);
       packet = {
         cmd: 'connect',
         clientId: reader.string(),
@@ -1012,11 +1042,11 @@ function decodeBody(header: number, bytes: Uint8Array, start: number, checkInbou
       break;
     }
     case 0xf0: {
-      const reasonCode = reader.remaining === 0 ? 0 : reader.byte();
-      if (reasonCode !== 0 && reasonCode !== 0x18 && reasonCode !== 0x19)
-        throw new ProtocolInputError('Invalid AUTH reason code', 0x82);
-      reader.take(reader.remaining);
-      packet = { cmd: 'auth', reasonCode };
+      // Section 3.15.2.1 gives an empty AUTH an implicit success code, but 3.15.2.2.2 still requires the method.
+      const empty = reader.remaining === 0;
+      const reasonCode = empty ? 0 : authReason(reader.byte());
+      const props = empty ? {} : reader.properties('auth');
+      packet = { cmd: 'auth', reasonCode, ...props, authenticationMethod: requireMethod(props.authenticationMethod) };
       break;
     }
     case 0xe0: {
