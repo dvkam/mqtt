@@ -521,7 +521,7 @@ The packed client before and after the change ran on an i7-7500U with Node 26.13
 | TLS | 64 | 32 | 0 | 12,083 (11,898 to 12,268) | 11,199 (10,882 to 11,515) | -7.3% |
 | TLS | 64 | 32 | 1 | 25,318 (24,857 to 25,779) | 20,804 (20,687 to 20,922) | -17.8% |
 
-Small messages gain the most. V8 keeps an array of up to 64 bytes in its own heap, and Node needs memory outside of it for each buffer that it writes. This run did not measure that step on its own. The ranges for bursts of four and for single messages overlap.
+Small messages gain the most. V8 keeps an array of up to 64 bytes in its own heap, and Node needs memory outside of it for each buffer that it writes. This run did not measure that step on its own. The ranges for single messages overlap.
 
 ### Forwarded and async promises
 
