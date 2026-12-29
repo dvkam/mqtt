@@ -92,9 +92,9 @@ export interface PacketTransport<Bytes extends Uint8Array = Uint8Array> {
    */
   readonly acknowledgments?: {
     /** How many of the first entries fit into the write budget in front of a DISCONNECT. 0 after a forced close. */
-    room(entries: readonly number[]): number;
+    readonly room: (entries: readonly number[]) => number;
     /** Rejects without a write when the entries do not fit. */
-    write(entries: readonly number[]): Promise<void>;
+    readonly write: (entries: readonly number[]) => Promise<void>;
   };
   readonly nativeDrain?: Pick<NativeDrain, 'ready' | 'watch' | 'stop'>;
   /**
