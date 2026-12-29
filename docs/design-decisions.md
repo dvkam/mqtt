@@ -146,6 +146,20 @@ Written on 29 December 2026 (UTC), for [#118](https://github.com/dvkam/mqtt/issu
 - **No limit in bytes.** `maxItems` and `maxWaitingItems` count messages, and `maxPacketBytes` limits each one. A limit in bytes would need a second rule for a message that is larger than the limit.
 - **`maxWaitingItems` covers every QoS.** The Receive Maximum does not limit QoS 0. It limits QoS 1 and QoS 2 for one connection only, and a batch that hangs outlives its connection. The error is `ERR_MQTT_RECEIVE_LIMIT`, so a reconnecting client tries again after its delay instead of stopping.
 
+## Requests use the connection of the application
+
+Written on 29 December 2026 (UTC). The guide is [Request and response](request-response.md).
+
+`mqtt/request` is a module over the public client. The client does not know about it.
+
+- **One connection.** A second one would need another Client Identifier, which many brokers and quotas do not give. The price is a request inside a QoS 1 or QoS 2 handler. MQTT 5 section 4.9 allows a broker to hold back its answer until that handler is acknowledged. The guide says so, and an application can pass a separate client.
+- **The caller names the reply topic.** Only the access rules of the broker keep others from reading answers or forging them, so the application has to know the topic. MQTT 5 calls the Response Information in CONNACK optional, and the client does not use it.
+- **One subscription at QoS 0 for each connection.** Paho for Go does it this way too. MQTTnet subscribes for each request, which costs a round trip each time. QoS 0 lets an answer pass a handler that is running.
+- **A request does not promise an effect.** `ERR_MQTT_NO_RESPONSE` has a code of its own, because `ERR_MQTT_TIMEOUT` ends the session and this error does not.
+- **`allow` and `onReplyError` are required.** The sender of a request chooses where the answer goes, and a refused answer has nobody else who learns of it.
+
+MQTT.js and HiveMQ for Java have no helper for this and leave the matching to the application.
+
 ## The caller sets the inbound Receive Maximum, and handlers still run one at a time
 
 Written on 28 December 2026 (UTC), for [#158](https://github.com/dvkam/mqtt/issues/158). The options below were not put to the owner as a question before the work. The default is a proposal that can change until the first release.
