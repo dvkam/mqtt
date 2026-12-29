@@ -60,6 +60,7 @@ The third argument of `createReconnectingClient` takes these options. [Reconnect
 | `maxDelayMs` | 30,000 | No | The highest ceiling. It doubles until it gets there. |
 | `maxAttempts` | `Infinity` | No | Attempts since the last stable session before the client stops |
 | `stableAfterMs` | `maxDelayMs` | No | How long a session has to last to reset the attempts |
+| `createTimeoutMs` | 30,000 | No | How long a promise that `create` returned may take before the client retries |
 | `random` | `Math.random` | No | A source of numbers in [0, 1) for the delay. The client stops with reason `fatal` when it throws. |
 | `onReconnect` | None | Yes | Receives the `connected`, `retrying` and `stopped` events, and the outcome of resumed publications |
 

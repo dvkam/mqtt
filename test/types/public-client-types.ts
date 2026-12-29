@@ -227,6 +227,23 @@ export const reconnectingWithOwnFactory = createReconnectingClient(
   ({ clientId, tls, will }: OwnOptions) => createTcpClient({ host: tls ? 'secure' : will, clientId }),
   { clientId: 'reconnecting', tls: true, will: 'plain' },
 );
+declare function readToken(signal: AbortSignal): Promise<string>;
+// The attempt always has a signal, and an asynchronous factory keeps the message type of its handlers.
+export const reconnectingWithToken = createReconnectingClient(
+  async (options) => createTcpClient({ ...options, password: await readToken(options.signal) }),
+  { host: 'localhost', clientId: 'reconnecting' },
+  {
+    subscriptions: [
+      {
+        topic: 'sensor/+',
+        onMessage(message) {
+          const payload: Buffer = message.payload;
+          payload.fill(0);
+        },
+      },
+    ],
+  },
+);
 const invalidWill = { topic: 'status', payload: 'offline', qos: 3 } as const;
 // @ts-expect-error A Will has QoS 0, 1 or 2.
 createReconnectingClient(createTcpClient, { host: 'localhost', clientId: 'reconnecting', will: invalidWill });

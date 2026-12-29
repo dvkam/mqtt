@@ -697,6 +697,7 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
     readonly maxDelayMs?: number;
     readonly maxAttempts?: number;
     readonly stableAfterMs?: number;
+    readonly createTimeoutMs?: number;
     readonly random?: () => number;
     readonly onReconnect?: (this: void, event: ReconnectEvent<Bytes>) => void | Promise<void>;
 }
@@ -707,10 +708,14 @@ export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
     disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
     resetSession(): void;
 }
+interface Attempt {
+    readonly signal: AbortSignal;
+    readonly onSessionEnd: SessionEndObserver;
+}
 type AttemptOptions<Options> = {
-    [Key in keyof Options]: Options[Key] | (Key extends 'signal' | 'onSessionEnd' | 'clientId' | 'cleanStart' | 'sessionState' ? Required<Reconnectable>[Key] : never);
+    [Key in keyof (Options & Attempt)]: (Options & Attempt)[Key] | (Key extends 'signal' | 'onSessionEnd' | 'clientId' | 'cleanStart' | 'sessionState' ? Required<Reconnectable>[Key] : never);
 };
-export declare function createReconnectingClient<Options extends Reconnectable & InlineOptions, Bytes extends Uint8Array = Uint8Array>(create: (options: AttemptOptions<Options>) => ClientFactory<Bytes>, options: Options, reconnect?: Readonly<ReconnectOptions<Bytes>>): ReconnectingClient<Bytes>;
+export declare function createReconnectingClient<Options extends Reconnectable & InlineOptions, Bytes extends Uint8Array = Uint8Array>(create: (options: AttemptOptions<Options>) => ClientFactory<Bytes> | Promise<ClientFactory<Bytes>>, options: Options, reconnect?: Readonly<ReconnectOptions<Bytes>>): ReconnectingClient<Bytes>;
 
 ## session.d.ts
 import type { ReauthenticateOptions } from './authBinding.js';
