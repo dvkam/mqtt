@@ -1,3 +1,5 @@
+durable-mqtt workerd types = ./dist/workerd.d.ts
+durable-mqtt workerd import = ./dist/workerd.js
 durable-mqtt browser = ./dist/browserRoot.js
 durable-mqtt types = ./dist/index.d.ts
 durable-mqtt import = ./dist/index.js
@@ -15,12 +17,16 @@ durable-mqtt/codec types = ./dist/codec.d.ts
 durable-mqtt/codec import = ./dist/codec.js
 durable-mqtt/browser types = ./dist/browser.d.ts
 durable-mqtt/browser import = ./dist/browser.js
+durable-mqtt/ws workerd = null
 durable-mqtt/ws types = ./dist/ws.d.ts
 durable-mqtt/ws import = ./dist/ws.js
+durable-mqtt/outbox workerd = null
 durable-mqtt/outbox types = ./dist/outbox.d.ts
 durable-mqtt/outbox import = ./dist/outbox.js
+durable-mqtt/session-file workerd = null
 durable-mqtt/session-file types = ./dist/sessionFileEntry.d.ts
 durable-mqtt/session-file import = ./dist/sessionFileEntry.js
+workerd.d.ts export * from './index.js';
 
 ## Exports
 durable-mqtt ByteClientOptions
@@ -1346,6 +1352,17 @@ export declare class PacketDecoder {
 
 ## wireProperties.d.ts
 export type UserProperty = readonly [key: string, value: string];
+
+## workerd.d.ts
+import type { ClientFactory } from './session.js';
+import type { ByteClientOptions } from './transportCore.js';
+export type TcpTlsOptions = Record<string, never>;
+export interface TcpClientOptions extends ByteClientOptions<Buffer> {
+    host: string;
+    port?: number;
+    tls?: TcpTlsOptions;
+}
+export declare function createTcpClient(options: Readonly<TcpClientOptions>): ClientFactory<Buffer>;
 
 ## ws.d.ts
 export { createWebSocketClient } from './websocketClient.js';

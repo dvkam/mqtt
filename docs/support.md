@@ -9,6 +9,7 @@ The last column says what CI checks. Other versions may work, but nobody checks 
 | [Electron](recipes/electron.md) | Not promised | [The Linux check](../test/packed/electron.ts) runs the main process and preload from an ASAR archive with Electron 45.8.2. |
 | Bun | Not promised | Bun 1.5.0 runs [the packed programs](../test/packed/runtimes.sh) on Ubuntu for each pull request. |
 | Deno | Not promised | Deno 2.9.10 runs the same programs. The Deno team [ends its development](#bun-and-deno) of the runtime in October 2027. |
+| Cloudflare Workers | Not promised | [One test](recipes/cloudflare-workers.md#what-ci-checks) bundles the package with Wrangler 4.177.0 and runs it in the local Workers runtime. |
 | Operating system | Ubuntu 26.04 and Windows | The test suite on both. The installed package on Ubuntu. |
 | Browser | Chrome 136, Firefox 138 and Safari 26, or later | Chromium, Firefox and WebKit from Playwright, weekly, in a manual run, and for a pull request that changes the source, the packed checks or the build setup. The minimums come from [the language features](toolchain-baseline.md) and are not tested. An older browser can connect and then lose each session at its first ping, for example with `Promise.withResolvers is not a function` in Chrome 101. |
 | Broker | Any MQTT 5 broker | Eclipse Mosquitto 2.0.22 and EMQX 6.1.1. [Packed broker checks](packed-broker.md) |
@@ -24,10 +25,16 @@ The Deno team joined Cloudflare on 9 October 2026. It promised [one more year of
 
 Deno asks for permissions. `--allow-net` is enough for `createTcpClient`. `durable-mqtt/ws` also needs `--allow-env=WS_NO_BUFFER_UTIL`, because the `ws` package reads that environment variable. A session file and an outbox need `--allow-all`, which turns the [sandbox of Deno](https://docs.deno.com/runtime/fundamentals/security/) off. With read and write permissions alone, Deno 2.9.10 does not accept the file address with which the client keeps SQLite from creating an empty database.
 
-## Workers
+## Browser and Node workers
 
 - **In a browser**, `durable-mqtt/browser` works in a dedicated worker as it does in a page. CI runs the same session in both in Chromium. A page that is suspended also suspends its workers, so the notes on the [page lifecycle](page-lifecycle.md) still apply. `watchPageLifecycle` does nothing in a worker, which has no `window` and no `document`. Listen for `visibilitychange`, `pageshow` and `resume` in the page and post a message to the worker when the page returns. The worker then calls `ping()` on a connected session, or `retryNow()` on a client that waits for its next attempt.
 - **In Node**, a client works in a `worker_threads` worker. `openSessionFile` and `openOutbox` start a worker of their own, so SQLite does not block the thread that calls them.
+
+## Cloudflare Workers
+
+`durable-mqtt` and `durable-mqtt/browser` work in a Worker and in a Durable Object. [The guide](recipes/cloudflare-workers.md) has a program that publishes for each request, and lists the differences from Node. The most important one is that a Worker takes only `tls: {}`. Vite+ and Void build for Workers with the same export condition. We have not tried them.
+
+"Not promised" means the same as for Bun and Deno. In addition, CI deploys nothing, so the network and the limits of Cloudflare are not tested.
 
 ## Left out
 

@@ -19,10 +19,10 @@ On 29 December 2026 the package had request and response, batches, parallel deli
 
 | Application | Minified bytes | Gzip bytes |
 | --- | ---: | ---: |
-| Browser | 109,292 | 30,651 |
-| Reconnecting browser | 117,097 | 33,125 |
-| Codec | 27,124 | 7,822 |
-| Node TCP | 108,540 | 30,589 |
+| Browser | 109,564 | 30,752 |
+| Reconnecting browser | 117,974 | 33,455 |
+| Codec | 27,135 | 7,833 |
+| Node TCP | 108,812 | 30,720 |
 
 For comparison, MQTT.js 5.18.1 took **337,514 minified bytes and 99,959 gzip bytes** in a separate browser build with the same settings. Vite resolved its default import to the published `dist/mqtt.esm.js`, which includes automatic reconnection. CI skips this comparison. The application used the following code.
 

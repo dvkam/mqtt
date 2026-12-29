@@ -10,11 +10,11 @@ The package is a preview and is not on npm yet. [#24](https://github.com/dvkam/m
 - **Know what happened.** At QoS 1 and QoS 2, `publish()` returns the answer of the broker. After a lost connection, [the client lists the publications](https://github.com/dvkam/mqtt/blob/main/docs/reconnect.md) that have no final answer. MQTT gives no answer at QoS 0.
 - **Bounded memory.** Publications that wait have [a limit in messages and in bytes](https://github.com/dvkam/mqtt/blob/main/docs/memory-limits.md), and the other queues of the client have limits too. `publish()` can wait for free capacity.
 - **Requests and logins.** [Send a request and await the answer](https://github.com/dvkam/mqtt/blob/main/docs/request-response.md), [log in with SCRAM](https://github.com/dvkam/mqtt/blob/main/docs/authentication.md#log-in-with-scram) and renew credentials on an open connection.
-- **Small.** A browser application that reconnects takes 117 KB minified and 33 KB with gzip. The same application takes 338 KB and 100 KB with MQTT.js 5.18.1. [Bundle sizes](https://github.com/dvkam/mqtt/blob/main/docs/bundle-size.md)
+- **Small.** A browser application that reconnects takes 118 KB minified and 33 KB with gzip. The same application takes 338 KB and 100 KB with MQTT.js 5.18.1. [Bundle sizes](https://github.com/dvkam/mqtt/blob/main/docs/bundle-size.md)
 
 Use [MQTT.js](https://github.com/mqttjs/MQTT.js) if your broker speaks only MQTT 3.1.1 or if you need CommonJS, callbacks or a mini program platform. [Moving from MQTT.js](https://github.com/dvkam/mqtt/blob/main/docs/migrate-from-mqttjs.md) compares the two clients and shows the same work in both.
 
-You need Node 24.24.0 or later in the 24.x line, Node 26.13.0 or later in the 26.x line, or Chrome 136, Firefox 138, Safari 26 or a later version of these browsers. CI also runs the installed package in one version of Bun and one of Deno. [Supported platforms](https://github.com/dvkam/mqtt/blob/main/docs/support.md)
+You need Node 24.24.0 or later in the 24.x line, Node 26.13.0 or later in the 26.x line, or Chrome 136, Firefox 138, Safari 26 or a later version of these browsers. CI also runs the installed package in one version of Bun, one of Deno and one of the [Cloudflare Workers](https://github.com/dvkam/mqtt/blob/main/docs/recipes/cloudflare-workers.md) runtime. [Supported platforms](https://github.com/dvkam/mqtt/blob/main/docs/support.md)
 
 ## Try the preview
 
@@ -237,7 +237,7 @@ Browser projects can use `durable-mqtt/browser` with the DOM library and no Node
 
 | Import | Purpose |
 | --- | --- |
-| `durable-mqtt` | TCP and TLS client for Node, and the reconnecting client |
+| `durable-mqtt` | TCP and TLS client for Node and Cloudflare Workers, and the reconnecting client |
 | `durable-mqtt/ws` | WebSocket client for Node. Needs the package `ws` |
 | `durable-mqtt/browser` | WebSocket client for browsers and workers |
 | `durable-mqtt/outbox` | [Store QoS 1 publications in a file](https://github.com/dvkam/mqtt/blob/main/docs/outbox.md), Node |

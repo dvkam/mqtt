@@ -22,6 +22,7 @@ Nothing is on npm yet. The first release will contain the following.
 - Log in with SCRAM-SHA-256 or SCRAM-SHA-512 through [`scram`](docs/authentication.md#log-in-with-scram) from `durable-mqtt/scram`. The password does not leave the client.
 - Pass an [authentication provider](docs/authentication.md) from `durable-mqtt/auth` to any factory. Use `session.reauthenticate()` to renew credentials. Session test doubles need this method. A failed provider gives `ERR_MQTT_AUTHENTICATION`.
 - The [codec](docs/codec.md) reads and writes AUTH and the authentication properties of CONNECT and CONNACK. Packet switches may need an `auth` case. Client sessions still reject unsolicited authentication.
+- Import `durable-mqtt` in a [Cloudflare Worker](docs/recipes/cloudflare-workers.md) to publish over TCP or TLS. `createTcpClient` accepts only `tls: {}` there and throws for a setting that Workers would ignore. `durable-mqtt/browser` works there too. The entries `ws`, `outbox` and `session-file` fail when Wrangler builds.
 - The client also runs in [Bun and Deno](docs/support.md#bun-and-deno), and CI tests one version of each. In Deno, closing a session file or an outbox no longer prints an error.
 - MQTT 5 over TCP, TLS and WebSocket in Node, over WebSocket in browsers, and over a custom byte transport.
 - `publish()` now returns a `PublishResult` at QoS 1 and 2. Code that needs `Promise<void>` can await the call and discard the result. QoS 0 still returns no value.
