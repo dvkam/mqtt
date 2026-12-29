@@ -9,6 +9,7 @@ import { createReconnectingClient, type ReconnectEvent } from '../src/reconnect.
 import { capturePublication } from '../src/publication.js';
 import type { ByteClientOptions } from '../src/transportCore.js';
 import { createTransportClient } from '../src/portableClient.js';
+import { createTcpClient } from '../src/tcpClient.js';
 import { acknowledge, exchangeBroker } from './experiments/exchange-broker.js';
 import { mkdtemp, readFile, rm, writeFile, stat, symlink, truncate } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -1079,4 +1080,20 @@ test('close reports a reset that the file could not save', async () => {
   store.fail(new Error('No space'));
   expect(store.binding.drop()).toMatchObject([{ tag: 'row-1' }]);
   await expect(store.binding.state.close()).rejects.toThrow('No space');
+});
+
+test('a client cannot take a file that is closing, so it cannot reset the stored session', async () => {
+  const path = await location();
+  await (await openWithPublication(path)).shutdown();
+  const state = await openSessionFile(path);
+  const closing = state.close();
+  expect(() =>
+    createReconnectingClient(
+      createTcpClient,
+      { host: 'localhost', clientId: 'client', sessionExpiryInterval: 600, sessionState: state },
+      { resume: true },
+    ),
+  ).toThrow('MQTT session file is closed');
+  await closing;
+  expect((await open(path)).binding.state.inFlight).toMatchObject([{ tag: 'row-1' }]);
 });

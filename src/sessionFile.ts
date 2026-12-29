@@ -367,9 +367,10 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
     throw fileError(path, error);
   }
   pending = snapshot.pending;
+  const closedFile = (): MqttError => new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT session file is closed: ' + path);
   const journal: Journal = {
     unavailable(clientId) {
-      if (closed) return new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT session file is closed: ' + path);
+      if (closed) return closedFile();
       if (failure) return failure instanceof MqttError ? failure : fileError(path, failure);
       if (first !== null && first !== clientId)
         return new MqttError(
@@ -459,6 +460,8 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
     state,
     beginFirstConnect,
     (events) => {
+      // A reset by this client would still reach the disk and delete what the next process has to continue.
+      if (closed) throw closedFile();
       if (observer || inUse()) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT session file already has a client: ' + path);
       observer = events;
     },
