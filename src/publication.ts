@@ -23,6 +23,17 @@ export interface PublishProperties {
   userProperties?: readonly UserProperty[];
 }
 
+/** A name that the application gives to a QoS 1 or QoS 2 publication. */
+export interface PublicationTag {
+  /**
+   * Your own name for the message, such as the key of its database row, from 1 to 256 characters. It stays on this side
+   * and never reaches the broker. Every later report about the publication repeats it: `uncertain`, `inFlight`,
+   * `resent`, `dropped` and the `puback`, `pubrec` and `pubcomp` events. A session file stores it. The client does not
+   * check that a tag is unique. Needs QoS 1 or QoS 2, because nothing reports on a QoS 0 message.
+   */
+  tag?: string;
+}
+
 /** The properties a PUBLISH carries after validation. */
 export interface PublicationProperties {
   readonly payloadFormatIndicator: 0 | 1 | undefined;
@@ -45,12 +56,16 @@ export interface OutgoingPublication {
   readonly propertyBytes: number;
   /** Only a new PUBLISH can wait for the native budget. Resends use the existing session conflict rule. */
   wait?: true;
+  /** Set only when the caller gave one, so a publication without a tag keeps its object shape. */
+  tag?: string;
   /** Present on a QoS 2 publication only, so QoS 0 and QoS 1 publications share one object shape. */
   readonly qos?: 2;
 }
 
-type RuntimeOptions = Readonly<Partial<Record<keyof PublishProperties, unknown>>>;
+type RuntimeOptions = Readonly<Partial<Record<keyof PublishProperties | keyof PublicationTag, unknown>>>;
 
+/** Small enough that the publication limits need no byte count of their own for the tags. */
+const maxTagLength = 256;
 const payloadEncoder = new TextEncoder();
 const utf8Check = new TextDecoder('utf-8', { fatal: true });
 
@@ -76,6 +91,13 @@ function oversizedText(
   if (publishSize(topicBytes, 3 * text.length, propertyBytes, qos) <= packetLimit) return capacityExceeded();
   const size = publishSize(topicBytes, utf8Length(text, packetLimit), propertyBytes, qos);
   return size > packetLimit ? oversizedPacket() : capacityExceeded();
+}
+
+function validTag(tag: unknown, qos: 0 | 1 | 2): string {
+  if (typeof tag !== 'string' || tag === '' || tag.length > maxTagLength || !validateMqttString(tag))
+    throw invalid('MQTT publish tag must be a well-formed string of 1 to 256 characters without U+0000');
+  if (qos === 0) throw invalid('MQTT publish tag needs QoS 1 or QoS 2');
+  return tag;
 }
 
 function optionalString(value: unknown, name: string): string | undefined {
@@ -195,6 +217,10 @@ export function capturePublication(
     }
   }
   // The QoS 2 exchange needs its level. Building the publication with it saves a second object in publish.
-  if (qos === 2) return { topic, payload: bytes, payloadBytes, retain: retain === true, properties, propertyBytes, qos };
-  return { topic, payload: bytes, payloadBytes, retain: retain === true, properties, propertyBytes };
+  const publication: OutgoingPublication =
+    qos === 2
+      ? { topic, payload: bytes, payloadBytes, retain: retain === true, properties, propertyBytes, qos }
+      : { topic, payload: bytes, payloadBytes, retain: retain === true, properties, propertyBytes };
+  if (options.tag !== undefined) publication.tag = validTag(options.tag, qos);
+  return publication;
 }

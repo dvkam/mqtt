@@ -3,7 +3,7 @@ import { portablePlatform } from './portablePlatform.js';
 import type { ClientFactory } from './session.js';
 import { createByteClient, type ByteClientOptions } from './transportCore.js';
 
-export type { PublishProperties } from './publication.js';
+export type { PublicationTag, PublishProperties } from './publication.js';
 export type { ByteInbound, ByteTransport, ByteWriter, OpenContext } from './byteTransport.js';
 export type { ReadonlyBytes } from './util/bytes.js';
 export type { ByteClientOptions, SessionOptions } from './transportCore.js';
@@ -33,6 +33,7 @@ export type {
   MessageHandler,
   ReceivedMessage,
   UncertainPublication,
+  DroppedPublication,
   UnsubscribeResult,
 } from './session.js';
 export { createReconnectingClient } from './reconnect.js';

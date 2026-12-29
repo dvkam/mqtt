@@ -10,6 +10,7 @@ import type {
   SessionEndObserver,
   SubscribeResult,
   MessageHandler,
+  DroppedPublication,
   UncertainPublication,
 } from './session.js';
 import { subscriptionFlagsProblem, type SubscriptionFlags } from './subscriptionFlags.js';
@@ -111,6 +112,8 @@ type Acknowledgment<Kind extends 'puback' | 'pubrec' | 'pubcomp'> = Readonly<{
   topic: string;
   /** The Packet Identifier it was sent with. */
   messageId: number;
+  /** The `tag` of its publish call. Absent when the call had none. */
+  tag?: string;
   /**
    * The reason code of the PUBACK, PUBREC or PUBCOMP. Below 0x80 means the broker accepted the publication. A PUBCOMP
    * carries 0, or 0x92 when the broker no longer knew the Packet Identifier, and both end the exchange.
@@ -158,9 +161,10 @@ export type ReconnectEvent<Bytes extends Uint8Array = Uint8Array> =
       /**
        * With `resume`, the stored QoS 1 and QoS 2 publications the client dropped since the last `connected` event, because the
        * broker answered with Session Present false or `resetSession()` was called. The client does not send them again,
-       * and their outcome is unknown. Absent when there are none.
+       * and their outcome is unknown. An entry with `acknowledged` false carries the `payload` and `options` for a new
+       * `publish()`. Absent when there are none.
        */
-      dropped?: readonly UncertainPublication[];
+      dropped?: readonly DroppedPublication[];
     }>
   | Acknowledgment<'puback'>
   | Acknowledgment<'pubrec'>
@@ -185,6 +189,8 @@ export type ReconnectEvent<Bytes extends Uint8Array = Uint8Array> =
       reason: 'disconnect' | 'aborted' | 'refused' | 'fatal' | 'exhausted';
       /** The error that `session()` now rejects with. Absent for reason `disconnect`. */
       error?: Readonly<Error>;
+      /** The publications that the client dropped since the last `connected` event, as in that event. Absent when there are none. */
+      dropped?: readonly DroppedPublication[];
     }>;
 
 /**
@@ -428,7 +434,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
   let opening: AbortController | undefined;
   let cleanStart = options.cleanStart;
   let resetRequested = false;
-  let dropped: UncertainPublication[] = [];
+  let dropped: DroppedPublication[] = [];
   // PUBACK events of a resumed session, held until its connected event or its end.
   let held: ReconnectEvent<Bytes>[] | undefined;
   // A file keeps the highest delivery QoS, but only this client knows which subscriptions succeeded.
@@ -449,10 +455,11 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
 
   const events: SessionEvents = {
     dropped(publications) {
-      for (const publication of publications) dropped.push(publication);
+      // Without an observer nobody can take the payloads, so the client does not keep them.
+      if (onReconnect !== undefined) dropped.push(...publications);
     },
-    resent(kind, topic, messageId, reasonCode) {
-      const event: ReconnectEvent<Bytes> = { kind, topic, messageId, reasonCode };
+    resent(kind, { topic, tag }, messageId, reasonCode) {
+      const event: ReconnectEvent<Bytes> = { kind, topic, messageId, reasonCode, ...(tag === undefined ? {} : { tag }) };
       if (held === undefined) report(event);
       else held.push(event);
     },
@@ -460,6 +467,13 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
   const supplied = resume ? sessionBinding(options.sessionState) : undefined;
   supplied?.file?.attach(events);
   const shared = resume ? (supplied?.file ? supplied : bindSessionState(events)) : undefined;
+
+  /** The dropped publications for the next event. Each one is reported once, and the client keeps no reference to it. */
+  const takeDropped = (): { dropped?: readonly DroppedPublication[] } => {
+    const lost = dropped;
+    dropped = [];
+    return lost.length > 0 ? { dropped: lost } : {};
+  };
 
   const stop = (reason: StopReason, error: Readonly<Error>): void => {
     if (stopped()) return;
@@ -472,7 +486,8 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     opening?.abort(error);
     next.reject(error);
     release();
-    report(reason === 'disconnect' ? { kind: 'stopped', reason } : { kind: 'stopped', reason, error });
+    const lost = takeDropped();
+    report(reason === 'disconnect' ? { kind: 'stopped', reason, ...lost } : { kind: 'stopped', reason, error, ...lost });
   };
 
   function onUserAbort(): void {
@@ -579,7 +594,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       if (attemptOptions.clientId === '') assignedClientId ??= shared.state.clientId;
       if (resetRequested) {
         resetRequested = false;
-        dropped.push(...shared.drop());
+        events.dropped(shared.drop());
         cleanStart = true;
       }
       stored = shared.state.inFlight;
@@ -627,8 +642,6 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       state = 'connected';
       generation++;
       next.resolve(session);
-      const lost = dropped;
-      dropped = [];
       report({
         kind: 'connected',
         generation,
@@ -638,7 +651,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
         resumed,
         ...(previous === undefined ? {} : { previous }),
         ...(resumed && stored.length > 0 ? { resent: stored } : {}),
-        ...(lost.length > 0 ? { dropped: lost } : {}),
+        ...takeDropped(),
       });
       release();
     })();

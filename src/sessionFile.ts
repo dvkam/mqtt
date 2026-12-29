@@ -85,10 +85,10 @@ function restore(
   lease.setCleanStartPending(pending);
   // No SUBACK from the old process can lower its last unanswered request.
   lease.granted(qos);
-  for (const { id, topic, packet } of exchanges) {
+  for (const { id, topic, tag, packet } of exchanges) {
     if (!validateTopicName(topic)) throw fileError(path, 'Invalid stored topic');
     if (packet === null) {
-      lease.record(capturePublication(topic, '', undefined, true, 0, maximumPacketSize, 2), id);
+      lease.record(capturePublication(topic, '', { tag: tag ?? undefined }, true, 0, maximumPacketSize, 2), id);
       lease.received(id, 0, false);
       continue;
     }
@@ -105,7 +105,8 @@ function restore(
       publish.dup === true
     )
       throw fileError(path, 'Invalid stored PUBLISH');
-    lease.record(capturePublication(topic, publish.payload, publish, true, maximumPacketSize, maximumPacketSize, publish.qos), id);
+    const options = { ...publish, tag: tag ?? undefined };
+    lease.record(capturePublication(topic, publish.payload, options, true, maximumPacketSize, maximumPacketSize, publish.qos), id);
   }
   for (const id of delivered) lease.inbound.delivered(id, lease.inbound.begin(id));
   void lease.release();
@@ -174,10 +175,10 @@ function bind(
         record(publication, id) {
           if (current !== lease) return;
           lease.record(publication, id);
-          const { topic, payload, qos = 1, retain, properties } = publication;
+          const { topic, tag, payload, qos = 1, retain, properties } = publication;
           // Only the encoder's new buffer may be transferred. The application and the resend map both keep their bytes.
           const packet = encodePacket({ cmd: 'publish', topic, payload, qos, retain, dup: false, messageId: id, ...properties });
-          note({ kind: 'publish', id, topic, packet: packet.buffer });
+          note({ kind: 'publish', id, topic, tag: tag ?? null, packet: packet.buffer });
         },
         received(id, code, resent) {
           if (current !== lease) return;
@@ -352,8 +353,8 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
       dropped(publications) {
         observer?.dropped(publications);
       },
-      resent(kind, topic, messageId, reasonCode) {
-        observer?.resent(kind, topic, messageId, reasonCode);
+      resent(kind, publication, messageId, reasonCode) {
+        observer?.resent(kind, publication, messageId, reasonCode);
       },
     });
   } catch (error) {

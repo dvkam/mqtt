@@ -3,7 +3,7 @@ export type { BrowserClientOptions, BrowserMessage, BrowserSession } from './bro
 export type { MessageProperties } from './messageProperties.js';
 export type { UserProperty } from './codec.js';
 export type { WillOptions } from './will.js';
-export type { PublishProperties } from './publication.js';
+export type { PublicationTag, PublishProperties } from './publication.js';
 export type {
   ClientFactory,
   ClientSession,
@@ -20,6 +20,7 @@ export type {
   MessageHandler,
   ReceivedMessage,
   UncertainPublication,
+  DroppedPublication,
   UnsubscribeResult,
 } from './session.js';
 export { createReconnectingClient } from './reconnect.js';

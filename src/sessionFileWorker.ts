@@ -1,6 +1,6 @@
 import { closeSync, existsSync, linkSync, mkdtempSync, openSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { ReadonlyDeep } from './util/bytes.js';
+import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite';
 import { setTimeout } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -9,7 +9,7 @@ import { crc32 } from 'node:zlib';
 
 export type Change =
   | { kind: 'clear' }
-  | { kind: 'publish'; id: number; topic: string; packet: ArrayBuffer }
+  | { kind: 'publish'; id: number; topic: string; tag: string | null; packet: ArrayBuffer }
   | { kind: 'release' | 'remove' | 'released' | 'delivered' | 'complete'; id: number };
 
 export interface Batch {
@@ -26,7 +26,7 @@ export interface Snapshot {
   readonly first: string | null;
   readonly qos: 0 | 1 | 2;
   readonly pending: boolean;
-  readonly exchanges: readonly { id: number; topic: string; packet: Uint8Array | null }[];
+  readonly exchanges: readonly { id: number; topic: string; tag: string | null; packet: Uint8Array | null }[];
   readonly delivered: readonly number[];
 }
 
@@ -34,9 +34,10 @@ export type Reply = Snapshot | 'committed' | { error: Error; busy: boolean };
 
 // "MQTT". Check both the owner and the layout before doing any work on an existing database.
 const application = 0x4d515454;
+const version = 2;
 const schema = [
   'CREATE TABLE session (slot INTEGER PRIMARY KEY CHECK(slot=1), client TEXT, first TEXT CHECK(client IS NULL OR first IS NULL), qos INTEGER NOT NULL CHECK(qos BETWEEN 0 AND 2), pending INTEGER NOT NULL CHECK(pending IN (0,1))) STRICT',
-  'CREATE TABLE outgoing (sequence INTEGER PRIMARY KEY, id INTEGER UNIQUE NOT NULL CHECK(id BETWEEN 1 AND 65535), topic TEXT NOT NULL, packet BLOB, checksum INTEGER NOT NULL) STRICT',
+  'CREATE TABLE outgoing (sequence INTEGER PRIMARY KEY, id INTEGER UNIQUE NOT NULL CHECK(id BETWEEN 1 AND 65535), topic TEXT NOT NULL, tag TEXT, packet BLOB, checksum INTEGER NOT NULL) STRICT',
   'CREATE TABLE delivered (id INTEGER PRIMARY KEY CHECK(id BETWEEN 1 AND 65535)) STRICT',
 ];
 
@@ -59,7 +60,7 @@ function create(path: string): boolean {
     {
       using db = new DatabaseSync(temporary);
       db.exec(`${durability}; PRAGMA journal_mode=WAL;
-        BEGIN EXCLUSIVE; PRAGMA application_id=${String(application)}; PRAGMA user_version=1;
+        BEGIN EXCLUSIVE; PRAGMA application_id=${String(application)}; PRAGMA user_version=${String(version)};
         ${schema.join(';')}; INSERT INTO session VALUES(1,NULL,NULL,0,0); COMMIT`);
     }
     try {
@@ -75,6 +76,10 @@ function create(path: string): boolean {
 }
 
 type Row = ReadonlyDeep<Record<string, SQLOutputValue>>;
+function checksum(id: number, topic: string, tag: string | null, packet: ReadonlyBytes | null): number {
+  return crc32(tag ?? '', crc32(packet ?? topic, id));
+}
+
 function busy(error: unknown): boolean {
   return error instanceof Error && 'errcode' in error && typeof error.errcode === 'number' && (error.errcode & 255) === 5;
 }
@@ -103,7 +108,7 @@ function open(path: string, created: boolean, send: (snapshot: ReadonlyDeep<Snap
     db.exec(`PRAGMA trusted_schema=OFF; PRAGMA locking_mode=EXCLUSIVE; ${durability}`);
     if (
       db.prepare('PRAGMA application_id').get()?.['application_id'] !== application ||
-      db.prepare('PRAGMA user_version').get()?.['user_version'] !== 1
+      db.prepare('PRAGMA user_version').get()?.['user_version'] !== version
     )
       throw new InvalidFile('Unknown MQTT session file or version');
     const tables = db.prepare('SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY rowid').all();
@@ -125,17 +130,18 @@ function open(path: string, created: boolean, send: (snapshot: ReadonlyDeep<Snap
     )
       throw new InvalidFile('Invalid MQTT session header');
     const exchanges = db
-      .prepare('SELECT id,topic,packet,checksum FROM outgoing ORDER BY sequence')
+      .prepare('SELECT id,topic,tag,packet,checksum FROM outgoing ORDER BY sequence')
       .all()
-      .map(({ id, topic, packet, checksum }: Row) => {
+      .map(({ id, topic, tag, packet, checksum: sum }: Row) => {
         if (
           typeof id !== 'number' ||
           typeof topic !== 'string' ||
+          (tag !== null && typeof tag !== 'string') ||
           (packet !== null && !(packet instanceof Uint8Array)) ||
-          crc32(packet ?? topic, id) !== checksum
+          checksum(id, topic, tag, packet) !== sum
         )
           throw new InvalidFile('Invalid stored MQTT publication');
-        return { id, topic, packet };
+        return { id, topic, tag, packet };
       });
     const delivered = db
       .prepare('SELECT id FROM delivered')
@@ -148,8 +154,8 @@ function open(path: string, created: boolean, send: (snapshot: ReadonlyDeep<Snap
       throw new InvalidFile('Missing MQTT session owner');
     db.exec('END');
     const update = db.prepare('UPDATE session SET client=?, first=?, qos=?, pending=? WHERE slot=1');
-    const insert = db.prepare('INSERT INTO outgoing(id,topic,packet,checksum) VALUES(?,?,?,?)');
-    const remove = db.prepare('DELETE FROM outgoing WHERE id=? AND packet IS NOT NULL RETURNING topic');
+    const insert = db.prepare('INSERT INTO outgoing(id,topic,tag,packet,checksum) VALUES(?,?,?,?,?)');
+    const remove = db.prepare('DELETE FROM outgoing WHERE id=? AND packet IS NOT NULL RETURNING topic,tag');
     const released = db.prepare('DELETE FROM outgoing WHERE id=? AND packet IS NULL');
     const deliver = db.prepare('INSERT INTO delivered VALUES(?)');
     const complete = db.prepare('DELETE FROM delivered WHERE id=?');
@@ -169,14 +175,15 @@ function open(path: string, created: boolean, send: (snapshot: ReadonlyDeep<Snap
           const { id, kind } = change;
           if (kind === 'publish') {
             const packet = new Uint8Array(change.packet);
-            insert.run(id, change.topic, packet, crc32(packet, id));
+            insert.run(id, change.topic, change.tag, packet, checksum(id, change.topic, change.tag, packet));
           } else if (kind === 'released') released.run(id);
           else if (kind === 'delivered') deliver.run(id);
           else if (kind === 'complete') complete.run(id);
           else {
-            const topic = remove.get(id)?.['topic'];
+            const { topic, tag = null } = remove.get(id) ?? {};
             // Reinsertion puts PUBREL in PUBREC order, independent of the order of the PUBLISH packets.
-            if (kind === 'release' && typeof topic === 'string') insert.run(id, topic, null, crc32(topic, id));
+            if (kind === 'release' && typeof topic === 'string' && (tag === null || typeof tag === 'string'))
+              insert.run(id, topic, tag, null, checksum(id, topic, tag, null));
           }
         }
         db.exec('COMMIT');

@@ -1789,11 +1789,11 @@ function isQosTwo({ qos }: Readonly<Pick<OutgoingPublication, 'qos'>>): boolean 
 }
 
 function uncertainPublication(
-  { topic, qos }: Readonly<Pick<OutgoingPublication, 'topic' | 'qos'>>,
+  { topic, qos, tag }: Readonly<Pick<OutgoingPublication, 'topic' | 'qos' | 'tag'>>,
   messageId: number,
   acknowledged: boolean,
 ): UncertainPublication {
-  return { topic, messageId, qos: qos ?? 1, acknowledged };
+  return { topic, messageId, qos: qos ?? 1, acknowledged, ...(tag === undefined ? {} : { tag }) };
 }
 
 function sessionError(error: Readonly<Error>, uncertain: readonly UncertainPublication[] | undefined): SessionEnd {
