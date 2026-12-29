@@ -4,22 +4,24 @@ import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { connect } from 'node:net';
-import { registerHooks } from 'node:module';
+import * as nodeModule from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
-// The normal clients must load without SQLite, including when ws is installed.
-const guard = registerHooks({
+// The normal clients must load without SQLite, including when ws is installed. Bun has no hooks to check that with.
+/** @type {Parameters<typeof nodeModule.registerHooks>[0]} */
+const refuseSqlite = {
   /** @param {unknown} _context */
   resolve(id, _context, next) {
     if (id === 'node:sqlite' || id.includes('sessionFile') || id.includes('outbox'))
       throw new Error('Unexpected session file dependency: ' + id);
     return next(id);
   },
-});
+};
+const guard = 'registerHooks' in nodeModule ? nodeModule.registerHooks(refuseSqlite) : undefined;
 const { createTcpClient, createTransportClient } = await import('mqtt');
 for (const name of ['mqtt/browser', 'mqtt/portable', 'mqtt/ws', 'mqtt/codec']) await import(name);
-guard.deregister();
+guard?.deregister();
 const { openSessionFile } = await import('mqtt/session-file');
 
 function killWriter() {

@@ -74,6 +74,12 @@ if (mode === 'node') {
   assert.doesNotMatch(code, /__vite-browser-external|\bnode:|\bBuffer\b/);
   const server = createServer((request, response) => {
     if (request.url === '/session.js') response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(code);
+    else if (request.url === '/worker.js')
+      response
+        .writeHead(200, { 'Content-Type': 'text/javascript' })
+        .end(
+          "import { mqttClientSession } from '/session.js'; onmessage = async ({ data }) => postMessage(await mqttClientSession(data));",
+        );
     else response.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html>');
   });
   server.listen(0, '127.0.0.1');
@@ -105,6 +111,21 @@ if (mode === 'node') {
         return {
           replies: await mqttSession(url, requests),
           clientMessage: await mqttClientSession(url),
+          workerMessage: await new Promise<unknown>((resolve, reject) => {
+            const worker = new Worker('/worker.js', { type: 'module' });
+            worker.onmessage = ({ data }: Readonly<{ data: unknown }>) => {
+              worker.terminate();
+              resolve(data);
+            };
+            worker.onerror = ({ message }: Readonly<Pick<ErrorEvent, 'message'>>) => {
+              reject(new Error('Worker failed: ' + message));
+            };
+            // An error in an async handler of the worker arrives only in the worker itself.
+            setTimeout(() => {
+              reject(new Error('The worker did not answer'));
+            }, 5000);
+            worker.postMessage(url);
+          }),
           will: checkWill ? await mqttWillNotifications(url) : undefined,
         };
       },
@@ -112,6 +133,8 @@ if (mode === 'node') {
     );
     replies = result.replies;
     clientMessage = result.clientMessage;
+    assert.deepEqual(result.workerMessage, clientMessage);
+    console.log('The client works in a dedicated worker of Chromium');
     if (checkWill) {
       assert.deepEqual(result.will, ['ci/will/abrupt', 'ci/will/with-will']);
       console.log('Packed Chromium Will notifications passed');

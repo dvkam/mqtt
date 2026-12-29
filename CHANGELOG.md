@@ -15,6 +15,7 @@ Nothing is on npm yet. The first release will contain the following.
 - Log in with SCRAM-SHA-256 or SCRAM-SHA-512 through [`scram`](docs/authentication.md#log-in-with-scram) from `mqtt/scram`. The password does not leave the client.
 - Pass an [authentication provider](docs/authentication.md) from `mqtt/auth` to any factory. Use `session.reauthenticate()` to renew credentials. Session test doubles need this method. A failed provider gives `ERR_MQTT_AUTHENTICATION`.
 - The [codec](docs/codec.md) reads and writes AUTH and the authentication properties of CONNECT and CONNACK. Packet switches may need an `auth` case. Client sessions still reject unsolicited authentication.
+- The client also runs in [Bun and Deno](docs/support.md#bun-and-deno), and CI tests one version of each. In Deno, closing a session file or an outbox no longer prints an error.
 - MQTT 5 over TCP, TLS and WebSocket in Node, over WebSocket in browsers, and over a custom byte transport.
 - `publish()` now returns a `PublishResult` at QoS 1 and 2. Code that needs `Promise<void>` can await the call and discard the result. QoS 0 still returns no value.
 - A connection attempt may now take 30 seconds. Set `connectTimeoutMs` to change that. `timeoutMs` no longer covers it.
