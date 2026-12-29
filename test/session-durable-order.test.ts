@@ -207,6 +207,35 @@ test.each([1, 2] as const)('a QoS %i PUBLISH cannot pass a SUBSCRIBE when its co
   await Promise.all([subscribed, published]);
 });
 
+test('a packet stays behind a SUBSCRIBE that waits for a later commit than the SUBSCRIBE before it', async () => {
+  const { store, session, sent } = await open({ answer: acknowledge }, { onMessage() {} });
+  const first = session.subscribe('a', { qos: 1 });
+  await settle();
+  store.flush();
+  // The first wait ends after this call, while the second one still needs a commit of its own.
+  const second = session.subscribe('b', { qos: 2 });
+  await settle();
+  expect(sent()).toEqual(['subscribe']);
+  const published = session.publish('b', 'x');
+  await settle();
+  expect(sent()).toEqual(['subscribe']);
+  store.flush();
+  await Promise.all([first, second, published]);
+  expect(sent()).toEqual(['subscribe', 'subscribe', 'publish b qos 0 id undefined']);
+});
+
+test('a QoS 0 PUBLISH does not wait for the commit of a PUBREC', async () => {
+  const { store, session, peer, sent } = await open({}, { onMessage() {} });
+  peer.connection(0).deliver({ cmd: 'publish', topic: 'in', payload: 'm', qos: 2, messageId: 9 });
+  await settle();
+  expect(sent()).toEqual([]);
+  await session.publish('a', 'x');
+  expect(sent()).toEqual(['publish a qos 0 id undefined']);
+  store.flush();
+  await settle();
+  expect(sent()).toEqual(['publish a qos 0 id undefined', 'pubrec 9']);
+});
+
 test.each(['timeout', 'end', 'failure'] as const)('%s while committing the request prevents SUBSCRIBE', async (cause) => {
   const { store, peer, session, sent, ends } = await open({}, { onMessage() {}, timeoutMs: 50 });
   const pending = track(session.subscribe('a', { qos: 2 }));
