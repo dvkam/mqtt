@@ -12,6 +12,7 @@ Nothing is on npm yet. The first release will contain the following.
 - `createRequester` and `respond` from [`mqtt/request`](docs/request-response.md) send a request, wait for its answer in one call and answer requests of others. A missing answer gives the new code `ERR_MQTT_NO_RESPONSE`.
 - On Node, pass a [session file](docs/session-file.md) from `openSessionFile` in `mqtt/session-file` as `sessionState` to resume after a process restart. A file defaults to Clean Start false. Opening can fail with `ERR_MQTT_SESSION_IN_USE` or `ERR_MQTT_SESSION_STORE`. A failed commit ends the connection.
 - The option `adoptBrokerSession` is gone. A client continues a session only with the state of that session. Pass a session file to continue it in a new process, or connect with `cleanStart: true` to replace it.
+- Log in with SCRAM-SHA-256 or SCRAM-SHA-512 through [`scram`](docs/authentication.md#log-in-with-scram) from `mqtt/scram`. The password does not leave the client.
 - Pass an [authentication provider](docs/authentication.md) from `mqtt/auth` to any factory. Use `session.reauthenticate()` to renew credentials. Session test doubles need this method. A failed provider gives `ERR_MQTT_AUTHENTICATION`.
 - The [codec](docs/codec.md) reads and writes AUTH and the authentication properties of CONNECT and CONNACK. Packet switches may need an `auth` case. Client sessions still reject unsolicited authentication.
 - MQTT 5 over TCP, TLS and WebSocket in Node, over WebSocket in browsers, and over a custom byte transport.

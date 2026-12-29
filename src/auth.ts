@@ -1,4 +1,5 @@
 import {
+  AuthenticationFailure,
   bindAuthentication,
   RetryableOpeningError,
   type Authentication,
@@ -112,8 +113,8 @@ function createFlow(host: AuthHost, method: string, start: AuthenticationProvide
   const protocol = (): void => {
     host.fail(new ProtocolInputError('Unexpected MQTT authentication packet', 0x82), 0x82);
   };
-  const failed = (): void => {
-    host.fail(authenticationError(), 0x83);
+  const failed = (reason?: unknown): void => {
+    host.fail(reason instanceof AuthenticationFailure ? reason : authenticationError(), 0x83);
   };
   // The old identity is still active until the first AUTH starts the renewal on the wire.
   const rejectPreparation = (error: Readonly<MqttError>): void => {
@@ -197,8 +198,8 @@ function createFlow(host: AuthHost, method: string, start: AuthenticationProvide
     try {
       const fields = await challenge({ authenticationMethod: method, ...capture(input) });
       if (current === active) await send(0x18, fields);
-    } catch {
-      if (current === active) failed();
+    } catch (reason) {
+      if (current === active) failed(reason);
     }
   };
   const verify = (packet: ReadonlyDeep<AuthenticationReply>): void => {
@@ -225,11 +226,11 @@ function createFlow(host: AuthHost, method: string, start: AuthenticationProvide
       else
         void Promise.resolve(result)
           .then(verified)
-          .catch(() => {
-            if (current === active) failed();
+          .catch((reason: unknown) => {
+            if (current === active) failed(reason);
           });
-    } catch {
-      failed();
+    } catch (reason) {
+      failed(reason);
     }
   };
   const flow: AuthenticationFlow = {

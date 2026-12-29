@@ -63,7 +63,7 @@ There is no `connect()` export. Create a factory with `createTcpClient` from `mq
 - [Design decisions](docs/design-decisions.md): choices about the public API with the options weighed
 - [Dependency audit](docs/dependency-audit.md): what reaches an application, how CI installs the tools and which updates need more tests
 - [Transport and session ownership](docs/transport-ownership.md): which module owns each resource
-- [Enhanced authentication and renewal](docs/authentication.md) explains how to use `mqtt/auth` to answer challenges, verify the broker and refresh credentials.
+- [Enhanced authentication and renewal](docs/authentication.md) explains how to log in with SCRAM through `mqtt/scram` and how to use `mqtt/auth` to answer challenges, verify the broker and refresh credentials.
 - [Authentication and assigned identity agreement](docs/connack-agreement.md): checks on CONNACK
 - [Property decoding](docs/property-decoding.md): how packets are checked while they are read
 - [The session state and its store](docs/session-store.md): what a store has to do, for contributors

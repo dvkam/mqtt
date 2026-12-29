@@ -26,6 +26,7 @@ const url = element('url', HTMLInputElement);
 const clientId = element('client-id', HTMLInputElement);
 const username = element('username', HTMLInputElement);
 const password = element('password', HTMLInputElement);
+const scram = element('scram', HTMLInputElement);
 const willTopic = element('will-topic', HTMLInputElement);
 const keepAlive = element('keep-alive', HTMLInputElement);
 const concurrency = element('concurrency', HTMLInputElement);
@@ -102,6 +103,7 @@ function render(state: Readonly<PlaygroundState>): void {
   if (clientId.value !== fields.clientId) clientId.value = fields.clientId;
   if (username.value !== fields.username) username.value = fields.username;
   if (password.value !== fields.password) password.value = fields.password;
+  if (scram.checked !== fields.scram) scram.checked = fields.scram;
   if (willTopic.value !== fields.willTopic) willTopic.value = fields.willTopic;
   if (!Object.is(keepAlive.valueAsNumber, fields.keepAlive)) keepAlive.value = numberText(fields.keepAlive);
   if (!Object.is(concurrency.valueAsNumber, fields.concurrency)) concurrency.value = numberText(fields.concurrency);
@@ -212,6 +214,9 @@ username.addEventListener('input', () => {
 });
 password.addEventListener('input', () => {
   playground.setPassword(password.value);
+});
+scram.addEventListener('change', () => {
+  playground.setScram(scram.checked);
 });
 willTopic.addEventListener('input', () => {
   playground.setWillTopic(willTopic.value);

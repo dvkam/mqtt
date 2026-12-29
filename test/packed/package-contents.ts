@@ -22,6 +22,7 @@ const modules = {
   '.': 'index',
   './portable': 'portableClient',
   './auth': 'auth',
+  './scram': 'scram',
   './delivery': 'delivery',
   './request': 'request',
   './codec': 'codec',
@@ -117,7 +118,7 @@ assert.deepEqual(Object.keys(loaded), ['createTcpClient']);
 
 const unused = await bundle(
   'unused',
-  'import "mqtt/browser"; import "mqtt/auth"; import "mqtt/delivery"; import "mqtt/request"; export const marker = 1;',
+  'import "mqtt/browser"; import "mqtt/auth"; import "mqtt/scram"; import "mqtt/delivery"; import "mqtt/request"; export const marker = 1;',
 );
 assert.deepEqual(
   unused.modules.filter((id) => id.includes('/node_modules/mqtt/')),

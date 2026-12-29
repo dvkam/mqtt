@@ -12,7 +12,7 @@ if [[ ${1:-} == --restart ]]; then
 else
   cd "${1:?Pass the installed consumer directory}"
   echo "Starting EMQX 6.1.1 from $image."
-  broker=$(docker run -d --memory 1500m --cpus=2 -e EMQX_MQTT__MAX_CLIENTID_LEN=64 -p 127.0.0.1::1883 -p 127.0.0.1::8083 "$image")
+  broker=$(docker run -d --memory 1500m --cpus=2 -e EMQX_MQTT__MAX_CLIENTID_LEN=64 -p 127.0.0.1::1883 -p 127.0.0.1::8083 -p 127.0.0.1::18083 "$image")
   trap 'docker rm -f "$broker" >/dev/null' EXIT
   trap 'exit 1' INT TERM
 fi
@@ -72,4 +72,6 @@ for transport in TCP WebSocket; do
   check will.mjs
   check session-state.ts
 done
+echo 'Running scram.mjs over TCP and WebSocket.'
+EMQX_API_URL="http://$(docker port "$broker" 18083/tcp)/api/v5" timeout 40 node scram.mjs
 timeout 60 node emqx-restart.ts "$here/emqx-container.sh" "$broker"

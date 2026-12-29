@@ -112,6 +112,13 @@ export * from '../../packed/browser/consumer.js';
 export const invalidMaximum: WirePacket = { cmd: 'connack', sessionPresent: false, reasonCode: 0, maximumQoS: 2 };
 
 import { enhancedAuthentication } from 'mqtt/auth';
+import { scram } from 'mqtt/scram';
+
+export const withScram = createBrowserClient({
+  url: 'wss://localhost/mqtt',
+  clientId: 'scram',
+  authentication: scram({ username: 'user', password: 'pencil', hash: 'SHA-512' }),
+});
 
 export const withAuthentication = createBrowserClient({
   url: 'wss://localhost/mqtt',

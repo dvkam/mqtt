@@ -12,6 +12,13 @@ export class RetryableOpeningError extends MqttError {
   }
 }
 
+/** A failure of an exchange that this package wrote. Its message holds no secret, so the client may show it. */
+export class AuthenticationFailure extends MqttError {
+  constructor(message: string) {
+    super('ERR_MQTT_AUTHENTICATION', message, { fatal: true });
+  }
+}
+
 /** One reusable provider configuration. Each connection and each renewal has a fresh exchange. */
 export interface Authentication {
   readonly [brand]: true;

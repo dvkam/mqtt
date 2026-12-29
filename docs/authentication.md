@@ -2,6 +2,36 @@
 
 Use `enhancedAuthentication` from `mqtt/auth` when the broker requires an MQTT 5 authentication method. Pass its result as `authentication` to any client factory. The broker and the application must agree on the method and on what the bytes mean. The package supplies the MQTT exchange. Your provider supplies the credentials and verifies any proof the method requires. Use TLS or a secure WebSocket for credentials.
 
+## Log in with SCRAM
+
+With SCRAM the password never leaves the client. The broker sends a random challenge, the client answers with a proof, and the broker proves that it knows the credentials too. `scram` from `mqtt/scram` does this exchange as [RFC 5802](https://www.rfc-editor.org/rfc/rfc5802.html) and [RFC 7677](https://www.rfc-editor.org/rfc/rfc7677.html) describe it. The broker needs SCRAM support over MQTT 5 enhanced authentication. EMQX has it. Mosquitto 2 does not have it without a plugin.
+
+```ts
+import { createReconnectingClient, createTcpClient } from 'mqtt';
+import { scram } from 'mqtt/scram';
+
+export function connectWithScram(host: string, username: string, password: string) {
+  const authentication = scram({ username, password });
+  return createReconnectingClient(createTcpClient, { host, tls: {}, clientId: username, username, authentication });
+}
+```
+
+Use one name in both places. The broker checks the name inside the exchange. EMQX 6.3.4 and later also want the same `username` in CONNECT. Do not set the `password` option, because it would send the password to the broker.
+
+| Option of `scram` | Default | Meaning |
+| --- | --- | --- |
+| `username`, `password` | Required | Printable ASCII. Other characters throw, because they need a Unicode preparation that this client does not have. |
+| `hash` | `SHA-256` | `SHA-256` or `SHA-512`. It gives the method `SCRAM-SHA-256` or `SCRAM-SHA-512`, which has to match the broker. |
+| `minIterations` | 4,096 | The client refuses a lower iteration count. A false broker could ask for a low one and then guess the password from the answer. |
+| `maxIterations` | 1,000,000 | The client refuses a higher count, which could keep a small device busy for seconds. |
+
+- **Keep TLS.** SCRAM protects the password, not the messages. Somebody who reads the exchange can also try out passwords on it, so a weak password stays weak.
+- **Reuse the result.** One `scram()` value can serve all clients with these credentials. It derives the key from the password once for each salt and iteration count, which is the slow part, and keeps the key for the next login. `reauthenticate()` works too.
+- **It needs Web Crypto.** Node has it. A browser offers it only to a page from `https:` or from the local machine. Elsewhere `scram` throws `ERR_MQTT_INVALID_ARGUMENT`.
+- **Errors.** A wrong password normally ends with `ERR_MQTT_REFUSED` from the broker. `ERR_MQTT_AUTHENTICATION` means that the broker broke the exchange or could not prove itself, and its message says which.
+- **A comma or an equals sign in the user name** is sent as the RFC demands, but EMQX 6.1.1 does not decode it and refuses the login.
+- Channel binding (the `-PLUS` methods) and SCRAM-SHA-1 are not supported.
+
 ## Renew a token on an existing connection
 
 [Azure Event Grid documents OAUTH2-JWT](https://learn.microsoft.com/en-us/azure/event-grid/mqtt-client-microsoft-entra-token-and-rbac) for the initial token and its renewal. Call the token source inside `start` so the value can change on each connection and renewal. The example uses a broker that accepts the token directly. Call `renew` before the current token expires.
@@ -62,6 +92,6 @@ Only the client starts renewal. It continues normal deliveries, ping and publish
 
 ## Failures and retries
 
-A provider failure gives `ERR_MQTT_AUTHENTICATION`. The client omits the provider's text and cause because they may contain credentials. Record the operation that failed inside the provider, as in the token example above. Avoid logging tokens or raw errors.
+A failure of your provider gives `ERR_MQTT_AUTHENTICATION`. The client omits the provider's text and cause because they may contain credentials. Record the operation that failed inside the provider, as in the token example above. Avoid logging tokens or raw errors.
 
 If `start` throws or rejects while opening, the client has sent no CONNECT. A reconnecting client retries with its [usual delays and attempt limit](reconnect.md#retries). If credentials are permanently unavailable, abort the client signal or call `client.disconnect()` to stop retries. A malformed result during opening, a failed challenge or a failed final proof ends the connection and stops automatic retries. An invalid sequence or method gives protocol error 0x82. When it can, the client reports a local authentication failure during the exchange with DISCONNECT 0x83. See [errors](errors.md).

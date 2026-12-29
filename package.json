@@ -60,6 +60,10 @@
       "types": "./dist/auth.d.ts",
       "import": "./dist/auth.js"
     },
+    "./scram": {
+      "types": "./dist/scram.d.ts",
+      "import": "./dist/scram.js"
+    },
     "./delivery": {
       "types": "./dist/delivery.d.ts",
       "import": "./dist/delivery.js"
