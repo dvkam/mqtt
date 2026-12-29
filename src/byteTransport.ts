@@ -23,11 +23,12 @@ export interface ByteInbound {
 
 export interface OpenContext {
   /**
-   * Aborted when the core gives up on this attempt. The opener then releases what it holds and rejects. An opener that
-   * awaits before it listens must check `aborted` after each await, because an abort that already happened fires no event.
+   * Aborted when the core gives up on this attempt, also when `connectTimeoutMs` passed. The opener then releases what
+   * it holds and rejects. An opener that awaits before it listens must check `aborted` after each await, because an abort
+   * that already happened fires no event.
    */
   readonly signal: AbortSignal;
-  /** The opener's own deadline for establishing the connection. */
+  /** The limit of one operation, for a transport whose graceful close waits for the peer. `signal` limits the open. */
   readonly timeoutMs: number;
   /** The validated MQTT packet limit. An adapter may use it to choose its own receive limit. */
   readonly maxPacketBytes?: number;

@@ -78,7 +78,7 @@ test('TLS handshake timeout closes the socket and removes cancellation ownership
       clientId: 'tls-timeout',
       tls: {},
       signal: controller.signal,
-      timeoutMs: 2000,
+      connectTimeoutMs: 2000,
     })
       .connect()
       .catch((reason: unknown) => reason);
@@ -88,7 +88,7 @@ test('TLS handshake timeout closes the socket and removes cancellation ownership
     peer = acceptedSocket;
     peer.on('error', () => {});
     vi.advanceTimersByTime(2000);
-    expect(await opening).toMatchObject({ message: 'TLS connection timed out', code: 'ERR_MQTT_TIMEOUT', fatal: true });
+    expect(await opening).toMatchObject({ message: 'TCP connection timed out', code: 'ERR_MQTT_TIMEOUT', fatal: true });
     expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
   } finally {
     controller.abort();

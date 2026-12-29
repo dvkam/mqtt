@@ -74,7 +74,7 @@ test('rejects an already-aborted signal without opening a connection', async () 
     const reason = new Error('cancelled before opening');
     const controller = new AbortController();
     controller.abort(reason);
-    await expect(openMqttWebSocket(broker.url, { signal: controller.signal })).rejects.toBe(reason);
+    await expect(openMqttWebSocket(broker.url, controller.signal)).rejects.toBe(reason);
     expect(broker.server.clients.size).toBe(0);
   } finally {
     await broker.close();
@@ -104,7 +104,7 @@ test('cancels an in-flight handshake and removes its open listener before a late
   const reason = new Error('handshake cancelled');
   vi.stubGlobal('WebSocket', TestSocket);
   try {
-    const opening = openMqttWebSocket('ws://127.0.0.1', { signal: controller.signal });
+    const opening = openMqttWebSocket('ws://127.0.0.1', controller.signal);
     const result = (async () => {
       await expect(opening).rejects.toBe(reason);
     })();
@@ -127,7 +127,7 @@ test('a completed opening leaves no timer and no abort listener behind', async (
   vi.useFakeTimers();
   vi.stubGlobal('WebSocket', TestSocket);
   try {
-    const opening = openMqttWebSocket('ws://127.0.0.1', { signal: controller.signal });
+    const opening = openMqttWebSocket('ws://127.0.0.1', controller.signal);
     const socket = TestSocket.instance;
     socket.dispatchEvent(new Event('open'));
     await expect(opening).resolves.toBe(socket);
@@ -137,24 +137,5 @@ test('a completed opening leaves no timer and no abort listener behind', async (
   } finally {
     vi.unstubAllGlobals();
     vi.useRealTimers();
-  }
-});
-
-test('times out a stalled opening and leaves no handshake listeners', async () => {
-  vi.stubGlobal('WebSocket', TestSocket);
-  vi.useFakeTimers();
-  try {
-    const opening = openMqttWebSocket('ws://127.0.0.1', { timeoutMs: 50 });
-    const result = (async () => {
-      await expect(opening).rejects.toMatchObject({ message: 'MQTT WebSocket handshake timed out', code: 'ERR_MQTT_TIMEOUT' });
-    })();
-    await vi.advanceTimersByTimeAsync(50);
-    await result;
-    expect(TestSocket.instance.closeCalls).toBe(1);
-    expect(getEventListeners(TestSocket.instance, 'open')).toEqual([]);
-    expect(getEventListeners(TestSocket.instance, 'close')).toEqual([]);
-  } finally {
-    vi.useRealTimers();
-    vi.unstubAllGlobals();
   }
 });

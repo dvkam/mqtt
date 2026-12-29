@@ -5,7 +5,13 @@ const url = process.env['MQTT_TEST_PASSWORD_URL'] ?? 'ws://127.0.0.1:18890/mqtt'
 const username = 'packed-user';
 
 for (const password of ['packed-secret', new TextEncoder().encode('packed-secret')]) {
-  const client = await createBrowserClient({ url, clientId: 'packed-password', username, password, timeoutMs: 3000 }).connect();
+  const client = await createBrowserClient({
+    url,
+    clientId: 'packed-password',
+    username,
+    password,
+    connectTimeoutMs: 3000,
+  }).connect();
   await client.ping();
   await client.disconnect();
 }
@@ -18,7 +24,7 @@ const refused = (/** @type {unknown} */ error) =>
   (error.reasonCode === 0x86 || error.reasonCode === 0x87);
 for (const credentials of [{ username, password: 'wrong' }, { username }, {}]) {
   await assert.rejects(
-    createBrowserClient({ url, clientId: 'packed-refused', timeoutMs: 3000, ...credentials }).connect(),
+    createBrowserClient({ url, clientId: 'packed-refused', connectTimeoutMs: 3000, ...credentials }).connect(),
     refused,
   );
 }

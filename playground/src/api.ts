@@ -622,6 +622,8 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
       clientId: fields.clientId,
       keepAlive: fields.keepAlive,
       receiveMaximum: fields.receiveMaximum,
+      // Somebody watches the status line, so an unreachable address gets an answer before the default 30 seconds.
+      connectTimeoutMs: 10_000,
       onDiagnostic,
       onMessage(message: ShownMessage) {
         showMessage(message);

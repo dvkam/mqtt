@@ -33,7 +33,7 @@
 \* Not modeled: A publication that no handler takes. deliverQosTwo drops it and records it as delivered, as if a
 \* handler had fulfilled at once. Also the opening and accepted phases, QoS 1 publications in the same queue, the
 \* PUBCOMP for an unknown identifier, a session that continues after a protocol error or a failed handler, more than one handler that
-\* outlives its connection, the operation deadline of a handler and of a wait, the microtask turns between a failed
+\* outlives its connection, the timeout of a handler and of a wait, the microtask turns between a failed
 \* handler of an earlier connection and the handler call that follows it, and a broker that sends a PUBLISH again
 \* without the DUP flag against MQTT-3.3.1-1. The client starts a publication in the same turn that frees its place in
 \* the line, and here Turn is a step of its own. Resume assumes a state that holds the session. For a state that holds

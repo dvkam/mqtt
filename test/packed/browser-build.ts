@@ -236,7 +236,7 @@ if (engines.length > 0) {
                 checksum: 8128,
                 controls: true,
                 outcome: true,
-                active: { sockets: 1, socketListeners: 3, signalListeners: 1, timers: 1, expired: 0 },
+                active: { sockets: 1, socketListeners: 3, signalListeners: 1, timers: 0, expired: 0 },
                 settled: { sockets: 1, socketListeners: 0, signalListeners: 0, timers: 0 },
                 armed: true,
                 shared: true,

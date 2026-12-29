@@ -7,8 +7,8 @@ import type { ByteClientOptions } from '../src/transportCore.js';
 import { broker } from './experiments/scripted-broker.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
 
-/** An open session holds a timer for its Keep Alive and, until `timeoutMs` passed, the idle one of its operations. */
-const sessionTimers = 2;
+/** A newly opened session holds one timer, for its Keep Alive. */
+const sessionTimers = 1;
 
 type FactoryOptions = Partial<Omit<ByteClientOptions, 'clientId' | 'onSessionEnd'>>;
 
@@ -253,7 +253,7 @@ test('a session that stays up for stableAfterMs resets the attempt count', async
 test('a ten-minute timer jump starts one attempt and leaves at most one timer', async () => {
   const peer = broker({ connack: (connection) => (connection === 2 ? undefined : 0) });
   // The longest timeout the factory accepts and no Keep Alive, so the open attempt waits for its CONNACK through both jumps.
-  const { client } = reconnecting(peer.transport, {}, { timeoutMs: 2_147_483_647, keepAlive: 0 });
+  const { client } = reconnecting(peer.transport, {}, { connectTimeoutMs: 2_147_483_647, keepAlive: 0 });
   await client.session();
   peer.connections[0]?.end();
   await vi.advanceTimersByTimeAsync(0);
@@ -668,7 +668,8 @@ test('retryNow() does nothing while an attempt opens, while connected and after 
   expect(peer.connections).toHaveLength(1);
   expect(client.retryNow()).toBe(false);
   expect(peer.connections).toHaveLength(1);
-  await vi.advanceTimersByTimeAsync(3000 + 500);
+  // The first attempt ends at the default connectTimeoutMs.
+  await vi.advanceTimersByTimeAsync(30_000 + 500);
   await client.session();
   expect(peer.connections).toHaveLength(2);
   expect(client.retryNow()).toBe(false);

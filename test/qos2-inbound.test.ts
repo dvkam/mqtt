@@ -19,7 +19,7 @@ function answers(frames: readonly (readonly number[])[]): (readonly number[])[] 
   });
 }
 
-type Handlers = Readonly<Pick<ByteClientOptions, 'onMessage' | 'timeoutMs'>>;
+type Handlers = Readonly<Pick<ByteClientOptions, 'onMessage' | 'handlerTimeoutMs'>>;
 
 function gate() {
   let release: () => void = () => {};
@@ -186,14 +186,14 @@ test('a handler that throws ends the session without PUBREC', async () => {
   await expect(session.ping()).rejects.toBe(failure);
 });
 
-test('a handler that outlasts the operation deadline ends the session without PUBREC and without DISCONNECT', async () => {
+test('a handler that outlasts handlerTimeoutMs ends the session without PUBREC and without DISCONNECT', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   try {
     const { promise } = gate();
     const { connection, delivered, ends } = await receiver(
       {},
       {
-        timeoutMs: 50,
+        handlerTimeoutMs: 50,
         async onMessage({ messageId }: Readonly<{ messageId?: number }>) {
           delivered.push(messageId);
           await promise;

@@ -20,7 +20,7 @@ Node handlers receive a `Buffer`. Browser handlers receive a `Uint8Array`. The m
 
 ## Flow control
 
-The client sends a Receive Maximum in CONNECT, 16 by default. The broker sends up to that many publications before it waits for an acknowledgment. Set `receiveMaximum`, an integer from 1 to 65,535, to change it. The client sends PUBACK after the handler returns or fulfills. The operation deadline covers the handler and PUBACK write. Control packets and QoS 0 messages can proceed while the handler waits, so `onMessage` can run for a QoS 0 message at that time. Incoming IDs are scoped to the broker-to-client direction, so an outgoing exchange may hold the same number. The broker can reuse an ID after PUBACK. The new delivery still reaches the handler when its DUP flag is set. [MQTT 5 sections 2.2.1, 3.1.2.11, 4.3.2, 4.6 and 4.9](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)
+The client sends a Receive Maximum in CONNECT, 16 by default. The broker sends up to that many publications before it waits for an acknowledgment. Set `receiveMaximum`, an integer from 1 to 65,535, to change it. The client sends PUBACK after the handler returns or fulfills. A handler has no time limit unless you set `handlerTimeoutMs`. The PUBACK write has the operation deadline. Control packets and QoS 0 messages can proceed while the handler waits, so `onMessage` can run for a QoS 0 message at that time. Incoming IDs are scoped to the broker-to-client direction, so an outgoing exchange may hold the same number. The broker can reuse an ID after PUBACK. The new delivery still reaches the handler when its DUP flag is set. [MQTT 5 sections 2.2.1, 3.1.2.11, 4.3.2, 4.6 and 4.9](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)
 
 A QoS 1 publication can arrive with successful CONNACK while the local CONNECT write is settling. The session keeps such publications, up to the Receive Maximum, and delivers them at activation. The handler can run before the connection promise resolves.
 
@@ -37,7 +37,7 @@ Change the value for these reasons.
 - A larger value costs memory. The waiting publications can hold `receiveMaximum` times `maxPacketBytes`, which is 16 MiB for the default of 16 publications and the default packet limit of 1 MiB. Lower `maxPacketBytes` when the messages are small. The broker then [discards a larger publication](tcp-packet-input.md#maximum-packet-size-in-connect) for this client without a notice.
 - A larger value does not run handlers in parallel. A handler that takes longer than the round trip limits the rate at any value.
 - After a connection loss, the broker sends each unacknowledged message of the session again. More messages can therefore arrive twice with a larger value. Set 1 to repeat at most one.
-- The operation deadline covers one handler and its PUBACK write. It does not include the time a publication waits.
+- `handlerTimeoutMs`, when you set it, covers one handler and does not include the time a publication waits. Without it, a handler that never settles blocks every later QoS 1 and QoS 2 message, and nothing reports it. Set a limit when a handler calls something that can hang.
 
 ## Failure and close
 

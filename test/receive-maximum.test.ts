@@ -40,7 +40,7 @@ function answers(frames: readonly (readonly number[])[]): string[] {
   });
 }
 
-type Options = Readonly<Pick<ByteClientOptions, 'receiveMaximum' | 'timeoutMs' | 'cleanStart' | 'onMessage'>>;
+type Options = Readonly<Pick<ByteClientOptions, 'receiveMaximum' | 'handlerTimeoutMs' | 'cleanStart' | 'onMessage'>>;
 
 /** Handlers that stay pending until `finish` or `fail` settles the oldest one. `calls` lists the messages they got. */
 function handlers() {
@@ -266,7 +266,7 @@ test('a handler that fails ends the session, and the waiting publications reach 
 });
 
 test('the deadline of a handler starts when it runs, not when its publication arrived', async () => {
-  const { connection, handler, ends } = await receiver({ receiveMaximum: 3, timeoutMs: 100 });
+  const { connection, handler, ends } = await receiver({ receiveMaximum: 3, handlerTimeoutMs: 100 });
   for (let id = 1; id <= 3; id++) connection.deliver(publish(id));
   await settle();
   for (let count = 0; count < 3; count++) {

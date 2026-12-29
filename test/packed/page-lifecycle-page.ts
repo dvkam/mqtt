@@ -50,7 +50,7 @@ export async function start(
   listen();
   const reconnecting = createReconnectingClient(
     createBrowserClient,
-    { url, clientId, timeoutMs: 1000 },
+    { url, clientId, connectTimeoutMs: 1000, timeoutMs: 1000 },
     {
       initialDelayMs: retry.delayMs,
       maxDelayMs: retry.delayMs,

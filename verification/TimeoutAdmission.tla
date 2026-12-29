@@ -1,14 +1,12 @@
 ----------------------------- MODULE TimeoutAdmission -----------------------------
-\* Rule: An invalid timeoutMs rejects before the client opens a socket or registers a listener. Operations use the
+\* Rule: An invalid timeoutMs, connectTimeoutMs or handlerTimeoutMs rejects before the client opens a socket or registers a listener. Operations use the
 \* value accepted then, not a later change to the options object.
-\* Source: src/timeout.ts (resolveTimeout)
+\* Source: src/timeout.ts (resolveTimeout, resolveConnectTimeout)
 \* Source: src/transportCore.ts (connectOverBytes)
 \* Source: src/portable.ts (PortableClient, timeoutMs)
-\* Source: src/websocket.ts (openMqttWebSocket)
 \* Tests: test/timeout-validation.test.ts
-\* Mapping: Configure is resolveTimeout in connectOverBytes before transport.open, in the PortableClient constructor
-\* before transport.listen, and in openMqttWebSocket before the WebSocket constructor. Mutate is the caller changing
-\* its options object. Operate is run reading the private timeoutMs.
+\* Mapping: Configure is resolveTimeout in connectOverBytes before transport.open and in the PortableClient constructor
+\* before transport.listen. Mutate is the caller changing its options object. Operate is run reading the private timeoutMs.
 \* Not modeled: Numeric values, which the model reduces to valid and invalid, and the drain timeout of disconnect().
 CONSTANT Fault
 VARIABLES phase, configured, accepted, used, acquired
