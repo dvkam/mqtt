@@ -23,11 +23,18 @@ The packed callback fixture was 21,563 minified bytes and 5,919 gzip bytes in th
 
 ## Reproduction
 
-Run the normal packed consumer script with all three browser engines. Repeat five times, starting with the batch session in runs two and four.
+Set `consumer` to the [installed consumer directory](public-types.md#packed-verification). Install Chromium, Firefox and WebKit with Playwright. Run these commands from the checkout. The launcher creates a link to `mqtt-packet` on each run. A fresh subdirectory keeps the links separate while all five runs use the same installed package. Runs two and four start with the batch session.
 
 ```sh
-node test/packed/browser-build.mjs "$consumer" chromium firefox webkit
-MQTT_BATCH_ORDER=batch-first node test/packed/browser-build.mjs "$consumer" chromium firefox webkit
+(
+  set -e
+  for order in iterator-first batch-first iterator-first batch-first iterator-first; do
+    work=$(mktemp -d "${consumer:?}/batch.XXXXXX")
+    cp test/packed/browser.mjs test/packed/consumer.ts test/packed/tsconfig.json "$work/"
+    MQTT_BATCH_ORDER="$order" node test/packed/browser-build.mjs "$work" chromium firefox webkit
+    rm -rf -- "$work"
+  done
+)
 ```
 
 The `networkBatches` record holds both phase observations. Keep the raw output local. Each pair below lists phase one, then phase two, in milliseconds.
