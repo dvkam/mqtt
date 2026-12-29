@@ -7,8 +7,8 @@ import type { ByteClientOptions } from '../src/transportCore.js';
 import { broker } from './experiments/scripted-broker.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
 
-/** An open session holds a timer for its Keep Alive and, until `timeoutMs` passed, the idle one of its operations. */
-const sessionTimers = 2;
+/** A newly opened session holds one timer, for its Keep Alive. */
+const sessionTimers = 1;
 
 type FactoryOptions = Partial<Omit<ByteClientOptions, 'clientId' | 'onSessionEnd'>>;
 
