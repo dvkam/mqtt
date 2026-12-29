@@ -13,15 +13,15 @@ Two terms used below:
 
 ## A QoS 0 publish settles after its write
 
-On 29 December 2026 the agents kept the moment at which the promise of a QoS 0 publish settles. Status: the owner has not confirmed it yet. A loop that awaits each publish needed [more CPU time than with MQTT.js](measurements.md#awaited-qos-0-publishes), because each message needs its own system call.
+On 29 December 2026 the agents kept the moment at which the promise of a QoS 0 publish settles. The owner has not confirmed this choice yet. A loop that awaits each publish needed [more CPU time than with MQTT.js](measurements.md#awaited-qos-0-publishes), because awaiting one publish at a time gives each message its own write. The client can combine small publications sent in the same turn.
 
 | Option | Consequence |
 | --- | --- |
 | Settle once the socket took the bytes (chosen). | A write that fails rejects its publish. A loop that awaits each message pays for one write each time. |
-| Settle once the packet is in the client's buffer. | A loop shares writes. The promise does not report a write that fails later. A service that forwards a QoS 1 message at QoS 0 can acknowledge it while the forwarded copy is only in memory. A loop can also run without returning to the event loop, which delays received messages and timers. |
+| Settle once the packet is in the client's buffer. | A loop can share writes. The promise does not report a write that fails later. A service that forwards a QoS 1 message at QoS 0 can acknowledge it while the forwarded copy is only in memory. A loop can also run without returning to the event loop, which delays received messages and timers. |
 | Add an option for the earlier promise. | Both are possible, with one more setting to explain. It can come after 1.0 without a breaking change. |
 
-[MQTT 5 section 4.3.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html) defines no acknowledgment for QoS 0 and does not say when a client reports success. The delivery callbacks of Paho C, Paho Java and HiveMQ follow the write. MQTT.js and Opifex settle earlier. The [publishing guide](publishing.md#when-a-qos-0-publish-settles) shows how to send groups.
+[MQTT 5 section 4.3.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html) defines no acknowledgment for QoS 0 and does not say when a client reports success. The delivery callbacks of Paho C, Paho Java and HiveMQ follow the write. MQTT.js and Opifex can settle earlier, and wait for the socket when its buffer is full. The [publishing guide](publishing.md#when-a-qos-0-publish-settles) shows how to send groups.
 
 ## One write for the acknowledgments of a burst
 

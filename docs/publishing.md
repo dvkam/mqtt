@@ -26,7 +26,7 @@ The [`PublishResult`](public-types.md#broker-acknowledgment-results) also carrie
 
 The promise fulfills once the socket took the bytes of the PUBLISH, and it rejects when that write fails. In a browser it fulfills after the browser's `send()` accepted them. The broker may still never see the message. Use QoS 1 when you need to know that it arrived.
 
-A loop that awaits each QoS 0 publish therefore makes one system call for each message. Publications of the same turn share one write, so send many messages in groups. The default limit is 32 pending publications.
+A loop that awaits one publish at a time therefore gives each message its own write. The client can combine small publications that you send in the same turn, so send many messages in groups. The default limit is 32 pending publications.
 
 ```ts
 for (let start = 0; start < readings.length; start += 32) {

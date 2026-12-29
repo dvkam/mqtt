@@ -295,7 +295,7 @@ function median(values: readonly number[]): number {
   return summarizeLatencies(values).p50;
 }
 
-/** The same order in every pass of the script, but a different one in each round. */
+/** The fixed seed gives every pass with the same number of rounds the same orders. */
 let seed = 1;
 function shuffled<Item>(items: readonly Item[]): Item[] {
   return items

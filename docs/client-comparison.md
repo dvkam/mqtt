@@ -51,7 +51,7 @@ Each client publishes messages of 64 bytes to a topic that it subscribes to. The
 
 The V8 heap sampler gives the last column during further bursts. It covers the whole process: the client, the socket, both directions and the small adapter that gives every client the same interface. It can miss the storage behind byte arrays, so the column does not show the total memory of a client. [Memory limits](memory-limits.md) measures heap and buffers together.
 
-The runs used Node 26.13.0 and Mosquitto 2.0.22 with `set_tcp_nodelay true`, `max_inflight_messages 0` and `max_queued_messages 0`, on a laptop with an i7-7500U, which has two cores. Other programs ran on it, so the speeds spread widely. Each round goes through the clients in another order, because a fixed order can give one client the slow state of the machine every time. [A file](baseline/client-comparison.jsonl) records the 200 runs behind the table.
+The runs used Node 26.13.0 and Mosquitto 2.0.22 with `set_tcp_nodelay true`, `max_inflight_messages 0` and `max_queued_messages 0`, on a laptop with an i7-7500U, which has two cores. Other programs ran on it, so the speeds spread widely. The script shuffles the order in each round with a fixed seed, because a fixed order can give one client the slow state of the machine every time. [A file](baseline/client-comparison.jsonl) records the 200 runs behind the table.
 
 ## Starting and connecting
 
@@ -98,7 +98,7 @@ cp test/experiments/latencies.ts "$work/experiments/"
 MQTT_PORT=1883 node "$work/bench/client-comparison.ts"
 ```
 
-Each run has its own process, and each round goes through the clients in another order. The script prints each run as JSON on stderr. [The script](../test/bench/client-comparison.ts)
+Each run has its own process, and the script shuffles the order in each round with a fixed seed. The script prints each run as JSON on stderr. [The script](../test/bench/client-comparison.ts)
 
 The table about starting and connecting comes from a second script, which takes less than a minute. Copy it to the same `bench` directory.
 
