@@ -567,6 +567,18 @@ export interface Reconnectable {
     onSessionEnd?: SessionEndObserver;
     signal?: AbortSignal;
 }
+type InlineOptions = {
+    will?: {
+        readonly qos?: 0 | 1 | 2;
+        readonly payloadFormatIndicator?: 0 | 1;
+        readonly userProperties?: readonly (readonly [string, string])[];
+    };
+    tls?: {
+        readonly minVersion?: TlsVersion;
+        readonly maxVersion?: TlsVersion;
+    };
+} | object;
+type TlsVersion = 'TLSv1' | 'TLSv1.1' | 'TLSv1.2' | 'TLSv1.3';
 export interface SubscriptionIntent<Bytes extends Uint8Array = Uint8Array> extends Readonly<SubscriptionFlags> {
     readonly topic: string;
     readonly qos?: 0 | 1 | 2;
@@ -626,7 +638,7 @@ export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
 type AttemptOptions<Options> = {
     [Key in keyof Options]: Options[Key] | (Key extends 'signal' | 'onSessionEnd' | 'clientId' | 'cleanStart' | 'sessionState' ? Required<Reconnectable>[Key] : never);
 };
-export declare function createReconnectingClient<Options extends Reconnectable, Bytes extends Uint8Array = Uint8Array>(create: (options: AttemptOptions<Options>) => ClientFactory<Bytes>, options: Options, reconnect?: Readonly<ReconnectOptions<Bytes>>): ReconnectingClient<Bytes>;
+export declare function createReconnectingClient<Options extends Reconnectable & InlineOptions, Bytes extends Uint8Array = Uint8Array>(create: (options: AttemptOptions<Options>) => ClientFactory<Bytes>, options: Options, reconnect?: Readonly<ReconnectOptions<Bytes>>): ReconnectingClient<Bytes>;
 
 ## session.d.ts
 import type { SessionState } from './sessionState.js';

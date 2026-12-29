@@ -25,6 +25,7 @@ Nothing is on npm yet. The first release will contain the following.
 - Limits in items and bytes for pending publications, waiting publications and subscription calls, and `publish(..., { wait: true })` to wait for a free place.
 - `MqttError` with a stable `code` for every error that the client creates.
 - An encoder and a decoder for MQTT 5 packets without a client.
+- An inline `will` with a `qos` and an inline `tls` with a version now compile in the options of `createReconnectingClient`.
 - TypeScript now checks that a reconnect factory accepts the values the client supplies on each attempt. Each acknowledgment in `ReconnectEvent` has a distinct `kind`. Check `sessionState !== undefined` before using the state.
 - Pass a code to `isMqttError` to narrow `error.code`. For a CONNACK packet, set `maximumQoS` to 0 or 1 or omit it for QoS 2.
 - No required runtime dependency. Applications using `mqtt/ws` need `ws` 8.23.4 or later in the 8.x line. Update older installations with `npm install ws@^8.23.4`.

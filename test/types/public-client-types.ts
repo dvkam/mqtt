@@ -196,6 +196,42 @@ export const reconnectingWebSocket = createReconnectingClient(createWebSocketCli
   url: 'ws://localhost:8080',
   clientId: 'reconnecting',
 });
+// Literals inside `will` and `tls` keep their types, as in a call of the factory.
+export const reconnectingWithWill = createReconnectingClient(createTcpClient, {
+  host: 'localhost',
+  clientId: 'reconnecting',
+  tls: { minVersion: 'TLSv1.3' },
+  will: { topic: 'status', payload: 'offline', qos: 1, payloadFormatIndicator: 1, userProperties: [['unit', 'C']] },
+});
+export const reconnectingWebSocketWithWill = createReconnectingClient(createWebSocketClient, {
+  url: 'wss://localhost:8080',
+  clientId: 'reconnecting',
+  tls: { maxVersion: 'TLSv1.3' },
+  will: { topic: 'status', payload: 'offline', qos: 2 },
+});
+// The factory alone decides about every other option.
+export const reconnectingWithCertificate = createReconnectingClient(createTcpClient, {
+  host: 'localhost',
+  clientId: 'reconnecting',
+  tls: { ca: ['certificate'], ALPNProtocols: ['mqtt'] },
+});
+export const reconnectingWebSocketWithName = createReconnectingClient(createWebSocketClient, {
+  url: 'wss://localhost:8080',
+  clientId: 'reconnecting',
+  tls: { servername: 'broker.example' },
+});
+interface OwnOptions {
+  readonly clientId: string;
+  readonly tls: boolean;
+  readonly will: string;
+}
+export const reconnectingWithOwnFactory = createReconnectingClient(
+  ({ clientId, tls, will }: OwnOptions) => createTcpClient({ host: tls ? 'secure' : will, clientId }),
+  { clientId: 'reconnecting', tls: true, will: 'plain' },
+);
+const invalidWill = { topic: 'status', payload: 'offline', qos: 3 } as const;
+// @ts-expect-error A Will has QoS 0, 1 or 2.
+createReconnectingClient(createTcpClient, { host: 'localhost', clientId: 'reconnecting', will: invalidWill });
 export type ReconnectSessionIsClientSession = RequireTrue<
   Awaited<ReturnType<typeof reconnectingTcp.session>> extends ClientSession ? true : false
 >;

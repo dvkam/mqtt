@@ -49,6 +49,22 @@ export interface Reconnectable {
 }
 
 /**
+ * Keeps the literals of an inline `will` and `tls`, which TypeScript would otherwise widen, such as `qos: 1` to
+ * `number`. The union with `object` leaves every other option to the factory, which decides what it accepts.
+ */
+type InlineOptions =
+  | {
+      will?: {
+        readonly qos?: 0 | 1 | 2;
+        readonly payloadFormatIndicator?: 0 | 1;
+        readonly userProperties?: readonly (readonly [string, string])[];
+      };
+      tls?: { readonly minVersion?: TlsVersion; readonly maxVersion?: TlsVersion };
+    }
+  | object;
+type TlsVersion = 'TLSv1' | 'TLSv1.1' | 'TLSv1.2' | 'TLSv1.3';
+
+/**
  * A subscription the reconnecting client makes after a CONNACK, in the order given, unless it knows that the session
  * already holds its subscriptions.
  */
@@ -363,7 +379,7 @@ type AttemptOptions<Options> = {
  * only the factory options can supply that state. Throws `ERR_MQTT_INVALID_ARGUMENT` at once when an option in `reconnect` is
  * invalid, or when `resume` is set and `options` has no `sessionExpiryInterval` from 1 to 4,294,967,295.
  */
-export function createReconnectingClient<Options extends Reconnectable, Bytes extends Uint8Array = Uint8Array>(
+export function createReconnectingClient<Options extends Reconnectable & InlineOptions, Bytes extends Uint8Array = Uint8Array>(
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The factory owns a fresh copy on every attempt. Read-only options would force a factory that sets `clientId` to copy the options again. See `AttemptClientIdIsWritable` in `test/types/mutable-contracts.ts`.
   create: (options: AttemptOptions<Options>) => ClientFactory<Bytes>,
   options: Options,
