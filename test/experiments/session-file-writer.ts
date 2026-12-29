@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout } from 'node:timers/promises';
 import { setEnvironmentData } from 'node:worker_threads';
 import { openSessionStore } from '../../src/sessionFile.js';
@@ -7,6 +8,12 @@ import { connectionInfo } from './durable-session.js';
 
 const path = process.argv[2];
 if (path === undefined) throw new Error('Missing path');
+// The exclusive worker has no shared memory file. Leave one behind with a normal SQLite connection.
+if (process.env['CUT'] === 'shared') {
+  using db = new DatabaseSync(path);
+  db.exec('PRAGMA locking_mode=NORMAL; UPDATE session SET pending=1');
+  process.kill(process.pid, 'SIGKILL');
+}
 const timeout = process.env['CUT'] === 'timeout';
 const barrier = new Int32Array(new SharedArrayBuffer(8));
 if (timeout) setEnvironmentData('sessionFileBarrier', barrier.buffer);

@@ -2,6 +2,7 @@ import { closeSync, existsSync, linkSync, mkdtempSync, openSync, rmSync } from '
 import { dirname, join } from 'node:path';
 import type { ReadonlyDeep } from './util/bytes.js';
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite';
+import { setTimeout } from 'node:timers/promises';
 import { parentPort, workerData } from 'node:worker_threads';
 import { crc32 } from 'node:zlib';
 
@@ -69,8 +70,25 @@ function create(path: string): boolean {
 }
 
 type Row = ReadonlyDeep<Record<string, SQLOutputValue>>;
-function open(path: string, send: (snapshot: ReadonlyDeep<Snapshot>) => void) {
+function busy(error: unknown): boolean {
+  return error instanceof Error && 'errcode' in error && typeof error.errcode === 'number' && (error.errcode & 255) === 5;
+}
+
+async function acquire(path: string, send: (snapshot: ReadonlyDeep<Snapshot>) => void) {
   const created = create(path);
+  // Two readers can both fail to upgrade their locks. SQLite skips its busy timeout in that case.
+  // Drop the read lock before retrying and stagger the attempts so the readers can make progress.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return open(path, created, send);
+    } catch (error) {
+      if (!busy(error) || attempt === 3) throw error;
+      await setTimeout(1 + Math.floor(Math.random() * (8 << attempt)));
+    }
+  }
+}
+
+function open(path: string, created: boolean, send: (snapshot: ReadonlyDeep<Snapshot>) => void) {
   const db = new DatabaseSync(path, { timeout: 0 });
   try {
     // Set EXCLUSIVE before the first WAL access. The same connection keeps the lock across commits.
@@ -166,13 +184,12 @@ if (!port || typeof path !== 'string') throw new InvalidFile('Missing MQTT sessi
 let store: ReturnType<typeof open> | undefined;
 function failed(reason: unknown): void {
   const error = reason instanceof Error ? reason : new InvalidFile('Session file operation failed', { cause: reason });
-  const busy = store === undefined && 'errcode' in error && typeof error.errcode === 'number' && (error.errcode & 255) === 5;
-  port?.postMessage({ error, busy } satisfies Reply);
+  port?.postMessage({ error, busy: store === undefined && busy(error) } satisfies Reply);
   port?.close();
   store?.close();
 }
 try {
-  store = open(path, (snapshot) => {
+  store = await acquire(path, (snapshot) => {
     port.postMessage(snapshot);
   });
   port.on('message', (batch: ReadonlyDeep<Batch> | null) => {

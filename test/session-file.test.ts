@@ -317,17 +317,18 @@ test('open rejects a damaged publication even if the SQLite pages are readable',
   await expect(open(path)).rejects.toMatchObject({ code: 'ERR_MQTT_SESSION_STORE' });
 });
 
-test('two simultaneous first opens leave one usable session file and one busy error', async () => {
+test.each(['new', 'existing'])('two simultaneous opens of a %s file leave one owner and one busy error', async (kind) => {
   const path = await location();
+  if (kind === 'existing') await (await open(path)).shutdown();
   const results = await Promise.allSettled([open(path), open(path)]);
-  let owner: SessionFileStore | undefined;
+  const owners: SessionFileStore[] = [];
+  const failures: unknown[] = [];
   for (const result of results) {
-    if (result.status === 'rejected') expect(result.reason).toMatchObject({ code: 'ERR_MQTT_SESSION_IN_USE' });
-    else {
-      expect(owner).toBeUndefined();
-      owner = result.value;
-    }
+    if (result.status === 'rejected') failures.push(result.reason);
+    else owners.push(result.value);
   }
+  expect(failures).toMatchObject([{ code: 'ERR_MQTT_SESSION_IN_USE' }]);
+  const [owner] = owners;
   if (!owner) throw new Error('Missing owner');
   await owner.beginFirstConnect('client');
   await owner.shutdown();
@@ -342,4 +343,15 @@ test('a missing database with a surviving WAL cannot become a new session with t
   await expect(open(path)).rejects.toMatchObject({ code: 'ERR_MQTT_SESSION_STORE' });
   await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' });
   expect(await readFile(path + '-wal')).toEqual(bytes);
+});
+
+test('recovery replays the WAL beside its database even when a crash also left shared memory', async () => {
+  const path = await location();
+  writeUntil(path, 'after-3');
+  writeUntil(path, 'shared');
+  expect((await stat(path + '-wal')).size).toBeGreaterThan(0);
+  expect((await stat(path + '-shm')).size).toBeGreaterThan(0);
+  const { binding } = await open(path);
+  expect(binding.requiresCleanStart()).toBe(true);
+  expect(binding.state.inFlight).toEqual([{ topic: 'plant/7', messageId: 7, qos: 2, acknowledged: false }]);
 });
