@@ -2,13 +2,17 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { fork, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { openSessionFile } from '../src/sessionFileEntry.js';
+import { encodePacket } from '../src/codec.js';
+import { createReconnectingClient } from '../src/reconnect.js';
+import type { ByteClientOptions } from '../src/transportCore.js';
 import { createTransportClient } from '../src/portableClient.js';
 import { acknowledge, exchangeBroker } from './experiments/exchange-broker.js';
 import { mkdtemp, readFile, rm, writeFile, stat, symlink, truncate } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { MqttError } from '../src/mqttError.js';
 import { openSessionStore, type SessionFileStore } from '../src/sessionFile.js';
 import { connectionInfo } from './experiments/durable-session.js';
@@ -162,7 +166,7 @@ function writeUntil(path: string, cut: string): void {
     timeout: 10000,
   });
   if (child.error) throw child.error;
-  if (cut === 'full') {
+  if (cut === 'full' || cut === 'publish-full') {
     assert.equal(child.status, 0, child.stderr);
     assert.equal(child.stdout, 'disk full');
   } else {
@@ -513,4 +517,242 @@ test('an unanswered Clean Start survives a refusal and a restart until the broke
   await fresh.release();
   await third.shutdown();
   expect((await open(path)).binding.requiresCleanStart()).toBe(false);
+});
+type FileOptions = Readonly<Pick<ByteClientOptions, 'clientId' | 'sessionState' | 'sessionExpiryInterval' | 'cleanStart'>>;
+
+const settings = { clientId: 'client', sessionExpiryInterval: 60 };
+
+test('a session file has one owner until close and rejects close during a connection', async () => {
+  const path = await location();
+  const file = await openSessionFile(path);
+  try {
+    expect(file.created).toBe(true);
+    expect(file.firstConnectPending).toBeUndefined();
+    await expect(openSessionFile(path)).rejects.toMatchObject({
+      name: 'MqttError',
+      code: 'ERR_MQTT_SESSION_IN_USE',
+      fatal: true,
+    });
+    await expect(openSessionFile(path)).rejects.toThrow(path);
+    const peer = exchangeBroker();
+    const session = await createTransportClient(peer.transport, { ...settings, sessionState: file }).connect();
+    try {
+      expect(peer.connection(0).packets[0]).toMatchObject({ cmd: 'connect', cleanStart: false });
+      expect(session.sessionState).toBe(file);
+      expect(file.clientId).toBe('client');
+      await expect(file.close()).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+      await session.ping();
+    } finally {
+      await session.disconnect();
+    }
+    const closed = file.close();
+    expect(file.close()).toBe(closed);
+    expect(file[Symbol.asyncDispose]()).toBe(closed);
+    await closed;
+    await expect(createTransportClient(peer.transport, { ...settings, sessionState: file }).connect()).rejects.toMatchObject({
+      code: 'ERR_MQTT_INVALID_ARGUMENT',
+    });
+  } finally {
+    await file.close();
+  }
+  await using reopened = await openSessionFile(path);
+  expect(reopened.created).toBe(false);
+  expect(reopened.clientId).toBe('client');
+});
+
+test('a file error identifies its path, reason and cause', async () => {
+  const path = await location();
+  await writeFile(path, 'not a database');
+  await expect(openSessionFile(path)).rejects.toMatchObject({
+    name: 'MqttError',
+    code: 'ERR_MQTT_SESSION_STORE',
+    fatal: true,
+  });
+  await expect(openSessionFile(path)).rejects.toThrow(path);
+  await expect(openSessionFile(path)).rejects.toThrow(/not a database/i);
+  await expect(openSessionFile('')).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+});
+
+test('a first CONNECT and an unanswered Clean Start are durable at the first write', async () => {
+  const path = await location();
+  writeUntil(path, 'connect');
+  {
+    await using file = await openSessionFile(path);
+    expect(file.firstConnectPending).toBe('client');
+    expect(file.clientId).toBeUndefined();
+    const peer = exchangeBroker({ connack: () => ({ sessionPresent: true }) });
+    await expect(createTransportClient(peer.transport, { ...settings, sessionState: file }).connect()).rejects.toMatchObject({
+      code: 'ERR_MQTT_SESSION_MISSING',
+    });
+  }
+  {
+    await using file = await openSessionFile(path);
+    expect(file.firstConnectPending).toBe('client');
+    const session = await createTransportClient(exchangeBroker().transport, { ...settings, sessionState: file }).connect();
+    await session.disconnect();
+  }
+  writeUntil(path, 'reset');
+  await using file = await openSessionFile(path);
+  expect(file.firstConnectPending).toBeUndefined();
+  const peer = exchangeBroker();
+  await expect(createTransportClient(peer.transport, { ...settings, sessionState: file }).connect()).rejects.toMatchObject({
+    code: 'ERR_MQTT_INVALID_ARGUMENT',
+  });
+  expect(peer.connections).toHaveLength(0);
+});
+
+test.each([true, false])('a reconnecting client reuses the file after the first Clean Start %s', async (cleanStart) => {
+  await using file = await openSessionFile(await location());
+  const peer = exchangeBroker({ connack: (n) => ({ sessionPresent: n > 1 }) });
+  const client = createReconnectingClient(
+    (options: FileOptions) => createTransportClient(peer.transport, options),
+    { ...settings, sessionState: file, ...(cleanStart ? { cleanStart: true } : {}) },
+    { resume: true, initialDelayMs: 1 },
+  );
+  try {
+    const first = await client.session();
+    expect(first.sessionState).toBe(file);
+    expect(peer.connection(0).packets[0]).toMatchObject({ cmd: 'connect', cleanStart });
+    peer.connection(0).end();
+    await expect(file.close()).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+    const next = await client.session();
+    expect(next.sessionState).toBe(file);
+    expect(peer.connection(1).packets[0]).toMatchObject({ cmd: 'connect', cleanStart: false });
+  } finally {
+    await client.disconnect();
+  }
+});
+
+test('a store failure stops a reconnecting client before the first CONNECT', async () => {
+  const path = await location();
+  const store = await open(path);
+  const peer = exchangeBroker({
+    opening() {
+      store.fail(new Error('disk unavailable'));
+    },
+  });
+  const client = createReconnectingClient(
+    (options: FileOptions) => createTransportClient(peer.transport, options),
+    { ...settings, sessionState: store.binding.state },
+    { resume: true, initialDelayMs: 1 },
+  );
+  try {
+    await expect(client.session()).rejects.toMatchObject({
+      code: 'ERR_MQTT_SESSION_STORE',
+      fatal: true,
+    });
+    expect(peer.connection(0).packets).toEqual([]);
+    expect(client.retryNow()).toBe(false);
+  } finally {
+    await client.disconnect();
+  }
+});
+
+test('a failed file commit ends the connection and stops reconnecting', async () => {
+  const path = await location();
+  writeUntil(path, 'publish-full');
+  await using file = await openSessionFile(path);
+  expect(file.clientId).toBe('client');
+  expect(file.inFlight).toEqual([]);
+});
+
+test.each([true, false])('the reconnecting client reports restored exchanges with Session Present %s', async (sessionPresent) => {
+  const path = await location();
+  writeUntil(path, 'ack');
+  await using file = await openSessionFile(path);
+  const peer = exchangeBroker({ connack: () => ({ sessionPresent }), answer: acknowledge });
+  const kinds: string[] = [];
+  const client = createReconnectingClient(
+    (options: FileOptions) => createTransportClient(peer.transport, options),
+    { ...settings, sessionState: file },
+    {
+      resume: true,
+      onReconnect(event) {
+        kinds.push(event.kind);
+        if (event.kind === 'connected') kinds.push(String((event.resent ?? event.dropped)?.[0]?.messageId));
+      },
+    },
+  );
+  try {
+    await client.session();
+    await expect.poll(() => kinds).toEqual(sessionPresent ? ['connected', '7', 'pubrec', 'pubcomp'] : ['connected', '7']);
+    expect(file.inFlight).toEqual([]);
+  } finally {
+    await client.disconnect();
+  }
+});
+
+test('a write budget refusal before CONNECT leaves the previous session resumable', async () => {
+  const path = await location();
+  {
+    await using file = await openSessionFile(path);
+    const session = await createTransportClient(exchangeBroker().transport, { ...settings, sessionState: file }).connect();
+    await session.disconnect();
+    const peer = exchangeBroker({ buffered: () => Number.MAX_SAFE_INTEGER });
+    await expect(
+      createTransportClient(peer.transport, { ...settings, sessionState: file, cleanStart: true }).connect(),
+    ).rejects.toThrow(/write budget/);
+    expect(peer.connection(0).packets).toHaveLength(0);
+  }
+  await using file = await openSessionFile(path);
+  const resumed = await createTransportClient(exchangeBroker({ connack: () => ({ sessionPresent: true }) }).transport, {
+    ...settings,
+    sessionState: file,
+  }).connect();
+  expect(resumed.connection.sessionPresent).toBe(true);
+  await resumed.disconnect();
+});
+
+test('after a restart the client renews its subscriptions and sends earlier deliveries to onMessage', async () => {
+  const path = await location();
+  const peer = exchangeBroker({ connack: (attempt) => ({ sessionPresent: attempt > 1 }) });
+  const calls: string[] = [];
+  const record = (name: string) => () => {
+    calls.push(name);
+  };
+  {
+    await using file = await openSessionFile(path);
+    const session = await createTransportClient(peer.transport, { ...settings, sessionState: file }).connect();
+    try {
+      await session.subscribe('plant/#', { onMessage: record('old') });
+      expect(peer.connection(0).packets[1]).toMatchObject({ subscriptionIdentifier: 1 });
+    } finally {
+      await session.disconnect();
+    }
+  }
+
+  using random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
+  await using file = await openSessionFile(path);
+  const client = createReconnectingClient(
+    (options: FileOptions) => createTransportClient(peer.transport, { ...options, onMessage: record('fallback') }),
+    { ...settings, sessionState: file },
+    {
+      resume: true,
+      initialDelayMs: 1,
+      subscriptions: [
+        { topic: 'plant/+', onMessage: record('new') },
+        { topic: 'alerts/#', onMessage: record('alerts') },
+      ],
+    },
+  );
+  try {
+    expect((await client.session()).connection.sessionPresent).toBe(true);
+    const remote = peer.connection(1);
+    expect(remote.packets.slice(1)).toMatchObject([
+      { cmd: 'subscribe', topics: ['plant/+'] },
+      { cmd: 'subscribe', topics: ['alerts/#'] },
+    ]);
+    const publish = { cmd: 'publish', topic: 'plant/a', payload: new Uint8Array() } as const;
+    remote.deliverBytes([...encodePacket({ ...publish, subscriptionIdentifiers: [1] })]);
+    remote.deliverBytes([...encodePacket(publish)]);
+    remote.deliverBytes([...encodePacket({ ...publish, subscriptionIdentifiers: [134_217_728] })]);
+    expect(calls).toEqual(['fallback', 'fallback', 'new']);
+    expect(random).toHaveBeenCalled();
+    remote.end();
+    await expect.poll(() => peer.connections.length).toBe(3);
+    await client.session();
+    expect(peer.connection(2).packets).toHaveLength(1);
+  } finally {
+    await client.disconnect();
+  }
 });

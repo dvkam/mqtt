@@ -13,7 +13,9 @@ export type MqttErrorCode =
   | 'ERR_MQTT_ABORTED'
   | 'ERR_MQTT_INVALID_ARGUMENT'
   | 'ERR_MQTT_SESSION_CONFLICT'
-  | 'ERR_MQTT_SESSION_MISSING';
+  | 'ERR_MQTT_SESSION_MISSING'
+  | 'ERR_MQTT_SESSION_IN_USE'
+  | 'ERR_MQTT_SESSION_STORE';
 
 export interface MqttErrorDetails {
   /**

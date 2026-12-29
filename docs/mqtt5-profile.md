@@ -32,6 +32,7 @@ Transport details live in the [TCP packet input guide](tcp-packet-input.md), [TC
 | Subscriptions | Single-filter `subscribe(topic, { qos, noLocal, retainAsPublished, retainHandling, onMessage })` and `unsubscribe(topic)` with concurrent packet-ID correlation and bounded admission. The client rejects a wildcard or shared filter that the broker said it does not support. A subscription with a handler sends a Subscription Identifier when the broker supports them. | [Concurrent subscriptions](concurrent-subscriptions.md), [Handlers for one subscription](subscription-handlers.md) |
 | Packet framing and limits | Local incoming packet limit `maxPacketBytes` defaults to 1 MiB (configurable from 2 to 268,435,460 bytes). CONNECT sends an explicitly set limit as Maximum Packet Size (`0x27`) and never sends the default. WebSocket clients also enforce `maxWebSocketMessageBytes` (default `2 * maxPacketBytes`). | [TCP packet input](tcp-packet-input.md), [WebSocket packet input](websocket-packet-input.md) |
 | Graceful disconnect | `disconnect()` sends compact two-byte DISCONNECT (`0xE0 0x00`) or reason 4 (`0xE0 0x01 0x04`) to request Will publication, draining active QoS 1 and QoS 2 exchanges up to `drainTimeoutMs`. | [Will messages](will-message.md), [QoS 1 publishing](qos1-publish.md) |
+| Session files | On Node, a [session file](session-file.md) keeps the state for the next process. |
 | Reconnect and page lifecycle | `createReconnectingClient` retries after retryable failures, restores subscriptions or resumes a `sessionState`, and stops on fatal protocol, refusal or session-missing outcomes. Browser apps can pair it with `watchPageLifecycle`. | [Reconnecting](reconnect.md), [Page lifecycle](page-lifecycle.md) |
 
 ### Out-of-profile features
@@ -41,7 +42,6 @@ The following MQTT 5 features are not implemented in this preview:
 - MQTT 3.1.1 protocol support.
 - Enhanced Authentication (`AUTH` packet, CONNECT or CONNACK Authentication Method and Authentication Data), tracked under [#17](https://github.com/dvkam/mqtt/issues/17).
 - Automatic redirect following, tracked under [#16](https://github.com/dvkam/mqtt/issues/16).
-- Durable on-disk session storage across process restarts, tracked under [#14](https://github.com/dvkam/mqtt/issues/14).
 - Multi-filter `subscribe()` or `unsubscribe()` calls, and Subscription Identifiers that the application chooses.
 - CONNECT Request Problem Information, Request Response Information and User Properties on the high-level client factories (`mqtt/codec` supports CONNECT User Properties directly).
 

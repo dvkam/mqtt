@@ -183,7 +183,7 @@ The DUP flag closes only a part of this loss. The client still acknowledges a me
 
 The broker then sends that message again with DUP, as MQTT-3.3.1-1 requires, and nothing on the wire tells it from the stored publication. The client treats it as the tables above say. It answers with PUBREC when the stored handler fulfilled, or it waits for the stored handler and answers when that one fulfills. The handler never gets the new message. A review reproduced the case with a scripted transport and with Mosquitto 2.0.18. `test/qos2-inbound-fuzz.test.ts` keeps it as the one broker model whose walks break the invariant, and the `QosTwoInboundTransit` configuration of the model shows the same.
 
-The session state lives in memory. A journal that survives a process restart is [#14](https://github.com/dvkam/mqtt/issues/14).
+To keep the session across a process restart on Node, use a [session file](session-file.md).
 
 ## Cost
 

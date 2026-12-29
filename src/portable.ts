@@ -596,6 +596,20 @@ class PortableClient<Bytes extends Uint8Array> {
       );
     };
     limitConnect(this.keepAliveSeconds);
+    if (this.session?.beforeConnect && !this.failure) {
+      // The connect timer and cancellation cover the disk write too. A late commit must never start CONNECT.
+      const ended = new Promise<never>((_, reject) => {
+        this.endAttempt = reject;
+      });
+      try {
+        await Promise.race([this.session.beforeConnect(), ended]);
+      } catch (error) {
+        clearTimeout(timer);
+        throw error;
+      } finally {
+        this.endAttempt = undefined;
+      }
+    }
     const reply = await this.exchange(
       {
         cmd: 'connect',

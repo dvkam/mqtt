@@ -51,6 +51,7 @@ if (!isMainThread) {
       throw new Error('Missing fullfsync on the committing connection');
     if (sql === 'COMMIT' && (process.env['CUT'] === 'after-' + String(batch) || process.env['CUT'] === 'busy'))
       process.kill(process.pid, 'SIGKILL');
-    if (sql === 'COMMIT' && process.env['CUT'] === 'full') Reflect.apply(exec, this, ['PRAGMA max_page_count=12']);
+    if (sql === 'COMMIT' && (process.env['CUT'] === 'full' || process.env['CUT'] === 'publish-full'))
+      Reflect.apply(exec, this, ['PRAGMA max_page_count=12']);
   };
 }

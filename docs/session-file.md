@@ -1,0 +1,86 @@
+# Resume a session after a process restart
+
+On Node, open a session file once and pass it as `sessionState`. Use a separate file for each broker, tenant and Client Identifier. The client checks the identifier. It cannot tell which broker or account owns the file.
+
+The worker keeps Node running until you close the file. Disconnect the client first. Here `finally` disconnects the session even if the publish fails, then `await using` closes the file.
+
+```ts
+import { createTcpClient } from 'mqtt';
+import { openSessionFile } from 'mqtt/session-file';
+
+await using file = await openSessionFile('./sensor-7.db');
+const session = await createTcpClient({
+  host: 'localhost',
+  clientId: 'sensor-7',
+  sessionExpiryInterval: 3600,
+  sessionState: file,
+  onMessage(message) {
+    console.log(message.topic, message.payload.toString());
+  },
+}).connect();
+
+try {
+  await session.publish('plant/7/temperature', '21', { qos: 2 });
+} finally {
+  await session.disconnect();
+}
+```
+
+The example publishes a new reading on every run. When the broker resumes the session, the client continues the old exchanges before it sends that reading. A new call to `publish` always starts another publication, even with the same topic and payload.
+
+Use a nonempty identifier and a positive Session Expiry Interval. Here the broker can keep the session for an hour after disconnect. It can change that interval in CONNACK. An expired session or a CONNACK with Session Present false starts a fresh session and clears the previous exchanges. Read `file.inFlight` before connecting if you need to reconcile those publications. A file cannot restore a session that the broker has lost.
+
+## First connection and reset
+
+The file defaults to `cleanStart: false`, even when `file.created` is true. That flag means this open created the local database. The broker could already hold a session under that identifier.
+
+Before the first CONNECT, the client records its Client Identifier. If the process dies before it accepts CONNACK, the next open reports that identifier in `file.firstConnectPending`. A different identifier cannot use the file. This record proves an attempt only. Session Present true still fails with `ERR_MQTT_SESSION_MISSING` when the file holds no established session. A successful CONNACK clears the record on disk. Both `firstConnectPending` and `created` describe the instant the file opened. The `clientId` and `inFlight` getters reflect the current state.
+
+If you decide to discard the broker's session and its queued messages, make **one** connection with `cleanStart: true` using the same file and identifier. After that connection succeeds, remove the option. Leaving it in startup code would discard the session on every restart. Before writing this CONNECT for an established session the client records the reset. A crash between that commit and the write also leaves this mark, because a restart cannot tell whether the write started. A local refusal before the write clears the new mark when the client releases the file. If no answer comes back after the write, another connection with the default flag fails with `ERR_MQTT_INVALID_ARGUMENT`. Repeat the explicit reset. See [an unanswered Clean Start](connack-agreement.md#an-unanswered-clean-start).
+
+For [automatic reconnects](reconnect.md#resuming-the-session), pass the file in the factory options and set `resume: true` in the reconnect options. The client uses that file across attempts. After the first successful connection, later attempts send Clean Start false, including when you requested an initial reset. Call `await client.disconnect()` before leaving the scope of the file.
+
+## What survives
+
+The file keeps outstanding QoS 1 and QoS 2 publications, their order, Packet Identifiers and acknowledgment phase. It records the identifiers of incoming QoS 2 deliveries that await PUBREL and the highest QoS the broker may deliver. Supply `onMessage` again before connecting. Subscription callbacks, unresolved promises, QoS 0 messages and publications still in the local queue live only in the process.
+
+When the file holds a session, the client starts its Subscription Identifiers at a random number. This reduces the chance of reusing an identifier from the previous process. When that session resumes on a broker that supports identifiers, a message without an identifier or with only unknown identifiers goes to the client's `onMessage`, even if its topic matches a new subscription with an identifier. The reconnecting client sends every configured subscription on its first connection after a restart, even with Session Present true. Only this process knows which subscriptions succeeded.
+
+A QoS 1 message can arrive again. For QoS 2 the client commits a successful delivery before sending PUBREC. If a process dies after your handler performs an external action and before that commit, the handler can run again. Use an application identifier and record it with the action when that matters.
+
+The worker owns one SQLite connection in exclusive locking mode. Use a private directory on a local disk with hard links. Payloads and properties are stored in plaintext. Keep the database and any `-wal`, `-shm` and `-journal` files together. Close the file before moving or backing it up. A crash during creation can leave a temporary `.mqtt-` directory.
+
+## Errors and close
+
+| Error                       | What to do                                                                                                                                                                                                |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ERR_MQTT_SESSION_IN_USE`   | Another opener holds the database. Wait for it to close or exit before opening again.                                                                                                                     |
+| `ERR_MQTT_SESSION_STORE`    | Check the path and cause. Fix the space, permissions or storage problem before reopening. Preserve a damaged or unrecognized file and its recovery files for investigation.                               |
+| `ERR_MQTT_SESSION_MISSING`  | Check the broker, tenant, file and identifier. Recover the right file, [adopt the broker session](reconnect.md#a-session-that-the-state-does-not-hold) if you know what it holds, or explicitly reset it. |
+| `ERR_MQTT_SESSION_CONFLICT` | Restore the [broker limits or write budget](errors.md) needed by the stored exchanges.                                                                                                                    |
+| `ERR_MQTT_INVALID_ARGUMENT` | Check the identifier, interval, handler and Clean Start requirements. Disconnect before closing the file.                                                                                                 |
+
+A failed commit ends the connection. A reconnecting client stops with reason `fatal` on a store error. A timeout alone does not say whether a commit finished. Close the file and reopen it to read what reached disk.
+
+Without `await using`, call `await file.close()`. Closing while a connection uses the file or a reconnecting client holds it for resumption rejects and leaves the file open. Try again after disconnect. Once closing starts, repeated calls return the same promise. It waits for requested commits and worker exit. A closed file cannot serve another connection.
+
+## Bundling
+
+Keep `mqtt` and all of its entry points external in a Node bundle. Install the package alongside the application so Node can find the worker beside the module that opens it. The entry points must share the same copy of the package, which registers the session state. The browser has no file entry.
+
+## Cost on one machine
+
+On Linux with a SATA SSD, opening an empty file increased resident memory by a median of 18.5 MiB on Node 24.24.0 and 13.0 MiB on Node 26.13.0 over five fresh processes each. The Node 26 [commit benchmark](../test/bench/session-file.ts) measured 417 commits per second for one 150-byte publication per transaction and 299 for 32. For higher throughput, start a bounded group of publishes together and await `Promise.all` for the group. That lets the worker commit several exchanges together. Stay within the broker's Receive Maximum and the [publish limits](publishing.md).
+
+QoS 0 publishes do not touch the file. A successful QoS 1 publish waits for the commit before PUBLISH. A successful QoS 2 publish also waits for a commit before PUBREL. After PUBACK or PUBCOMP, removal can share the next batch or wait for disconnect. A refusal needs its own durable removal before the call rejects. Publish rates include the round trip to the broker.
+
+The [publish benchmark](../test/bench/session-file-publish.ts) used the packed client and a local Mosquitto over TCP on the same laptop with Node 26.13.0. It waited for all publishes in each group before starting the next one. These are median completed publishes per second from three runs of at least two seconds per case, after eight warmup groups, with 150-byte payloads.
+
+| QoS | Publishes per group | In memory | In a file |
+| --- | ------------------: | --------: | --------: |
+| 1   |                   1 |    16,862 |       304 |
+| 1   |                  32 |    40,180 |     6,924 |
+| 2   |                   1 |     8,762 |       161 |
+| 2   |                  32 |    22,916 |     2,558 |
+
+To repeat the measurement, copy the script into a project with the tarball installed. With a broker on localhost, run `MQTT_PORT=1883 node session-file-publish.ts /var/tmp` on a local disk.

@@ -71,6 +71,8 @@ export type StoredExchange = readonly [messageId: number, publication: OutgoingP
  * epoch changes, because a SUBSCRIBE that the write budget refused ends the connection before `answered` runs.
  */
 export interface SessionLease {
+  /** A file records an attempt before the broker can see CONNECT. */
+  readonly beforeConnect?: () => Promise<void>;
   readonly state: SessionState;
   /**
    * Returns the session epoch that the lease writes to. The epoch counts the broker sessions that the state has held. It
@@ -150,6 +152,8 @@ export interface SessionLease {
  * and registers them with `registerSessionBinding`.
  */
 export interface SessionBinding {
+  /** A session file defaults to Clean Start false and can report resends to a reconnecting client. */
+  readonly file?: { readonly attach: (events: Readonly<SessionEvents>) => void };
   readonly state: SessionState;
   /**
    * Reserve the state for the connection that will send `clientId`. Returns the lease. Returns the error that

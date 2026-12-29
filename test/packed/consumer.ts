@@ -189,3 +189,21 @@ export type MqttErrorCodeIsClosed = RequireFalse<string extends MqttErrorCode ? 
 export function retryAfterCapacity(error: unknown): boolean {
   return isMqttError(error, 'ERR_MQTT_CAPACITY') && !error.fatal;
 }
+
+import { openSessionFile, type SessionFile } from 'mqtt/session-file';
+export async function connectWithFile(path: string) {
+  await using file: SessionFile = await openSessionFile(path);
+  const session = await createTcpClient({
+    host: 'localhost',
+    clientId: 'packed',
+    sessionState: file,
+    sessionExpiryInterval: 60,
+  }).connect();
+  try {
+    const attempt: string | undefined = file.firstConnectPending;
+    const created: boolean = file.created;
+    return { attempt, created };
+  } finally {
+    await session.disconnect();
+  }
+}

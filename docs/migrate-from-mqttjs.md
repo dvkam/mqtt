@@ -237,7 +237,7 @@ A successful PUBACK says that the broker accepted the message. It does not say t
 | `ca`, `cert`, `key`, `pfx`, `servername`, `ALPNProtocols` | Use the same names inside `tls` for TCP and Node WebSocket. [TCP TLS](tcp-tls.md) |
 | `rejectUnauthorized: false` | Not available. Pass the certificate of your authority as `ca` |
 | `transformWsUrl` | Pass a function to `createReconnectingClient` that builds the factory with a fresh URL. It runs for each attempt |
-| `incomingStore`, `outgoingStore` | `sessionState`, in memory only |
+| `incomingStore`, `outgoingStore` | One `sessionState` covers both directions. Use `createSessionState()` for memory or [`openSessionFile(path)`](session-file.md) from `mqtt/session-file` for a file on Node. The client cannot read an MQTT.js store. Finish its exchanges before switching. |
 | `queueQoSZero` | Not needed, because nothing is queued while offline |
 | `customHandleAcks` | Not available. A handler either accepts the message or ends the session |
 
