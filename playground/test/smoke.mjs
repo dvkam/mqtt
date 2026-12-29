@@ -363,6 +363,36 @@ try {
   assert.deepEqual(apiDisconnected, { ok: true, connectionState: 'idle' });
   assert.equal(await apiPage.getByRole('status').textContent(), 'Not connected.');
   assert.deepEqual((await apiPage.pageErrors()).map(String), []);
+  // Each control changes the field with its own name and no other one.
+  const controls = await apiPage.evaluate(() => {
+    const api = window.mqttPlayground;
+    if (api === undefined) throw new Error('window.mqttPlayground is missing');
+    /** @type {[string, string[]][]} */
+    const changes = [];
+    for (const control of document.querySelectorAll('input, select')) {
+      const before = new Map(Object.entries(api.getState().fields));
+      if (control instanceof HTMLSelectElement) {
+        control.selectedIndex = (control.selectedIndex + 1) % control.options.length;
+        control.dispatchEvent(new Event('change', { bubbles: true }));
+      } else if (control instanceof HTMLInputElement) {
+        if (control.type === 'checkbox') control.click();
+        else {
+          control.value = control.type === 'number' ? String(control.valueAsNumber + 1) : `${control.value}x`;
+          control.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      }
+      const after = new Map(Object.entries(api.getState().fields));
+      changes.push([control.id, [...after.keys()].filter((name) => after.get(name) !== before.get(name))]);
+    }
+    return changes;
+  });
+  assert.ok(controls.length > 15, 'the page has its form controls');
+  for (const [id, changed] of controls) {
+    const [first = '', ...rest] = id.split('-');
+    const field = first + rest.map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join('');
+    assert.deepEqual(changed, [field], `the control ${id} changes the field ${field}`);
+  }
+  console.log(`Playground ${controls.length} form controls each changed their own field`);
   console.log('Playground window.mqttPlayground drove connect, subscribe, publish, drop, recover and disconnect with DOM parity');
   await apiPage.evaluate(async () => {
     const api = window.mqttPlayground;

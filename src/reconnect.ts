@@ -220,8 +220,8 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
   readonly maxDelayMs?: number;
   /**
    * The number of attempts since the last stable session after which a failure stops the client with reason
-   * `exhausted`. An attempt whose session connected but ended before `stableAfterMs` counts. A number of 0 or more, or
-   * `Infinity` (the default) to keep retrying, even before the first session connects.
+   * `exhausted`. An attempt whose session connected but ended before `stableAfterMs` counts. A number of 0 or more.
+   * Defaults to `Infinity`, which keeps retrying, even before the first session connects.
    */
   readonly maxAttempts?: number;
   /**
@@ -229,7 +229,7 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
    * number of 0 or more. Defaults to `maxDelayMs`.
    */
   readonly stableAfterMs?: number;
-  /** A source of numbers in [0, 1) for the jitter. Defaults to Math.random. */
+  /** A source of numbers in [0, 1) for the jitter. Defaults to `Math.random`. */
   readonly random?: () => number;
   /** Receives every `connected`, `retrying` and `stopped` event. A thrown error or a rejection is ignored. */
   readonly onReconnect?: (this: void, event: ReconnectEvent<Bytes>) => void | Promise<void>;

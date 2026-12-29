@@ -72,7 +72,7 @@ Use a new connection and a new factory for a retry. See [Public client types](..
 
 ## Test without a broker
 
-Save this as `transport.test.mjs` in the project where you installed the tarball and run `node --test transport.test.mjs`. The writer decodes the client's packets and answers CONNECT with a successful CONNACK. A QoS 0 publication needs no reply.
+Save this as `transport.test.mjs` in the project where you installed the tarball and run `node --test transport.test.mjs`. The writer decodes the client's packets and answers CONNECT with a successful CONNACK. A QoS 0 publication needs no reply. To test a handler, answer `subscribe` with `{ cmd: 'suback', messageId: packet.messageId, granted: [1] }` and then deliver `{ cmd: 'publish', topic, payload, qos: 1, messageId: 1 }` the same way. The client writes a `puback` after the handler fulfilled.
 
 ```js
 import assert from 'node:assert/strict';

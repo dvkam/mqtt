@@ -26,8 +26,11 @@ export type TcpTlsOptions = Pick<
 >;
 
 export interface TcpClientOptions extends ByteClientOptions<Buffer> {
+  /** The broker's host name or address. */
   host: string;
+  /** Defaults to 1883 or 8883 with `tls`. */
   port?: number;
+  /** Connects over TLS, also with an empty object. */
   tls?: TcpTlsOptions;
 }
 

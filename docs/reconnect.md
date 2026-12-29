@@ -1,6 +1,6 @@
 # Reconnecting
 
-Each client factory opens one session. `createReconnectingClient` keeps a connection by building a fresh factory for each attempt. It is exported from `mqtt`, `mqtt/browser` and `mqtt/portable`.
+Each client factory opens one session. `createReconnectingClient` keeps a connection by building a fresh factory for each attempt. It starts the first attempt by itself, so there is no `connect()` to call. It is exported from `mqtt`, `mqtt/browser` and `mqtt/portable`.
 
 ```ts
 import { createReconnectingClient, createTcpClient } from 'mqtt';
@@ -95,7 +95,7 @@ Without `resume`, every attempt sends the factory's `cleanStart` flag, which def
 
 The client knows that the session holds the subscriptions once a `connected` event has listed a settled outcome for each of them. A SUBACK settles a subscription, and so does a refused SUBACK, because the broker has given its answer. `ERR_MQTT_INVALID_ARGUMENT` settles it too. The client raises that error from its own options before it writes a SUBSCRIBE, for example for a QoS 1 subscription without `onMessage` or for a `$share/` filter on a transport without shared subscriptions, and it would raise it again on every connection. It also raises the error for a wildcard or `$share/` filter after a CONNACK that says the broker does not support it, which counts as the broker's answer. `ERR_MQTT_CAPACITY` does not settle a subscription, because the next connection can have another Maximum Packet Size.
 
-The client keeps knowing it while each next attempt resumes the session. It stops knowing it after a CONNACK with Session Present false, after a session that ends before its `connected` event, and after an attempt that fails before a CONNACK arrives. The CONNECT of such an attempt may have started a new broker session whose CONNACK the client never read. The client cannot tell that from a connection that never opened, such as a refused TCP connection, so it subscribes again after both. A refused CONNACK changes nothing. Section 3.1.4 of MQTT 5 has the broker process Clean Start only for a CONNECT that it accepted, so a refused CONNECT starts no session. The client takes an attempt for refused when it ends before `connect()` resolves with a fatal `ERR_MQTT_REFUSED` error that has no `cause`, so an error with those properties that a message handler or the factory from `create` throws at that point counts as a refused CONNACK too. While the client knows, it sends no SUBSCRIBE after a CONNACK with Session Present true, and the event's `subscriptions` is empty.
+After a resumed connection the client therefore usually sends no SUBSCRIBE. It subscribes again when it can no longer be sure that the broker has the subscriptions. That is the case after a CONNACK with Session Present false, after a session that ends before its `connected` event, and after an attempt that fails before a CONNACK arrives. The CONNECT of such an attempt may have started a new broker session whose CONNACK the client never read. The client cannot tell that from a connection that never opened, such as a refused TCP connection, so it subscribes again after both. A refused CONNACK changes nothing. Section 3.1.4 of MQTT 5 has the broker process Clean Start only for a CONNECT that it accepted, so a refused CONNECT starts no session. The client takes an attempt for refused when it ends before `connect()` resolves with a fatal `ERR_MQTT_REFUSED` error that has no `cause`, so an error with those properties that a message handler or the factory from `create` throws at that point counts as a refused CONNACK too. While the client knows, it sends no SUBSCRIBE after a CONNACK with Session Present true, and the event's `subscriptions` is empty.
 
 In every other case the client subscribes, on a resumed session too. Examples are a connection that ended before a SUBACK arrived, a resume that follows a failed attempt, and a new process that continues the session an earlier process left at the broker with its [session file](session-file.md). The client then makes all the `subscriptions`, and the event lists an outcome for each. So `resumed: true` does not mean that the event has no outcome to check. Its `subscriptions` can hold a refused SUBACK or another error then.
 
@@ -112,6 +112,8 @@ The event's `generation` counts the sessions that connected, starting at 1. A fa
 ## Lost publications
 
 When a session ends, every pending publish rejects with the session's error. A QoS 1 or QoS 2 publication that was written but whose exchange did not end may or may not have reached the broker. The next `connected` event lists it in `previous.uncertain` with its topic, Packet Identifier and `qos`. Its `acknowledged` field is true when the broker accepted it, and only then is it known that the broker has the message. At QoS 1 that is a PUBACK with a reason below 0x80 that arrived before the write settled. At QoS 2 it is a PUBREC with a reason below 0x80. The exchange did not finish in that case, so the broker may not have released the message to subscribers. [QoS 2](qos2.md#when-the-session-ends-first) Without `resume`, the client sends nothing for the publication again. A publication that was still queued was never written and is not listed. `onSessionEnd` receives the same `uncertain` list.
+
+To be sure that a message arrives, keep it in the application until its `publish()` fulfills, and publish it again on the next session when the call rejected with a fatal error. The broker can then have it twice, so put an identifier in the payload. The [reliable service recipe](recipes/reliable-service.md) does this.
 
 `previous` is the end of the session reported by the previous `connected` event. Failed attempts in between do not replace it, so a publication lost before a refused CONNACK is still listed once a session connects.
 
@@ -269,6 +271,8 @@ const client = createReconnectingClient(
 );
 await client.session();
 ```
+
+On a link that drops every packet, an attempt ends only after `connectTimeoutMs`, 30 seconds by default. Set a lower value, such as 5,000, when the client should try again sooner. [Deadlines](deadlines.md)
 
 To choose `maxWaitingPublishes`, multiply the publish rate by the longest outage plus the reconnect delay. Raise `maxWaitingPublishBytes` above 1 MiB when that many messages need more. With a short `maxDelayMs`, many clients return at almost the same moment after a broker restart, so keep the default of 30 seconds for a large fleet. While no session exists, the application holds the messages that wait for `client.session()`, and no limit of the client counts them.
 

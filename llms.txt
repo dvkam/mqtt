@@ -11,6 +11,7 @@ There is no `connect()` export. Create a factory with `createTcpClient` from `mq
 - [Supported platforms](docs/support.md): versions of Node, browsers, brokers and tools that CI checks
 - [Changelog](CHANGELOG.md): what each release changes and the known limits
 - [First connection and recovery](docs/recipes/first-connection.md): what each failure means and what to do
+- [Build a reliable service](docs/recipes/reliable-service.md): a complete Node service with an outbox, a session file, a Will, commands with answers and a planned stop
 - [Moving from MQTT.js](docs/migrate-from-mqttjs.md): the same work in both clients, option by option
 - [MQTT playground](playground/README.md): a browser page with a scripted broker or a local one
 
@@ -18,6 +19,7 @@ There is no `connect()` export. Create a factory with `createTcpClient` from `mq
 
 - [Public client types](docs/public-types.md): every export with its entry points and contract
 - [Public API record](test/public-api.txt): the exact declarations that a consumer can reach
+- [Options](docs/options.md): every option with its default and the factories that take it
 - [Error codes](docs/errors.md): each `MqttError` code, whether it is fatal, and errors from outside the client
 - [Implemented MQTT 5 profile and requirements ledger](docs/mqtt5-profile.md): supported clauses of the specification with their tests
 

@@ -49,7 +49,7 @@ const source = await createTcpClient({
   host: 'broker.example',
   clientId: 'forwarder',
   onMessage(message) {
-    archive.publish('archive/' + message.topic, message.payload, message).catch(report);
+    archive.publish('archive/' + message.topic, message.payload, message).catch(console.error);
   },
 }).connect();
 ```
@@ -70,6 +70,25 @@ await session.publish('commands/calibrate', JSON.stringify({ offset: 0.2 }), {
   contentType: 'application/json',
 });
 ```
+
+The responder answers in its handler or queues the answer. It uses the topic and the bytes of the request.
+
+```ts
+import { createTcpClient } from 'mqtt';
+
+const responder = await createTcpClient({
+  host: 'localhost',
+  clientId: 'sensor-7',
+  onMessage(message) {
+    const { responseTopic, correlationData } = message;
+    if (responseTopic === undefined) return;
+    responder.publish(responseTopic, '{"ok":true}', { qos: 1, correlationData }).catch(console.error);
+  },
+}).connect();
+await responder.subscribe('commands/calibrate', { qos: 1 });
+```
+
+The requester compares the `correlationData` of each reply and gives up after a time of its own choice. A missing reply does not mean that the command had no effect. The [reliable service recipe](recipes/reliable-service.md) has a complete requester, and a responder that answers a repeated command without a second effect.
 
 ## Validation
 

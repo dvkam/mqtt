@@ -43,6 +43,8 @@ Change the value for these reasons.
 
 A handler rejection, inbound deadline, or failed PUBACK write retires the connection and preserves its first failure. An excess publication triggers a bounded attempt to send DISCONNECT with reason 0x93 before forcing transport closure. The public error keeps code 0x93 if that report cannot be written. Graceful disconnect stops new deliveries, discards the waiting publications and prevents late PUBACK submission. An already-running handler can finish its own application work. The client cannot cancel that work.
 
+`disconnect()` does not wait for a running handler, because the handler itself may call it. A message whose acknowledgment did not go out arrives again when the session resumes. To make that rare at a planned stop, wait for your handlers and then for one round trip, such as `session.ping()`. The application still has to accept a repeated message.
+
 QoS 1 delivers at least once. The client keeps no record of inbound QoS 1 messages between connections. When a session resumes with `cleanStart: false`, the broker sends again, with DUP set, each message the client has not acknowledged, and the handler receives it again. The application owns durable or idempotent processing and should handle repeat delivery. [Resuming the session](reconnect.md#resuming-the-session) [QoS 2](qos2.md#receive-at-qos-2) describes delivery that happens once.
 
 ## A message without a handler

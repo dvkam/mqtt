@@ -189,6 +189,7 @@ jobs:
           MQTT_TEST_PORT=18883 timeout 15 node "$RUNNER_TEMP/mqtt-consumer/custom-transport.mjs" | tee -a "$GITHUB_STEP_SUMMARY"
           MQTT_PORT=18883 timeout 30 node test/packed/quickstart-check.ts "$RUNNER_TEMP/mqtt-consumer" | tee -a "$GITHUB_STEP_SUMMARY"
           MQTT_PORT=18883 timeout 60 node test/packed/guide-check.ts "$RUNNER_TEMP/mqtt-consumer" | tee -a "$GITHUB_STEP_SUMMARY"
+          MQTT_PORT=18883 timeout 60 node test/packed/reliable-service-check.ts "$RUNNER_TEMP/mqtt-consumer" | tee -a "$GITHUB_STEP_SUMMARY"
           timeout 15 node "$RUNNER_TEMP/mqtt-consumer/first-connection-recovery.mjs" | tee -a "$GITHUB_STEP_SUMMARY"
           MQTT_TEST_PORT=18883 timeout 20 node "$RUNNER_TEMP/mqtt-consumer/will.mjs" | tee -a "$GITHUB_STEP_SUMMARY"
           MQTT_TEST_PORT=18883 timeout 20 node "$RUNNER_TEMP/mqtt-consumer/publish-properties.mjs" | tee -a "$GITHUB_STEP_SUMMARY"

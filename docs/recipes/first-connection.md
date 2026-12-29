@@ -29,7 +29,7 @@ if (isMqttError(error)) {
 | A publication fails with `ERR_MQTT_CAPACITY` and `fatal: false` | The client did not send it. If other publications filled the queue, wait for them to settle or use `wait: true` on a new call. A packet larger than the limit will never fit. Reduce its size or review the [limits](../outgoing-admission.md). |
 | An admitted publication is interrupted | The broker may already have received it. Check the [uncertain publications](../reconnect.md#lost-publications) for QoS 1 and 2 and your application's record before sending again. QoS 0 has no broker acknowledgment. |
 
-The session is one-shot. Repeated calls to the same factory's `connect()` return the original promise, including after rejection. A connection retry also needs a fresh underlying stream for a custom transport. [Browser options](../browser-client.md) · [Custom transport recipe](using-custom-transports.md) · [Publication admission](../outgoing-admission.md)
+A session is one connection, and a factory opens one session. When the session ends, create a new factory or use the [reconnecting client](../reconnect.md). Repeated calls to the same factory's `connect()` return the original promise, including after rejection. A connection retry also needs a fresh underlying stream for a custom transport. [Browser options](../browser-client.md) · [Custom transport recipe](using-custom-transports.md) · [Publication admission](../outgoing-admission.md)
 
 The packed recovery check confirms that capacity rejection happens before a write and that cancellation can interrupt a write after admission. [Packed recovery check](../../test/packed/first-connection-recovery.mjs) · [Public types](../public-types.md) · [Error codes](../errors.md)
 

@@ -8,7 +8,9 @@ import type { RouteChange } from './subscriptionRoutes.js';
 import type { UserProperty } from './wireProperties.js';
 
 export interface SubscriptionLimits {
+  /** Maximum `subscribe()` and `unsubscribe()` calls without an answer. Defaults to 32. */
   maxPendingSubscriptions?: number;
+  /** Maximum sum of their wire sizes. Defaults to 1 MiB. */
   maxPendingSubscriptionBytes?: number;
 }
 

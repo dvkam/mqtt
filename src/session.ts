@@ -86,9 +86,9 @@ export type SubscribeOptions<Bytes extends Uint8Array = Uint8Array> = Subscripti
 export interface DisconnectOptions {
   /** Wait for active QoS 1 and QoS 2 exchanges before writing DISCONNECT. Defaults to true. */
   drain?: boolean;
-  /** Maximum drain time in milliseconds. Defaults to the connection's operation timeout. */
+  /** Maximum drain time in milliseconds. Defaults to `timeoutMs`. */
   drainTimeoutMs?: number;
-  /** 0 is normal disconnection. 4 asks the broker to publish its configured Will. */
+  /** 0 is normal disconnection. 4 asks the broker to publish its configured Will. Defaults to 0. */
   reasonCode?: 0 | 4;
 }
 export type QosOneMessage<Message> = Omit<Message, 'cmd' | 'qos' | 'messageId' | 'dup'> & {
