@@ -103,7 +103,8 @@ test('aborting before the joined TCP write rejects each queued write with the ca
     controller.abort(error);
     for (const outcome of await Promise.all(operations)) expect(outcome).toBe(error);
     await peer.peerClosed;
-    expect(single).toHaveBeenCalledTimes(1);
+    // A PUBACK can wait with them, so the client hands the rest of the turn to the socket before it destroys it.
+    expect(single).toHaveBeenCalledTimes(2);
   } finally {
     writes.mockRestore();
     socket?.destroy();
@@ -167,6 +168,54 @@ test('a burst of packets of every size arrives complete and in call order', asyn
       expect(received.reduce((total, { length }) => total + length, 0)).toBe(expected.length);
     });
     expect(Buffer.concat(received).equals(expected)).toBe(true);
+  } finally {
+    server.close();
+  }
+});
+
+test.each([
+  ['after a turn with several packets', 0],
+  ['behind other packets of its turn', 2],
+])('a handler failure still sends the PUBACK of the message before it %s', async (_name, replies) => {
+  const received: Buffer[] = [];
+  const server = createServer((socket) => {
+    socket.once('data', () => {
+      let delivered = false;
+      socket.on('data', (chunk: ReadonlyBytes) => {
+        received.push(Buffer.from(chunk));
+        if (delivered || !Buffer.concat(received).includes('second')) return;
+        delivered = true;
+        socket.write(deliveries);
+      });
+      socket.on('error', () => {});
+      socket.write(Uint8Array.of(0x20, 3, 0, 0, 0));
+    });
+  }).listen(0, '127.0.0.1');
+  const deliveries = Uint8Array.of(0x32, 6, 0, 1, 97, 0, 1, 0, 0x32, 6, 0, 1, 97, 0, 2, 0);
+  await once(server, 'listening');
+  const address = server.address();
+  if (address === null || typeof address === 'string') throw new Error('Expected a TCP address');
+  let calls = 0;
+  const failed = Promise.withResolvers<undefined>();
+  try {
+    const session = await createTcpClient({
+      host: '127.0.0.1',
+      port: address.port,
+      clientId: 'last-puback',
+      onMessage() {
+        calls++;
+        if (calls === 2) {
+          failed.resolve(undefined);
+          throw new Error('handler failed');
+        }
+        for (let reply = 0; reply < replies; reply++) session.publish('reply', String(reply)).catch(() => {});
+      },
+    }).connect();
+    await Promise.all([session.publish('a', 'first'), session.publish('a', 'second')]);
+    await failed.promise;
+    await vi.waitFor(() => {
+      expect(Buffer.concat(received).subarray(-4)).toEqual(Buffer.of(0x40, 2, 0, 1));
+    });
   } finally {
     server.close();
   }

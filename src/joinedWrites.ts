@@ -3,9 +3,9 @@ import type { ReadonlyBytes } from './util/bytes.js';
 
 /**
  * Joins the packets of one synchronous burst, because each write to a socket costs far more than a small packet. MQTT 5
- * allows several packets in one WebSocket message [MQTT-6.0.0-2]. The first packet leaves at once, so a single one never
- * waits. The rest leave when the caller's turn ends. After a turn with several packets the client expects another one, so
- * the first packet of the next turn waits with the rest.
+ * allows several packets in one WebSocket message [MQTT-6.0.0-2]. The first packet leaves at once, and the rest leave when
+ * the caller's turn ends. After a turn with several packets the client expects another one, so the first packet of the
+ * next turn waits with the rest. A client that writes one packet in each turn never waits.
  *
  * A socket from a custom agent can run application code inside `send`, and that code can publish. Every function
  * therefore updates the state before it sends, so such a packet follows the ones written before it.
