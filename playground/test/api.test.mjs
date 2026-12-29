@@ -199,7 +199,13 @@ await test('every scripted broker interaction works end to end through Playgroun
   assert.equal(playground.retryNow(), false, 'retryNow() returns false while connected');
 
   // Drop with an unacknowledged QoS 1 publish, recover immediately, and observe resubscription and retained Will.
-  const unacked = playground.publish({ topic: 'playground/unacknowledged', payload: 'lost', qos: 1, retain: false, tag: 'order-7' });
+  const unacked = playground.publish({
+    topic: 'playground/unacknowledged',
+    payload: 'lost',
+    qos: 1,
+    retain: false,
+    tag: 'order-7',
+  });
   assert.equal(playground.drop(), true);
   const failedUnacked = await unacked;
   assert.equal(failedUnacked.ok, false);
