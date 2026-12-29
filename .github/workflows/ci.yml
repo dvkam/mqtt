@@ -121,6 +121,18 @@ jobs:
           echo "The ${{ matrix.check }} step of checks (windows-latest) ended as '${OUTCOME:-not run}'."
           test "$OUTCOME" = success
 
+  session-file-macos:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+      - uses: pnpm/action-setup@v6
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test --maxWorkers=2 test/session-file.test.ts test/session-store.test.ts
+
   packed-consumer:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
@@ -151,7 +163,7 @@ jobs:
         run: |
           consumer="$RUNNER_TEMP/mqtt-consumer"
           mkdir "$consumer"
-          cp test/packed/{consumer.ts,tsconfig.json,browser.mjs,broker.mjs,custom-transport.mjs,first-connection-recovery.mjs,native-websocket.mjs,publish-properties.mjs,qos2.mjs,reconnect.mjs,server-keep-alive.mjs,session-resume.mjs,websocket-browser.mjs,tcp-only-check.mjs,will.mjs,will-scenario.mjs} "$consumer/"
+          cp test/packed/{consumer.ts,tsconfig.json,browser.mjs,broker.mjs,custom-transport.mjs,first-connection-recovery.mjs,native-websocket.mjs,publish-properties.mjs,qos2.mjs,reconnect.mjs,server-keep-alive.mjs,session-file.mjs,session-resume.mjs,websocket-browser.mjs,tcp-only-check.mjs,will.mjs,will-scenario.mjs} "$consumer/"
           printf '{"private":true,"type":"module"}\n' > "$consumer/package.json"
           npm install --prefix "$consumer" --engine-strict --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP"/mqtt-artifact/*.tgz "@types/node@$(node -p "require('./package.json').devDependencies['@types/node']")"
           (cd "$consumer" && node tcp-only-check.mjs) | tee -a "$GITHUB_STEP_SUMMARY"
@@ -182,6 +194,7 @@ jobs:
           MQTT_TEST_PORT=18883 timeout 20 node "$RUNNER_TEMP/mqtt-consumer/publish-properties.mjs" | tee -a "$GITHUB_STEP_SUMMARY"
           MQTT_TEST_PORT=18883 timeout 20 node "$RUNNER_TEMP/mqtt-consumer/reconnect.mjs" | tee -a "$GITHUB_STEP_SUMMARY"
           MQTT_TEST_PORT=18883 timeout 20 node "$RUNNER_TEMP/mqtt-consumer/session-resume.mjs" | tee -a "$GITHUB_STEP_SUMMARY"
+          MQTT_TEST_PORT=18883 timeout 45 node "$RUNNER_TEMP/mqtt-consumer/session-file.mjs" | tee -a "$GITHUB_STEP_SUMMARY"
           MQTT_TEST_PORT=18883 timeout 30 node "$RUNNER_TEMP/mqtt-consumer/qos2.mjs" | tee -a "$GITHUB_STEP_SUMMARY"
           MQTT_PORT=18883 timeout 120 node test/bench/performance-gate.ts | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Bundle the portable browser import

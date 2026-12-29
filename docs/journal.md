@@ -1,6 +1,6 @@
 # Session journal
 
-Status: not available yet. A session state that survives a process restart is [#14](https://github.com/dvkam/mqtt/issues/14). So far the repository holds two parts of it. The byte format of the journal and its recovery rules are in `src/journalFormat.ts`. The interface between the client and a store that makes its changes durable is in `src/sessionState.ts`, and the client waits for such a store where the section below says. No entry point exports either, nothing reads or writes a file yet, and no client option refers to a journal. Until the rest lands, the session state lives in memory. [Resuming the session](reconnect.md#resuming-the-session)
+The [Node session file](session-file.md) uses SQLite and the store contract below. The byte format in `src/journalFormat.ts` was an earlier design. The package omits it.
 
 ## The client and its store
 

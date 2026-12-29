@@ -226,7 +226,11 @@ test.each([
     { sessionExpiryInterval: 2 ** 32 },
     'MQTT sessionExpiryInterval must be an integer from 0 to 4294967295',
   ],
-  ['a sessionState from elsewhere', { sessionState: { inFlight: [] } }, 'MQTT sessionState must come from createSessionState()'],
+  [
+    'a sessionState from elsewhere',
+    { sessionState: { inFlight: [] } },
+    'MQTT sessionState must come from createSessionState() or openSessionFile()',
+  ],
   ['Clean Start false without a sessionState', { cleanStart: false }, 'MQTT cleanStart false needs a sessionState'],
   ['an adoptBrokerSession that is not a boolean', { adoptBrokerSession: 1 }, 'MQTT adoptBrokerSession must be a boolean'],
 ])('rejects %s before the transport opens', async (_name, invalid: Readonly<Record<string, unknown>>, message) => {

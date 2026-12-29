@@ -13,20 +13,23 @@ import type {
   UncertainPublication,
 } from './session.js';
 import { subscriptionFlagsProblem, type SubscriptionFlags } from './subscriptionFlags.js';
-import { bindSessionState, isSessionExpiryInterval, type SessionState } from './sessionState.js';
+import {
+  bindSessionState,
+  isSessionExpiryInterval,
+  sessionBinding,
+  type SessionEvents,
+  type SessionState,
+} from './sessionState.js';
 
 /** The factory options that `createReconnectingClient` reads, or replaces with its own on each attempt. */
 export interface Reconnectable {
   /** With `resume`, later attempts use the identifier the broker assigned to an empty one. */
   clientId?: string;
   /**
-   * The Clean Start flag of each attempt. With `resume`, the attempts use it until a session connected. Later attempts
-   * send false, and true again after `resetSession()`. With `resume` and false, the client asks the broker to continue a
-   * session that an earlier process left. Its state does not hold that session, so it stops with reason `fatal` and
-   * `ERR_MQTT_SESSION_MISSING` when the broker keeps one, unless `adoptBrokerSession` is set. It never replaces a broker
-   * session that the application asked it to continue. A CONNACK of the first CONNECT that is lost leaves such a session
-   * at the broker, so the client then stops too. Set false together with `adoptBrokerSession` unless that stop is
-   * wanted. Without `resume`, false needs a `sessionState`.
+   * Defaults to false with a session file and true otherwise. With `resume`, the attempts use this flag until a session
+   * connects. Later attempts send false, and true again after `resetSession()`. Without `resume`, false needs a
+   * `sessionState`. If the broker resumes a session the state does not hold, the client stops with reason `fatal` and
+   * `ERR_MQTT_SESSION_MISSING` unless `adoptBrokerSession` is set. This can happen when the first CONNACK was lost.
    */
   cleanStart?: boolean;
   /**
@@ -34,7 +37,7 @@ export interface Reconnectable {
    * the session after a connection ends.
    */
   sessionExpiryInterval?: number;
-  /** With `resume`, the client replaces it with its own session state, which every attempt shares. */
+  /** With `resume`, the client uses a supplied session file or creates its own state in memory for all attempts. */
   sessionState?: SessionState;
   /** Called with every session end of every attempt, after the reconnecting client has handled that end. */
   onSessionEnd?: SessionEndObserver;
@@ -355,9 +358,9 @@ type AttemptOptions<Options> = {
  * can infer the message type of an inline handler.
  *
  * After a CONNACK, the client makes `subscriptions` unless it knows that the session already holds them. A QoS 1 or
- * QoS 2 publication that was in flight when a session ended is reported in the next `connected` event. Without
- * `resume`, the client never sends it again. With `resume`, a session the broker resumed
- * continues its exchange with its Packet Identifier. Throws `ERR_MQTT_INVALID_ARGUMENT` at once when an option in `reconnect` is
+ * QoS 2 publication that was in flight when a session ended is reported in the next `connected` event. A session
+ * that the broker resumes with the same state continues its exchange with its Packet Identifier. Without `resume`,
+ * only the factory options can supply that state. Throws `ERR_MQTT_INVALID_ARGUMENT` at once when an option in `reconnect` is
  * invalid, or when `resume` is set and `options` has no `sessionExpiryInterval` from 1 to 4,294,967,295.
  */
 export function createReconnectingClient<Options extends Reconnectable, Bytes extends Uint8Array = Uint8Array>(
@@ -411,8 +414,7 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
   let dropped: UncertainPublication[] = [];
   // PUBACK events of a resumed session, held until its connected event or its end.
   let held: ReconnectEvent<Bytes>[] | undefined;
-  // Whether the client knows that the broker session holds the subscriptions. No other state records it, so a journal for
-  // #14 can store this one value with the session.
+  // A file keeps the highest delivery QoS, but only this client knows which subscriptions succeeded.
   let subscribed = false;
 
   // A function, so a check after an await reads the state instead of the type narrowed before it.
@@ -428,18 +430,19 @@ export function createReconnectingClient<Options extends Reconnectable, Bytes ex
     for (const event of events ?? []) report(event);
   };
 
-  const shared = resume
-    ? bindSessionState({
-        dropped(publications) {
-          for (const publication of publications) dropped.push(publication);
-        },
-        resent(kind, topic, messageId, reasonCode) {
-          const event: ReconnectEvent<Bytes> = { kind, topic, messageId, reasonCode };
-          if (held === undefined) report(event);
-          else held.push(event);
-        },
-      })
-    : undefined;
+  const events: SessionEvents = {
+    dropped(publications) {
+      for (const publication of publications) dropped.push(publication);
+    },
+    resent(kind, topic, messageId, reasonCode) {
+      const event: ReconnectEvent<Bytes> = { kind, topic, messageId, reasonCode };
+      if (held === undefined) report(event);
+      else held.push(event);
+    },
+  };
+  const supplied = resume ? sessionBinding(options.sessionState) : undefined;
+  supplied?.file?.attach(events);
+  const shared = resume ? (supplied?.file ? supplied : bindSessionState(events)) : undefined;
 
   const stop = (reason: StopReason, error: Readonly<Error>): void => {
     if (stopped()) return;

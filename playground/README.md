@@ -7,7 +7,7 @@ Use this page to try the packed client in either mode.
 
 For a broker that requires a login, use the user name and password fields. The client does not support [enhanced authentication](../docs/connack-agreement.md).
 
-The `mqtt` client library also supports session `resume`, as [the reconnect guide](../docs/reconnect.md#resuming-the-session) describes. This page does not use it, so each connection starts a new session. An automatic reconnect restores the filters. An explicit disconnect clears them. The page requests no Session Expiry Interval. If the broker sets a positive interval, the Reconnect panel reports that the client keeps the session in memory. The page checks `session.sessionState !== undefined` because the property exists even when the client has no state to keep. The page never writes the state to browser storage.
+The `mqtt` client library also supports session `resume`, as [the reconnect guide](../docs/reconnect.md#resuming-the-session) describes. This page does not use it, so each connection starts a new session. An automatic reconnect restores the filters. An explicit disconnect clears them. The page requests no Session Expiry Interval. If the broker sets a positive interval, the Reconnect panel reports that the client keeps the session in memory. The page checks `session.sessionState !== undefined` because the property exists even when the client has no state to keep. The page never writes the state to browser storage. [Session files](../docs/session-file.md) use Node and are unavailable in the playground.
 
 ## Panels
 

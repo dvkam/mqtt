@@ -74,8 +74,9 @@ export interface SessionOptions {
   /**
    * The CONNECT Clean Start flag. True asks the broker to discard any session it keeps for the client identifier and start
    * a new one. False asks it to resume that session, and the CONNACK Session Present flag in `connection.sessionPresent`
-   * says whether it did. Defaults to true. False needs a `sessionState`, and `connect()` rejects with
-   * `ERR_MQTT_INVALID_ARGUMENT` when that session can hold a subscription at a QoS that the client has no handler for.
+   * says whether it did. Defaults to false for a session file and true otherwise. False needs a `sessionState`.
+   * The call rejects with `ERR_MQTT_INVALID_ARGUMENT` when that session can hold a subscription at a QoS that the
+   * client has no handler for.
    * While the state holds no session, false also needs a `sessionExpiryInterval` above 0 or `adoptBrokerSession`,
    * because the broker would end a session it keeps when a connection without an interval closes.
    */
@@ -89,8 +90,8 @@ export interface SessionOptions {
   sessionExpiryInterval?: number;
   /**
    * The QoS 1 and QoS 2 exchanges that a connection did not finish, kept for the next connection of the same session.
-   * Pass a state from `createSessionState()` or a previous connection. Without one, a positive effective Session
-   * Expiry Interval makes the client create a state in memory and expose it on the factory and session. A connection
+   * Pass a state from `createSessionState()`, `openSessionFile()` or a previous connection. Without one, a positive
+   * effective Session Expiry Interval makes the client create a state in memory and expose it on the factory and session. A connection
    * with Clean Start false that the broker answers with Session Present true continues the exchanges before any new
    * publication. The state also records whether the
    * broker can deliver to the session at QoS 1 or QoS 2. A connection with Clean Start false then needs `onMessage`, and
@@ -138,19 +139,20 @@ function captureSessionOptions(
   adoptBrokerSession: boolean;
 }> {
   const {
-    cleanStart = true,
+    cleanStart: requested,
     sessionExpiryInterval,
     sessionState,
     adoptBrokerSession = false,
   }: Readonly<Partial<Record<keyof SessionOptions, unknown>>> = options;
+  const binding = sessionBinding(sessionState);
+  const cleanStart = requested === undefined ? binding?.file === undefined : requested;
   if (typeof cleanStart !== 'boolean') throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT cleanStart must be a boolean');
   if (typeof adoptBrokerSession !== 'boolean')
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT adoptBrokerSession must be a boolean');
   if (sessionExpiryInterval !== undefined && !isSessionExpiryInterval(sessionExpiryInterval, 0))
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT sessionExpiryInterval must be an integer from 0 to 4294967295');
-  const binding = sessionBinding(sessionState);
   if (sessionState !== undefined && binding === undefined)
-    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT sessionState must come from createSessionState()');
+    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT sessionState must come from createSessionState() or openSessionFile()');
   // MQTT-3.2.2-4: a client without session state must close on Session Present true, so Clean Start false needs one.
   if (!cleanStart && binding === undefined)
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT cleanStart false needs a sessionState');

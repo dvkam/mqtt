@@ -9,6 +9,8 @@ mqtt/browser types = ./dist/browser.d.ts
 mqtt/browser import = ./dist/browser.js
 mqtt/ws types = ./dist/ws.d.ts
 mqtt/ws import = ./dist/ws.js
+mqtt/session-file types = ./dist/sessionFileEntry.d.ts
+mqtt/session-file import = ./dist/sessionFileEntry.js
 
 ## Exports
 mqtt ByteClientOptions
@@ -157,6 +159,8 @@ mqtt/portable createReconnectingClient
 mqtt/portable createSessionState
 mqtt/portable createTransportClient
 mqtt/portable isMqttError
+mqtt/session-file SessionFile
+mqtt/session-file openSessionFile
 mqtt/ws ConnectionInfo
 mqtt/ws MessageHandler
 mqtt/ws PublishResult
@@ -388,7 +392,7 @@ export interface PublishMessage<Bytes extends Uint8Array = Uint8Array> extends M
 
 ## mqttError.d.ts
 import type { UserProperty } from './codec.js';
-export type MqttErrorCode = 'ERR_MQTT_CAPACITY' | 'ERR_MQTT_RECEIVE_LIMIT' | 'ERR_MQTT_TIMEOUT' | 'ERR_MQTT_REFUSED' | 'ERR_MQTT_PROTOCOL' | 'ERR_MQTT_BROKER_DISCONNECT' | 'ERR_MQTT_CLOSING' | 'ERR_MQTT_TRANSPORT' | 'ERR_MQTT_ABORTED' | 'ERR_MQTT_INVALID_ARGUMENT' | 'ERR_MQTT_SESSION_CONFLICT' | 'ERR_MQTT_SESSION_MISSING';
+export type MqttErrorCode = 'ERR_MQTT_CAPACITY' | 'ERR_MQTT_RECEIVE_LIMIT' | 'ERR_MQTT_TIMEOUT' | 'ERR_MQTT_REFUSED' | 'ERR_MQTT_PROTOCOL' | 'ERR_MQTT_BROKER_DISCONNECT' | 'ERR_MQTT_CLOSING' | 'ERR_MQTT_TRANSPORT' | 'ERR_MQTT_ABORTED' | 'ERR_MQTT_INVALID_ARGUMENT' | 'ERR_MQTT_SESSION_CONFLICT' | 'ERR_MQTT_SESSION_MISSING' | 'ERR_MQTT_SESSION_IN_USE' | 'ERR_MQTT_SESSION_STORE';
 export interface MqttErrorDetails {
     readonly fatal?: boolean;
     readonly reasonCode?: number;
@@ -724,6 +728,19 @@ export interface UnsubscribeResult {
     readonly reasonCode: 0 | 17;
     readonly reasonString?: string;
 }
+
+## sessionFile.d.ts
+import { type SessionState } from './sessionState.js';
+export interface SessionFile extends SessionState, AsyncDisposable {
+    readonly created: boolean;
+    readonly firstConnectPending: string | undefined;
+    close(): Promise<void>;
+}
+export declare function openSessionFile(path: string): Promise<SessionFile>;
+
+## sessionFileEntry.d.ts
+export { openSessionFile } from './sessionFile.js';
+export { type SessionFile } from './sessionFile.js';
 
 ## sessionState.d.ts
 import type { UncertainPublication } from './session.js';

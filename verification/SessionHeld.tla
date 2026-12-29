@@ -5,7 +5,8 @@
 \* Source: src/sessionState.ts (bindSessionState, claim, resume, drop, owner, requiresCleanStart, release)
 \* Source: src/transportCore.ts (captureSessionOptions, writeConnect, adoptBrokerSession)
 \* Source: src/portable.ts (receiveConnack)
-\* Tests: test/session-resume.test.ts, test/session-store.test.ts
+\* Source: src/sessionFile.ts (beforeConnect, release)
+\* Tests: test/session-resume.test.ts, test/session-store.test.ts, test/session-file.test.ts
 \* Mapping: Connect is one connection. Its c is the accepted Client Identifier, including an assigned one.
 \* A supplied state checks the owner in claim before the transport opens. With a positive effective interval and
 \* no supplied state, receiveConnack claims a new state with owner "none" for a Clean Start under c.
@@ -18,6 +19,8 @@
 \* Unanswered is a Clean Start that reached the writer while the state held a session. The broker may have replaced
 \* that session. Only the model knows whether it did (stale). blocked is requiresCleanStart after release. A local
 \* failure before the write or a refused CONNACK leaves the state unchanged, even after an earlier lost reply.
+\* A session file records the attempt before the write. A process death in that gap maps to Unanswered(c, FALSE).
+\* If the process lives to see a local failure before the write, release restores the previous mark.
 \* Not modeled: A second program that connects under the same Client Identifier while the state holds the session,
 \* which the client cannot see. The lease that claim returns, with one connection at a time, the session epoch, and
 \* the rule that a lease which was released or dropped changes nothing. test/session-store-conformance.ts states

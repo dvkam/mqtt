@@ -2,22 +2,46 @@ import { resolve } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { MqttError } from './mqttError.js';
 import { capturePublication } from './publication.js';
-import { bindSessionState, registerSessionBinding, type SessionBinding, type SessionLease } from './sessionState.js';
+import {
+  bindSessionState,
+  registerSessionBinding,
+  type SessionBinding,
+  type SessionEvents,
+  type SessionState,
+  type SessionLease,
+} from './sessionState.js';
 import type { Batch, Change, Reply, Snapshot } from './sessionFileWorker.js';
 import type { ReadonlyDeep } from './util/bytes.js';
 import { validateMqttString, validateTopicName } from './util/validateTopic.js';
 import { encodePacket, PacketDecoder } from './wireCodec.js';
 
-class SessionFileError extends Error {
-  readonly code: 'ERR_MQTT_SESSION_STORE' | 'ERR_MQTT_SESSION_IN_USE';
-  constructor(cause: unknown, busy = false) {
-    super(busy ? 'MQTT session file already in use' : 'MQTT session file failed', { cause });
-    this.code = busy ? 'ERR_MQTT_SESSION_IN_USE' : 'ERR_MQTT_SESSION_STORE';
-  }
+function fileError(path: string, cause: unknown, busy = false): MqttError {
+  const reason = cause instanceof Error ? cause.message : String(cause);
+  return new MqttError(
+    busy ? 'ERR_MQTT_SESSION_IN_USE' : 'ERR_MQTT_SESSION_STORE',
+    'MQTT session file ' + path + (busy ? ' is in use: ' : ': ') + reason,
+    { cause },
+  );
+}
+
+/** A session state held in a local SQLite file. Close it after disconnecting the client. */
+export interface SessionFile extends SessionState, AsyncDisposable {
+  /** True when this open created the database. */
+  readonly created: boolean;
+  /** At open, the Client Identifier of a first CONNECT without an accepted CONNACK. */
+  readonly firstConnectPending: string | undefined;
+  /** Wait for pending commits and release the file. Rejects while a client uses it. Once closing starts, every call returns the same promise. */
+  close(): Promise<void>;
+}
+
+/** Open one file for one broker, tenant and Client Identifier. The worker keeps Node running until close. */
+export async function openSessionFile(path: string): Promise<SessionFile> {
+  const store = await openSessionStore(path);
+  return store.binding.state;
 }
 
 export interface SessionFileStore {
-  readonly binding: SessionBinding;
+  readonly binding: SessionBinding & { readonly state: SessionFile };
   readonly created: boolean;
   /** A CONNECT attempt is not evidence that the broker created a session for this file. */
   readonly firstConnectPending: string | undefined;
@@ -31,10 +55,14 @@ export interface SessionFileStore {
 
 const maximumPacketSize = 268435460;
 
-function restore({ client, qos, pending, exchanges, delivered }: ReadonlyDeep<Snapshot>): SessionBinding {
-  const memory = bindSessionState();
+function restore(
+  path: string,
+  { client, qos, pending, exchanges, delivered }: ReadonlyDeep<Snapshot>,
+  events: Readonly<SessionEvents>,
+): SessionBinding {
+  const memory = bindSessionState(events);
   if (client === null) return memory;
-  if (!validateMqttString(client)) throw new SessionFileError('Invalid Client Identifier');
+  if (!validateMqttString(client)) throw fileError(path, 'Invalid Client Identifier');
   const lease = memory.claim(client);
   if (lease instanceof MqttError) throw lease;
   // Replay into a new state. The real CONNACK on the next connection checks its limits against these publications.
@@ -55,11 +83,13 @@ function restore({ client, qos, pending, exchanges, delivered }: ReadonlyDeep<Sn
     },
     false,
   );
+  // The broker can still use the previous process's Subscription Identifiers and subscriptions without one.
+  lease.routes.adopt();
   lease.setCleanStartPending(pending);
   // No SUBACK from the old process can lower its last unanswered request.
   lease.granted(qos);
   for (const { id, topic, packet } of exchanges) {
-    if (!validateTopicName(topic)) throw new SessionFileError('Invalid stored topic');
+    if (!validateTopicName(topic)) throw fileError(path, 'Invalid stored topic');
     if (packet === null) {
       lease.record(capturePublication(topic, '', undefined, true, 0, maximumPacketSize, 2), id);
       lease.received(id, 0, false);
@@ -77,7 +107,7 @@ function restore({ client, qos, pending, exchanges, delivered }: ReadonlyDeep<Sn
       publish.messageId !== id ||
       publish.dup === true
     )
-      throw new SessionFileError('Invalid stored PUBLISH');
+      throw fileError(path, 'Invalid stored PUBLISH');
     lease.record(capturePublication(topic, publish.payload, publish, true, maximumPacketSize, maximumPacketSize, publish.qos), id);
   }
   for (const id of delivered) lease.inbound.delivered(id, lease.inbound.begin(id));
@@ -91,25 +121,51 @@ interface Journal {
   readonly unavailable: (clientId: string) => MqttError | undefined;
 }
 
-function bind(memory: SessionBinding, { note, commit, unavailable }: Journal): SessionBinding {
+function bind(
+  memory: SessionBinding,
+  { note, commit, unavailable }: Journal,
+  state: Readonly<SessionFile>,
+  beginFirstConnect: SessionFileStore['beginFirstConnect'],
+  attach: (events: Readonly<SessionEvents>) => void,
+  detach: () => void,
+): { binding: SessionFileStore['binding']; inUse: () => boolean } {
   let current: SessionLease | undefined;
-  const binding: SessionBinding = {
+  const binding = {
     ...memory,
+    state,
+    file: { attach },
+    detach,
     drop() {
       current = undefined;
       note({ kind: 'clear' });
       return memory.drop();
     },
     claim(clientId, cleanStart) {
+      if (clientId === '') return new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT sessionState needs a clientId');
       const lease = unavailable(clientId) ?? memory.claim(clientId, cleanStart);
       if (lease instanceof MqttError) return lease;
       current = lease;
       const { inbound } = lease;
+      let prepared = false;
       return {
         ...lease,
+        state,
         commit,
+        async beforeConnect() {
+          if (!memory.holdsSession()) {
+            await beginFirstConnect(clientId);
+            return;
+          }
+          if (cleanStart === true) {
+            // A crash from here on can lose the answer. Only the transport knows when it actually starts the write.
+            prepared = true;
+            note({ kind: 'pending', pending: true });
+          }
+          await commit();
+        },
         setCleanStartPending(pending) {
           if (current !== lease) return;
+          prepared = false;
           lease.setCleanStartPending(pending);
           if (memory.holdsSession()) note({ kind: 'pending', pending: pending || memory.requiresCleanStart() });
         },
@@ -173,15 +229,19 @@ function bind(memory: SessionBinding, { note, commit, unavailable }: Journal): S
           note({ kind: 'subscription' });
         },
         release(): Promise<void> | undefined {
-          if (current === lease) current = undefined;
+          if (current === lease) {
+            current = undefined;
+            // A timeout or local refusal before the write leaves any earlier unanswered Clean Start in effect.
+            if (prepared) note({ kind: 'pending', pending: memory.requiresCleanStart() });
+          }
           void lease.release();
           return commit();
         },
       };
     },
-  };
+  } satisfies SessionBinding;
   registerSessionBinding(binding);
-  return binding;
+  return { binding, inUse: () => current !== undefined };
 }
 
 function workerArguments(): string[] {
@@ -199,10 +259,17 @@ function workerArguments(): string[] {
 }
 
 export async function openSessionStore(path: string): Promise<SessionFileStore> {
+  if (typeof path !== 'string' || path === '' || path.includes('\0'))
+    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Expected a non-empty MQTT session file path without NUL');
   const options = { workerData: resolve(path), execArgv: workerArguments() };
-  const worker = import.meta.url.endsWith('.ts')
-    ? new Worker(new URL('./sessionFileWorker.ts', import.meta.url), options)
-    : new Worker(new URL('./sessionFileWorker.js', import.meta.url), options);
+  let worker: Worker;
+  try {
+    worker = import.meta.url.endsWith('.ts')
+      ? new Worker(new URL('./sessionFileWorker.ts', import.meta.url), options)
+      : new Worker(new URL('./sessionFileWorker.js', import.meta.url), options);
+  } catch (error) {
+    throw fileError(path, error);
+  }
   let ready: PromiseWithResolvers<ReadonlyDeep<Snapshot>> | undefined = Promise.withResolvers<ReadonlyDeep<Snapshot>>();
   const exited = Promise.withResolvers<void>();
   let failure: Readonly<Error> | undefined;
@@ -236,7 +303,7 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
     try {
       worker.postMessage(batch, transfer);
     } catch (error) {
-      fail(new SessionFileError(error));
+      fail(fileError(path, error));
     }
   };
   worker.on('message', (reply: ReadonlyDeep<Reply>) => {
@@ -244,14 +311,14 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
       running?.resolve();
       running = undefined;
       start();
-    } else if ('error' in reply) fail(new SessionFileError(reply.error, reply.busy));
+    } else if ('error' in reply) fail(fileError(path, reply.error, reply.busy));
     else ready?.resolve(reply);
   });
   worker.on('error', (error) => {
-    fail(new SessionFileError(error));
+    fail(fileError(path, error));
   });
   worker.on('exit', (code) => {
-    if (!closing || running || waiting) fail(new SessionFileError('Unexpected worker exit ' + String(code)));
+    if (!closing || running || waiting) fail(fileError(path, 'Unexpected worker exit ' + String(code)));
     exited.resolve();
   });
   const shutdown = async (): Promise<void> => {
@@ -268,23 +335,35 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
   });
   ready = undefined;
   let first = snapshot.first;
+  let observer: Readonly<SessionEvents> | undefined;
   let memory: SessionBinding;
   try {
-    if (first !== null && (first === '' || !validateMqttString(first)))
-      throw new SessionFileError('Invalid first CONNECT identifier');
-    memory = restore(snapshot);
+    if (first !== null && (first === '' || !validateMqttString(first))) throw fileError(path, 'Invalid first CONNECT identifier');
+    memory = restore(path, snapshot, {
+      dropped(publications) {
+        observer?.dropped(publications);
+      },
+      resent(kind, topic, messageId, reasonCode) {
+        observer?.resent(kind, topic, messageId, reasonCode);
+      },
+    });
   } catch (error) {
     await shutdown();
-    throw new SessionFileError(error);
+    if (error instanceof MqttError && error.code === 'ERR_MQTT_SESSION_STORE') throw error;
+    throw fileError(path, error);
   }
   pending = snapshot.pending;
   const journal: Journal = {
-    unavailable: (clientId) =>
-      first !== null && first !== clientId
-        ? new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT session file has an unanswered CONNECT with another Client Identifier')
-        : failure || closing
-          ? new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT session file is unavailable', { cause: failure })
-          : undefined,
+    unavailable(clientId) {
+      if (closing) return new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT session file is closed: ' + path);
+      if (failure) return failure instanceof MqttError ? failure : fileError(path, failure);
+      if (first !== null && first !== clientId)
+        return new MqttError(
+          'ERR_MQTT_INVALID_ARGUMENT',
+          'MQTT session file ' + path + ' has an unanswered CONNECT with another Client Identifier',
+        );
+      return undefined;
+    },
     note(change) {
       dirty = true;
       if (failure || closing) return;
@@ -300,7 +379,7 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
     commit(): Promise<void> | undefined {
       if (failure) return Promise.reject(failure);
       if (!dirty) return running?.promise;
-      if (closing) return Promise.reject(new SessionFileError('Closed MQTT session file'));
+      if (closing) return Promise.reject(fileError(path, 'Closed MQTT session file'));
       if (!waiting) {
         waiting = Promise.withResolvers<void>();
         // Collect the changes of this turn. A running batch starts its successor when SQLite acknowledges it.
@@ -309,22 +388,58 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
       return waiting.promise;
     },
   };
-  return {
-    binding: bind(memory, journal),
+  const beginFirstConnect = async (clientId: string): Promise<void> => {
+    const error = journal.unavailable(clientId);
+    if (error) throw error;
+    if (clientId === '' || !validateMqttString(clientId))
+      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT Client Identifier');
+    if (memory.holdsSession()) return;
+    if (first === null) {
+      first = clientId;
+      dirty = true;
+    }
+    await journal.commit();
+  };
+  let closed: Promise<void> | undefined;
+  // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost developer experience. An async close would wrap the shared promise. Callers could no longer compare the promises of close and async disposal as 'a session file has one owner until close' does in test/session-file.test.ts.
+  const close = (): Promise<void> => {
+    if (closed) return closed;
+    if (observer || inUse())
+      return Promise.reject(new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Disconnect before closing MQTT session file ' + path));
+    closed = shutdown();
+    return closed;
+  };
+  const state = Object.freeze({
+    ...memory.state,
+    get clientId() {
+      return memory.state.clientId;
+    },
+    get inFlight() {
+      return memory.state.inFlight;
+    },
     created: snapshot.created,
     firstConnectPending: snapshot.first ?? undefined,
-    async beginFirstConnect(clientId) {
-      const error = journal.unavailable(clientId);
-      if (error) throw error;
-      if (clientId === '' || !validateMqttString(clientId))
-        throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT Client Identifier');
-      if (memory.holdsSession()) return;
-      if (first === null) {
-        first = clientId;
-        dirty = true;
-      }
-      await journal.commit();
+    close,
+    [Symbol.asyncDispose]: close,
+  });
+  const { binding, inUse } = bind(
+    memory,
+    journal,
+    state,
+    beginFirstConnect,
+    (events) => {
+      if (observer || inUse()) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT session file already has a client: ' + path);
+      observer = events;
     },
+    () => {
+      observer = undefined;
+    },
+  );
+  return {
+    binding,
+    created: state.created,
+    firstConnectPending: state.firstConnectPending,
+    beginFirstConnect,
     batches: () => batches,
     async idle() {
       await (waiting ?? running)?.promise;

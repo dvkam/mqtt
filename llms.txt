@@ -29,6 +29,7 @@ There is no `connect()` export. Create a factory with `createTcpClient` from `mq
 - [QoS 2 publishing and delivery](docs/qos2.md): both directions
 - [Handlers for one subscription](docs/subscription-handlers.md): a handler for each topic filter
 - [Bounded concurrent subscriptions](docs/concurrent-subscriptions.md): subscription options, limits and results
+- [Resume a session after a process restart](docs/session-file.md) with `openSessionFile` from `mqtt/session-file`
 - [Reconnecting](docs/reconnect.md): retries, restored subscriptions and resuming the MQTT session
 - [Will messages](docs/will-message.md): a message the broker sends when the connection is lost
 - [Connection and operation deadlines](docs/deadlines.md): timeouts and Keep Alive
@@ -58,7 +59,7 @@ There is no `connect()` export. Create a factory with `createTcpClient` from `mq
 - [Transport and session ownership](docs/transport-ownership.md): which module owns each resource
 - [Authentication and assigned identity agreement](docs/connack-agreement.md): checks on CONNACK
 - [Property decoding](docs/property-decoding.md): how packets are checked while they are read
-- [Session journal](docs/journal.md): planned storage for a process restart
+- [Session journal](docs/journal.md) for the store contract and the earlier journal design
 - [Type policy](docs/type-policy.md): compiler-backed rules for this repository
 - [Test fixture layout](docs/test-fixture-layout.md): where test code lives
 - [Base decision and extraction check](docs/base-decision.md): why this repository continues an existing fork
