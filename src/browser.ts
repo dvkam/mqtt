@@ -15,6 +15,7 @@ export type {
   QosTwoMessage,
   SessionEnd,
   SessionEndObserver,
+  SessionStatus,
   SubscribeOptions,
   SubscribeResult,
   MessageHandler,
@@ -30,8 +31,10 @@ export type { SessionOptions } from './transportCore.js';
 export type {
   Reconnectable,
   ReconnectEvent,
+  ReconnectFailure,
   ReconnectingClient,
   ReconnectOptions,
+  ReconnectStatus,
   SubscriptionIntent,
   SubscriptionRestore,
 } from './reconnect.js';

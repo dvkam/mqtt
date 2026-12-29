@@ -16,6 +16,7 @@ import type {
   QosTwoMessage,
   SessionEnd,
   SessionEndObserver,
+  SessionStatus,
   SubscribeOptions,
   SubscribeResult,
   MessageHandler,
@@ -1662,6 +1663,22 @@ class PortableClient<Bytes extends Uint8Array> {
     return closing;
   }
 
+  status(): SessionStatus {
+    const { failure, closing } = this;
+    const live = failure === undefined;
+    return Object.freeze({
+      state: live ? (closing === undefined ? 'active' : 'closing') : 'ended',
+      publishing: Object.freeze({
+        ...(live ? this.publications.status : { pending: 0, pendingBytes: 0, waiting: 0, waitingBytes: 0 }),
+        activeExchanges: live ? (this.outbound?.activeCount ?? 0) : 0,
+      }),
+      receiving: Object.freeze({
+        receiveMaximumUsed: live ? this.inboundOutstanding : 0,
+        queued: live ? (this.delivery?.queued ?? this.inboundQueue.size) : 0,
+      }),
+    });
+  }
+
   async abort(error: Readonly<Error>, disconnectReason?: number): Promise<void> {
     this.forcedClose ??= Promise.resolve().then(async () => {
       if (disconnectReason !== undefined) await this.reportProtocolError(disconnectReason);
@@ -1945,6 +1962,7 @@ export async function connectPortable<Bytes extends Uint8Array = Uint8Array>(
     publish: client.publish.bind(client),
     reauthenticate: client.reauthenticate.bind(client),
     ping: client.ping.bind(client),
+    status: client.status.bind(client),
     disconnect: client.disconnect.bind(client),
   };
   Object.defineProperty(session, 'connection', { value: connection, enumerable: true, writable: false, configurable: false });

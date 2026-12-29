@@ -961,17 +961,19 @@ test('an abort listener that fulfills with a factory in the same turn opens no c
   const peer = broker();
   let opened = 0;
   const client = createReconnectingClient(
-    async (options) =>
-      new Promise<ClientFactory>((resolve) => {
-        options.signal.addEventListener('abort', () => {
-          resolve({
-            async connect() {
-              opened++;
-              return createTransportClient(peer.transport, options).connect();
-            },
-          });
+    (options): ClientFactory | Promise<ClientFactory> => {
+      // An async function would settle its promise some microtasks later, after the abort of the client.
+      const late = Promise.withResolvers<ClientFactory>();
+      options.signal.addEventListener('abort', () => {
+        late.resolve({
+          async connect() {
+            opened++;
+            return createTransportClient(peer.transport, options).connect();
+          },
         });
-      }),
+      });
+      return late.promise;
+    },
     { clientId: 'reconnect' },
     { createTimeoutMs: 10, maxAttempts: 1 },
   );

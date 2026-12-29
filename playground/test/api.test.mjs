@@ -49,6 +49,8 @@ await test('every form field setter updates state and persists only nonsecret fi
   assert.equal(playground.getState().controls.disconnectDisabled, true);
   assert.equal(playground.getState().controls.dropDisabled, true);
   assert.equal(playground.getState().controls.retryNowDisabled, true);
+  assert.equal(playground.getState().controls.clientStatusDisabled, true);
+  assert.equal(playground.clientStatus(), undefined);
 
   playground.setMode('broker');
   playground.setUrl('ws://127.0.0.1:19999');
@@ -212,6 +214,9 @@ await test('every scripted broker interaction works end to end through Playgroun
     retain: false,
     tag: 'order-7',
   });
+  const { state, session } = playground.clientStatus();
+  assert.equal(state, 'connected');
+  assert.equal(session.publishing.activeExchanges, 1, 'the publication without an acknowledgment');
   assert.equal(playground.drop(), true);
   const failedUnacked = await unacked;
   assert.equal(failedUnacked.ok, false);

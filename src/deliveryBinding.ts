@@ -27,6 +27,8 @@ export interface DeliveryHost<Bytes extends Uint8Array> {
 }
 
 export interface DeliveryOrder<Bytes extends Uint8Array> {
+  /** How many deliveries wait for a place. */
+  readonly queued: number;
   activate(): void;
   schedule(packet: AcknowledgedMessage<Bytes>): void;
   repeat(messageId: number): void;

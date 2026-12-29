@@ -133,6 +133,42 @@ export type QosTwoMessage<Message> = Omit<Message, 'cmd' | 'qos' | 'messageId' |
  * session from passing for one that hands out a `Buffer`. The compiler compares the parameters of a method too loosely to
  * see that without it.
  */
+/**
+ * What a session holds at one moment, in numbers only. It has no topic, payload or credential, so an application can log
+ * it or show it in a health check. The numbers are 0 after the session ended.
+ */
+export interface SessionStatus {
+  /** `closing` from the call of `disconnect()` until the session ended. */
+  readonly state: 'active' | 'closing' | 'ended';
+  readonly publishing: {
+    /**
+     * The publications of every QoS that the client accepted and has not finished. The limit is `maxPendingPublishes`. The
+     * publications that a resumed session continues count too and can exceed it.
+     */
+    readonly pending: number;
+    /** The bytes that they take of `maxPendingPublishBytes`. */
+    readonly pendingBytes: number;
+    /** The calls of `publish` with `wait: true` that wait for room. The limit is `maxWaitingPublishes`. */
+    readonly waiting: number;
+    /** The bytes that they take of `maxWaitingPublishBytes`. */
+    readonly waitingBytes: number;
+    /**
+     * The QoS 1 and QoS 2 exchanges that have started and not ended. New ones wait while this number has reached the
+     * `receiveMaximum` of the connection. A QoS 2 exchange that a resumed session continues after its PUBREC can exceed it.
+     */
+    readonly activeExchanges: number;
+  };
+  readonly receiving: {
+    /**
+     * The QoS 1 and QoS 2 messages that take a place in the `receiveMaximum` option. A QoS 1 message leaves with its PUBACK
+     * and a QoS 2 message with its PUBCOMP. At the limit the broker sends no more of them.
+     */
+    readonly receiveMaximumUsed: number;
+    /** The messages among them whose delivery has not started. */
+    readonly queued: number;
+  };
+}
+
 export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
   readonly connection: ConnectionInfo;
   /** The supplied state, or the state the client made for a positive effective Session Expiry Interval. */
@@ -152,6 +188,8 @@ export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
   /** Renew authentication on this connection with the method offered in CONNECT. */
   reauthenticate(options?: Readonly<ReauthenticateOptions>): Promise<void>;
   ping(): Promise<void>;
+  /** What the session holds at this moment. Each call returns a new frozen object. It never throws. */
+  status(): SessionStatus;
   disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
 }
 

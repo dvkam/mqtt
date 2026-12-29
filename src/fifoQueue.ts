@@ -7,6 +7,10 @@ export class FifoQueue<Item extends object> {
   private items: (Item | undefined)[] = [];
   private head = 0;
 
+  get size(): number {
+    return this.items.length - this.head;
+  }
+
   push(item: Item): void {
     this.items.push(item);
   }

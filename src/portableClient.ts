@@ -28,6 +28,7 @@ export type {
   QosTwoMessage,
   SessionEnd,
   SessionEndObserver,
+  SessionStatus,
   SubscribeOptions,
   SubscribeResult,
   MessageHandler,
@@ -40,8 +41,10 @@ export { createReconnectingClient } from './reconnect.js';
 export type {
   Reconnectable,
   ReconnectEvent,
+  ReconnectFailure,
   ReconnectingClient,
   ReconnectOptions,
+  ReconnectStatus,
   SubscriptionIntent,
   SubscriptionRestore,
 } from './reconnect.js';

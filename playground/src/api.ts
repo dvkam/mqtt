@@ -10,6 +10,7 @@ import {
   type PageReturn,
   type ReconnectEvent,
   type ReconnectOptions,
+  type ReconnectStatus,
   type ReconnectingClient,
   type SessionEnd,
   type SubscribeOptions,
@@ -89,6 +90,7 @@ export interface PlaygroundControls {
   readonly disconnectDisabled: boolean;
   readonly dropDisabled: boolean;
   readonly retryNowDisabled: boolean;
+  readonly clientStatusDisabled: boolean;
   readonly recoverHidden: boolean;
 }
 
@@ -223,6 +225,8 @@ export interface PlaygroundApi {
   reauthenticate(): Promise<boolean>;
   drop(): boolean;
   retryNow(): boolean;
+  /** Logs `status()` of the client and returns it. Undefined when the page has no client. */
+  clientStatus(): ReconnectStatus | undefined;
 }
 
 const DEFAULT_FIELDS: PlaygroundFields = {
@@ -431,6 +435,7 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
       disconnectDisabled: connectionState === 'idle',
       dropDisabled: connectionState !== 'connected' || !scriptedSession,
       retryNowDisabled: connectionState === 'idle',
+      clientStatusDisabled: connectionState === 'idle',
       recoverHidden: recoveryOffer === undefined,
     },
     logs: {
@@ -530,6 +535,14 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
     appendLog('reconnects', `retryNow() returned ${String(retried)}`);
     emit();
     return retried;
+  };
+
+  const clientStatus = (): ReconnectStatus | undefined => {
+    if (client === undefined) return undefined;
+    const current = client.status();
+    appendLog('reconnects', `status() returned ${JSON.stringify(current)}`);
+    emit();
+    return current;
   };
 
   const onReconnect = (event: ReconnectEvent): void => {
@@ -1033,5 +1046,6 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
       return dropped;
     },
     retryNow,
+    clientStatus,
   };
 }

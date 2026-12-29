@@ -315,6 +315,46 @@ After a stop, `session()` rejects with the error of the `stopped` event, or with
 
 In Node, the retry timer keeps the process alive until the client connects or stops.
 
+## Read the current state
+
+`client.status()` tells what the client does right now. The events tell only what changed. Use it for a health check, a log line on a timer or a debug view.
+
+```ts
+import { createReconnectingClient, createTcpClient } from 'mqtt';
+
+const client = createReconnectingClient(createTcpClient, { host: 'localhost', clientId: 'sensor-7' });
+
+export function health() {
+  const { state, failure, retryInMs, session } = client.status();
+  return { ok: state === 'connected', failure, retryInMs, publishing: session?.publishing, receiving: session?.receiving };
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `state` | `connecting` until the subscriptions are made, `connected`, `waiting` between two attempts, or `stopped` |
+| `generation` | The number of `connected` events so far |
+| `attempt` | The attempt since the last stable session. While the client waits, it is the next one, as in the `retrying` event. |
+| `retryInMs` | The time until the next attempt, only while the client waits |
+| `failure` | The `stage` of the last failure, which is `create`, `connect` or `session`, with the `code` and `reasonCode` of an [`MqttError`](errors.md). It goes away when a session connects. |
+| `stopReason` | The reason of the `stopped` event |
+| `session` | `session.status()` of the open session, also while its subscriptions are being made and while it disconnects |
+
+A single session has `status()` too:
+
+| Field | Meaning | Limit |
+| --- | --- | --- |
+| `state` | `active`, `closing` from the call of `disconnect()`, or `ended` | |
+| `publishing.pending`, `pendingBytes` | Publications of every QoS that the client accepted and has not finished | `maxPendingPublishes`, `maxPendingPublishBytes` |
+| `publishing.waiting`, `waitingBytes` | Calls with `wait: true` that wait for room | `maxWaitingPublishes`, `maxWaitingPublishBytes` |
+| `publishing.activeExchanges` | QoS 1 and QoS 2 exchanges that started and have not ended | `session.connection.receiveMaximum` |
+| `receiving.receiveMaximumUsed` | QoS 1 and QoS 2 messages before their PUBACK or PUBCOMP | `receiveMaximum` |
+| `receiving.queued` | The messages among them whose delivery has not started. With [parallel delivery](qos1-receive.md#parallel-delivery) they wait for a free place. | |
+
+A number that stays at its limit shows where messages pile up, but not why. With `activeExchanges` at its limit, for example, the broker, the network or your own acknowledgment traffic can be slow. After a resume, `pending` and `activeExchanges` can exceed their limits, because the client has to finish the exchanges it already started. The numbers are 0 after the session ended. [Memory limits](memory-limits.md) explains what happens at each limit.
+
+Each call returns a new frozen object. The client counts nothing extra for it, so a call costs a few object allocations and a client that never calls it pays nothing for each message. The snapshot has no topic, payload, URL, credential or error text, because those can end up in a log. The `retrying` and `stopped` events have the full error.
+
 ## Prepare for an outage
 
 During an outage, limit how many readings the application keeps while it waits for `client.session()`. All those calls can publish at once when the session returns. With `wait: true` the default limits are 32 pending and 1,024 waiting publications, or 1 MiB of each. The client rejects the rest with `ERR_MQTT_CAPACITY`. The application has to keep or drop those messages.

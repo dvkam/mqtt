@@ -44,13 +44,16 @@ mqtt QosTwoMessage
 mqtt ReadonlyBytes
 mqtt ReceivedMessage
 mqtt ReconnectEvent
+mqtt ReconnectFailure
 mqtt ReconnectOptions
+mqtt ReconnectStatus
 mqtt Reconnectable
 mqtt ReconnectingClient
 mqtt SessionEnd
 mqtt SessionEndObserver
 mqtt SessionOptions
 mqtt SessionState
+mqtt SessionStatus
 mqtt SubscribeOptions
 mqtt SubscribeResult
 mqtt SubscriptionIntent
@@ -99,13 +102,16 @@ mqtt/browser QosOneMessage
 mqtt/browser QosTwoMessage
 mqtt/browser ReceivedMessage
 mqtt/browser ReconnectEvent
+mqtt/browser ReconnectFailure
 mqtt/browser ReconnectOptions
+mqtt/browser ReconnectStatus
 mqtt/browser Reconnectable
 mqtt/browser ReconnectingClient
 mqtt/browser SessionEnd
 mqtt/browser SessionEndObserver
 mqtt/browser SessionOptions
 mqtt/browser SessionState
+mqtt/browser SessionStatus
 mqtt/browser SubscribeOptions
 mqtt/browser SubscribeResult
 mqtt/browser SubscriptionIntent
@@ -163,13 +169,16 @@ mqtt/portable ReadonlyBytes
 mqtt/portable ReceivedMessage
 mqtt/portable ReceivedPacket
 mqtt/portable ReconnectEvent
+mqtt/portable ReconnectFailure
 mqtt/portable ReconnectOptions
+mqtt/portable ReconnectStatus
 mqtt/portable Reconnectable
 mqtt/portable ReconnectingClient
 mqtt/portable SessionEnd
 mqtt/portable SessionEndObserver
 mqtt/portable SessionOptions
 mqtt/portable SessionState
+mqtt/portable SessionStatus
 mqtt/portable SubscribeOptions
 mqtt/portable SubscribeResult
 mqtt/portable SubscriptionIntent
@@ -255,6 +264,7 @@ export type { QosOneMessage } from './session.js';
 export type { QosTwoMessage } from './session.js';
 export type { SessionEnd } from './session.js';
 export type { SessionEndObserver } from './session.js';
+export type { SessionStatus } from './session.js';
 export type { SubscribeOptions } from './session.js';
 export type { SubscribeResult } from './session.js';
 export type { MessageHandler } from './session.js';
@@ -268,8 +278,10 @@ export type { SessionState } from './sessionState.js';
 export type { SessionOptions } from './transportCore.js';
 export type { Reconnectable } from './reconnect.js';
 export type { ReconnectEvent } from './reconnect.js';
+export type { ReconnectFailure } from './reconnect.js';
 export type { ReconnectingClient } from './reconnect.js';
 export type { ReconnectOptions } from './reconnect.js';
+export type { ReconnectStatus } from './reconnect.js';
 export type { SubscriptionIntent } from './reconnect.js';
 export type { SubscriptionRestore } from './reconnect.js';
 export { watchPageLifecycle } from './pageLifecycle.js';
@@ -426,6 +438,7 @@ export type { QosOneMessage } from './session.js';
 export type { QosTwoMessage } from './session.js';
 export type { SessionEnd } from './session.js';
 export type { SessionEndObserver } from './session.js';
+export type { SessionStatus } from './session.js';
 export type { SubscribeOptions } from './session.js';
 export type { SubscribeResult } from './session.js';
 export type { MessageHandler } from './session.js';
@@ -436,8 +449,10 @@ export type { UnsubscribeResult } from './session.js';
 export { createReconnectingClient } from './reconnect.js';
 export type { Reconnectable } from './reconnect.js';
 export type { ReconnectEvent } from './reconnect.js';
+export type { ReconnectFailure } from './reconnect.js';
 export type { ReconnectingClient } from './reconnect.js';
 export type { ReconnectOptions } from './reconnect.js';
+export type { ReconnectStatus } from './reconnect.js';
 export type { SubscriptionIntent } from './reconnect.js';
 export type { SubscriptionRestore } from './reconnect.js';
 export type { NodeMessage } from './nodeMessage.js';
@@ -588,6 +603,7 @@ export type { QosOneMessage } from './session.js';
 export type { QosTwoMessage } from './session.js';
 export type { SessionEnd } from './session.js';
 export type { SessionEndObserver } from './session.js';
+export type { SessionStatus } from './session.js';
 export type { SubscribeOptions } from './session.js';
 export type { SubscribeResult } from './session.js';
 export type { MessageHandler } from './session.js';
@@ -598,8 +614,10 @@ export type { UnsubscribeResult } from './session.js';
 export { createReconnectingClient } from './reconnect.js';
 export type { Reconnectable } from './reconnect.js';
 export type { ReconnectEvent } from './reconnect.js';
+export type { ReconnectFailure } from './reconnect.js';
 export type { ReconnectingClient } from './reconnect.js';
 export type { ReconnectOptions } from './reconnect.js';
+export type { ReconnectStatus } from './reconnect.js';
 export type { SubscriptionIntent } from './reconnect.js';
 export type { SubscriptionRestore } from './reconnect.js';
 export type { BrokerPacket } from './wireCodec.js';
@@ -639,11 +657,13 @@ export interface PublicationLimits {
 }
 
 ## reconnect.d.ts
+import { type MqttErrorCode } from './mqttError.js';
 import type { ClientFactory } from './session.js';
 import type { ClientSession } from './session.js';
 import type { DisconnectOptions } from './session.js';
 import type { SessionEnd } from './session.js';
 import type { SessionEndObserver } from './session.js';
+import type { SessionStatus } from './session.js';
 import type { SubscribeResult } from './session.js';
 import type { MessageHandler } from './session.js';
 import type { DroppedPublication } from './session.js';
@@ -722,10 +742,25 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
     readonly random?: () => number;
     readonly onReconnect?: (this: void, event: ReconnectEvent<Bytes>) => void | Promise<void>;
 }
+export interface ReconnectFailure {
+    readonly stage: 'create' | 'connect' | 'session';
+    readonly code?: MqttErrorCode;
+    readonly reasonCode?: number;
+}
+export interface ReconnectStatus {
+    readonly state: 'connecting' | 'connected' | 'waiting' | 'stopped';
+    readonly generation: number;
+    readonly attempt: number;
+    readonly retryInMs?: number;
+    readonly failure?: ReconnectFailure;
+    readonly stopReason?: 'aborted' | 'disconnect' | 'exhausted' | 'fatal' | 'refused';
+    readonly session?: SessionStatus;
+}
 export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
     readonly sessionState?: SessionState | undefined;
     session(): Promise<ClientSession<Bytes>>;
     retryNow(): boolean;
+    status(): ReconnectStatus;
     disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
     resetSession(): void;
 }
@@ -805,6 +840,20 @@ export type QosTwoMessage<Message> = Omit<Message, 'cmd' | 'qos' | 'messageId' |
     messageId: number;
     dup: boolean;
 };
+export interface SessionStatus {
+    readonly state: 'active' | 'closing' | 'ended';
+    readonly publishing: {
+        readonly pending: number;
+        readonly pendingBytes: number;
+        readonly waiting: number;
+        readonly waitingBytes: number;
+        readonly activeExchanges: number;
+    };
+    readonly receiving: {
+        readonly receiveMaximumUsed: number;
+        readonly queued: number;
+    };
+}
 export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
     readonly connection: ConnectionInfo;
     readonly sessionState?: SessionState | undefined;
@@ -819,6 +868,7 @@ export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
     publish(topic: string, payload: string | Uint8Array, options?: Readonly<PublishOptions>): Promise<void | PublishResult>;
     reauthenticate(options?: Readonly<ReauthenticateOptions>): Promise<void>;
     ping(): Promise<void>;
+    status(): SessionStatus;
     disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
 }
 export interface ClientFactory<Bytes extends Uint8Array = Uint8Array> {
