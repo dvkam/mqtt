@@ -29,7 +29,7 @@ The client sends an explicitly set `maxPacketBytes` as the CONNECT [Maximum Pack
 
 ## Ownership and closure
 
-The [TCP guide](tcp-packet-input.md) defines the shared compact copying and terminal provenance. Each admitted packet has owned remainder storage. Delivered payloads remain mutable Buffer views into that compact storage. Transferring a payload's backing ArrayBuffer cannot detach the coalesced message that still contains protocol replies. The transfer regression uses in-process structuredClone, not a worker deployment test.
+The [TCP guide](tcp-packet-input.md) defines the shared compact copying and terminal provenance. The decoder can read short acknowledgments directly. Each packet with byte fields has owned remainder storage. Delivered payloads remain mutable Buffer views into that compact storage. Transferring a payload's backing ArrayBuffer cannot detach the coalesced message that still contains protocol replies. The transfer regression uses in-process structuredClone, not a worker deployment test.
 
 The core records decoder errors, native errors, text rejection and abort before it closes the socket. The opener reports native errors and text messages to the core. Pending operations and immediate later operations see the established cause. A native message-limit error keeps its native error code, including when earlier MQTT input was partial. Callback abort stops another coalesced body allocation. Core unlisten stops decoding while keeping its private cleanup Error hidden.
 

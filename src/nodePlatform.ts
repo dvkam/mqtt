@@ -2,7 +2,7 @@ import type { BytePlatform } from './bytePlatform.js';
 import { nodeBytes } from './nodeMessage.js';
 import { NodePacketDecoder } from './nodePacketDecoder.js';
 
-/** Node frames each packet into one unpooled Buffer and delivers Buffer views of it. */
+/** Node delivers byte fields as views of one unpooled Buffer per packet. */
 export const nodePlatform: BytePlatform<Buffer> = {
   framer: (options) => new NodePacketDecoder(options),
   bytes: nodeBytes,
