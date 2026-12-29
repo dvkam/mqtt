@@ -18,7 +18,6 @@ for (const entry of ['mqtt/browser', 'mqtt/codec']) await import(entry);
 const portable = await import('mqtt/portable');
 assert.equal(typeof portable.createTransportClient, 'function');
 assert.equal('connectPortable' in portable, false, 'mqtt/portable must expose the byte transport');
-assert.deepEqual(Object.keys(await import('mqtt/websocket')), [], 'mqtt/websocket must export types only');
 assert.equal('openBrowserTransport' in (await import('mqtt/browser')), false, 'mqtt/browser must not export openBrowserTransport');
 assert.equal(typeof (await import('mqtt/browser')).watchPageLifecycle, 'function');
 for (const entry of [root, portable, await import('mqtt/codec')])

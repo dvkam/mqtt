@@ -65,10 +65,6 @@
       "types": "./dist/browser.d.ts",
       "import": "./dist/browser.js"
     },
-    "./websocket": {
-      "types": "./dist/websocketOptions.d.ts",
-      "import": "./dist/websocketOptions.js"
-    },
     "./ws": {
       "types": "./dist/ws.d.ts",
       "import": "./dist/ws.js"
