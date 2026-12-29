@@ -1,7 +1,6 @@
 import { createBrowserClient, createReconnectingClient, watchPageLifecycle } from 'mqtt/browser';
 import { PacketDecoder, type WirePacket } from 'mqtt/codec';
 import { createTransportClient, type ByteTransport } from 'mqtt/portable';
-import type { WebSocketOptions } from 'mqtt/websocket';
 import type {
   BrowserClientOptions,
   BrowserMessage,
@@ -101,11 +100,6 @@ export function checkBrowserWillOptions(): ClientFactory {
   // @ts-expect-error A Byte view is required for binary Correlation Data.
   createBrowserClient({ ...options, will: { ...will, correlationData: 'token' } });
   return createBrowserClient({ ...options, will });
-}
-
-export function checkNativeWebSocketOptions(): WebSocketOptions {
-  const socketOptions: WebSocketOptions = { signal: AbortSignal.timeout(1000), timeoutMs: 500 };
-  return socketOptions;
 }
 
 type TransportPayload = Parameters<NonNullable<Parameters<typeof createTransportClient>[1]['onMessage']>>[0]['payload'];

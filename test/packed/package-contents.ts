@@ -23,7 +23,6 @@ const modules = {
   './portable': 'portableClient',
   './codec': 'codec',
   './browser': 'browser',
-  './websocket': 'websocketOptions',
   './ws': 'ws',
 };
 assert.deepEqual(Object.keys(entries).sort(), Object.keys(modules).sort());
@@ -74,7 +73,7 @@ for (const file of files) {
     },
   }).visit(parsed.program);
 }
-console.log('The packed client has six ESM entries and contains only the expected files.');
+console.log('The packed client has five ESM entries and contains only the expected files.');
 
 async function bundle(name: string, source: string, node = false) {
   const entry = resolve(root, name + '.mjs');

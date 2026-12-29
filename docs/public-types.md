@@ -46,7 +46,6 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `PublishResult` | `mqtt`, `mqtt/ws`, `mqtt/browser`, `mqtt/portable` | The broker's answer to a successful QoS 1 or QoS 2 publication. |
 | `ConnectionInfo`, `SubscribeResult`, `UnsubscribeResult` | `mqtt`, `mqtt/ws`, `mqtt/browser`, `mqtt/portable` | Negotiated connection snapshot and successful subscription outcomes |
 | `SessionOptions`, `SessionState`, `createSessionState` | `mqtt`, `mqtt/browser`, `mqtt/portable` | Clean Start, Session Expiry Interval, `adoptBrokerSession` and the state, held in memory, that keeps unfinished QoS 1 and QoS 2 exchanges for the next connection. Only `createSessionState` makes a `SessionState`. See [resuming the session](reconnect.md#resuming-the-session). |
-| `WebSocketOptions` | `mqtt/websocket` | Type for native WebSocket timeout and cancellation options |
 | `ByteClientOptions`, `ByteTransport`, `ByteInbound`, `ByteWriter`, `OpenContext` | `mqtt`, `mqtt/portable` | Session options and the [custom transport contract](#custom-transport-contract) |
 | `ReadonlyBytes` | `mqtt`, `mqtt/portable`, `mqtt/codec` | The parameter of `ByteInbound.bytes` and of `PacketDecoder.push`: a `Uint8Array` that the receiver only reads. Every `Uint8Array` is assignable to it. |
 | `MqttError`, `isMqttError`, `MqttErrorCode`, `MqttErrorDetails` | `mqtt`, `mqtt/browser`, `mqtt/portable` | Errors created by the client carry a stable `code`, a `fatal` flag and an optional MQTT `reasonCode`. See [error codes](errors.md). |
@@ -153,7 +152,8 @@ See [Using a custom transport](recipes/using-custom-transports.md) for a Node `D
 | `connectPortable` and `PortableOptions` from `mqtt/portable` | Call `createTransportClient(transport, options).connect()`. Use `ByteClientOptions<Buffer>` in Node or `ByteClientOptions` for `Uint8Array` callbacks. |
 | `PacketTransport` from `mqtt/portable` | Implement `ByteTransport`. Pass bytes, end, and error events through `ByteInbound`. Move packet encoding, decoding, and validation out of the adapter. |
 | `openBrowserTransport`, `BrowserTransport`, `BrowserTransportOptions`, `BrowserCloseKind`, and `WriteTraffic` from `mqtt/browser` | Use `createBrowserClient` for a standard MQTT WebSocket session or implement `ByteTransport` for your own connection. |
-| `openMqttWebSocket` from `mqtt/websocket` | Use `createBrowserClient` for a session on a native WebSocket. For raw frames, open a native `WebSocket` with the `mqtt` subprotocol and set `binaryType` to `arraybuffer`. `mqtt/websocket` still exports the `WebSocketOptions` type. |
+| `openMqttWebSocket` from `mqtt/websocket` | Use `createBrowserClient` for a session on a native WebSocket. For raw frames, open a native `WebSocket` with the `mqtt` subprotocol and set `binaryType` to `arraybuffer`. |
+| `WebSocketOptions` from `mqtt/websocket` | Remove the import. No function accepted this type any more, and the entry `mqtt/websocket` is gone. |
 
 `mqtt/portable` still exports the packet types and `ProtocolInputError` for code that works with the codec directly.
 

@@ -211,7 +211,6 @@ The [native write reserve](https://github.com/dvkam/mqtt/blob/main/docs/native-w
 | `mqtt/browser`   | Browser MQTT client                                               |
 | `mqtt/codec`     | Portable `Uint8Array` encoder and incremental decoder             |
 | `mqtt/portable`  | Custom byte transport client with Uint8Array payloads              |
-| `mqtt/websocket` | `WebSocketOptions` type                                           |
 
 Use `createTransportClient` from `mqtt` for a custom byte transport with Buffer payloads. See the [custom transport guide](https://github.com/dvkam/mqtt/blob/main/docs/recipes/using-custom-transports.md).
 

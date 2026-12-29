@@ -7,8 +7,6 @@ mqtt/codec types = ./dist/codec.d.ts
 mqtt/codec import = ./dist/codec.js
 mqtt/browser types = ./dist/browser.d.ts
 mqtt/browser import = ./dist/browser.js
-mqtt/websocket types = ./dist/websocketOptions.d.ts
-mqtt/websocket import = ./dist/websocketOptions.js
 mqtt/ws types = ./dist/ws.d.ts
 mqtt/ws import = ./dist/ws.js
 
@@ -159,7 +157,6 @@ mqtt/portable createReconnectingClient
 mqtt/portable createSessionState
 mqtt/portable createTransportClient
 mqtt/portable isMqttError
-mqtt/websocket WebSocketOptions
 mqtt/ws ConnectionInfo
 mqtt/ws MessageHandler
 mqtt/ws PublishResult
@@ -802,12 +799,6 @@ export interface WebSocketClientOptions extends ByteClientOptions<Buffer>, NoTop
     maxWebSocketMessageBytes?: number;
 }
 export declare function createWebSocketClient(options: Readonly<WebSocketClientOptions>): ClientFactory<Buffer>;
-
-## websocketOptions.d.ts
-export interface WebSocketOptions {
-    signal?: AbortSignal;
-    timeoutMs?: number;
-}
 
 ## will.d.ts
 import type { MessageProperties } from './messageProperties.js';
