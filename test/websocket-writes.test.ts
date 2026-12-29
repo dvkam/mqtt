@@ -1,0 +1,188 @@
+// MQTT-6.0.0-2 lets one WebSocket message hold several packets. The clients use it for the packets of one turn.
+import { once } from 'node:events';
+import { parser, type Packet } from 'mqtt-packet';
+import { afterEach, describe, expect, test, vi } from 'vitest';
+import { WebSocketServer, type RawData } from 'ws';
+import { createBrowserClient } from '../src/browserClient.js';
+import type { ClientFactory } from '../src/session.js';
+import type { ReadonlyBytes, ReadonlyDeep } from '../src/util/bytes.js';
+import { createWebSocketClient } from '../src/ws.js';
+import { WebSocketWrites } from '../src/websocketWrites.js';
+
+function recorder() {
+  const messages: number[][] = [];
+  const state: { failure?: Error } = {};
+  const writes = new WebSocketWrites<ReadonlyBytes>(
+    async (chunk) => {
+      if (state.failure) return Promise.reject(state.failure);
+      messages.push([...chunk]);
+      return Promise.resolve();
+    },
+    (chunks, size) => Buffer.concat(chunks, size),
+  );
+  return { messages, state, writes };
+}
+
+describe('WebSocketWrites', () => {
+  test('sends the first packet at once and the rest of the turn as one message in call order', async () => {
+    const { messages, writes } = recorder();
+    const settled = [1, 2, 3, 4].map(async (byte) => writes.write(Uint8Array.of(byte, byte)));
+    expect(messages).toEqual([[1, 1]]);
+    expect(writes.waitingBytes).toBe(6);
+    await Promise.all(settled);
+    expect(messages).toEqual([
+      [1, 1],
+      [2, 2, 3, 3, 4, 4],
+    ]);
+    expect(writes.waitingBytes).toBe(0);
+  });
+
+  test('sends the first packet of the next turn at once again', async () => {
+    const { messages, writes } = recorder();
+    await Promise.all([writes.write(Uint8Array.of(1)), writes.write(Uint8Array.of(2))]);
+    const next = writes.write(Uint8Array.of(3));
+    expect(messages).toEqual([[1], [2], [3]]);
+    await next;
+  });
+
+  test('a flush in the middle of a turn keeps the order and joins what follows', async () => {
+    const { messages, writes } = recorder();
+    const settled = [1, 2].map(async (byte) => writes.write(Uint8Array.of(byte)));
+    writes.flush();
+    expect(messages).toEqual([[1], [2]]);
+    expect(writes.waitingBytes).toBe(0);
+    settled.push(...[3, 4].map(async (byte) => writes.write(Uint8Array.of(byte))));
+    expect(messages).toHaveLength(2);
+    await Promise.all(settled);
+    expect(messages).toEqual([[1], [2], [3, 4]]);
+  });
+
+  test('a joined message stays within 16 KiB, and a longer packet goes alone', async () => {
+    const { messages, writes } = recorder();
+    const sizes = [1, 16_000, 384, 1, 16_385, 5, 6];
+    await Promise.all(sizes.map(async (size, index) => writes.write(new Uint8Array(size).fill(index))));
+    expect(messages.map((message: readonly number[]) => message.length)).toEqual([1, 16_384, 1, 16_385, 11]);
+    expect(messages.flat()).toEqual(sizes.flatMap((size, index) => Array.from({ length: size }, () => index)));
+  });
+
+  test('every packet of a message that the socket refuses rejects with its error', async () => {
+    const { messages, state, writes } = recorder();
+    const first = writes.write(Uint8Array.of(1));
+    const rest = [2, 3].map(async (byte) => writes.write(Uint8Array.of(byte)).catch((reason: unknown) => reason));
+    state.failure = new Error('closed');
+    await first;
+    expect(await Promise.all(rest)).toEqual([state.failure, state.failure]);
+    expect(messages).toEqual([[1]]);
+    delete state.failure;
+    // The next message settles its own packets, not those of the message before it.
+    await Promise.all([4, 5].map(async (byte) => writes.write(Uint8Array.of(byte))));
+    expect(messages).toEqual([[1], [4], [5]]);
+  });
+});
+
+async function broker() {
+  const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+  await once(server, 'listening');
+  const address = server.address();
+  if (address === null || typeof address === 'string') throw new Error('Expected a TCP address');
+  const messages: string[][] = [];
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler calls `send` on `socket`, which is how this scripted peer answers CONNECT. `Readonly<WebSocket>` fails the rule, and a hand-written type would repeat the members of the `ws` class.
+  server.on('connection', (socket) => {
+    const decoder = parser({ protocolVersion: 5 });
+    let packets: string[] = [];
+    decoder.on('packet', (packet: ReadonlyDeep<Packet>) => {
+      packets.push(packet.cmd === 'publish' ? String(packet.payload) : packet.cmd);
+      if (packet.cmd === 'connect') socket.send(Uint8Array.of(0x20, 3, 0, 0, 0));
+    });
+    socket.on('message', (data: ReadonlyDeep<RawData>) => {
+      packets = [];
+      if (Buffer.isBuffer(data)) decoder.parse(data);
+      messages.push(packets);
+    });
+  });
+  return { server, messages, url: 'ws://127.0.0.1:' + address.port };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+type Options = Readonly<{ url: string; clientId: string; maxBufferedBytes?: number }>;
+type Create = (options: Options) => { client: ClientFactory; abort: () => void };
+const createNode: Create = (options) => {
+  const controller = new AbortController();
+  return {
+    client: createWebSocketClient({ ...options, signal: controller.signal }),
+    abort: () => {
+      controller.abort(new Error('stop'));
+    },
+  };
+};
+const createBrowser: Create = (options) => {
+  const controller = new AbortController();
+  return {
+    client: createBrowserClient({ ...options, signal: controller.signal }),
+    abort: () => {
+      controller.abort(new Error('stop'));
+    },
+  };
+};
+const payload = 'x'.repeat(80);
+// 300 of the 400 bytes are for publications, so three fit. ws passes them to the system at once when the client asks,
+// which makes room for the next three. A browser empties its buffer only after the turn.
+const clients: readonly (readonly [string, Create, number, readonly number[]])[] = [
+  ['the Node client', createNode, 8, [1, 1, 3, 3, 1, 1]],
+  ['the browser client', createBrowser, 3, [1, 1, 2, 1]],
+];
+
+describe.each(clients)('%s', (_name, create, admitted, packetsPerMessage) => {
+  test('joins the publications of one turn and sends DISCONNECT after them', async () => {
+    const peer = await broker();
+    try {
+      const session = await create({ url: peer.url, clientId: 'joined' }).client.connect();
+      const publishes = ['a', 'b', 'c', 'd'].map(async (payload) => session.publish('t', payload));
+      const closing = session.disconnect();
+      await Promise.all(publishes);
+      await closing;
+      await expect.poll(() => peer.messages.flat()).toEqual(['connect', 'a', 'b', 'c', 'd', 'disconnect']);
+      expect(peer.messages.slice(0, 3)).toEqual([['connect'], ['a'], expect.arrayContaining(['b', 'c', 'd'])]);
+    } finally {
+      peer.server.close();
+    }
+  });
+
+  test('an abort still hands over the packets published before it in the same turn', async () => {
+    const peer = await broker();
+    try {
+      const { client, abort } = create({ url: peer.url, clientId: 'aborted' });
+      const session = await client.connect();
+      const publishes = ['a', 'b', 'c'].map(async (payload) => session.publish('t', payload));
+      abort();
+      await Promise.allSettled(publishes);
+      await expect.poll(() => peer.messages.flat()).toEqual(['connect', 'a', 'b', 'c']);
+    } finally {
+      peer.server.close();
+    }
+  });
+
+  test('counts the packets that wait for the end of the turn against the write budget', async () => {
+    const peer = await broker();
+    try {
+      const session = await create({ url: peer.url, clientId: 'budget', maxBufferedBytes: 400 }).client.connect();
+      const outcomes = await Promise.all(
+        Array.from({ length: 8 }, async () =>
+          session.publish('t', payload).then(
+            () => 'sent',
+            (reason: unknown) => (reason instanceof Error ? reason.message : reason),
+          ),
+        ),
+      );
+      expect(outcomes).toEqual(outcomes.map((_outcome, index) => (index < admitted ? 'sent' : 'WebSocket write budget exceeded')));
+      await session.disconnect();
+      await expect.poll(() => peer.messages.flat().at(-1)).toBe('disconnect');
+      expect(peer.messages.map((packets: readonly string[]) => packets.length)).toEqual(packetsPerMessage);
+    } finally {
+      peer.server.close();
+    }
+  });
+});

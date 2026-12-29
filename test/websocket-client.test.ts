@@ -195,6 +195,9 @@ test.each([
     expect(owner.writableLength).toBe(frameBytes);
     const waiting = client.publish('b', '', { wait: true });
     const ping = client.ping();
+    // The writer holds PINGREQ until this turn ends, because the publication before it opened a burst.
+    expect(owner.writableLength).toBe(frameBytes);
+    await Promise.resolve();
     expect(owner.writableLength).toBe(frameBytes + 8);
     expect(broker.packets.map(({ cmd }: Readonly<Pick<Packet, 'cmd'>>) => cmd)).toEqual(['connect']);
     owner.uncork();

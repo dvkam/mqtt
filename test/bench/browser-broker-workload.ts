@@ -66,6 +66,36 @@ export async function measureEcho(options: Readonly<{ url: string; qos: 0 | 1; w
   return { qos, warmup, iterations, echoCount, echoPerSecond: (iterations * 1000) / elapsed, echoMs: summarizeLatencies(samples) };
 }
 
+/** Publish `burst` messages in one turn, wait until all of them came back, and repeat. */
+export async function measureBursts(options: Readonly<{ url: string; qos: 0 | 1; burst: number; rounds: number }>) {
+  const { url, qos, burst, rounds } = options;
+  let missing = 0;
+  let arrived = () => {};
+  const client = await createBrowserClient({
+    url,
+    clientId: 'packed-browser-burst',
+    onMessage() {
+      if (--missing === 0) arrived();
+    },
+  }).connect();
+  await client.subscribe(topic);
+  const publishOptions = { qos };
+  const round = async () => {
+    missing = burst;
+    const echoed = new Promise<void>((resolve) => {
+      arrived = resolve;
+    });
+    const publishes = Array.from({ length: burst }, async () => client.publish(topic, 'twenty byte payload!', publishOptions));
+    await Promise.all([echoed, ...publishes]);
+  };
+  for (let index = 0; index < rounds / 4; index++) await round();
+  const start = performance.now();
+  for (let index = 0; index < rounds; index++) await round();
+  const elapsed = performance.now() - start;
+  await client.disconnect();
+  return { qos, burst, rounds, burstMessagesPerSecond: (burst * rounds * 1000) / elapsed };
+}
+
 export async function measureConnections(url: string, iterations: number) {
   const connect: number[] = [];
   const disconnect: number[] = [];

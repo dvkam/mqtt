@@ -2,11 +2,12 @@ import type { Agent } from 'node:http';
 import { TLSSocket } from 'node:tls';
 import type { TcpTlsOptions } from './tcpClient.js';
 import WebSocket from 'ws';
-import type { ByteInbound, ByteWriter, OpenContext } from './byteTransport.js';
+import type { ByteInbound, OpenContext } from './byteTransport.js';
 import type { ClientFactory } from './session.js';
 import { nodePlatform } from './nodePlatform.js';
-import { createByteClient, type ByteClientOptions } from './transportCore.js';
+import { createByteClient, flushNativeWrites, type ByteClientOptions, type ByteWriterWithFlush } from './transportCore.js';
 import { resolveWebSocketMessageLimit } from './websocketLimits.js';
+import { WebSocketWrites } from './websocketWrites.js';
 import { MqttError } from './mqttError.js';
 import type { ClientOptions, RawData } from 'ws';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
@@ -69,7 +70,7 @@ async function openSocket(
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This function calls `end` and `fail` on `inbound`, which end the session's input. The rule accepts only a read-only type, and that would be false for this parameter.
   inbound: ByteInbound,
   context: ReadonlyDeep<OpenContext>,
-): Promise<ByteWriter> {
+): Promise<ByteWriterWithFlush> {
   for (const key of tlsKeys) {
     if (key in options) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Move WebSocket option ' + key + ' into tls');
   }
@@ -145,21 +146,8 @@ async function openSocket(
   });
 
   let drained: (() => void) | undefined;
-  const writer: ByteWriter = {
-    onDrain(wake) {
-      drained = wake;
-      // Automatic WebSocket replies can leave the queue without a callback on one of our sends.
-      const check = setInterval(wake, 100);
-      return () => {
-        clearInterval(check);
-        drained = undefined;
-      };
-    },
-    get bufferedBytes() {
-      return socket.bufferedAmount;
-    },
-    frameOverhead,
-    async write(bytes: ReadonlyBytes) {
+  const writes = new WebSocketWrites<ReadonlyBytes>(
+    async (bytes) => {
       if (socket.readyState !== WebSocket.OPEN) throw new MqttError('ERR_MQTT_TRANSPORT', 'MQTT WebSocket closed');
       return new Promise((resolve, reject) => {
         socket.send(bytes, (error?: Readonly<Error> | null) => {
@@ -171,8 +159,30 @@ async function openSocket(
         });
       });
     },
+    (chunks, size) => Buffer.concat(chunks, size),
+  );
+  const writer: ByteWriterWithFlush = {
+    [flushNativeWrites]() {
+      writes.flush();
+    },
+    onDrain(wake) {
+      drained = wake;
+      // Automatic WebSocket replies can leave the queue without a callback on one of our sends.
+      const check = setInterval(wake, 100);
+      return () => {
+        clearInterval(check);
+        drained = undefined;
+      };
+    },
+    get bufferedBytes() {
+      const waiting = writes.waitingBytes;
+      return socket.bufferedAmount + (waiting === 0 ? 0 : waiting + frameOverhead(waiting));
+    },
+    frameOverhead,
+    write: writes.write,
     async close(force) {
       if (socket.readyState === WebSocket.CLOSED) return;
+      writes.flush();
       if (force) socket.terminate();
       else socket.close();
       // A peer that does not answer the closing handshake is cut off after the operation timeout.
