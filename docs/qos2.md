@@ -147,7 +147,7 @@ The client cannot tell this PUBLISH from a new message whose first copy was lost
 
 EMQX 6.1.1 can forward one QoS 2 message to a subscriber twice, as two messages with different Packet Identifiers and without DUP. We traced it on 29 December 2026. The publisher sent the message once and finished its exchange, and both copies reached the subscriber on one connection. The connections of the subscriber broke several times a second in this test.
 
-The source suggests how it happens. When a client reconnects before EMQX has noticed the end of the old connection, [the new session process subscribes before the old one unsubscribes](https://github.com/emqx/emqx/blob/6.1.1/apps/emqx/src/emqx_session_mem.erl#L738-L756). A message published in between can reach both. The comparison that removes such copies looks at the messages that had arrived earlier.
+The source suggests how it happens. While EMQX transfers a session that it holds in memory, [the new process subscribes and checks its mailbox](https://github.com/emqx/emqx/blob/6.1.1/apps/emqx/src/emqx_session_mem.erl#L738-L756) before [the old process unsubscribes](https://github.com/emqx/emqx/blob/6.1.1/apps/emqx/src/emqx_channel.erl#L1541-L1544). A message that reaches both after that check can escape the comparison that removes copies.
 
 ### If a repeated message would do harm
 

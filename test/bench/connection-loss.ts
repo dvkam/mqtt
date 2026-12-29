@@ -7,14 +7,15 @@ import { random } from '../experiments/random.ts';
 
 // What two resumed sessions deliver while their connections break several times a second. One client publishes at QoS 1
 // and 2, the other receives, and a relay between them and the broker cuts connections at random times and in the middle
-// of a packet. The run fails when an acknowledged message is missing, a message overtakes another one of its QoS, or a
-// publish never settles. It only counts QoS 2 messages that arrive twice, because brokers repeat them too
+// of a packet. The run fails when an acknowledged message is missing or arrives with another QoS, a message overtakes
+// another one of its QoS, or a publish never settles. It only counts QoS 2 messages that arrive twice, because brokers repeat them too
 // (docs/qos2.md). MQTT_TEST_BACKLOG limits the messages that the receiver is behind.
 const brokerPort = Number(process.env['MQTT_TEST_PORT'] ?? 18882);
 const publishingMs = Number(process.env['MQTT_TEST_DURATION_MS'] ?? 20_000);
 const seed = Number(process.env['MQTT_TEST_SEED'] ?? 1);
 const backlog = Number(process.env['MQTT_TEST_BACKLOG'] ?? 2000);
 const catchUpMs = 60_000;
+const limitMs = publishingMs + catchUpMs + 30_000;
 const run = `loss-${String(process.pid)}`;
 const next = random(seed);
 const levels = [1, 2] as const;
@@ -92,26 +93,38 @@ class BreakingLink {
 /** What happened to the messages of one QoS, by message number. */
 class Ledger {
   readonly acknowledged = new Set<number>();
-  readonly arrivals = new Map<number, number>();
+  /** Acknowledged messages that have not arrived. */
+  missing = 0;
   overtaken = 0;
+  /** Messages that arrived with another QoS than they were published with. */
+  changed = 0;
+  private readonly arrivals = new Map<number, number>();
   private newest = -1;
 
-  arrive(message: number): void {
+  acknowledge(message: number): void {
+    this.acknowledged.add(message);
+    if (!this.arrivals.has(message)) this.missing++;
+  }
+
+  arrive(message: number, isChanged: boolean): void {
+    if (isChanged) this.changed++;
     const before = this.arrivals.get(message) ?? 0;
     this.arrivals.set(message, before + 1);
     if (before > 0) return;
+    if (this.acknowledged.has(message)) this.missing--;
     if (message < this.newest) this.overtaken++;
     this.newest = message;
-  }
-
-  get missing(): number {
-    return [...this.acknowledged].filter((message) => !this.arrivals.has(message)).length;
   }
 
   get repeated(): number {
     return [...this.arrivals.values()].filter((count) => count > 1).length;
   }
 }
+
+// The clients retry without limit, so a broker that is not there would keep the run waiting.
+setTimeout(() => {
+  throw new Error(`The run did not end within ${String(limitMs)} ms`);
+}, limitMs).unref();
 
 const link = new BreakingLink();
 const port = await link.listen();
@@ -123,9 +136,10 @@ const receiver = createReconnectingClient(
   {
     ...options,
     clientId: `${run}-receiver`,
-    async onMessage({ payload }: Readonly<{ payload: Readonly<{ readUInt32BE: (offset: number) => number }> }>) {
+    async onMessage({ qos, payload }: Readonly<{ qos: number; payload: Readonly<{ readUInt32BE: (offset: number) => number }> }>) {
       if (next() < 0.05) await sleep(2);
-      ledgers[payload.readUInt32BE(0) === 1 ? 1 : 2].arrive(payload.readUInt32BE(4));
+      const published = payload.readUInt32BE(0) === 1 ? 1 : 2;
+      ledgers[published].arrive(payload.readUInt32BE(4), qos !== published);
     },
   },
   { ...reconnecting, subscriptions: [{ topic: `${run}/#`, qos: 2 }] },
@@ -145,46 +159,50 @@ const publish = async (session: Readonly<Awaited<ReturnType<typeof publisher.ses
   pending++;
   try {
     await session.publish(`${run}/${String(qos)}`, payload, { qos });
-    ledgers[qos].acknowledged.add(message);
+    ledgers[qos].acknowledge(message);
   } catch (error) {
     const code = isMqttError(error) ? error.code : error instanceof Error && 'code' in error ? String(error.code) : 'other';
     failures[code] = (failures[code] ?? 0) + 1;
   }
   pending--;
 };
-const behind = (): number => levels.reduce((sum, qos) => sum + ledgers[qos].acknowledged.size - ledgers[qos].arrivals.size, 0);
+const missing = (): number => ledgers[1].missing + ledgers[2].missing;
 
 const end = performance.now() + publishingMs;
 while (performance.now() < end) {
   const session = await publisher.session();
-  if (pending < 30 && behind() < backlog) for (let burst = next() * 20; burst > 0; burst--) void publish(session);
+  if (pending < 30 && missing() < backlog) for (let burst = next() * 20; burst > 0; burst--) void publish(session);
   await sleep(next() < 0.05 ? 3 : 0);
 }
 
 link.settle();
 const limit = performance.now() + catchUpMs;
-const missing = (): number => ledgers[1].missing + ledgers[2].missing;
 while ((pending > 0 || missing() > 0) && performance.now() < limit) await sleep(200);
 // A repeat can still follow the last missing message.
 await sleep(500);
-console.log(
-  JSON.stringify({
-    seed,
-    offered,
-    cuts: link.cuts,
-    pending,
-    failures,
-    qos: Object.fromEntries(
-      levels.map((qos) => {
-        const { acknowledged, missing: lost, repeated, overtaken } = ledgers[qos];
-        return [qos, { acknowledged: acknowledged.size, missing: lost, repeated, overtaken }];
-      }),
-    ),
+// Closing the clients settles what is still open, so the result is taken before.
+const result = {
+  seed,
+  offered,
+  cuts: link.cuts,
+  pending,
+  failures,
+  levels: levels.map((qos) => {
+    const { acknowledged, missing: lost, repeated, overtaken, changed } = ledgers[qos];
+    return { qos, acknowledged: acknowledged.size, missing: lost, repeated, overtaken, changed };
   }),
-);
+};
+console.log(JSON.stringify(result));
 await publisher.disconnect();
 await receiver.disconnect();
 link.close();
-assert.equal(pending, 0, 'Every publish settles');
-assert.equal(missing(), 0, 'Every acknowledged message arrives');
-assert.equal(ledgers[1].overtaken + ledgers[2].overtaken, 0, 'The messages of one QoS keep their order');
+assert.equal(result.pending, 0, 'Every publish settles');
+assert.equal(result.failures['other'], undefined, 'Every failed publish has an error code');
+assert.ok(result.cuts > 0, 'The link broke');
+for (const { qos, acknowledged, missing: lost, overtaken, changed } of result.levels) {
+  const level = `at QoS ${String(qos)}`;
+  assert.ok(acknowledged > 0, `The broker acknowledged messages ${level}`);
+  assert.equal(lost, 0, `Every acknowledged message arrives ${level}`);
+  assert.equal(overtaken, 0, `The messages keep their order ${level}`);
+  assert.equal(changed, 0, `The messages keep their QoS ${level}`);
+}
