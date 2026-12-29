@@ -16,6 +16,29 @@ function validateTopicString(topic: unknown): topic is string {
   return typeof topic === 'string' && topic.length !== 0 && validateMqttString(topic);
 }
 
+/** Check a PUBLISH Topic Name and count its UTF-8 bytes for admission and encoding in the same pass. */
+export function topicNameBytes(value: unknown): number | undefined {
+  if (typeof value !== 'string' || value.length === 0 || value.length > maxTopicBytes) return undefined;
+  // Start with one byte per UTF-16 code unit. A surrogate pair needs four bytes, two more than the starting count.
+  let bytes = value.length;
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code <= 0x7f) {
+      // U+0000 and the Topic Filter wildcards # and + are forbidden.
+      if (code === 0 || code === 0x23 || code === 0x2b) return undefined;
+    } else if (code <= 0x7ff) bytes++;
+    else if (code < 0xd800 || code > 0xdfff) bytes += 2;
+    else {
+      if (code > 0xdbff || index + 1 === value.length) return undefined;
+      index++;
+      const low = value.charCodeAt(index);
+      if (low < 0xdc00 || low > 0xdfff) return undefined;
+      bytes += 2;
+    }
+  }
+  return bytes <= maxTopicBytes ? bytes : undefined;
+}
+
 export function validateTopicName(topic: unknown): boolean {
   return typeof topic === 'string' && !topic.includes('+') && !topic.includes('#') && validateTopicString(topic);
 }

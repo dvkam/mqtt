@@ -484,6 +484,8 @@ export function encodeFrame(
   packet: ReadonlyDeep<WirePacket>,
   sharedSubscriptions: boolean,
   allocate?: (size: number) => Uint8Array<ArrayBuffer>,
+  // Only the session can supply the length of a checked topic. The public codec always checks its own input.
+  topicBytes?: number,
 ): Uint8Array<ArrayBuffer> {
   const fields = packetFields[packet.cmd];
   if (!fields) throw new Error('Unsupported MQTT encoder field or packet');
@@ -538,12 +540,12 @@ export function encodeFrame(
         correlationData,
         subscriptionIdentifiers: identifiersIn,
       } = packet;
-      topic(name, false);
+      if (topicBytes === undefined) topic(name, false);
       header = 0x30 | (retain === true ? 1 : 0);
       integer(qos ?? 0, 2);
       if (qos === 1 || qos === 2) header |= (qos << 1) | (dup === true ? 8 : 0);
       else if ('messageId' in packet || 'dup' in packet) throw new Error('Unsupported QoS 0 PUBLISH field');
-      const topicSize = stringSize(name);
+      const topicSize = topicBytes === undefined ? stringSize(name) : 2 + topicBytes;
       const messageId = qos === 1 || qos === 2 ? integer(packet.messageId, 65_535, 1) : undefined;
       let propertySize = 0;
       // Key, value, key, value. Allocated only when the packet has User Properties. `??` treats a null from a JavaScript
@@ -798,8 +800,9 @@ export function encodeWithInboundTopicAliasMaximum(
   packet: ReadonlyDeep<ClientPacket>,
   sharedSubscriptions: boolean,
   allocate?: (size: number) => Uint8Array<ArrayBuffer>,
+  topicBytes?: number,
 ): Uint8Array<ArrayBuffer> {
-  const original = encodeFrame(packet, sharedSubscriptions, allocate);
+  const original = encodeFrame(packet, sharedSubscriptions, allocate, topicBytes);
   if (packet.cmd !== 'connect') return original;
   const reader = new Reader(original);
   const header = reader.byte();

@@ -47,6 +47,8 @@ export interface PublicationProperties {
 /** A validated publication. The payload and Correlation Data are the caller's bytes, used as given. */
 export interface OutgoingPublication {
   readonly topic: string;
+  /** Present when publish already checked the immutable topic before reading the options. */
+  readonly topicBytes?: number | undefined;
   readonly payload: Uint8Array;
   /** Set only on work claimed by an outbox lease. Public publish options cannot create one. */
   readonly outbox?: import('./outboxLease.js').BoxLink;
@@ -81,13 +83,12 @@ function invalid(message: string): MqttError {
  * limit.
  */
 function oversizedText(
-  topic: string,
+  topicBytes: number,
   text: string,
   options: RuntimeOptions | undefined,
   packetLimit: number,
   qos: 0 | 1 | 2,
 ): MqttError {
-  const topicBytes = utf8Length(topic);
   const propertyBytes = options === undefined ? 1 : capturedProperties(options).propertyBytes;
   if (publishSize(topicBytes, text.length, propertyBytes, qos) > packetLimit) return oversizedPacket();
   if (publishSize(topicBytes, 3 * text.length, propertyBytes, qos) <= packetLimit) return capacityExceeded();
@@ -191,20 +192,22 @@ export function capturePublication(
   maxBytes: number,
   packetLimit: number,
   qos: 0 | 1 | 2,
+  topicBytes?: number,
 ): OutgoingPublication {
   let bytes: Uint8Array;
   if (typeof payload === 'string') {
     if (loneSurrogate.test(payload)) throw invalid('MQTT publish payload is not well-formed UTF-16');
     // Each code unit encodes to at least one byte, so a longer string cannot pass admission.
     if (payload.length > packetLimit) throw oversizedPacket();
-    if (payload.length > maxBytes) throw oversizedText(topic, payload, options, packetLimit, qos);
+    if (payload.length > maxBytes) throw oversizedText(topicBytes ?? utf8Length(topic), payload, options, packetLimit, qos);
     bytes = payloadEncoder.encode(payload);
   } else if (isBytes(payload)) bytes = payload;
   else throw invalid('MQTT publish payload must be a string or a Uint8Array');
   const payloadBytes = ownByteLength(bytes);
   if (options === undefined) {
-    if (qos === 2) return { topic, payload: bytes, payloadBytes, retain: false, properties: undefined, propertyBytes: 1, qos };
-    return { topic, payload: bytes, payloadBytes, retain: false, properties: undefined, propertyBytes: 1 };
+    if (qos === 2)
+      return { topic, topicBytes, payload: bytes, payloadBytes, retain: false, properties: undefined, propertyBytes: 1, qos };
+    return { topic, topicBytes, payload: bytes, payloadBytes, retain: false, properties: undefined, propertyBytes: 1 };
   }
   const { retain } = options;
   if (retain !== undefined && typeof retain !== 'boolean') throw invalid('Invalid MQTT retain flag');
@@ -221,8 +224,8 @@ export function capturePublication(
   // The QoS 2 exchange needs its level. Building the publication with it saves a second object in publish.
   const publication: OutgoingPublication =
     qos === 2
-      ? { topic, payload: bytes, payloadBytes, retain: retain === true, properties, propertyBytes, qos }
-      : { topic, payload: bytes, payloadBytes, retain: retain === true, properties, propertyBytes };
+      ? { topic, topicBytes, payload: bytes, payloadBytes, retain: retain === true, properties, propertyBytes, qos }
+      : { topic, topicBytes, payload: bytes, payloadBytes, retain: retain === true, properties, propertyBytes };
   const { tag } = options;
   if (tag !== undefined) publication.tag = validTag(tag, qos);
   return publication;

@@ -12,6 +12,7 @@ import {
 } from './outboxProtocol.js';
 import { capturePublication, type OutgoingPublication } from './publication.js';
 import { maxMqttPacketBytes, publishSize } from './publicationAdmission.js';
+import { utf8Length } from './util/utf8.js';
 import type { ReadonlyDeep } from './util/bytes.js';
 import { encodePacket, PacketDecoder } from './wireCodec.js';
 
@@ -108,7 +109,15 @@ export function claimSender(maxInFlight: number, attached: boolean, journal: Sen
       const publication = read(entry);
       let admission: ReturnType<typeof pool.reserve>;
       try {
-        admission = pool.reserve(publication.topic, publication.payloadBytes, publication.propertyBytes, 1, true, undefined, true);
+        admission = pool.reserve(
+          utf8Length(publication.topic),
+          publication.payloadBytes,
+          publication.propertyBytes,
+          1,
+          true,
+          undefined,
+          true,
+        );
         while (typeof admission !== 'function') {
           await admission.ready;
           admission = admission.claim();

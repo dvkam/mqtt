@@ -26,6 +26,7 @@ export const messagePath: Readonly<Record<string, readonly string[]>> = {
   ],
   'src/acknowledgments.ts': ['joinAcknowledgments', 'add', 'pause', 'take', 'flush', 'settled', 'written'],
   'src/delivery.ts': ['schedule', 'pump', 'append', 'drain', 'repeat', 'release'],
+  'src/util/validateTopic.ts': ['topicNameBytes'],
   'src/publication.ts': ['capturePublication'],
   'src/publicationAdmission.ts': ['reserve', 'fits', 'admit', 'queue', 'wake', 'remove'],
   'src/qosZeroWrites.ts': ['run'],
