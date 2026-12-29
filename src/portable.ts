@@ -93,9 +93,10 @@ export interface PacketTransport<Bytes extends Uint8Array = Uint8Array> {
   readonly acknowledgments?: {
     /**
      * How many of the first entries fit into the write budget in front of a DISCONNECT. When none does, `closing` gives 0,
-     * and otherwise a single PUBACK may use the space for the DISCONNECT. Throws when that does not fit either.
+     * and otherwise a single PUBACK may use the space for the DISCONNECT. Throws when that does not fit either. `closing`
+     * is a function, because reading the counter of a custom transport can end the session.
      */
-    readonly room: (entries: readonly number[], closing: boolean) => number;
+    readonly room: (entries: readonly number[], closing: () => boolean) => number;
     /** Writes the entries that `room` admitted in the same turn. */
     readonly write: (entries: readonly number[]) => Promise<void>;
   };
@@ -311,7 +312,8 @@ class PortableClient<Bytes extends Uint8Array> {
   private readonly delivery?: DeliveryOrder<Bytes>;
   readonly acknowledgments = joinAcknowledgments({
     busy: () => this.inboundUnsettled > 0,
-    room: (entries) => this.transport.acknowledgments?.room(entries, this.closing !== undefined || this.failure !== undefined) ?? 1,
+    room: (entries) =>
+      this.transport.acknowledgments?.room(entries, () => this.closing !== undefined || this.failure !== undefined) ?? 1,
     write: async (entries) => this.operations.run(async () => this.submitAcknowledgments(entries), 'inbound-publish'),
     resume: () => {
       this.advanceInbound();

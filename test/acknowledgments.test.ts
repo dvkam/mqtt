@@ -280,6 +280,63 @@ test.each([10, 11])('the last write leaves room for DISCONNECT after %i messages
   expect(sent()).toEqual([...Array.from({ length: 9 }, (_, index) => `puback ${String(index + 1)}`), 'disconnect']);
 });
 
+test('disconnect() during the read of the write budget keeps the room for DISCONNECT', async () => {
+  let buffered = 0;
+  let deliver: (() => void) | undefined;
+  const closing: Promise<void>[] = [];
+  const { connection, session, sent } = await receiver(
+    {
+      ...narrow,
+      onMessage({ messageId }) {
+        if (messageId === 2) closing.push(session.disconnect());
+      },
+    },
+    {
+      buffered() {
+        const next = deliver;
+        deliver = undefined;
+        next?.();
+        return buffered;
+      },
+    },
+  );
+  buffered = 36;
+  deliver = () => {
+    connection.deliverBytes(chunk([2]));
+  };
+  connection.deliverBytes(chunk([1]));
+  await settle();
+  await expect(Promise.all(closing)).resolves.toHaveLength(1);
+  expect(sent()).toEqual(['disconnect']);
+});
+
+test('the room for DISCONNECT counts the overhead of its own frame', async () => {
+  // Each frame has a header of one byte and pads its payload to eight, so a PUBACK and a DISCONNECT take 18 bytes.
+  const peer = exchangeBroker();
+  let buffered = 0;
+  const session = await createTransportClient(
+    {
+      name: 'Padded broker',
+      async open(inbound, context) {
+        const writer = await peer.transport.open(inbound, context);
+        return {
+          get bufferedBytes() {
+            return buffered;
+          },
+          frameOverhead: (length) => 1 + Math.ceil(length / 8) * 8 - length,
+          write: writer.write.bind(writer),
+          close: writer.close.bind(writer),
+        };
+      },
+    },
+    { clientId: 'reader', keepAlive: 0, onMessage: () => {}, maxBufferedBytes: 40, reservedControlBytes: 10 },
+  ).connect();
+  buffered = 23;
+  peer.connection(0).deliverBytes(chunk([1]));
+  await session.disconnect();
+  expect(peer.sent(0)).toEqual(['disconnect']);
+});
+
 test('an acknowledgment without room ends the session before a later one can pass it', async () => {
   let buffered = 0;
   const { connection, session, sent, ends } = await receiver(narrow, { buffered: () => buffered });

@@ -392,8 +392,8 @@ async function connectOverBytes<Bytes extends Uint8Array>(
         throw new MqttError('ERR_MQTT_CAPACITY', name + ' invalid buffered byte count');
       return allowsNativeWrite(writeLimits, buffered, size, 'publication');
     }, opened.onDrain?.bind(opened));
-    const fits = (length: number, traffic: WriteTraffic): boolean => {
-      const wireBytes = length + (opened.frameOverhead?.(length) ?? 0);
+    const fits = (length: number, traffic: WriteTraffic, spareBytes = 0): boolean => {
+      const wireBytes = length + (opened.frameOverhead?.(length) ?? 0) + spareBytes;
       const allowed = allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, traffic);
       if (allowed || opened[flushNativeWrites] === undefined) return allowed;
       opened[flushNativeWrites]();
@@ -414,15 +414,17 @@ async function connectOverBytes<Bytes extends Uint8Array>(
             const spare = disconnectBytes + (opened.frameOverhead?.(disconnectBytes) ?? 0);
             for (; count > 0; count >>= 1) {
               const length = acknowledgmentBytes(entries, count);
-              if (length <= joinedBytes && fits(length + spare, 'control')) break;
+              if (length <= joinedBytes && fits(length, 'control', spare)) break;
             }
-            if (count === 0 && !closing) {
-              if (!fits(acknowledgmentBytes(entries, 1), 'control')) throw writeBudgetExceeded(name, 'control');
+            if (count === 0) {
+              const single = fits(acknowledgmentBytes(entries, 1), 'control');
+              if (closing()) return 0;
+              if (!single) throw writeBudgetExceeded(name, 'control');
               count = 1;
             }
           } catch (reason) {
-            if (!closing) throw reason;
-            count = 0;
+            if (closing()) return 0;
+            throw reason;
           }
           // Reading the counter of a custom transport can end the connection.
           return forcedClose === undefined ? count : 0;
