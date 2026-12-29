@@ -65,6 +65,41 @@ describe('WebSocketWrites', () => {
     expect(messages.flat()).toEqual(sizes.flatMap((size, index) => Array.from({ length: size }, () => index)));
   });
 
+  test('keeps the call order when sending a packet writes another one', async () => {
+    // One case per place that sends: the first packet, a full message, a flush and the end of the turn.
+    for (const [sends, before] of [
+      [1, [1]],
+      [2, [1, 16_384, 1]],
+      [2, [1, 2, 'flush', 3]],
+      [2, [1, 2, 3]],
+    ] as const) {
+      const messages: number[][] = [];
+      const calls: number[] = [];
+      const settled: Promise<void>[] = [];
+      const write = (size: number) => {
+        calls.push(calls.length);
+        settled.push(writes.write(new Uint8Array(size).fill(calls.length - 1)));
+      };
+      const writes = new WebSocketWrites<ReadonlyBytes>(
+        async (chunk) => {
+          messages.push([...new Set(chunk)]);
+          if (messages.length === sends) write(4);
+          return Promise.resolve();
+        },
+        (chunks, size) => Buffer.concat(chunks, size),
+      );
+      for (const step of before) {
+        if (step === 'flush') writes.flush();
+        else write(step);
+      }
+      await Promise.resolve();
+      write(5);
+      await Promise.all(settled);
+      expect(messages.flat()).toEqual(calls);
+      expect(writes.waitingBytes).toBe(0);
+    }
+  });
+
   test('every packet of a message that the socket refuses rejects with its error', async () => {
     const { messages, state, writes } = recorder();
     const first = writes.write(Uint8Array.of(1));

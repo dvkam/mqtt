@@ -11,6 +11,20 @@ Two terms used below:
 - The inbound rules are what the client does with each packet the broker sends: which packet types it accepts, how it shapes QoS 0 and QoS 1 messages, how it handles AUTH, and how it closes. At 351f172 the Node clients apply them in `src/nodePacketListener.ts` and `src/nodePacketInput.ts`, and the browser client has its own in `src/browserClient.ts` and `src/browserTransport.ts`.
 - A packet-level seam is a public hook for a custom transport that sends and receives decoded MQTT packets instead of bytes.
 
+## Several packets in one WebSocket message
+
+On 29 December 2026 the agents chose how the two WebSocket clients send a burst. [#157](https://github.com/dvkam/mqtt/issues/157) left this open when it joined the writes of one turn over TCP.
+
+| Option | Consequence |
+| --- | --- |
+| One WebSocket message for each packet. | The broker sees the simplest input. Each small publication pays for a whole message, which is most of its cost in a browser. |
+| Send the first packet at once and join the rest of the turn (chosen). | A single publication leaves as early as before. A burst needs two messages, and the client copies the joined packets once. |
+| Join every packet of the turn. | One message instead of two for a burst. Every single publication waits for the end of the turn. |
+
+[MQTT 5 section 6.0](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html) allows several packets in one message and forbids the receiver to assume that packets start with a frame (MQTT-6.0.0-2). MQTT.js 5.18.1 joins the packets that wait in its stream, through `writev` in `BufferedDuplex`, and sets no limit for the joined message. TCP already follows the chosen rule.
+
+The limit of 16 KiB for a joined message is ours. It bounds the copy, and a broker can limit the length of a message. A packet that is longer travels alone. A caller that publishes and then keeps the thread busy delays every packet except the first until its turn ends. [Measurements](measurements.md#websocket-bursts)
+
 ## Only a client that has the session state continues a session
 
 On 28 December 2026 the owner chose what happens to `adoptBrokerSession` before version 1.0. With the option, a new state continued a session that an earlier process had left at the broker. MQTT-3.2.2-4 requires a client without session state to close the connection when CONNACK says Session Present, so the profile listed that rule as partial.

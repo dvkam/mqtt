@@ -131,7 +131,7 @@ test('the engine range matches both tested Node versions and the compiler emits 
 
 function missingDeclarations(source: string, names: readonly string[]): string[] {
   return names.filter(
-    (name) => !new RegExp(`^ *(?:(?:export|function|private|public|async|static) +)*${name}(?:<|\\()`, 'mu').test(source),
+    (name) => !new RegExp(`^ *(?:(?:export|function|private|public|async|static|readonly) +)*${name}(?:<|\\(| = \\()`, 'mu').test(source),
   );
 }
 
