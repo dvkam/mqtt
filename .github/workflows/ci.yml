@@ -204,6 +204,8 @@ jobs:
         run: |
           cp test/packed/outbox-gateway.ts "$RUNNER_TEMP/mqtt-consumer/"
           timeout 120 node test/packed/outbox-restart.ts "$RUNNER_TEMP/mqtt-consumer/outbox-gateway.ts" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Run the client in the Cloudflare Workers runtime
+        run: timeout 120 node test/packed/cloudflare.ts "$RUNNER_TEMP/mqtt-consumer" "$RUNNER_TEMP/cloudflare" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Bundle the portable browser import
         run: node test/packed/browser-build.mjs "$RUNNER_TEMP/mqtt-consumer" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Check the packed WebSocket browser graph

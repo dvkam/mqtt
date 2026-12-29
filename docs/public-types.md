@@ -62,13 +62,13 @@ Only a major release can do one of these:
 
 ## Public exports
 
-Use `import type` for types. Import `durable-mqtt` on Node and `durable-mqtt/browser` in a browser. The browser condition on the root entry throws an error that points to `durable-mqtt/browser`.
+Use `import type` for types. Import `durable-mqtt` on Node and `durable-mqtt/browser` in a browser. The browser condition on the root entry throws an error that points to `durable-mqtt/browser`. In a [Cloudflare Worker](recipes/cloudflare-workers.md) both work, and the entries `durable-mqtt/ws`, `durable-mqtt/outbox` and `durable-mqtt/session-file` are closed.
 
 TypeScript 7.0.2 is the supported compiler floor for the preview. The repository builds with 7.1.2. The packed CI job checks the installed Node and DOM-only browser consumers with both versions.
 
 | Export | Entry points | Contract |
 | --- | --- | --- |
-| `createTcpClient`, `TcpClientOptions`, `TcpTlsOptions` | `durable-mqtt` | Connect to a host and port over TCP with optional [TLS settings](tcp-tls.md). |
+| `createTcpClient`, `TcpClientOptions`, `TcpTlsOptions` | `durable-mqtt` | Connect to a host and port over TCP with optional [TLS settings](tcp-tls.md). In a Cloudflare Worker `TcpTlsOptions` is [an empty object](recipes/cloudflare-workers.md#what-is-different-from-node). |
 | `createWebSocketClient` | `durable-mqtt/ws` | Connect over a Node WebSocket with the optional `ws` peer. |
 | `createBrowserClient` | `durable-mqtt/browser` | Connect over a browser WebSocket. |
 | `createTransportClient` | `durable-mqtt`, `durable-mqtt/portable` | Connect over a custom byte transport. The Node entry delivers `Buffer` payloads and the portable entry delivers `Uint8Array` payloads. |

@@ -46,7 +46,12 @@ function targets(entry: string, condition: string, value: unknown): void {
     paths.set(file, names);
     return;
   }
-  assert.ok(value !== null && typeof value === 'object');
+  // A null target closes the entry for that condition.
+  if (value === null) {
+    lines.push(entry + condition + ' = null');
+    return;
+  }
+  assert.ok(typeof value === 'object');
   for (const [key, nested] of Object.entries(value)) targets(entry, condition + ' ' + key, nested);
 }
 

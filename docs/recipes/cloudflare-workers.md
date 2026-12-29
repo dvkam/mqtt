@@ -1,0 +1,58 @@
+# Publish from a Cloudflare Worker
+
+A Worker can open a TCP connection to your broker, publish and disconnect within one request. `createTcpClient` from `durable-mqtt` works there over TLS and plain TCP, and `createBrowserClient` from `durable-mqtt/browser` works over a WebSocket.
+
+## Publish a reading for each request
+
+```js
+import { createTcpClient } from 'durable-mqtt';
+
+export default {
+  async fetch(request, env) {
+    if (request.method !== 'POST') return new Response('Send a reading with POST', { status: 405 });
+    const session = await createTcpClient({
+      host: env.MQTT_HOST,
+      port: Number(env.MQTT_PORT),
+      tls: {},
+      // Two requests can run at the same time, and a broker closes the older of two connections with one identifier.
+      clientId: `worker-${crypto.randomUUID()}`,
+      username: env.MQTT_USERNAME,
+      password: env.MQTT_PASSWORD,
+      connectTimeoutMs: 5000,
+    }).connect();
+    try {
+      const { reasonCode } = await session.publish('readings', await request.text(), { qos: 1 });
+      return Response.json({ reasonCode });
+    } finally {
+      await session.disconnect();
+    }
+  },
+};
+```
+
+Set `compatibility_date` in your Wrangler configuration to 2026-08-04 or later. From that date Workers have the Node modules that the TCP client needs. An older date needs the flag `nodejs_compat`. Keep the user name and the password in [secrets](https://developers.cloudflare.com/workers/configuration/secrets/). A WebSocket client needs none of the Node modules.
+
+- **Answer after the PUBACK.** `publish()` at QoS 1 fulfills when the broker has the message. If you answer the request before that, Cloudflare can stop the Worker while the message is on its way.
+- **Open one connection for each request.** Workers do not let one request [use a socket that another one opened](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/), so a client in a global variable fails in the next request. Connecting costs a TCP handshake, a TLS handshake and one round trip for CONNECT. If you publish from many requests, a [queue](https://developers.cloudflare.com/queues/) can collect the messages for one connection.
+- **The session ends with the request.** Without `sessionExpiryInterval` the broker keeps nothing. The message is safe once the PUBACK arrived. When `publish()` rejects, the broker may or may not have it. Let the caller send it again with the same application identifier in the payload.
+
+## What is different from Node
+
+| Part | In a Worker |
+| --- | --- |
+| `tls` | Only `tls: {}`. Workers check the certificate against public authorities and the host name. In our tests they ignored a `ca`, a client certificate, a server name and a minimum version without an error, so `createTcpClient` throws `ERR_MQTT_INVALID_ARGUMENT` for each of them. |
+| `durable-mqtt/session-file`, `durable-mqtt/outbox` | Not available. They need a file and a Node worker thread. Wrangler reports the import when it builds. |
+| `durable-mqtt/ws` | Not available. Use `durable-mqtt/browser`. |
+| `durable-mqtt/browser` | Works, without `watchPageLifecycle`, because a Worker has no page. |
+| `durable-mqtt/scram` and the other entries | They use only functions that Workers have. The check below does not cover them. |
+| Where you can connect | Cloudflare [blocks](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/) its own addresses, private networks and port 25. |
+
+TypeScript shows the options of Node for `tls`, unless `customConditions` in your `tsconfig.json` contains `workerd`. The check when the program runs does not depend on that.
+
+## Receive messages
+
+A Worker cannot stay connected without a request. A [Durable Object](https://developers.cloudflare.com/durable-objects/) can hold a client longer and serve many requests from one connection. An open outgoing connection keeps the object from hibernating, so you pay for the time. [For up to 15 minutes](https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/) the connection also keeps the object in memory. After that Cloudflare can remove an object that gets no requests, and it can restart an object at any time. The session in memory is lost then. Put a program that must receive every message on Node, with a [session file](../session-file.md).
+
+## What CI checks
+
+[The check](../../test/packed/cloudflare.ts) bundles the program above with Wrangler and runs it in workerd, the runtime of Workers, against Mosquitto over TLS. It also sends messages at all three QoS levels over TCP and a WebSocket, from a Worker and from a Durable Object, and tries a certificate for another host. Nothing is deployed, so the limits and the network of Cloudflare are not part of it.

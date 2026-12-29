@@ -1,0 +1,5 @@
+{
+  "extends": "../consumer/tsconfig.json",
+  "compilerOptions": { "customConditions": ["workerd"] },
+  "include": ["consumer.ts"]
+}

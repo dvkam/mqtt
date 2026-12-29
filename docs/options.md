@@ -16,7 +16,7 @@ The `authenticationMethod` and `authenticationData` fields of the [codec](codec.
 | `host` | Required | No | The broker's host name or address | TCP |
 | `port` | 1883 or 8883 with `tls` | No | The broker's port | TCP |
 | `url` | Required | Yes | The `ws:` or `wss:` URL of the broker | WebSocket, browser |
-| `tls` | None | No | [TLS settings](tcp-tls.md) of Node | TCP, WebSocket |
+| `tls` | None | No | [TLS settings](tcp-tls.md) of Node. A Cloudflare Worker takes [only `{}`](recipes/cloudflare-workers.md#what-is-different-from-node). | TCP, WebSocket |
 | `agent` | None | No | The Node HTTP agent of the handshake, for example for a proxy | WebSocket |
 | `headers` | None | No | Extra HTTP headers of the handshake | WebSocket |
 | `authentication` | None | Yes | A provider from [durable-mqtt/auth](authentication.md) for this connection and its renewals | |
