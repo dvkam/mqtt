@@ -10,6 +10,48 @@ If the check fails, read the diff. Revert an unintended change. For an intended 
 
 The check compares declaration text. It records references to external types such as `Buffer`, but it does not copy their definitions. Moving a public type to another file or changing the compiler can also change the text. Review behavior separately. Adding a code to `MqttErrorCode` changes the record. Returning an existing code for a call that used to return another code can break a caller without changing the record. A different default timeout or a change to when the client acknowledges a message can do the same.
 
+## What a minor release can add
+
+From 1.0 on, a minor release does not break code that follows the rules in this section. It can add the following without a major release:
+
+- a member of a union that the client gives to your code: a code in `MqttErrorCode`, a `kind` of `ClientDiagnostic`, `ReconnectEvent` or `SessionEnd`, a `reason` of the `stopped` event, and a packet in `BrokerPacket`, `ClientPacket` or `WirePacket`
+- an optional option of a client, a publication, a subscription or `disconnect()`
+- a field of an error, an event, a result, a received message or `session.connection`
+- a method of a session or a client
+- an export or an entry point
+
+Enhanced authentication is one example. It would add an option, the AUTH packet and probably error codes.
+
+So handle the members you know and ignore the others. A `switch` over `kind`, `code` or `cmd` needs a `default` branch that does not throw:
+
+```ts
+import { createReconnectingClient, createTcpClient } from 'mqtt';
+
+export const client = createReconnectingClient(
+  createTcpClient,
+  { host: 'localhost', clientId: 'sensor-7' },
+  {
+    onReconnect(event) {
+      switch (event.kind) {
+        case 'connected':
+          console.log('connected, session', event.generation);
+          break;
+        case 'stopped':
+          console.error('stopped', event.reason);
+          break;
+        default:
+          // The other kinds of today, and those of a later release.
+          break;
+      }
+    },
+  },
+);
+```
+
+A check that every member is handled, such as an assignment to `never` in the `default` branch, stops compiling when a minor release adds a member. A class or a test double that implements `ClientSession` can also need the new method. Use `Pick<ClientSession, 'publish'>` for the part you need.
+
+Only a major release removes or renames an export, a field or a member of a union, makes an optional option required, asks a custom `ByteTransport` for another member, or changes a default or the error code of a failure.
+
 ## Public exports
 
 Use `import type` for types. Import `mqtt` on Node and `mqtt/browser` in a browser. The browser condition on the root entry throws an error that points to `mqtt/browser`.
