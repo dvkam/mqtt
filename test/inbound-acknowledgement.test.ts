@@ -295,7 +295,12 @@ test.each(adapters.flatMap((adapter) => ([1, 2] as const).map((qos) => ({ adapte
       await client.ping();
       expect(publishes).toBe(2);
       // The event of a refusal follows the write of its PUBACK.
-      await expect.poll(() => unhandled).toEqual([{ kind: qos === 1 ? 'refused' : 'dropped', qos }]);
+      await expect
+        .poll(() => unhandled)
+        .toEqual([
+          { kind: 'dropped', qos: 0 },
+          { kind: qos === 1 ? 'refused' : 'dropped', qos },
+        ]);
       await client.disconnect();
       // The peer can read the DISCONNECT after the client closed its side.
       await expect.poll(() => peer.disconnectReasons).toEqual([0]);
@@ -306,6 +311,7 @@ test.each(adapters.flatMap((adapter) => ([1, 2] as const).map((qos) => ({ adapte
 );
 
 const handler: Handlers = { onMessage: noop };
+const needsHandler = 'which needs a handler. Set onMessage, or name the subscriptions in the handlers of openSessionFile()';
 
 /**
  * Connect with a new session state, subscribe at QoS 2 with a handler and disconnect. The broker grants `granted`, and
@@ -333,7 +339,7 @@ test.each([1, 2] as const)(
       name: 'MqttError',
       code: 'ERR_MQTT_INVALID_ARGUMENT',
       fatal: false,
-      message: `MQTT session can hold a QoS ${String(granted)} subscription, which needs onMessage`,
+      message: `MQTT session can hold a QoS ${String(granted)} subscription, ${needsHandler}`,
     });
     expect(peer.connections).toHaveLength(1);
     // The rejected attempt did not claim the state.
@@ -394,7 +400,7 @@ test('a later grant of a lower QoS does not lower what the session state was gra
   await first.disconnect();
   await expect(createTransportClient(peer.transport, { ...options, cleanStart: false }).connect()).rejects.toMatchObject({
     code: 'ERR_MQTT_INVALID_ARGUMENT',
-    message: 'MQTT session can hold a QoS 2 subscription, which needs onMessage',
+    message: `MQTT session can hold a QoS 2 subscription, ${needsHandler}`,
   });
 });
 
@@ -431,7 +437,7 @@ test.each([1, 2] as const)('a SUBSCRIBE at QoS %i whose SUBACK never arrived cou
   // The broker can hold the subscription, because it answered a SUBSCRIBE that it got (MQTT-3.8.4-1).
   await expect(createTransportClient(peer.transport, { ...options, cleanStart: false }).connect()).rejects.toMatchObject({
     code: 'ERR_MQTT_INVALID_ARGUMENT',
-    message: `MQTT session can hold a QoS ${String(qos)} subscription, which needs onMessage`,
+    message: `MQTT session can hold a QoS ${String(qos)} subscription, ${needsHandler}`,
   });
   expect(peer.connections).toHaveLength(1);
 });

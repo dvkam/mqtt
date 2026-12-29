@@ -37,7 +37,7 @@ interface Entry {
   requestedQos: 0 | 1 | 2;
   accepted: boolean;
   /** Called once the broker answered or the command ended without an answer. */
-  settled: ((accepted: boolean) => void) | undefined;
+  settled: RouteChange['settle'] | undefined;
   /** Called with the reason code of a valid acknowledgment, even when the write of the command never completes. */
   answered: ((reasonCode: number) => void) | undefined;
   resolve: (acknowledgment: Acknowledgment) => void;
@@ -154,7 +154,7 @@ export class SubscriptionExchanges {
     for (const entry of this.entries.values()) {
       entry.reject(this.failure);
       entry.identifier.release();
-      entry.settled?.(false);
+      entry.settled?.(undefined);
     }
     this.entries.clear();
     this.bytes = 0;

@@ -9,6 +9,7 @@ import { encodePacket } from '../src/codec.js';
 import { createReconnectingClient, type ReconnectEvent } from '../src/reconnect.js';
 import { capturePublication } from '../src/publication.js';
 import type { ByteClientOptions } from '../src/transportCore.js';
+import type { ReadonlyBytes } from '../src/util/bytes.js';
 import { createTransportClient } from '../src/portableClient.js';
 import { createTcpClient } from '../src/tcpClient.js';
 import { acknowledge, exchangeBroker } from './experiments/exchange-broker.js';
@@ -18,7 +19,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, test, vi } from 'vitest';
 import { MqttError } from '../src/mqttError.js';
-import { openSessionStore, type SessionFileStore } from '../src/sessionFile.js';
+import { filterIdentifier, openSessionStore, type SessionFileStore } from '../src/sessionFile.js';
 import { connectionInfo } from './experiments/durable-session.js';
 import { testSessionStore, type SessionStore } from './session-store-conformance.js';
 
@@ -788,7 +789,7 @@ test('a write budget refusal before CONNECT leaves the previous session resumabl
   await resumed.disconnect();
 });
 
-test('after a restart the client renews its subscriptions and sends earlier deliveries to onMessage', async () => {
+test('after a restart the client renews its subscriptions and sends messages of unknown filters to onMessage', async () => {
   const path = await location();
   const peer = exchangeBroker({ connack: (attempt) => ({ sessionPresent: attempt > 1 }) });
   const calls: string[] = [];
@@ -800,13 +801,12 @@ test('after a restart the client renews its subscriptions and sends earlier deli
     const session = await createTransportClient(peer.transport, { ...settings, sessionState: file }).connect();
     try {
       await session.subscribe('plant/#', { onMessage: record('old') });
-      expect(peer.connection(0).packets[1]).toMatchObject({ subscriptionIdentifier: 1 });
+      expect(peer.connection(0).packets[1]).toMatchObject({ subscriptionIdentifier: filterIdentifier('plant/#') });
     } finally {
       await session.disconnect();
     }
   }
 
-  using random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
   await using file = await openSessionFile(path);
   const client = createReconnectingClient(
     (options: FileOptions) => createTransportClient(peer.transport, { ...options, onMessage: record('fallback') }),
@@ -828,11 +828,10 @@ test('after a restart the client renews its subscriptions and sends earlier deli
       { cmd: 'subscribe', topics: ['alerts/#'] },
     ]);
     const publish = { cmd: 'publish', topic: 'plant/a', payload: new Uint8Array() } as const;
-    remote.deliverBytes([...encodePacket({ ...publish, subscriptionIdentifiers: [1] })]);
+    remote.deliverBytes([...encodePacket({ ...publish, subscriptionIdentifiers: [filterIdentifier('plant/#')] })]);
     remote.deliverBytes([...encodePacket(publish)]);
-    remote.deliverBytes([...encodePacket({ ...publish, subscriptionIdentifiers: [134_217_728] })]);
+    remote.deliverBytes([...encodePacket({ ...publish, subscriptionIdentifiers: [filterIdentifier('plant/+')] })]);
     expect(calls).toEqual(['fallback', 'fallback', 'new']);
-    expect(random).toHaveBeenCalled();
     remote.end();
     await expect.poll(() => peer.connections.length).toBe(3);
     await client.session();
@@ -840,6 +839,133 @@ test('after a restart the client renews its subscriptions and sends earlier deli
   } finally {
     await client.disconnect();
   }
+});
+
+/**
+ * One process subscribes with handlers and ends. The broker then sends a message for each subscription in one chunk with
+ * the CONNACK of the next connection.
+ */
+async function subscribedFile() {
+  const path = await location();
+  const filters = { wide: 'plant/#', narrow: 'plant/+' };
+  const peer = exchangeBroker({
+    connack: (attempt) => ({ sessionPresent: attempt > 1 }),
+    answer: ({ cmd }, connection) =>
+      cmd === 'connect' && connection > 1
+        ? ([filters.wide, filters.narrow] as const).map((filter, index) => ({
+            cmd: 'publish',
+            topic: 'plant/a',
+            payload: filter,
+            qos: index === 0 ? 1 : 2,
+            messageId: index + 1,
+            subscriptionIdentifiers: [filterIdentifier(filter)],
+          }))
+        : undefined,
+  });
+  await using file = await openSessionFile(path);
+  const session = await createTransportClient(peer.transport, { ...settings, sessionState: file }).connect();
+  await session.subscribe(filters.wide, { qos: 1, onMessage() {} });
+  await session.subscribe(filters.narrow, { qos: 2, onMessage() {} });
+  await session.disconnect();
+  const calls: string[] = [];
+  const record = (name: string) => (message: Readonly<{ payload: ReadonlyBytes }>) => {
+    calls.push(`${name} ${String(Buffer.isBuffer(message.payload))} ${new TextDecoder().decode(message.payload)}`);
+  };
+  return { path, peer, calls, record, ...filters };
+}
+
+test('a restarted process hands the first messages to the handlers of the file', async () => {
+  const { path, peer, calls, record, wide, narrow } = await subscribedFile();
+  // The order differs from the order of the subscriptions.
+  await using file = await openSessionFile(path, {
+    handlers: [
+      { topic: narrow, onMessage: record('narrow') },
+      { topic: wide, onMessage: record('wide') },
+    ],
+  });
+  const session = await createTransportClient(peer.transport, { ...settings, sessionState: file }).connect();
+  try {
+    await expect.poll(() => peer.sent(1)).toEqual(['puback 1', 'pubrec 2']);
+    expect(calls).toEqual(['wide true plant/#', 'narrow true plant/+']);
+  } finally {
+    await session.disconnect();
+  }
+});
+
+test('a restarted reconnecting client hands the first messages to the handlers of its subscriptions', async () => {
+  const { path, peer, calls, record, wide, narrow } = await subscribedFile();
+  await using file = await openSessionFile(path);
+  const client = createReconnectingClient(
+    (options: FileOptions) => createTransportClient(peer.transport, options),
+    { ...settings, sessionState: file },
+    {
+      resume: true,
+      subscriptions: [
+        { topic: narrow, qos: 2, onMessage: record('narrow') },
+        { topic: wide, qos: 1, onMessage: record('wide') },
+      ],
+    },
+  );
+  try {
+    await client.session();
+    await expect.poll(() => calls).toEqual(['wide true plant/#', 'narrow true plant/+']);
+  } finally {
+    await client.disconnect();
+  }
+});
+
+test('a restarted process without any handler rejects before the transport opens', async () => {
+  const { path, peer } = await subscribedFile();
+  await using file = await openSessionFile(path);
+  await expect(createTransportClient(peer.transport, { ...settings, sessionState: file }).connect()).rejects.toMatchObject({
+    code: 'ERR_MQTT_INVALID_ARGUMENT',
+    message:
+      'MQTT session can hold a QoS 2 subscription, which needs a handler. Set onMessage, or name the subscriptions in the handlers of openSessionFile()',
+  });
+  expect(peer.connections).toHaveLength(1);
+});
+
+test('a file without a session ignores its handlers', async () => {
+  const calls: string[] = [];
+  await using file = await openSessionFile(await location(), {
+    handlers: [
+      {
+        topic: 'a',
+        onMessage() {
+          calls.push('a');
+        },
+      },
+    ],
+  });
+  const peer = exchangeBroker();
+  const session = await createTransportClient(peer.transport, { ...settings, sessionState: file }).connect();
+  try {
+    peer.connection(0).deliver({ cmd: 'publish', topic: 'a', payload: '', qos: 1, messageId: 1 });
+    await expect.poll(() => peer.connection(0).packets.at(-1)).toMatchObject({ cmd: 'puback', reasonCode: 0x83 });
+    expect(calls).toEqual([]);
+  } finally {
+    await session.disconnect();
+  }
+});
+
+const noHandler = (): void => {};
+test.each([
+  ['a value that is not a list', { topic: 'a', onMessage: noHandler }, 'MQTT session file handlers must be an array'],
+  ['an invalid filter', [{ topic: 'a/#/b', onMessage: noHandler }], 'Invalid topic filter in the MQTT session file handlers'],
+  ['no function', [{ topic: 'a', onMessage: 'run' }], 'MQTT onMessage must be a function'],
+  [
+    'one filter twice',
+    [
+      { topic: 'a', onMessage: noHandler },
+      { topic: 'a', onMessage: noHandler },
+    ],
+    'The MQTT session file handlers name a topic filter twice',
+  ],
+])('openSessionFile() rejects handlers with %s and creates no file', async (_name, handlers: unknown, message) => {
+  const path = await location();
+  const opening: unknown = Reflect.apply(openSessionFile, undefined, [path, { handlers }]);
+  await expect(opening).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT', message });
+  await expect(stat(path)).rejects.toMatchObject({ code: 'ENOENT' });
 });
 
 test.each(['memory', 'file'])('a refused Clean Start keeps subscription handlers in %s', async (kind) => {
@@ -870,11 +996,14 @@ test.each(['memory', 'file'])('a refused Clean Start keeps subscription handlers
     },
   }).connect();
   try {
-    peer
-      .connection(2)
-      .deliverBytes([
-        ...encodePacket({ cmd: 'publish', topic: 'plant/a', payload: new Uint8Array(), subscriptionIdentifiers: [1] }),
-      ]);
+    peer.connection(2).deliverBytes([
+      ...encodePacket({
+        cmd: 'publish',
+        topic: 'plant/a',
+        payload: new Uint8Array(),
+        subscriptionIdentifiers: [file === undefined ? 1 : filterIdentifier('plant/#')],
+      }),
+    ]);
     expect(calls).toEqual(['filter']);
   } finally {
     await resumed.disconnect();

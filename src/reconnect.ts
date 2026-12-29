@@ -467,7 +467,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     },
   };
   const supplied = resume ? sessionBinding(options.sessionState) : undefined;
-  supplied?.file?.attach(events);
+  supplied?.file?.attach(events, intents);
   const shared = resume ? (supplied?.file ? supplied : bindSessionState(events)) : undefined;
 
   /** The dropped publications for the next event. Each one is reported once, and the client keeps no reference to it. */

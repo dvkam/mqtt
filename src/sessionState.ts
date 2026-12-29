@@ -153,13 +153,16 @@ export interface SessionLease {
   readonly release: () => Promise<void> | undefined;
 }
 
+/** A subscription of the reconnecting client. A file binds its handler before the first connection of this process. */
+export type SessionFileSubscription = Readonly<{ topic: string; onMessage?: unknown }>;
+
 /**
  * The session state as the core uses it. A store that survives a process restart provides the same members
  * and registers them with `registerSessionBinding`.
  */
 export interface SessionBinding {
   /** A session file defaults to Clean Start false and can report resends to a reconnecting client. */
-  readonly file?: { readonly attach: (events: Readonly<SessionEvents>) => void };
+  readonly file?: { readonly attach: (events: Readonly<SessionEvents>, subscriptions: readonly SessionFileSubscription[]) => void };
   readonly state: SessionState;
   /**
    * Reserve the state for the connection that will send `clientId`. Returns the lease. Returns the error that
@@ -175,6 +178,8 @@ export interface SessionBinding {
    * false and `drop` reset it to 0.
    */
   readonly deliveryQos: () => 0 | 1 | 2;
+  /** Whether the state has a handler for a subscription of the session. */
+  readonly hasHandlers: () => boolean;
   /** Whether the state holds a session: a connection with it accepted a CONNACK, and no `drop` followed. */
   readonly holdsSession: () => boolean;
   /** An unanswered Clean Start may have replaced the session that the state holds. */
@@ -348,14 +353,16 @@ function named(
 }
 
 /** Bind a new in-memory store, with `events` for a reconnecting client. */
-export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBinding {
+export function bindSessionState(
+  observer?: Readonly<SessionEvents>,
+  routes: SessionRoutes = new SubscriptionRoutes(),
+): SessionBinding {
   let events = observer;
   // What the state stores: the maps of the lease that is held, and copies of them once it was released. `drop` puts new
   // maps here. A call through a lease that ended therefore reaches maps that nothing reads.
   let publications: Stored = new Map();
   let releases: Stored = new Map();
   const inbound = inboundQosTwo();
-  const routes = new SubscriptionRoutes();
   const subscriptions = subscriptionQos();
   let epoch = 0;
   const inFlight = (): UncertainPublication[] => {
@@ -498,6 +505,7 @@ export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBin
       };
     },
     deliveryQos: subscriptions.deliveryQos,
+    hasHandlers: () => !routes.empty,
     holdsSession: () => owner !== undefined,
     requiresCleanStart: () => requiresCleanStart,
     drop() {

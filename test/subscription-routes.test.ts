@@ -1,6 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 import { portablePlatform } from '../src/portablePlatform.js';
 import type { MessageHandler, ReceivedMessage } from '../src/session.js';
+import { filterIdentifier } from '../src/sessionFile.js';
 import { deliverTo, matchesTopic, routeTarget, SubscriptionRoutes, type RouteTarget } from '../src/subscriptionRoutes.js';
 
 // MQTT 5 section 4.7. The examples of the specification come first.
@@ -86,7 +87,7 @@ function handlers(
   topic: string,
   ...identifiers: readonly number[]
 ): unknown[] {
-  const found = routes.match({ topic, ...(identifiers.length === 0 ? {} : { subscriptionIdentifiers: identifiers }) }, true);
+  const found = routes.match({ topic, ...(identifiers.length === 0 ? {} : { subscriptionIdentifiers: identifiers }) }, true, true);
   return (found ?? []).map(({ handler }: Readonly<{ handler: unknown }>) => handler);
 }
 
@@ -123,18 +124,32 @@ describe('the routes of a session', () => {
     expect(handlers(routes, 'a/b', 1)).toEqual(['first']);
   });
 
-  test('a new handler takes over when the broker accepts it, and a refusal keeps the old one', () => {
+  test('a new handler takes over at the SUBACK with the same identifier, and a refusal keeps the old one', () => {
     const routes = new SubscriptionRoutes();
     routes.subscribe('a', target('old'), true)?.settle(true);
     const refused = routes.subscribe('a', target('refused'), true);
+    expect(refused?.identifier).toBe(1);
     expect(handlers(routes, 'a', 1)).toEqual(['old']);
-    // The broker can send retained messages before the SUBACK.
-    expect(handlers(routes, 'a', 2)).toEqual(['refused']);
     refused?.settle(false);
-    expect(handlers(routes, 'a', 1, 2)).toEqual(['old']);
+    expect(handlers(routes, 'a', 1)).toEqual(['old']);
     routes.subscribe('a', target('new'), true)?.settle(true);
-    expect(handlers(routes, 'a', 1, 2)).toEqual([]);
-    expect(handlers(routes, 'a', 3)).toEqual(['new']);
+    expect(handlers(routes, 'a', 1)).toEqual(['new']);
+  });
+
+  test('a new filter keeps its handler when the connection ends before the SUBACK', () => {
+    const routes = new SubscriptionRoutes();
+    const first = routes.subscribe('a', target('first'), true);
+    const second = routes.subscribe('a', target('second'), true);
+    first?.settle(undefined);
+    second?.settle(undefined);
+    expect(handlers(routes, 'a', 1)).toEqual(['second']);
+    // An unanswered command changes nothing once the broker accepted a handler.
+    routes.subscribe('a', target('accepted'), true)?.settle(true);
+    routes.subscribe('a', target('unanswered'), true)?.settle(undefined);
+    routes.unsubscribe('a')?.settle(undefined);
+    expect(handlers(routes, 'a', 1)).toEqual(['accepted']);
+    routes.unsubscribe('a')?.settle(true);
+    expect(routes.empty).toBe(true);
   });
 
   test('without identifiers a new filter gets early messages and a replacement waits for its SUBACK', () => {
@@ -148,20 +163,18 @@ describe('the routes of a session', () => {
     expect(handlers(routes, 'a')).toEqual(['new']);
   });
 
-  test('the same handler keeps its identifier, unless another command for the filter is pending', () => {
+  test('a filter keeps its identifier until its subscription ended', () => {
     const routes = new SubscriptionRoutes();
     routes.subscribe('a', target('same'), true)?.settle(true);
-    const again = routes.subscribe('a', target('same'), true);
-    expect(again?.identifier).toBe(1);
-    again?.settle(false);
-    expect(handlers(routes, 'a', 1)).toEqual(['same']);
     const removed = routes.unsubscribe('a');
     const added = routes.subscribe('a', target('same'), true);
-    expect(added?.identifier).toBe(2);
+    expect(added?.identifier).toBe(1);
     removed?.settle(true);
     added?.settle(true);
-    expect(handlers(routes, 'a', 1, 2)).toEqual(['same']);
+    expect(handlers(routes, 'a', 1)).toEqual(['same']);
     expect(routes.subscribe('a', target('same'), false)?.identifier).toBe(0);
+    routes.unsubscribe('a')?.settle(true);
+    expect(handlers(routes, 'a', 1)).toEqual([]);
   });
 
   test('the last command for a filter decides, whatever the order of the answers', () => {
@@ -214,39 +227,76 @@ describe('the routes of a session', () => {
   test('a cleared session has no handlers, and an answer of the old session changes nothing', () => {
     const routes = new SubscriptionRoutes();
     routes.subscribe('a', target('old'), true)?.settle(true);
-    const [route] = routes.match({ topic: 'a' }, true) ?? [];
     const pending = routes.subscribe('a', target('pending'), true);
     routes.clear();
-    expect(route?.active).toBe(false);
     pending?.settle(true);
     expect(routes.empty).toBe(true);
     // The identifier is new, because the broker can still hold messages for the old ones.
-    expect(routes.subscribe('a', target('next'), true)?.identifier).toBe(3);
+    expect(routes.subscribe('a', target('next'), true)?.identifier).toBe(2);
   });
 
-  test('an adopted broker session can hold subscriptions without identifiers', () => {
-    const routes = new SubscriptionRoutes();
-    routes.adopt(() => 0);
-    routes.subscribe('a', target('own'), true)?.settle(true);
-    expect(handlers(routes, 'a')).toEqual([]);
-    expect(handlers(routes, 'a', 1)).toEqual(['own']);
+  test('a restored session finds its handlers by the same identifiers in any order', () => {
+    const before = new SubscriptionRoutes(filterIdentifier);
+    const [wide, narrow] = ['a/#', 'a/+'].map((filter) => before.subscribe(filter, target(filter), true)?.identifier ?? 0);
+    const after = new SubscriptionRoutes(filterIdentifier);
+    after.adopt();
+    after.restore('a/+', target('narrow'));
+    after.restore('a/#', target('wide'));
+    expect(handlers(after, 'a/b', wide ?? 0)).toEqual(['wide']);
+    expect(handlers(after, 'a/b', narrow ?? 0)).toEqual(['narrow']);
   });
 
-  test('an adopted broker session gets identifiers that an earlier process hardly used', () => {
+  test('a message without an identifier in a restored session goes to the client, or by topic when that has no handler', () => {
+    const routes = new SubscriptionRoutes(filterIdentifier);
+    routes.adopt();
+    routes.restore('a', target('restored'));
+    expect(routes.match({ topic: 'a' }, true, true)).toBeUndefined();
+    expect(routes.match({ topic: 'a' }, true, false)).toMatchObject([{ handler: 'restored' }]);
+    expect(routes.match({ topic: 'a' }, false, true)).toMatchObject([{ handler: 'restored' }]);
+  });
+
+  test('a handler set again keeps the way that its subscription was made', () => {
     const routes = new SubscriptionRoutes();
-    routes.adopt(() => 0.5);
-    expect(routes.subscribe('a', target('own'), true)?.identifier).toBe(134_217_728);
-    routes.adopt(() => 1 - Number.EPSILON);
-    expect(routes.subscribe('a', target('own'), true)?.identifier).toBe(268_435_455);
-    expect(routes.subscribe('b', target('own'), true)?.identifier).toBe(1);
+    routes.subscribe('a', target('old'), false)?.settle(true);
+    routes.restore('a', target('new'));
+    expect(handlers(routes, 'a')).toEqual(['new']);
+  });
+
+  test('filters that share an identifier are told apart by the topic, also when one of them ends', () => {
+    const routes = new SubscriptionRoutes(() => 7);
+    routes.subscribe('a/+', target('first'), true)?.settle(true);
+    routes.subscribe('b', target('second'), true)?.settle(true);
+    routes.subscribe('#', target('both'), true)?.settle(true);
+    expect(handlers(routes, 'b', 7)).toEqual(['second', 'both']);
+    routes.unsubscribe('#')?.settle(true);
+    expect(handlers(routes, 'a/x', 7)).toEqual(['first']);
+    routes.unsubscribe('a/+')?.settle(true);
+    expect(handlers(routes, 'a/x', 7)).toEqual([]);
+    expect(handlers(routes, 'b', 7)).toEqual(['second']);
+  });
+
+  test('the identifier of a filter never changes between versions', () => {
+    // A stored broker session holds these numbers.
+    expect(['a', 'sensors/+/temperature', '$share/workers/jobs/#', 'größe/#'].map(filterIdentifier)).toMatchInlineSnapshot(`
+      [
+        67905851,
+        198997814,
+        221009673,
+        187887714,
+      ]
+    `);
+    for (let index = 0; index < 10_000; index++) {
+      const identifier = filterIdentifier(`site/${String(index)}/#`);
+      expect(identifier >= 1 && identifier <= 268_435_455).toBe(true);
+    }
   });
 
   test('on a connection without identifiers the filter finds a handler that has one', () => {
     const routes = new SubscriptionRoutes();
     routes.subscribe('a', target('earlier'), true)?.settle(true);
     routes.subscribe('b', undefined, true);
-    expect(routes.match({ topic: 'a' }, true)).toBeUndefined();
-    expect(routes.match({ topic: 'a' }, false)).toMatchObject([{ handler: 'earlier' }]);
+    expect(routes.match({ topic: 'a' }, true, true)).toBeUndefined();
+    expect(routes.match({ topic: 'a' }, false, true)).toMatchObject([{ handler: 'earlier' }]);
   });
 });
 
@@ -265,7 +315,7 @@ describe('a message for several handlers', () => {
     const routes = new SubscriptionRoutes();
     for (const [index, callback] of callbacks.entries())
       routes.subscribe(['a', '+', '#'][index] ?? '', routeTarget(callback, portablePlatform.bytes), true)?.settle(true);
-    return { routes, matched: routes.match({ topic: 'a', subscriptionIdentifiers: [1, 2, 3] }, true) ?? [] };
+    return { routes, matched: routes.match({ topic: 'a', subscriptionIdentifiers: [1, 2, 3] }, true, true) ?? [] };
   }
 
   test('no handler sees what another one wrote', async () => {
@@ -304,14 +354,5 @@ describe('a message for several handlers', () => {
     slow.resolve();
     await delivery;
     expect(settled).toHaveBeenCalledExactlyOnceWith(failure);
-  });
-
-  test('a handler that ends another subscription stops its call', async () => {
-    const late = vi.fn<() => void>();
-    const { routes, matched } = routesFor(() => {
-      routes.unsubscribe('+')?.settle(true);
-    }, late);
-    await deliverTo(matched, message());
-    expect(late).not.toHaveBeenCalled();
   });
 });

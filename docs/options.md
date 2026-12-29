@@ -27,7 +27,7 @@ The `authenticationMethod` and `authenticationData` fields of the [codec](codec.
 | `cleanStart` | false for a session file and true otherwise | No | False asks the broker to [resume the session](reconnect.md#resuming-the-session). | |
 | `sessionExpiryInterval` | 0 | No | Seconds that the broker keeps the session after the connection closed | |
 | `sessionState` | None | No | The state of a session to continue, such as a [session file](session-file.md) | |
-| `onMessage` | None | Yes | Receives every message that no [subscription handler](subscription-handlers.md) takes. Needed to subscribe at QoS 1 or QoS 2. | |
+| `onMessage` | None | Yes | Receives every message that no [subscription handler](subscription-handlers.md) takes. A QoS 1 or QoS 2 subscription needs this handler or its own. | |
 | `onSessionEnd` | None | Yes | Called once when the session [ends](public-types.md#session-end) | |
 | `onDiagnostic` | None | Yes | Receives [packet and session events](recipes/using-logs-to-debug.md) without payloads | |
 | `signal` | None | No | An `AbortSignal` that ends the connection | |

@@ -1,18 +1,22 @@
 import { resolve } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { MqttError } from './mqttError.js';
+import { nodeBytes } from './nodeMessage.js';
 import { capturePublication } from './publication.js';
 import {
   bindSessionState,
   registerSessionBinding,
   type SessionBinding,
   type SessionEvents,
+  type SessionFileSubscription,
   type SessionState,
   type SessionLease,
 } from './sessionState.js';
+import type { MessageHandler } from './session.js';
+import { maxIdentifier, routeTarget, SubscriptionRoutes, type RouteTarget, type SessionRoutes } from './subscriptionRoutes.js';
 import type { Batch, Change, Reply, Snapshot } from './sessionFileWorker.js';
 import type { ReadonlyDeep } from './util/bytes.js';
-import { validateMqttString, validateTopicName } from './util/validateTopic.js';
+import { validateMqttString, validateTopic, validateTopicName } from './util/validateTopic.js';
 import { encodePacket, PacketDecoder } from './wireCodec.js';
 
 function fileError(path: string, cause: unknown, busy = false): MqttError {
@@ -34,10 +38,59 @@ export interface SessionFile extends SessionState, AsyncDisposable {
   close(): Promise<void>;
 }
 
+/** The handler of a subscription that an earlier process made. */
+export interface SessionFileHandler {
+  /** The topic filter exactly as in its `subscribe()` call, with any `$share/` prefix. */
+  readonly topic: string;
+  /** Receives the messages of the subscription. `payload` and `correlationData` are Buffers. */
+  readonly onMessage: MessageHandler<Buffer>;
+}
+
+export interface SessionFileOptions {
+  /**
+   * The handlers of the subscriptions in the stored session. The broker can deliver to them as soon as it accepted the
+   * connection, before any `subscribe()` call. Name every filter that has a handler of its own. A reconnecting client
+   * takes them from its `subscriptions`. The client ignores them while the file holds no session.
+   */
+  readonly handlers?: readonly SessionFileHandler[];
+}
+
 /** Open one file for one broker, tenant and Client Identifier. The worker keeps Node running until close. */
-export async function openSessionFile(path: string): Promise<SessionFile> {
-  const store = await openSessionStore(path);
+export async function openSessionFile(path: string, options: Readonly<SessionFileOptions> = {}): Promise<SessionFile> {
+  const store = await openSessionStore(path, options);
   return store.binding.state;
+}
+
+function invalid(message: string): MqttError {
+  return new MqttError('ERR_MQTT_INVALID_ARGUMENT', message);
+}
+
+function isHandler(value: unknown): value is MessageHandler<Buffer> {
+  return typeof value === 'function';
+}
+
+/** The checked handlers, each with its filter. */
+function captureHandlers({ handlers = [] }: Readonly<SessionFileOptions>): readonly (readonly [string, RouteTarget])[] {
+  const targets = new Map<string, RouteTarget>();
+  const list: unknown = handlers;
+  if (!Array.isArray(list)) throw invalid('MQTT session file handlers must be an array');
+  for (const { topic, onMessage } of handlers) {
+    if (!validateTopic(topic)) throw invalid('Invalid topic filter in the MQTT session file handlers');
+    if (!isHandler(onMessage)) throw invalid('MQTT onMessage must be a function');
+    if (targets.has(topic)) throw invalid('The MQTT session file handlers name a topic filter twice');
+    targets.set(topic, routeTarget(onMessage, nodeBytes));
+  }
+  return [...targets];
+}
+
+/**
+ * The Subscription Identifier of a filter, the FNV-1a hash of its characters. A restarted process gets the same one
+ * without a record of it. When two filters share one, the client compares the topic of a message with both.
+ */
+export function filterIdentifier(filter: string): number {
+  let value = 0x811c9dc5;
+  for (let index = 0; index < filter.length; index++) value = Math.imul(value ^ filter.charCodeAt(index), 0x01000193);
+  return ((value >>> 0) % maxIdentifier) + 1;
 }
 
 export interface SessionFileStore {
@@ -57,10 +110,12 @@ const maximumPacketSize = 268435460;
 
 function restore(
   path: string,
+  routes: SessionRoutes,
+  handlers: readonly (readonly [string, RouteTarget])[],
   { client, qos, pending, exchanges, delivered }: ReadonlyDeep<Snapshot>,
   events: Readonly<SessionEvents>,
 ): SessionBinding {
-  const memory = bindSessionState(events);
+  const memory = bindSessionState(events, routes);
   if (client === null) return memory;
   if (!validateMqttString(client)) throw fileError(path, 'Invalid Client Identifier');
   const lease = memory.claim(client);
@@ -80,8 +135,8 @@ function restore(
     subscriptionIdentifiersAvailable: true,
     sharedSubscriptionAvailable: true,
   });
-  // The broker can still use the previous process's Subscription Identifiers and subscriptions without one.
-  lease.routes.adopt();
+  routes.adopt();
+  for (const [topic, target] of handlers) routes.restore(topic, target);
   lease.setCleanStartPending(pending);
   // No SUBACK from the old process can lower its last unanswered request.
   lease.granted(qos);
@@ -126,7 +181,7 @@ function bind(
   { note, reset, commit, unavailable }: Journal,
   state: Readonly<SessionFile>,
   beginFirstConnect: SessionFileStore['beginFirstConnect'],
-  attach: (events: Readonly<SessionEvents>) => void,
+  attach: NonNullable<SessionBinding['file']>['attach'],
   detach: () => void,
 ): { binding: SessionFileStore['binding']; inUse: () => boolean } {
   let current: SessionLease | undefined;
@@ -260,9 +315,11 @@ function workerArguments(): string[] {
   return args;
 }
 
-export async function openSessionStore(path: string): Promise<SessionFileStore> {
+export async function openSessionStore(path: string, given: Readonly<SessionFileOptions> = {}): Promise<SessionFileStore> {
   if (typeof path !== 'string' || path === '' || path.includes('\0'))
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Expected a non-empty MQTT session file path without NUL');
+  const handlers = captureHandlers(given);
+  const routes = new SubscriptionRoutes(filterIdentifier);
   const options = { workerData: resolve(path), execArgv: workerArguments() };
   let worker: Worker;
   try {
@@ -353,7 +410,7 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
   let memory: SessionBinding;
   try {
     if (first !== null && (first === '' || !validateMqttString(first))) throw fileError(path, 'Invalid first CONNECT identifier');
-    memory = restore(path, snapshot, {
+    memory = restore(path, routes, handlers, snapshot, {
       dropped(publications) {
         observer?.dropped(publications);
       },
@@ -459,11 +516,14 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
     journal,
     state,
     beginFirstConnect,
-    (events) => {
+    (events, subscriptions: readonly SessionFileSubscription[]) => {
       // A reset by this client would still reach the disk and delete what the next process has to continue.
       if (closed) throw closedFile();
       if (observer || inUse()) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT session file already has a client: ' + path);
       observer = events;
+      if (!memory.holdsSession()) return;
+      for (const { topic, onMessage } of subscriptions)
+        if (isHandler(onMessage)) routes.restore(topic, routeTarget(onMessage, nodeBytes));
     },
     () => {
       observer = undefined;

@@ -97,8 +97,9 @@ export interface SessionOptions {
    * effective Session Expiry Interval makes the client create a state in memory and expose it on the factory and session. A connection
    * with Clean Start false that the broker answers with Session Present true continues the exchanges before any new
    * publication. The state also records whether the
-   * broker can deliver to the session at QoS 1 or QoS 2. A connection with Clean Start false then needs `onMessage`, and
-   * `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens without it.
+   * broker can deliver to the session at QoS 1 or QoS 2. A connection with Clean Start false then needs `onMessage` or
+   * a subscription handler that the state kept, and `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the
+   * transport opens without one.
    */
   sessionState?: SessionState;
 }
@@ -157,10 +158,10 @@ function captureSessionOptions(
   // PUBLISH arrives. MQTT has no answer that makes the broker keep a message for later: a PUBACK or PUBREC with an error
   // code ends the delivery (MQTT-4.4.0-2). Clean Start true makes the broker discard those subscriptions.
   const deliveryQos = cleanStart ? 0 : (binding?.deliveryQos() ?? 0);
-  if (deliveryQos > 0 && !handlesMessages)
+  if (deliveryQos > 0 && !handlesMessages && binding?.hasHandlers() !== true)
     throw new MqttError(
       'ERR_MQTT_INVALID_ARGUMENT',
-      `MQTT session can hold a QoS ${String(deliveryQos)} subscription, which needs onMessage`,
+      `MQTT session can hold a QoS ${String(deliveryQos)} subscription, which needs a handler. Set onMessage, or name the subscriptions in the handlers of openSessionFile()`,
     );
   const session = binding?.claim(clientId, cleanStart);
   if (session instanceof MqttError) throw session;

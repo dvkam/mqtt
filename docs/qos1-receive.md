@@ -53,7 +53,11 @@ QoS 1 delivers at least once. The client keeps no record of inbound QoS 1 messag
 
 ## A message without a handler
 
-A QoS 1 or QoS 2 message can arrive that no handler takes. It then comes from a subscription that this client did not make, because `subscribe()` at QoS 1 or QoS 2 needs `onMessage` in the client options. The broker assigned that subscription, or another program made it under the same Client Identifier.
+A QoS 1 or QoS 2 message can arrive that no handler takes. `subscribe()` at QoS 1 or QoS 2 needs a handler, so the message comes from one of these subscriptions.
+
+- A subscription of this client that ended. The broker can still send messages that it had queued (MQTT 5 section 3.10.4).
+- A subscription of an earlier process whose filter was not named in the [`handlers` of the session file](subscription-handlers.md#after-a-process-restart).
+- A subscription that the broker assigned, or that another program made under the same Client Identifier.
 
 MQTT-4.5.0-2 reads "The Client MUST acknowledge any Publish packet it receives according to the applicable QoS rules regardless of whether it elects to process the Application Message that it contains". The session goes on in both cases, and the client answers as follows.
 
@@ -61,20 +65,17 @@ MQTT-4.5.0-2 reads "The Client MUST acknowledge any Publish packet it receives a
 | --- | --- | --- |
 | QoS 1 | The client refuses it with PUBACK and reason code 0x83, Implementation specific error. MQTT 5 section 3.4.2.1 describes that code as "The PUBLISH is valid but the receiver is not willing to accept it." | `{ kind: 'refused', qos: 1 }` |
 | QoS 2 | The client accepts it with PUBREC, finishes the exchange and drops the message. | `{ kind: 'dropped', qos: 2 }` |
+| QoS 0 | The client drops the message. QoS 0 has no acknowledgment. | `{ kind: 'dropped', qos: 0 }` |
 
-Either message is lost for this client. MQTT-4.4.0-2 forbids the broker to send a refused one again, and an accepted one is finished. No answer in MQTT 5 makes a broker keep one message for later. Set `onMessage` to receive these messages. If you do not set it, set [`onDiagnostic`](recipes/using-logs-to-debug.md) to learn that messages were lost.
+The message is lost for this client. MQTT-4.4.0-2 forbids the broker to send a refused one again, and an accepted one is finished. No answer in MQTT 5 makes a broker keep one message for later. Set `onMessage` to receive these messages. If you do not set it, set [`onDiagnostic`](recipes/using-logs-to-debug.md) to learn that messages were lost.
 
 `onMessage` in the client options receives each message that no [subscription handler](subscription-handlers.md) takes. The option also decides what the client can subscribe to.
 
 | `onMessage` in the client options | Highest QoS of `subscribe()` | A message that no subscription handler takes |
 | --- | --- | --- |
 | Set | 2 | Goes to `onMessage` |
-| Absent | 0 | QoS 1 is refused, and QoS 2 is accepted and dropped |
+| Absent | 2 with a subscription handler, otherwise 0 | QoS 1 is refused, and QoS 0 and QoS 2 are dropped |
 | Neither a function nor undefined, such as `null` | None. `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. | |
-
-A subscription at QoS 1 or QoS 2 needs the option also when it has a handler of its own. The broker can send a message before SUBACK and after UNSUBSCRIBE (MQTT 5 sections 3.8.4 and 3.10.4), when the subscription handler does not take it.
-
-A QoS 0 message without a handler is dropped, because QoS 0 has no acknowledgment.
 
 The client reports one event for each message. The event has no topic, as diagnostics carry no packet contents. A message without a handler takes its turn among the handlers, so PUBACK and PUBREC packets still leave in arrival order.
 
@@ -90,7 +91,7 @@ MQTT-3.2.0-1 reads "The Server MUST send a CONNACK with a 0x00 (Success) Reason 
 
 ### Resumed sessions
 
-A broker session that resumes still has its subscriptions, so the broker delivers at their granted QoS as soon as it sent CONNACK. The [session state](reconnect.md#resuming-the-session) records the highest QoS at which the broker can deliver to the session. That is the highest QoS that a SUBACK granted or that a SUBSCRIBE without a SUBACK requested. When it is above 0, a connection with `cleanStart: false` and without `onMessage` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. A CONNACK with Session Present false resets the record. A connection with Clean Start true skips the check, because the broker then discards the subscriptions. An unsubscribe does not lower the record.
+A broker session that resumes still has its subscriptions, so the broker delivers at their granted QoS as soon as it sent CONNACK. The [session state](reconnect.md#resuming-the-session) records the highest QoS at which the broker can deliver to the session. That is the highest QoS that a SUBACK granted or that a SUBSCRIBE without a SUBACK requested. When it is above 0, a connection with `cleanStart: false` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens, unless the client has `onMessage` or the state has the handler of a subscription. A CONNACK with Session Present false resets the record. A connection with Clean Start true skips the check, because the broker then discards the subscriptions. An unsubscribe does not lower the record.
 
 The client asks for the handler before it connects because a message that it refuses or drops does not come again.
 

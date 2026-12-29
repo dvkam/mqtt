@@ -187,9 +187,18 @@ export function retryAfterCapacity(error: unknown): boolean {
   return isMqttError(error, 'ERR_MQTT_CAPACITY') && !error.fatal;
 }
 
-import { openSessionFile, type SessionFile } from 'mqtt/session-file';
+import { openSessionFile, type SessionFile, type SessionFileOptions } from 'mqtt/session-file';
 export async function connectWithFile(path: string) {
-  await using file: SessionFile = await openSessionFile(path);
+  const handlers: SessionFileOptions['handlers'] = [
+    {
+      topic: 'commands/#',
+      onMessage({ payload }) {
+        const text: string = payload.toString('utf8');
+        if (text === '') throw new Error('Empty command');
+      },
+    },
+  ];
+  await using file: SessionFile = await openSessionFile(path, { handlers });
   const session = await createTcpClient({
     host: 'localhost',
     clientId: 'packed',

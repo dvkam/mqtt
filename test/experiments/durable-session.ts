@@ -257,6 +257,7 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
     state: memory.state,
     claim,
     deliveryQos: memory.deliveryQos,
+    hasHandlers: memory.hasHandlers,
     holdsSession: memory.holdsSession,
     requiresCleanStart: memory.requiresCleanStart,
     drop() {

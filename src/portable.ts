@@ -480,8 +480,12 @@ class PortableClient<Bytes extends Uint8Array> {
   }
 
   private routeQosZero(packet: PublishMessage<Bytes>): void {
-    const routes = this.routes.empty ? undefined : this.routes.match(packet, this.subscriptionIdentifiers);
     const handler = this.onMessage;
+    const routes = this.matchRoutes(packet);
+    if (routes === undefined && handler === undefined) {
+      this.reportUnhandled({ kind: 'dropped', qos: 0 });
+      return;
+    }
     // A void callback can return a value such as the length from list.push(message). Observe rejected promises without
     // making the next QoS 0 message wait or allocating a promise for the usual undefined result.
     const delivery: unknown = routes === undefined ? handler?.(packet) : deliverTo(routes, packet);
@@ -757,10 +761,11 @@ class PortableClient<Bytes extends Uint8Array> {
     if (this.transport.supportsSharedSubscriptions === false && topic.startsWith('$share/'))
       throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported shared subscription');
     if (qos !== 0 && qos !== 1 && qos !== 2) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported MQTT subscription QoS');
-    // `onMessage` of the subscription does not replace the one of the client. The broker can send a message before SUBACK
-    // or while UNSUBSCRIBE is on its way (MQTT 5 sections 3.8.4 and 3.10.4), when no subscription handler takes it.
-    if (qos > 0 && this.onMessage === undefined)
-      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', `QoS ${String(qos)} subscription requires onMessage in the client options`);
+    if (qos > 0 && this.onMessage === undefined && onMessage === undefined)
+      throw new MqttError(
+        'ERR_MQTT_INVALID_ARGUMENT',
+        `QoS ${String(qos)} subscription requires onMessage in its options or in the client options`,
+      );
     const problem = subscriptionFlagsProblem(topic, { noLocal, retainAsPublished, retainHandling });
     if (problem !== undefined) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', problem);
     const subscribing = command === 'subscribe';
@@ -827,13 +832,15 @@ class PortableClient<Bytes extends Uint8Array> {
     return routeTarget(onMessage, toBytes);
   }
 
-  /** The active routes that `packet` got when it arrived. Undefined leaves it to the handler in the options. */
+  private matchRoutes(packet: Readonly<Pick<PublishMessage, 'topic' | 'subscriptionIdentifiers'>>): readonly Route[] | undefined {
+    return this.routes.empty ? undefined : this.routes.match(packet, this.subscriptionIdentifiers, this.onMessage !== undefined);
+  }
+
+  /** The routes that `packet` got when it arrived. Undefined leaves it to the handler in the options. */
   private takeRoutes(packet: object): readonly Route[] | undefined {
     const routes = this.inboundRoutes.get(packet);
-    if (routes === undefined) return undefined;
     this.inboundRoutes.delete(packet);
-    const active = routes.filter(({ active: current }: Readonly<Pick<Route, 'active'>>) => current);
-    return active.length === 0 ? undefined : active;
+    return routes;
   }
 
   /** Take a QoS 1 or QoS 2 PUBLISH within the Receive Maximum. The name is from its first use. */
@@ -860,11 +867,10 @@ class PortableClient<Bytes extends Uint8Array> {
     }
     this.inboundOutstanding += 1;
     if (packet.qos === 2) this.inboundExchanges.set(packet.messageId, 'received');
-    if (!this.routes.empty) {
-      // Chosen now, because a route that starts while the message waits must not get it.
-      const routes = this.routes.match(packet, this.subscriptionIdentifiers);
-      if (routes !== undefined) this.inboundRoutes.set(packet, routes);
-    }
+    // Chosen now. The message goes to the subscriptions of this moment, also when one ends or gets another handler while
+    // the message waits.
+    const routes = this.matchRoutes(packet);
+    if (routes !== undefined) this.inboundRoutes.set(packet, routes);
     if (this.activation === 'active' && this.inboundUnsettled === 0) this.deliver(packet);
     else this.inboundQueue.push(packet);
   }

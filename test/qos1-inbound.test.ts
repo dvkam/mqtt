@@ -119,7 +119,7 @@ test.each([0, 1])('advertises one inbound slot and accepts SUBACK grant %i', asy
 test('rejects a QoS 1 subscription locally without a handler', async () => {
   const broker = await peer({}, undefined, 0);
   await expect(broker.client.subscribe('a', { qos: 1 })).rejects.toMatchObject({
-    message: 'QoS 1 subscription requires onMessage in the client options',
+    message: 'QoS 1 subscription requires onMessage in its options or in the client options',
     code: 'ERR_MQTT_INVALID_ARGUMENT',
   });
   expect(broker.sent).toHaveLength(1);

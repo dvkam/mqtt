@@ -38,8 +38,12 @@ interface Held {
 interface Message {
   readonly topic: string;
   copies: number;
-  /** The handlers that must get it once: accepted before the publication, and without a later command until the call. */
+  /** The handlers that must get it once: accepted before the publication, and without a later command until it arrived. */
   steady: readonly Handler[];
+  /** Whether the client read a copy. */
+  arrived: boolean;
+  /** The handlers whose subscription had ended when the first copy arrived. They must not get it. */
+  ended: readonly Handler[];
   readonly calls: string[];
 }
 
@@ -95,7 +99,7 @@ async function walk(seed: number, mode: CopyMode, plain: boolean): Promise<Outco
     if (message === undefined) violations.push('unknown message');
     message?.calls.push(handler?.name ?? 'options');
     if (handler === undefined) return;
-    if (handler.ended) violations.push(handler.name + ' was called after its subscription ended');
+    if (message?.ended.includes(handler) === true) violations.push(handler.name + ' got a message from after its subscription');
     if (!matchesTopic(handler.filter, received.topic)) violations.push(handler.name + ' does not match ' + received.topic);
   };
   const onMessage = (message: ReadonlyDeep<ReceivedMessage>): void => {
@@ -112,9 +116,9 @@ async function walk(seed: number, mode: CopyMode, plain: boolean): Promise<Outco
   const change = (filter: string): void => {
     const earlier = handlers.filter((handler: Readonly<Handler>) => handler.filter === filter);
     for (const handler of earlier) handler.changing = true;
-    // The command can end a handler before a message on its way, or one that waits for its turn, reaches it.
+    // The command can end a handler before a message on its way arrives. A message that arrived keeps its handlers.
     for (const message of messages)
-      message.steady = message.steady.filter(({ name, changing }: Readonly<Handler>) => !changing || message.calls.includes(name));
+      if (!message.arrived) message.steady = message.steady.filter(({ changing }: Readonly<Handler>) => !changing);
     const end = (): void => {
       for (const handler of earlier) handler.ended = true;
     };
@@ -166,6 +170,8 @@ async function walk(seed: number, mode: CopyMode, plain: boolean): Promise<Outco
         ({ filter, accepted, changing, ended }: Readonly<Handler>) =>
           accepted && !changing && !ended && matchesTopic(filter, topic),
       ),
+      arrived: false,
+      ended: [],
       calls: [],
     };
     const payload = new TextEncoder().encode(String(messages.push(message) - 1));
@@ -209,6 +215,11 @@ async function walk(seed: number, mode: CopyMode, plain: boolean): Promise<Outco
   const clientReads = async (): Promise<void> => {
     // Several packets can arrive in one chunk.
     const chunk = stream.splice(0, 1 + below(4));
+    for (const { message } of chunk) {
+      if (message === undefined || message.arrived) continue;
+      message.arrived = true;
+      message.ended = handlers.filter(({ ended }: Readonly<Handler>) => ended);
+    }
     inbound?.bytes(Uint8Array.from(chunk.flatMap(({ bytes }: ReadonlyDeep<{ bytes: Uint8Array }>) => [...bytes])));
     if (below(2) === 0) await settle();
   };

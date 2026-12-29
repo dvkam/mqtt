@@ -339,7 +339,7 @@ test('a QoS 2 subscription without onMessage rejects before any write', async ()
   await expect(session.subscribe('a', { qos: 2 })).rejects.toMatchObject({
     code: 'ERR_MQTT_INVALID_ARGUMENT',
     fatal: false,
-    message: 'QoS 2 subscription requires onMessage in the client options',
+    message: 'QoS 2 subscription requires onMessage in its options or in the client options',
   });
   expect(connection.frames).toEqual([]);
   await session.disconnect();

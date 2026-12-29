@@ -95,7 +95,7 @@ describe('messages for a subscription handler', () => {
     await replacing;
     const removing = session.unsubscribe('a');
     await settle();
-    remote.deliverBytes([...publish('a', { identifiers: [2] }), ...unsuback(3), ...publish('a', { identifiers: [2] })]);
+    remote.deliverBytes([...publish('a', { identifiers: [1] }), ...unsuback(3), ...publish('a', { identifiers: [1] })]);
     await removing;
     expect(calls).toEqual(['second a 0', 'options a 0']);
   });
@@ -189,7 +189,7 @@ describe('acknowledged messages for subscription handlers', () => {
     expect(peer.sent(0).slice(before)).toEqual([]);
   });
 
-  test('a handler can unsubscribe, and messages that wait then go to the options', async () => {
+  test('a handler can unsubscribe, and it still gets the messages that arrived before the UNSUBACK', async () => {
     const { peer, remote, session, calls, record } = await connect(
       { receiveMaximum: 3 },
       { answer: ({ cmd, messageId }) => (cmd === 'unsubscribe' && messageId !== undefined ? [] : undefined) },
@@ -199,6 +199,7 @@ describe('acknowledged messages for subscription handlers', () => {
       qos: 1,
       onMessage: async (message: ReadonlyDeep<ReceivedMessage>) => {
         record('handler')(message);
+        if (finished.length > 0) return;
         await session.unsubscribe('a');
         finished.push('unsubscribed');
       },
@@ -212,11 +213,14 @@ describe('acknowledged messages for subscription handlers', () => {
     remote.deliverBytes(unsuback(2));
     await settle();
     expect(finished).toEqual(['unsubscribed']);
-    expect(calls).toEqual(['handler a 1', 'options a 1']);
+    expect(calls).toEqual(['handler a 1', 'handler a 1']);
     expect(peer.sent(0)).toEqual(['subscribe', 'unsubscribe', 'puback 11', 'puback 12']);
+    remote.deliverBytes(publish('a', { qos: 1, messageId: 13, identifiers: [1] }));
+    await settle();
+    expect(calls).toEqual(['handler a 1', 'handler a 1', 'options a 1']);
   });
 
-  test('a message that waits does not reach a handler after its unsubscribe() resolved', async () => {
+  test('a message that waits keeps the handler of a SUBSCRIBE without an answer when its UNSUBACK arrives', async () => {
     const { remote, session, calls, record } = await connect({ receiveMaximum: 3 }, { withholdSuback: (topic) => topic === 'a' });
     const slow = Promise.withResolvers<void>();
     await session.subscribe('slow', { qos: 1, onMessage: async () => slow.promise });
@@ -230,18 +234,24 @@ describe('acknowledged messages for subscription handlers', () => {
     await removing;
     slow.resolve();
     await settle();
-    expect(calls).toEqual(['options a 1']);
+    expect(calls).toEqual(['handler a 1']);
     remote.deliverBytes([...encodePacket({ cmd: 'suback', messageId: 2, granted: [1] })]);
     await subscribing;
     remote.deliverBytes(publish('a', { qos: 1, messageId: 13, identifiers: [2] }));
     await settle();
-    expect(calls).toEqual(['options a 1', 'options a 1']);
+    expect(calls).toEqual(['handler a 1', 'options a 1']);
   });
 
   test('a message that waits never goes to a handler that came later', async () => {
     const { remote, session, calls, record } = await connect({ receiveMaximum: 3 });
     const first = Promise.withResolvers<void>();
-    await session.subscribe('a', { qos: 1, onMessage: async () => first.promise });
+    await session.subscribe('a', {
+      qos: 1,
+      onMessage: async (message: ReadonlyDeep<ReceivedMessage>) => {
+        record('first')(message);
+        await first.promise;
+      },
+    });
     remote.deliverBytes([
       ...publish('a', { qos: 1, messageId: 11, identifiers: [1] }),
       ...publish('a', { qos: 1, messageId: 12, identifiers: [1] }),
@@ -251,7 +261,61 @@ describe('acknowledged messages for subscription handlers', () => {
     await session.subscribe('b', { qos: 1, onMessage: record('second') });
     first.resolve();
     await settle();
-    expect(calls).toEqual(['options a 1', 'options b 1']);
+    expect(calls).toEqual(['first a 1', 'first a 1', 'options b 1']);
+  });
+});
+
+describe('a client without onMessage', () => {
+  const own = { onMessage: undefined };
+
+  test.each([
+    [1, 'puback'],
+    [2, 'pubrec'],
+  ] as const)('a QoS %i subscription needs only its own handler', async (qos, answer) => {
+    const events: unknown[] = [];
+    const onDiagnostic = (event: Readonly<{ kind: string }>): void => {
+      if (event.kind === 'refused' || event.kind === 'dropped') events.push(event);
+    };
+    const { peer, remote, session, calls, record } = await connect({ ...own, onDiagnostic });
+    await expect(session.subscribe('b', { qos })).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT', fatal: false });
+    await session.subscribe('a', { qos, onMessage: record('handler') });
+    remote.deliverBytes(publish('a', { qos, messageId: 7, identifiers: [1] }));
+    await settle();
+    expect(calls).toEqual([`handler a ${String(qos)}`]);
+    expect(remote.packets.at(-1)).toMatchObject({ cmd: answer, messageId: 7, reasonCode: 0 });
+    const removing = session.unsubscribe('a');
+    await settle();
+    remote.deliverBytes([...unsuback(2), ...publish('a', { qos, messageId: 8, identifiers: [1] })]);
+    await removing;
+    await settle();
+    expect(calls).toHaveLength(1);
+    expect(remote.packets.at(-1)).toMatchObject({ cmd: answer, messageId: 8, reasonCode: qos === 1 ? 0x83 : 0 });
+    expect(events).toEqual([{ kind: qos === 1 ? 'refused' : 'dropped', qos }]);
+    expect(peer.connections).toHaveLength(1);
+  });
+
+  test('a resumed session delivers to its handler, also when the SUBACK of it never arrived', async () => {
+    const { calls, record } = recorder();
+    const peer = exchangeBroker({
+      connack: (index) => ({ sessionPresent: index > 1 }),
+      withholdSuback: () => true,
+      // The message arrives in one chunk with the CONNACK.
+      answer: ({ cmd }, connection) =>
+        cmd === 'connect' && connection === 2
+          ? [{ cmd: 'publish', topic: 'a', payload: '', qos: 1, messageId: 5, subscriptionIdentifiers: [1] }]
+          : undefined,
+    });
+    const options = { clientId: 'handlers', sessionExpiryInterval: 60, sessionState: createSessionState() };
+    const first = await createTransportClient(peer.transport, options).connect();
+    const subscribing = first.subscribe('a', { qos: 1, onMessage: record('handler') }).catch((reason: unknown) => reason);
+    await settle();
+    peer.connection(0).end();
+    await expect(subscribing).resolves.toBeInstanceOf(Error);
+    const second = await createTransportClient(peer.transport, { ...options, cleanStart: false }).connect();
+    await settle();
+    expect(calls).toEqual(['handler a 1']);
+    expect(peer.sent(1)).toEqual(['puback 5']);
+    await second.disconnect();
   });
 });
 

@@ -8,7 +8,7 @@ const hash = 0x23;
 const slash = 0x2f;
 const dollar = 0x24;
 /** The highest Subscription Identifier, the largest Variable Byte Integer. */
-const maxIdentifier = 268_435_455;
+export const maxIdentifier = 268_435_455;
 
 /**
  * Whether a valid Topic Filter without a `$share/` prefix matches a Topic Name (MQTT 5 section 4.7). It reads both strings
@@ -71,19 +71,25 @@ export function routeTarget<Bytes extends Uint8Array>(
   };
 }
 
+/** The handler of one subscription. */
 export interface Route extends RouteTarget {
-  /** The Subscription Identifier of its SUBSCRIBE, 0 when that had none. */
-  readonly identifier: number;
-  /** The filter that a topic must match. */
-  readonly pattern: string;
-  /** False once the subscription ended or another one replaced it. */
-  active: boolean;
+  /** Whether its SUBSCRIBE carried the Subscription Identifier of the filter. */
+  readonly identified: boolean;
 }
 
 /** What the client knows about one filter while it has a handler or an unanswered command. */
 interface FilterState {
-  /** The handler that the broker accepted. */
-  route?: Route;
+  /** The filter that a topic must match. */
+  readonly pattern: string;
+  /**
+   * The Subscription Identifier of the filter, 0 until a SUBSCRIBE needs one. A new handler for the filter keeps it,
+   * because the broker can send a message that it already holds with the old identifier (MQTT 5 section 3.8.4).
+   */
+  identifier: number;
+  /** The handler that the broker accepted, or that it may have accepted when the connection ended before the SUBACK. */
+  route: Route | undefined;
+  /** Whether the broker accepted `route`. */
+  confirmed: boolean;
   /** The handler of the last SUBSCRIBE without an answer that can still take effect. */
   candidate: Route | undefined;
   /** The commands without an answer by their number, each with the handler it brings. */
@@ -96,8 +102,11 @@ interface FilterState {
 export interface RouteChange {
   /** The Subscription Identifier to send, 0 for none. */
   readonly identifier: number;
-  /** The broker answered the command, or its connection ended without an answer. Only the first call counts. */
-  readonly settle: (accepted: boolean) => void;
+  /**
+   * The broker accepted or refused the command, or its connection ended without an answer, which is undefined. Only the
+   * first call counts.
+   */
+  readonly settle: (accepted: boolean | undefined) => void;
 }
 
 /**
@@ -110,7 +119,9 @@ export interface RouteChange {
  */
 export class SubscriptionRoutes {
   private readonly filters = new Map<string, FilterState>();
-  private readonly identified = new Map<number, Route>();
+  /** The filters of each identifier. Only `identify` can give two filters the same one. */
+  private readonly identified = new Map<number, FilterState[]>();
+  private readonly identify: ((filter: string) => number) | undefined;
   private commands = 0;
   private lastIdentifier = 0;
   /**
@@ -118,6 +129,16 @@ export class SubscriptionRoutes {
    * without an identifier then belongs to that one, and not to a handler whose subscription has an identifier.
    */
   private unidentified = false;
+  /** Whether an earlier process made the subscriptions, so that this one cannot tell which had an identifier. */
+  private restored = false;
+
+  /**
+   * A session that outlives the process needs the identifier of a filter again after a restart, so its store supplies
+   * `identify`. Other sessions count from 1, which keeps the identifier in each PUBLISH short.
+   */
+  constructor(identify?: (filter: string) => number) {
+    this.identify = identify;
+  }
 
   get empty(): boolean {
     return this.filters.size === 0;
@@ -126,22 +147,11 @@ export class SubscriptionRoutes {
   /** A SUBSCRIBE is about to be sent. Without a target or a known filter there is no route to change. */
   subscribe(filter: string, target: Readonly<RouteTarget> | undefined, identifiers: boolean): RouteChange | undefined {
     if (target === undefined || !identifiers) this.unidentified = true;
-    let state = this.filters.get(filter);
-    if (target === undefined) return state === undefined ? undefined : this.change(filter, state);
-    if (state === undefined) this.filters.set(filter, (state = { candidate: undefined, pending: new Map(), applied: 0 }));
-    const { route, pending } = state;
-    // The broker can still hold messages with the identifier of the subscription, so the same handler keeps it.
-    if (route !== undefined && pending.size === 0 && route.handler === target.handler && (route.identifier !== 0) === identifiers)
-      return this.change(filter, state, route);
-    const candidate: Route = {
-      handler: target.handler,
-      deliver: target.deliver,
-      identifier: identifiers ? this.nextIdentifier() : 0,
-      pattern: route?.pattern ?? topicFilter(filter),
-      active: true,
-    };
+    if (target === undefined) return this.unsubscribe(filter);
+    const state = this.filter(filter);
+    const candidate: Route = { ...target, identified: identifiers };
     // The broker may send matching messages before the SUBACK (MQTT 5 section 3.8.4).
-    if (candidate.identifier !== 0) this.identified.set(candidate.identifier, candidate);
+    if (identifiers) this.name(filter, state);
     state.candidate = candidate;
     return this.change(filter, state, candidate);
   }
@@ -152,29 +162,41 @@ export class SubscriptionRoutes {
     return state === undefined ? undefined : this.change(filter, state);
   }
 
+  /** Set the handler of a subscription that the session already has, for example because an earlier process made it. */
+  restore(filter: string, target: Readonly<RouteTarget>): void {
+    const state = this.filter(filter);
+    const { identified = true } = state.route ?? {};
+    if (identified) this.name(filter, state);
+    state.route = { ...target, identified };
+  }
+
   /**
    * The handlers that a message is for, each once, or undefined when it has none. `identifiers` says whether the broker of
    * this connection supports Subscription Identifiers. A resumed session can have handlers from a connection that differed.
+   * `fallback` says whether the client options have a handler.
    */
   match(
     { topic, subscriptionIdentifiers }: Readonly<Pick<PublishMessage, 'topic' | 'subscriptionIdentifiers'>>,
     identifiers: boolean,
+    fallback: boolean,
   ): readonly Route[] | undefined {
     let routes: Route[] | undefined;
     if (subscriptionIdentifiers !== undefined) {
       for (const identifier of subscriptionIdentifiers) {
-        const route = this.identified.get(identifier);
         // A session that the broker kept can use an identifier for a filter that this client does not know.
-        if (route === undefined || !matchesTopic(route.pattern, topic)) continue;
-        if (routes === undefined) routes = [route];
-        else if (!routes.includes(route)) routes.push(route);
+        for (const { route: accepted, candidate, pattern } of this.identified.get(identifier) ?? []) {
+          const route = accepted ?? candidate;
+          if (route === undefined || !matchesTopic(pattern, topic)) continue;
+          if (routes === undefined) routes = [route];
+          else if (!routes.includes(route)) routes.push(route);
+        }
       }
       return routes;
     }
-    const onlyUnidentified = identifiers && this.unidentified;
-    for (const { route: accepted, candidate } of this.filters.values()) {
+    const onlyUnidentified = identifiers && (this.unidentified || (this.restored && fallback));
+    for (const { route: accepted, candidate, pattern } of this.filters.values()) {
       const route = accepted ?? candidate;
-      if (route === undefined || (onlyUnidentified && route.identifier !== 0) || !matchesTopic(route.pattern, topic)) continue;
+      if (route === undefined || (onlyUnidentified && route.identified) || !matchesTopic(pattern, topic)) continue;
       if (routes === undefined) routes = [route];
       else routes.push(route);
     }
@@ -183,23 +205,43 @@ export class SubscriptionRoutes {
 
   /** The broker started a session without subscriptions. */
   clear(): void {
-    for (const { route, pending } of this.filters.values()) {
-      this.retire(route);
-      for (const candidate of pending.values()) this.retire(candidate);
-    }
     this.filters.clear();
     this.identified.clear();
     this.unidentified = false;
+    this.restored = false;
   }
 
-  /**
-   * The client continues a broker session whose subscriptions it does not know. An earlier process probably counted its
-   * identifiers from 1, and the broker can still send messages with them. This process therefore starts at a random one.
-   */
-  adopt(random: () => number = Math.random): void {
+  /** The client continues a broker session whose subscriptions an earlier process made. */
+  adopt(): void {
     this.clear();
-    this.unidentified = true;
-    this.lastIdentifier = Math.floor(random() * maxIdentifier);
+    this.restored = true;
+  }
+
+  private filter(filter: string): FilterState {
+    let state = this.filters.get(filter);
+    if (state === undefined) {
+      state = {
+        pattern: topicFilter(filter),
+        identifier: 0,
+        route: undefined,
+        confirmed: false,
+        candidate: undefined,
+        pending: new Map(),
+        applied: 0,
+      };
+      this.filters.set(filter, state);
+    }
+    return state;
+  }
+
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `name` gives `state` its identifier. The rule accepts only a read-only type, and that would be false for this parameter.
+  private name(filter: string, state: FilterState): void {
+    if (state.identifier !== 0) return;
+    const identifier = this.identify?.(filter) ?? this.nextIdentifier();
+    state.identifier = identifier;
+    const others = this.identified.get(identifier);
+    if (others === undefined) this.identified.set(identifier, [state]);
+    else others.push(state);
   }
 
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `change` counts the command in `state`, which the table shares between the commands of a filter. The rule accepts only a read-only type, and that would be false for this parameter.
@@ -207,29 +249,34 @@ export class SubscriptionRoutes {
     const command = ++this.commands;
     state.pending.set(command, target);
     return {
-      identifier: target?.identifier ?? 0,
+      identifier: target?.identified === true ? state.identifier : 0,
       settle: (accepted) => {
         if (!state.pending.delete(command)) return;
-        if (accepted && command > state.applied) {
+        if (accepted === true && command > state.applied) {
           state.applied = command;
-          if (state.route !== target) this.retire(state.route);
           state.route = target;
+          state.confirmed = target !== undefined;
           // The broker handled the earlier commands before this one, so their handlers never take effect.
-          for (const [earlier, candidate] of state.pending) if (earlier < command && candidate !== target) this.retire(candidate);
-        } else if (state.route !== target) this.retire(target);
+          for (const earlier of state.pending.keys()) if (earlier < command) state.pending.set(earlier, undefined);
+        } else if (accepted === undefined && target !== undefined && command > state.applied && !state.confirmed) {
+          // The broker can hold the subscription although no SUBACK arrived. Its messages would find no handler later.
+          state.route = target;
+        }
         state.candidate = undefined;
-        for (const candidate of state.pending.values()) if (candidate?.active === true) state.candidate = candidate;
-        if (state.route === undefined && state.pending.size === 0 && this.filters.get(filter) === state)
-          this.filters.delete(filter);
+        for (const candidate of state.pending.values()) if (candidate !== undefined) state.candidate = candidate;
+        if (state.route === undefined && state.pending.size === 0 && this.filters.get(filter) === state) this.forget(filter, state);
       },
     };
   }
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `retire` marks `route` as ended, which a delivery that waits for its handler reads. The rule accepts only a read-only type, and that would be false for this parameter.
-  private retire(route: Route | undefined): void {
-    if (route === undefined) return;
-    route.active = false;
-    if (this.identified.get(route.identifier) === route) this.identified.delete(route.identifier);
+  private forget(filter: string, state: Readonly<Pick<FilterState, 'identifier'>>): void {
+    this.filters.delete(filter);
+    const others = this.identified
+      .get(state.identifier)
+      ?.filter((other: Readonly<Pick<FilterState, 'identifier'>>) => other !== state);
+    if (others === undefined) return;
+    if (others.length === 0) this.identified.delete(state.identifier);
+    else this.identified.set(state.identifier, others);
   }
 
   private nextIdentifier(): number {
@@ -243,7 +290,7 @@ export class SubscriptionRoutes {
 export type SessionRoutes = Pick<SubscriptionRoutes, keyof SubscriptionRoutes>;
 
 /**
- * Call every route that is still active, in the order of `routes`. The promise settles once every handler has, and it
+ * Call every route, in the order of `routes`. The promise settles once every handler has, and it
  * rejects with the first failure. The broker sends the message again only after that, so no second call starts while a
  * handler still runs.
  */
@@ -252,8 +299,7 @@ export function deliverTo(routes: readonly Readonly<Route>[], message: ReceivedM
   if (only !== undefined && routes.length === 1) return only.deliver(message, true);
   const calls: Promise<void>[] = [];
   for (const [index, route] of routes.entries()) {
-    // An earlier handler of this message can have ended the subscription of a later one.
-    if (route.active) calls.push((async () => route.deliver(message, index === routes.length - 1))());
+    calls.push((async () => route.deliver(message, index === routes.length - 1))());
   }
   return (async () => {
     await Promise.allSettled(calls);
