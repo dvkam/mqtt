@@ -69,6 +69,12 @@ async function launch(switches: readonly string[]): Promise<Chromium> {
     ],
     { stdio: 'ignore', detached: true },
   );
+  try {
+    await once(child, 'spawn');
+  } catch (error) {
+    remove(profile);
+    throw error;
+  }
   const exited = once(child, 'exit');
   const endGroup = (): void => {
     try {
