@@ -57,17 +57,10 @@ export function writeBudgetExceeded(name: string, traffic: WriteTraffic): MqttEr
 
 // The proof must outlive neither the failed attempt nor its error.
 const nativeBudgetFailures = new WeakMap<Readonly<Error>, WeakSet<object>>();
-const refusedAttempts = new WeakSet();
 
 export function recordNativeBudgetFailure<Failure extends Readonly<Error>>(attempt: object, failure: Failure): Failure {
   nativeBudgetFailures.set(failure, new WeakSet([attempt]));
-  refusedAttempts.add(attempt);
   return failure;
-}
-
-/** Whether the budget refused `attempt`. True as soon as the write returns, before the rejection of its promise arrives. */
-export function refusedByBudget(attempt: object): boolean {
-  return refusedAttempts.has(attempt);
 }
 
 export function takeNativeBudgetFailure(attempt: object, reason: unknown): Readonly<Error> | undefined {

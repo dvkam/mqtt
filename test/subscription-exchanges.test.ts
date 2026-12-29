@@ -113,30 +113,20 @@ test('a command that ends before its write settles as refused, and one that was 
         answers.push([name, reasonCode]);
       },
     );
-  const [waiting, written, answered, refused, released] = [
-    reserve('waiting'),
-    reserve('written'),
-    reserve('answered'),
-    reserve('refused'),
-    reserve('released'),
-  ];
+  const [waiting, written, answered, released] = [reserve('waiting'), reserve('written'), reserve('answered'), reserve('released')];
   registry.sent(written.messageId);
-  // The write budget refuses this one after the client announced its write.
-  registry.sent(refused.messageId);
-  registry.withheld(refused.messageId);
   released.release();
   // A broker can guess the identifier of a SUBSCRIBE that it never got.
   expect(registry.accept({ cmd: 'suback', messageId: answered.messageId, granted: [0] })).toBeUndefined();
-  const ended = [waiting, written, refused].map(async ({ acknowledged }) => acknowledged.catch((reason: unknown) => reason));
+  const ended = [waiting, written].map(async ({ acknowledged }) => acknowledged.catch((reason: unknown) => reason));
   registry.retire(new Error('ended'));
-  await expect(Promise.all(ended)).resolves.toEqual([new Error('ended'), new Error('ended'), new Error('ended')]);
+  await expect(Promise.all(ended)).resolves.toEqual([new Error('ended'), new Error('ended')]);
   expect(outcomes).toEqual(
     new Map([
       ['released', false],
       ['answered', true],
       ['waiting', false],
       ['written', undefined],
-      ['refused', false],
     ]),
   );
   // Without an answer the client keeps the requested QoS of the written command only.
@@ -144,6 +134,5 @@ test('a command that ends before its write settles as refused, and one that was 
     ['released', undefined],
     ['answered', 0],
     ['waiting', undefined],
-    ['refused', undefined],
   ]);
 });

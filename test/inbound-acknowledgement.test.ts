@@ -1,3 +1,4 @@
+import { encodePacket } from '../src/codec.js';
 import { expect, test, vi } from 'vitest';
 import { createBrowserClient } from '../src/browser.js';
 import { createTcpClient } from '../src/index.js';
@@ -529,6 +530,53 @@ test('a SUBSCRIBE that the write budget refused leaves no handler to the session
   } finally {
     await second.disconnect();
   }
+});
+
+test('a handler whose SUBSCRIBE the write budget refused gets no message from the same read', async () => {
+  let buffered = 0;
+  const peer = exchangeBroker({ connack: () => ({ subscriptionIdentifiersAvailable: false }), buffered: () => buffered });
+  const calls: string[] = [];
+  const session = await createTransportClient(peer.transport, { clientId: 'refused', maxBufferedBytes: 64 }).connect();
+  let refused: Promise<unknown> | undefined;
+  await session.subscribe('a/#', {
+    onMessage({ topic }) {
+      calls.push(topic);
+      refused ??= session
+        .subscribe('a/b', {
+          onMessage() {
+            calls.push('never written');
+          },
+        })
+        .catch((reason: unknown) => reason);
+    },
+  });
+  buffered = 64;
+  const publications = ['a/start', 'a/b'].map((topic) =>
+    encodePacket({ cmd: 'publish', topic, payload: new Uint8Array(), qos: 0 }),
+  );
+  peer.connection(0).deliverBytes(publications.flatMap((bytes) => [...bytes]));
+  await settle();
+  await expect(refused).resolves.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+  expect(calls).toEqual(['a/start', 'a/b']);
+});
+
+test('an abort from the diagnostic of a refused SUBSCRIBE leaves nothing to the session', async () => {
+  let buffered = 0;
+  const peer = exchangeBroker({ connack: (index) => ({ sessionPresent: index > 1 }), buffered: () => buffered });
+  const controller = new AbortController();
+  const options = { clientId: 'resume', sessionExpiryInterval: 60, sessionState: createSessionState(), maxBufferedBytes: 64 };
+  const first = await createTransportClient(peer.transport, {
+    ...options,
+    ...handler,
+    signal: controller.signal,
+    onDiagnostic(event) {
+      if (event.kind === 'packet' && event.command === 'subscribe') controller.abort();
+    },
+  }).connect();
+  buffered = 64;
+  await expect(first.subscribe('a', { qos: 2 })).rejects.toMatchObject({ name: 'AbortError' });
+  buffered = 0;
+  await (await createTransportClient(peer.transport, { ...options, cleanStart: false }).connect()).disconnect();
 });
 
 test('a SUBSCRIBE that the broker refused, or that the client never wrote, counts for no later connection', async () => {

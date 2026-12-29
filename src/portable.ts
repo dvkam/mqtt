@@ -37,7 +37,7 @@ import { inboundQosTwo, type InboundQosTwo } from './inboundQosTwo.js';
 import { Operations, type DeadlineOwner } from './operations.js';
 import { QosZeroWrites } from './qosZeroWrites.js';
 import { isPubackReason } from './pubackReason.js';
-import { refusedByBudget, takeNativeBudgetFailure } from './nativeWriteBudget.js';
+import { takeNativeBudgetFailure } from './nativeWriteBudget.js';
 import type { WillMessage } from './will.js';
 import { copyUserProperties } from './userProperties.js';
 import { bindSessionState, subscriptionQos, type SessionLease, type SessionState, type StoredExchange } from './sessionState.js';
@@ -75,6 +75,11 @@ export interface PacketTransport<Bytes extends Uint8Array = Uint8Array> {
   /** Write `packet`. The built-in adapters record a write-budget refusal against this same object. */
   send(packet: ClientPacket, wait?: boolean): Promise<void>;
   readonly nativeDrain?: Pick<NativeDrain, 'ready' | 'watch' | 'stop'>;
+  /**
+   * Call `onWrite` when the write of a SUBSCRIBE starts, after the write budget admitted it. The broker cannot have a
+   * SUBSCRIBE before that, so its handler gets no message. Without this method the client assumes that `send` writes.
+   */
+  watchSubscribe?(onWrite: (messageId: number) => void): void;
   listen(
     onPacket: (packet: ReceivedPacket<Bytes>) => void,
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. A transport's close listener receives `error` as its own and may write its message (`PacketErrorMessageIsWritable` in test/types/mutable-contracts.ts). A read-only parameter type in this public declaration would be false.
@@ -326,6 +331,9 @@ class PortableClient<Bytes extends Uint8Array> {
         void this.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT message handler timed out')).catch(ignore);
       });
     this.subscriptions = new SubscriptionExchanges(options, this.identifiers);
+    transport.watchSubscribe?.((messageId) => {
+      this.subscriptions.sent(messageId);
+    });
     this.transport = transport;
     this.onDiagnostic = options.onDiagnostic;
     this.onSessionEnd = options.onSessionEnd;
@@ -802,12 +810,9 @@ class PortableClient<Bytes extends Uint8Array> {
       if (retainHandling !== undefined) packet.retainHandling = retainHandling;
     }
     return this.operations.run(async () => {
-      // Durable state delays the write, and `sendDurably` then reports it.
-      if (this.durableTurns === undefined) this.subscriptions.sent(messageId);
+      if (this.transport.watchSubscribe === undefined) this.subscriptions.sent(messageId);
       try {
         const sent = this.sendIdentified(packet, subscribing ? 'MQTT subscription send failed' : 'MQTT unsubscribe send failed');
-        // Another refused command can end the session before this rejection arrives, so the client records it at once.
-        if (refusedByBudget(packet)) this.subscriptions.withheld(messageId);
         const [{ reasonCode, reasonString, userProperties }] = await Promise.all([reservation.acknowledged, sent]);
         const details = reasonString === undefined ? {} : { reasonString };
         if (subscribing && (reasonCode === 0 || reasonCode === 1 || reasonCode === 2) && reasonCode <= qos) {
@@ -1317,13 +1322,6 @@ class PortableClient<Bytes extends Uint8Array> {
         // call has no wait, and its change may not be durable either.
         if (this.writesEnded) throw this.writesEnded;
         if (delivery) this.advanceExchange(packet.cmd, packet.messageId);
-        else if (packet.cmd === 'subscribe') {
-          this.subscriptions.sent(packet.messageId);
-          const sent = send(packet);
-          if (refusedByBudget(packet)) this.subscriptions.withheld(packet.messageId);
-          await sent;
-          return;
-        }
       }
       await send(packet, waitForDrain);
     };

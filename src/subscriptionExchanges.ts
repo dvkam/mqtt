@@ -127,18 +127,12 @@ export class SubscriptionExchanges {
     };
   }
 
-  /** The client writes the command next. */
+  /** The write of the command starts. */
   sent(messageId: number): void {
     const entry = this.entries.get(messageId);
     if (entry === undefined) return;
     entry.written = true;
     entry.sent?.();
-  }
-
-  /** The write that `sent` announced did not start, so the broker cannot have the command. */
-  withheld(messageId: number): void {
-    const entry = this.entries.get(messageId);
-    if (entry !== undefined) entry.written = false;
   }
 
   accept(packet: Receipt): 0x81 | 0x82 | undefined {

@@ -355,8 +355,12 @@ async function connectOverBytes<Bytes extends Uint8Array>(
       return allowsNativeWrite(writeLimits, buffered, size, 'publication');
     }, opened.onDrain?.bind(opened));
     const encoding = { sharedSubscriptions: supportsSharedSubscriptions };
+    let onSubscribeWrite: ((messageId: number) => void) | undefined;
     const packets = {
       nativeDrain,
+      watchSubscribe(onWrite) {
+        onSubscribeWrite = onWrite;
+      },
       supportsSharedSubscriptions,
       // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every packet. docs/measurements.md#fewer-objects-per-publish records the cost.
       send(this: void, packet: ReadonlyDeep<ClientPacket>, wait?: boolean): Promise<void> {
@@ -377,6 +381,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
             }
             throw recordNativeBudgetFailure(packet, writeBudgetExceeded(name, traffic));
           }
+          if (packet.cmd === 'subscribe') onSubscribeWrite?.(packet.messageId);
           // A custom transport written in JavaScript can return something other than a promise.
           if (packet.cmd !== 'connect') return Promise.resolve(opened.write(bytes));
           const connectBytes = bytes;
