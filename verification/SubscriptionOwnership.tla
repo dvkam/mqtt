@@ -5,9 +5,11 @@
 \* and nothing is admitted after retirement.
 \* Source: src/subscriptionExchanges.ts (SubscriptionExchanges, reserve, accept, retire)
 \* Source: src/packetIdentifiers.ts (PacketIdentifiers, reserve)
-\* Source: src/portable.ts (changeSubscription, sendIdentified, rejectProtocolInput)
+\* Source: src/portable.ts (changeSubscription, sendIdentified, sendDurably, rejectProtocolInput)
 \* Tests: test/subscription-exchanges.test.ts, test/concurrent-subscriptions.test.ts, test/unsubscribe.test.ts
-\* Mapping: Reserve is reserve. Send is sendIdentified. Ack is accept. Release is the release function in the
+\* Tests: test/session-durable-order.test.ts
+\* Mapping: Reserve is reserve. Send is the settlement of sendIdentified. While sendDurably waits for a commit,
+\* the request stays held between Reserve and Send. Ack is accept. Release is the release function in the
 \* finally block of changeSubscription. OldCleanup is a repeated call of a release function, which the entry
 \* identity check ignores. BadAck is accept returning a reason code, which the session's packet listener passes to
 \* rejectProtocolInput. Retire is retire.

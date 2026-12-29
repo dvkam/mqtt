@@ -48,6 +48,16 @@ try {
     } finally {
       await client.disconnect();
     }
+  } else if (process.env['CUT'] === 'subscribe') {
+    const peer = exchangeBroker({ withholdSuback: killWriter });
+    const session = await createTransportClient(peer.transport, {
+      clientId: 'client',
+      sessionExpiryInterval: 60,
+      sessionState: store.binding.state,
+      onMessage() {},
+    }).connect();
+    await session.subscribe('plant/#', { qos: 2 });
+    throw new Error('No SUBSCRIBE');
   } else if (process.env['CUT'] === 'connect' || process.env['CUT'] === 'reset') {
     // The broker reads CONNECT in the write call. Die before it can return a CONNACK or the client can release the lease.
     const peer = exchangeBroker({

@@ -581,6 +581,35 @@ test('a file error identifies its path, reason and cause', async () => {
   await expect(openSessionFile('')).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
 });
 
+test('a QoS 0 subscription leaves the file unchanged', async () => {
+  const store = await open(await location());
+  const session = await createTransportClient(exchangeBroker().transport, {
+    ...settings,
+    sessionState: store.binding.state,
+  }).connect();
+  const batches = store.batches();
+  await session.subscribe('plant/#');
+  await session.disconnect();
+  expect(store.batches()).toBe(batches);
+});
+
+test('a process killed at SUBSCRIBE leaves a request that needs a handler even before SUBACK', async () => {
+  const path = await location();
+  writeUntil(path, 'subscribe');
+  await using file = await openSessionFile(path);
+  const peer = exchangeBroker({ connack: () => ({ sessionPresent: true }) });
+  const options = { ...settings, sessionState: file };
+  await expect(createTransportClient(peer.transport, options).connect()).rejects.toMatchObject({
+    code: 'ERR_MQTT_INVALID_ARGUMENT',
+  });
+  expect(peer.connections).toHaveLength(0);
+  const session = await createTransportClient(peer.transport, {
+    ...options,
+    onMessage() {},
+  }).connect();
+  await session.disconnect();
+});
+
 test('a first CONNECT and an unanswered Clean Start are durable at the first write', async () => {
   const path = await location();
   writeUntil(path, 'connect');
