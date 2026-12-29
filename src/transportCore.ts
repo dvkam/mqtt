@@ -1,6 +1,5 @@
 import { deliveryProvider, type DeliveryOptions } from './deliveryBinding.js';
 import { authenticationProvider, type Authentication } from './authBinding.js';
-import { encodePacket as encodeWirePacket } from './codec.js';
 import type { ByteInbound, ByteTransport, ByteWriter } from './byteTransport.js';
 import type { BytePlatform } from './bytePlatform.js';
 import { resolveInboundTopicAliasMaximum } from './inboundTopicAliases.js';
@@ -29,7 +28,7 @@ import { invalidOption, MqttError, transportFailure } from './mqttError.js';
 import { capturePassword } from './password.js';
 import { captureWill, type WillMessage, type WillOptions } from './will.js';
 import { isSessionExpiryInterval, sessionBinding, type SessionLease, type SessionState } from './sessionState.js';
-import { encodeWithInboundTopicAliasMaximum, type ClientPacket } from './wireCodec.js';
+import { encodeFrame, encodeWithInboundTopicAliasMaximum, type ClientPacket } from './wireCodec.js';
 import type { ReadonlyDeep } from './util/bytes.js';
 import { rejected } from './util/rejected.js';
 import { checkConnectionSignal } from './util/signal.js';
@@ -351,7 +350,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
     }
     const opened = writer;
     let encodePacket =
-      inboundAliasMaximum === 0 ? encodeWirePacket : encodeWithInboundTopicAliasMaximum.bind(undefined, inboundAliasMaximum);
+      inboundAliasMaximum === 0 ? encodeFrame : encodeWithInboundTopicAliasMaximum.bind(undefined, inboundAliasMaximum);
     const nativeDrain = new NativeDrain((length) => {
       const size = length + (opened.frameOverhead?.(length) ?? 0);
       if (!allowsNativeWrite(writeLimits, 0, size, 'publication')) throw writeBudgetExceeded(name, 'publication');
@@ -360,7 +359,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
         throw new MqttError('ERR_MQTT_CAPACITY', name + ' invalid buffered byte count');
       return allowsNativeWrite(writeLimits, buffered, size, 'publication');
     }, opened.onDrain?.bind(opened));
-    const encoding = { sharedSubscriptions: supportsSharedSubscriptions };
+    const allocate = platform.publicationFrames?.();
     let onSubscribeWrite: ((messageId: number) => void) | undefined;
     const packets = {
       nativeDrain,
@@ -371,7 +370,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
       // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every packet. docs/measurements.md#fewer-objects-per-publish records the cost.
       send(this: void, packet: ReadonlyDeep<ClientPacket>, wait?: boolean): Promise<void> {
         try {
-          const bytes = encodePacket(packet, encoding);
+          const bytes = encodePacket(packet, supportsSharedSubscriptions, allocate);
           const wireBytes = bytes.length + (opened.frameOverhead?.(bytes.length) ?? 0);
           const traffic = packet.cmd === 'publish' ? 'publication' : 'control';
           let allowed = allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, traffic);
@@ -430,7 +429,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
         ? undefined
         : (connection: ReadonlyDeep<ConnectionInfo>) => {
             const maximum = Math.min(connection.topicAliasMaximum, aliasMaximum);
-            encodePacket = encodeWirePacket;
+            encodePacket = encodeFrame;
             if (maximum === 0) return;
             const aliases = new OutboundTopicAliases(maximum, connection.maximumPacketSize);
             const send = packets.send;

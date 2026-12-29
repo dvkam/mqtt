@@ -9,7 +9,8 @@ import type { ByteInbound, ByteTransport, ByteWriter, OpenContext } from '../src
 import type { SessionEnd } from '../src/session.js';
 import { createSessionState } from '../src/sessionState.js';
 import type { BytePlatform } from '../src/bytePlatform.js';
-import { nodePlatform } from '../src/nodePlatform.js';
+import { encodePacket } from '../src/codec.js';
+import { nodePlatform, publicationFrames } from '../src/nodePlatform.js';
 import { portablePlatform } from '../src/portablePlatform.js';
 import { createByteClient, type ByteClientOptions } from '../src/transportCore.js';
 import { createTransportClient } from '../src/index.js';
@@ -110,6 +111,53 @@ function memoryPeer(script: Script = broker) {
   });
   return { peer, writer };
 }
+
+test('a TCP publication keeps its bytes when the next frame needs another slab', async () => {
+  const { peer, writer } = memoryPeer();
+  const writes = vi.spyOn(writer, 'write');
+  const factory = createByteClient(peer.transport, { clientId: 'frames' }, { ...nodePlatform, publicationFrames });
+  const session = await factory.connect();
+  writes.mockClear();
+  try {
+    const expected = [];
+    for (let index = 0; index < 12; index++) {
+      const payload = new Uint8Array(500).fill(index);
+      expected.push(encodePacket({ cmd: 'publish', topic: 'a', payload }));
+      await session.publish('a', payload);
+    }
+    const frames = writes.mock.calls.map(([bytes]) => bytes);
+    expect(frames).toEqual(expected);
+    expect(frames[0]?.buffer).toBe(frames[1]?.buffer);
+    expect(frames[1]?.byteOffset).toBe(frames[0]?.length);
+    expect(frames.at(-1)?.buffer).not.toBe(frames[0]?.buffer);
+    for (const frame of expected) expect(frame.buffer.byteLength).toBe(frame.length);
+  } finally {
+    await session.disconnect();
+  }
+});
+
+test('each custom transport write owns its whole buffer even when the transport calls itself TCP', async () => {
+  const { peer, writer } = memoryPeer();
+  const writes = vi.spyOn(writer, 'write');
+  const session = await createTransportClient({ ...peer.transport, name: 'TCP' }, { clientId: 'custom' }).connect();
+  try {
+    await session.publish('a', new Uint8Array(500));
+    await session.publish('b', new Uint8Array(500));
+    for (const [bytes] of writes.mock.calls) expect(bytes.buffer.byteLength).toBe(bytes.length);
+  } finally {
+    await session.disconnect();
+  }
+});
+
+test('TCP publication storage is private to one connection and bounded for small and large frames', () => {
+  const allocate = publicationFrames();
+  const first = allocate(65);
+  expect(first.buffer.byteLength).toBe(4096);
+  expect(allocate(1024).buffer).toBe(first.buffer);
+  expect(allocate(64).buffer.byteLength).toBe(64);
+  expect(allocate(1025).buffer.byteLength).toBe(1025);
+  expect(publicationFrames()(65).buffer).not.toBe(first.buffer);
+});
 
 /** Adapt a Node Duplex to the byte transport contract. */
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The returned writer pushes the force flag of each close onto `closes`, which is how a case reads what the core requested, and the rule accepts no parameter that is written. The helper would have to return the list and every caller would have to merge it into its `Peer`. Removing it would cost developer experience. The adapter calls `end`, `destroy` and `write` on `stream`. It writes the client's bytes to the stream and destroys the stream on a forced close, which is what the conformance cases observe. The rule accepts only a read-only type, and that would be false for this parameter. Removing it would cost developer experience. This fixture calls `end` and `fail` on `inbound`, which ends the session's input, as the transport it scripts would. The rule accepts only a read-only type, and that would be false for this parameter.
