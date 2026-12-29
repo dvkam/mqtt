@@ -37,7 +37,7 @@ import { inboundQosTwo, type InboundQosTwo } from './inboundQosTwo.js';
 import { Operations, type DeadlineOwner } from './operations.js';
 import { QosZeroWrites } from './qosZeroWrites.js';
 import { isPubackReason } from './pubackReason.js';
-import { takeNativeBudgetFailure } from './nativeWriteBudget.js';
+import { refusedByBudget, takeNativeBudgetFailure } from './nativeWriteBudget.js';
 import type { WillMessage } from './will.js';
 import { copyUserProperties } from './userProperties.js';
 import { bindSessionState, subscriptionQos, type SessionLease, type SessionState, type StoredExchange } from './sessionState.js';
@@ -806,6 +806,8 @@ class PortableClient<Bytes extends Uint8Array> {
       if (this.durableTurns === undefined) this.subscriptions.sent(messageId);
       try {
         const sent = this.sendIdentified(packet, subscribing ? 'MQTT subscription send failed' : 'MQTT unsubscribe send failed');
+        // Another refused command can end the session before this rejection arrives, so the client records it at once.
+        if (refusedByBudget(packet)) this.subscriptions.withheld(messageId);
         const [{ reasonCode, reasonString, userProperties }] = await Promise.all([reservation.acknowledged, sent]);
         const details = reasonString === undefined ? {} : { reasonString };
         if (subscribing && (reasonCode === 0 || reasonCode === 1 || reasonCode === 2) && reasonCode <= qos) {
@@ -1315,7 +1317,13 @@ class PortableClient<Bytes extends Uint8Array> {
         // call has no wait, and its change may not be durable either.
         if (this.writesEnded) throw this.writesEnded;
         if (delivery) this.advanceExchange(packet.cmd, packet.messageId);
-        else if (packet.cmd === 'subscribe') this.subscriptions.sent(packet.messageId);
+        else if (packet.cmd === 'subscribe') {
+          this.subscriptions.sent(packet.messageId);
+          const sent = send(packet);
+          if (refusedByBudget(packet)) this.subscriptions.withheld(packet.messageId);
+          await sent;
+          return;
+        }
       }
       await send(packet, waitForDrain);
     };
@@ -1498,13 +1506,10 @@ class PortableClient<Bytes extends Uint8Array> {
   /** A PUBLISH that only the write budget refused rejects alone. Any other failed write ends the session. */
   private refuseIdentified(packet: ReadonlyDeep<ClientPacket>, fallback: string, reason: unknown): never {
     // Closing withdrew an admitted write before submission. The stored exchange stays for a resume.
-    const withdrawn = reason === this.writesEnded ? this.writesEnded : undefined;
-    const withheld = withdrawn !== undefined || takeNativeBudgetFailure(packet, reason) !== undefined;
-    // The session records this before its last commit, so a restarted process does not expect the subscription.
-    if (withheld && packet.cmd === 'subscribe') this.subscriptions.withheld(packet.messageId);
-    if (withdrawn !== undefined) throw withdrawn;
+    if (this.writesEnded !== undefined && reason === this.writesEnded) throw this.writesEnded;
     const failure = transportFailure(reason, fallback);
-    if (packet.cmd !== 'publish' || (packet.qos !== 1 && packet.qos !== 2) || !withheld) void this.abort(failure).catch(() => {});
+    if (packet.cmd !== 'publish' || (packet.qos !== 1 && packet.qos !== 2) || takeNativeBudgetFailure(packet, reason) === undefined)
+      void this.abort(failure).catch(() => {});
     else if (packet.dup !== true) this.session?.forget(packet.messageId);
     else {
       const conflict = new MqttError('ERR_MQTT_SESSION_CONFLICT', 'Stored MQTT publication does not fit the write budget', {

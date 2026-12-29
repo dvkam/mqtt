@@ -1093,10 +1093,10 @@ test.each(['disconnect', 'connection loss', 'write budget'])(
     const first = await openSessionFile(path);
     const session = await createTransportClient(peer.transport, { ...options, sessionState: first, onMessage() {} }).connect();
     if (cause === 'write budget') buffered = 96;
-    const lost = session.subscribe('a/#', { qos: 2 }).catch((reason: unknown) => reason);
+    const lost = Promise.allSettled(['a/#', 'b/#'].map(async (topic) => session.subscribe(topic, { qos: 2 })));
     if (cause === 'connection loss') peer.connection(0).end();
     if (cause === 'disconnect') await session.disconnect({ drain: false });
-    await expect(lost).resolves.toBeInstanceOf(MqttError);
+    await expect(lost).resolves.toMatchObject([{ status: 'rejected' }, { status: 'rejected' }]);
     expect(peer.sent(0)).not.toContain('subscribe');
     buffered = 0;
     await first.close();

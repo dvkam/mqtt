@@ -513,7 +513,13 @@ test('a SUBSCRIBE that the write budget refused leaves no handler to the session
   const first = await createTransportClient(peer.transport, options).connect();
   await first.subscribe('a/#', subscription('wide'));
   buffered = 64;
-  await expect(first.subscribe('a/+', subscription('never written'))).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+  // The first refusal ends the session before the rejection of the second one arrives.
+  const refused = ['a/+', 'a/b'].map(async (topic) => first.subscribe(topic, subscription('never written')));
+  await expect(Promise.allSettled(refused)).resolves.toMatchObject([
+    { reason: { code: 'ERR_MQTT_TRANSPORT' } },
+    { reason: { code: 'ERR_MQTT_TRANSPORT' } },
+  ]);
+  expect(peer.sent(0)).toEqual(['subscribe']);
   buffered = 0;
   const second = await createTransportClient(peer.transport, { ...options, cleanStart: false }).connect();
   try {
