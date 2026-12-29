@@ -129,6 +129,27 @@ In the two 6 minute runs of the table the broker closed the connection about 131
 
 A copy of the page with `resume: true` also exchanged one numbered QoS 1 message each second with a Node client in both directions, one run for each step except the last. Up to the highest number that arrived, no message was missing without an error, and none arrived twice. In the Wi-Fi run the page had 44 calls waiting for the next session. They all published at once after the outage. 32 succeeded, and `publish()` rejected 12 with `ERR_MQTT_CAPACITY`.
 
+### Checks on an iPhone
+
+On 29 December 2026 the [manual checks](#manual-checks) ran in Safari on an iPhone with iOS 17.1.2. Safari 17.1 has neither `Promise.withResolvers` nor `AbortSignal.any`, which the package uses, so this version is older than [the supported ones](support.md). In the first series the test page added both functions before it loaded the package at `a2786ed`. The second series ran an experimental build with fallbacks for both, which was not merged.
+
+Two clients ran on one page. The first is the client of the manual checks. The second has the default retry policy and `resume: true`, and exchanged one numbered QoS 1 message each second with a Node client in both directions. The table gives the time from the page event of the return to `connected` for the second client.
+
+| Step | Runs | Page events | Outcome |
+| --- | ---: | --- | --- |
+| Home Screen, 35, 69 and 126 seconds | 3 | Hidden, visible | `retried`, connected after 644, 345 and 356 milliseconds |
+| Screen locked, 1 minute | 1 | Hidden, visible | `retried`, connected after 296 milliseconds |
+| Home Screen, 6 minutes | 1 | Hidden, visible | `retried`, connected after 364 milliseconds |
+| Airplane mode, page visible | 2 | `online` when the network came back | The retry timer reconnected |
+| Another page and back | 2 | `pagehide` and `pageshow` with `persisted` true | `retried`, connected after 177 and 164 milliseconds |
+
+- Safari closed the connections 1 to 2 seconds after the page was hidden, and at once when the user opened another page. The client sends no DISCONNECT then, so a broker publishes the Will soon after the user leaves the page. The page noticed the loss only when it came back.
+- Safari kept the page with its open WebSockets in the back-forward cache. On the return, `visibilitychange` came before `pageshow`, and the WebSockets reported `error` and then `close` with code 1006.
+- About 10 milliseconds after each return from that cache, `window` received an `error` event with the message "Script error." and no file name. A page with a plain WebSocket and without this package got the same event. An application that reports every `error` event of the window can ignore this one.
+- Safari sent no `freeze` or `resume`.
+- The client of the manual checks waits 10 to 20 seconds between attempts and gives up after five. In the first series it stopped with `exhausted` after the outages in airplane mode, as its settings ask for. The second client kept retrying.
+- No number was missing in either direction up to the highest one that arrived. A few messages arrived twice, which QoS 1 allows. The page sent 250 messages in the first series and 38 in the second. `publish()` rejected the calls whose answer was lost with `ERR_MQTT_TRANSPORT` or `ERR_MQTT_TIMEOUT`, and the resumed session sent those messages again.
+
 ### Tests without a browser
 
 `test/page-lifecycle.test.ts` covers the adapter with fake timers and event targets in Node. A ten-minute freeze moves the clock with `clock.jump` of the fake timers, so no timer runs during the pause and each overdue timer runs once at its end. The freeze tests run in both orders: the return before the overdue timers, and the overdue timers before the return. The fake clock runs the overdue timers one after another in one task, while a browser runs each in its own task. Other tests cover hidden to visible, the Chromium restore order, `pageshow` with `persisted` true, repeated events, an open attempt, a client that stopped while away, a ping of the application, `checkAfterMs` and the stop function. `test/reconnect.test.ts` covers `retryNow()`.
@@ -143,15 +164,15 @@ A browser can also keep a socket that no longer gets answers. Until a page event
 
 No automated check covers these:
 
-- The back-forward cache of Firefox and Safari. Playwright's builds of both unload the page, as the table above shows. Whether a page with an open WebSocket enters the cache, when the socket closes and in which order `pageshow` and `visibilitychange` fire are unknown here. The adapter needs only one of the two events, and it does not need `freeze` or `resume`.
+- The back-forward cache of Firefox, and of Safari outside [the checks on an iPhone](#checks-on-an-iphone). Playwright's builds of both unload the page, as the table above shows. Whether Firefox caches a page with an open WebSocket, when the socket closes and in which order `pageshow` and `visibilitychange` fire are unknown here. The adapter needs only one of the two events, and it does not need `freeze` or `resume`.
 - Timer throttling in Firefox and Safari, and a tab that Chromium freezes or discards by its own rules. The hidden tab check freezes and discards the tab on command, and it shortens the 5 minutes before one wake-up a minute to 10 seconds.
 - System sleep in a standalone browser. The guest check covers Electron on Linux. CI uses fake clocks and page events only for this case.
-- Safari on iOS and Firefox on Android. Nobody has run the manual checks there. The [checks on Android](#checks-on-an-android-phone) used an old phone, a community build of the system and a development build of Chromium, and no change between two networks. A current phone can freeze and discard pages by other rules.
+- Firefox on Android, and Safari on iOS 17.4 or later. Nobody has run the manual checks there. The [checks on Android](#checks-on-an-android-phone) used an old phone, a community build of the system and a development build of Chromium, and no change between two networks. A current phone can freeze and discard pages by other rules.
 - Mobile browsers in CI. Playwright's device emulation sets the viewport, the user agent and touch input of a desktop browser. It does not background the application, lock the screen or suspend the process, so it shows nothing about a phone's page lifecycle.
 
 ## Manual checks
 
-These steps cover the gaps on a real device. [All but the change of network ran on Android](#checks-on-an-android-phone) and matched the expected results below. Switching Wi-Fi off and on replaced that step. They have not run on iOS.
+These steps cover the gaps on a real device. [All but the change of network ran on Android](#checks-on-an-android-phone) and matched the expected results below. Switching Wi-Fi off and on replaced that step. The [checks on an iPhone](#checks-on-an-iphone) covered the same steps in Safari.
 
 Build and pack the package, install the tarball in an empty directory as the `browsers` job does, and start a Mosquitto with a WebSocket listener. Then run `node test/packed/page-lifecycle-manual.ts <directory> ws://127.0.0.1:<port>/mqtt`. It prints a URL for each network address of the machine and each change of the connections the proxy holds. Open the URL that the device can reach. The page shows its log with the milliseconds of `performance.now()`. Its client has a `timeoutMs` of 1,000, a retry delay of 10 to 20 seconds and a `maxAttempts` of 5.
 
