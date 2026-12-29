@@ -94,10 +94,27 @@ if (directory !== undefined && route !== undefined) {
     const receipt = await first.add('readings', 'value', { id: 'reading-1' });
     await first.close();
     {
-      await using box = await openOutbox(storage, { onResults() {} });
+      const done = Promise.withResolvers();
+      await using box = await openOutbox(storage, {
+        onResults(page) {
+          done.resolve(page.map(({ id, kind }) => [id, kind]));
+        },
+      });
       assert.deepEqual(await box.lookup(receipt.id), { kind: 'queued', ...receipt });
+      const gateway = await createTcpClient({
+        host,
+        port,
+        clientId: 'box-' + root.split('/').pop(),
+        sessionState: box,
+        sessionExpiryInterval: 60,
+      }).connect();
+      try {
+        assert.deepEqual(await done.promise, [['reading-1', 'accepted']]);
+      } finally {
+        await gateway.disconnect();
+      }
     }
-    console.log('The packed outbox recovered a committed offline reading.');
+    console.log('The packed outbox recovered and sent a committed offline reading.');
     for (const direction of ['send', 'receive', 'subscribe'])
       for (const q of [1, 2]) {
         assert.ok(q === 1 || q === 2);

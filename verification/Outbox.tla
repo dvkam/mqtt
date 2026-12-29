@@ -3,11 +3,15 @@
 \* A retained update waits for the previous terminal commit on its topic, even across a lost session.
 \* Source: src/sessionFileWorker.ts (open, commit)
 \* Source: src/outboundQosOne.ts (dispatch, resume)
-\* Tests: test/session-file.test.ts
+\* Source: src/outboxSender.ts (dispatch, wrap)
+\* Source: src/outboxStore.ts (change, clear, decide)
+\* Tests: test/outbox.test.ts, test/session-file.test.ts
 \* Mapping: Reserve stages a group in sequence order. Commit makes it durable. Submit hands one packet to
 \* the transport. Apply is the broker effect, separate from Ack and the settlement commit. Withdraw runs
 \* only before submission. Crash discards RAM. Recover chooses the broker's session independently of disk.
 \* Reconnect may have one send credit for two surviving links. A second crash can interrupt recovery.
+\* The implementation waits on temporary pressure. It never uses the optional nonterminal Withdraw.
+\* A fresh link can leave before submission only by a terminal decision. Session loss clears all links.
 \* Not modeled: SQLite internals, payloads, local admission or callback effects. OutboxStore checks local work.
 \* Clock time has two values. B has one second left initially. A is unlimited. Deleting B leaves no value.
 EXTENDS Naturals, Sequences, FiniteSets

@@ -93,7 +93,7 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `BrowserMessage` | `mqtt/browser` | A received message of any QoS with a mutable Uint8Array payload, short for `ReceivedMessage` |
 | `QosOneMessage`, `QosTwoMessage` | `mqtt`, `mqtt/browser`, `mqtt/portable` | A received message type with `qos` 1 or 2, a `messageId` and a `dup` flag |
 | `ClientDiagnostic`, `DiagnosticObserver` | `mqtt`, `mqtt/browser`, `mqtt/portable` | Optional packet command, connection state and refusal metadata |
-| `SessionEnd`, `SessionEndObserver`, `UncertainPublication` | `mqtt`, `mqtt/browser`, `mqtt/portable` | First logical retirement, the QoS 1 and QoS 2 publications in flight at that point with their `qos`, `tag` and `acknowledged` flag, and its optional observer |
+| `SessionEnd`, `SessionEndObserver`, `UncertainPublication` | `mqtt`, `mqtt/browser`, `mqtt/portable` | First logical retirement, the QoS 1 and QoS 2 publications in flight at that point with their `qos`, `tag`, optional [`outboxId`](outbox.md#connect-the-sender) and `acknowledged` flag, and its optional observer |
 | `DroppedPublication` | `mqtt`, `mqtt/browser`, `mqtt/portable` | A stored publication that the client [gave up](reconnect.md#dropped-publications), with its payload and options unless the broker had it |
 | `PublicationTag` | `mqtt`, `mqtt/browser`, `mqtt/portable` | The `tag` option that [names a message](publishing.md#name-a-message) in later reports |
 | `createReconnectingClient`, `ReconnectOptions`, `ReconnectEvent`, `ReconnectingClient`, `Reconnectable`, `SubscriptionIntent`, `SubscriptionRestore` | `mqtt`, `mqtt/browser`, `mqtt/portable` | A client that opens a new session after each failure. See [reconnecting](reconnect.md). |

@@ -467,8 +467,9 @@ async function connectOverBytes<Bytes extends Uint8Array>(
           };
     // If the transport ended or failed while it opened, `listen` reports that at once and the session fails before it writes.
     try {
+      const sender = sessionOptions.session?.sender;
       const client = await connectPortable(
-        packets,
+        sender ? { ...packets, send: sender.wrap(packets, nativeDrain, opened.write.bind(opened)) } : packets,
         {
           clientId,
           username,

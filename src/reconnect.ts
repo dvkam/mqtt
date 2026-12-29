@@ -169,7 +169,7 @@ export type ReconnectEvent<Bytes extends Uint8Array = Uint8Array> =
        */
       dropped?: readonly DroppedPublication[];
     }>
-  | Acknowledgment<'puback'>
+  | (Acknowledgment<'puback'> & { readonly outboxId?: string })
   | Acknowledgment<'pubrec'>
   | Acknowledgment<'pubcomp'>
   | Readonly<{
@@ -624,8 +624,15 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       // Without an observer nobody can take the payloads, so the client does not keep them.
       if (onReconnect !== undefined) for (const publication of publications) dropped.push(publication);
     },
-    resent(kind, { topic, tag }, messageId, reasonCode) {
-      const event: ReconnectEvent<Bytes> = { kind, topic, messageId, reasonCode, ...(tag === undefined ? {} : { tag }) };
+    resent(kind, { topic, tag, outbox }, messageId, reasonCode) {
+      const event: ReconnectEvent<Bytes> = {
+        kind,
+        topic,
+        messageId,
+        reasonCode,
+        ...(outbox ? { outboxId: outbox.id } : {}),
+        ...(tag === undefined ? {} : { tag }),
+      };
       if (held === undefined) report(event);
       else held.push(event);
     },
@@ -834,6 +841,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       failure = undefined;
       generation++;
       taken = true;
+      shared?.ready?.(sessionState);
       next.resolve(session);
       report({
         kind: 'connected',

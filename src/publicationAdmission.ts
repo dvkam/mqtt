@@ -82,7 +82,7 @@ export class PublicationAdmission {
   private waitingItems = 0;
   private waitingBytes = 0;
   private stopped?: Error;
-  private readonly limits: ReturnType<typeof resolvePublicationLimits>;
+  readonly limits: Readonly<ReturnType<typeof resolvePublicationLimits>>;
   private items = 0;
   private bytes = 0;
   private maximumPacketSize = maxMqttPacketBytes;
@@ -120,6 +120,8 @@ export class PublicationAdmission {
     qos: 0 | 1 | 2 = 0,
     wait = false,
     signal?: Readonly<AbortSignal>,
+    // Only the outbox can place one head behind direct work with a full public wait queue.
+    internal?: true,
   ): (() => void) | Waiting {
     const size = publishSize(utf8Length(topic, this.maximumPacketSize), payloadBytes, propertyBytes, qos);
     if (size > this.maximumPacketSize) throw oversizedPacket();
@@ -128,7 +130,7 @@ export class PublicationAdmission {
     if (wait) signal?.throwIfAborted();
     if (this.head !== undefined || !this.fits(size) || blocked) {
       if (!wait || size > this.byteLimit) throw capacityExceeded();
-      return this.queue(size, signal);
+      return this.queue(size, signal, internal);
     }
     return this.admit(size);
   }
@@ -158,8 +160,11 @@ export class PublicationAdmission {
     return this.items < this.limits.maxPendingPublishes && size <= this.byteLimit - this.bytes;
   }
 
-  private queue(size: number, signal: Readonly<AbortSignal> | undefined) {
-    if (this.waitingItems >= this.limits.maxWaitingPublishes || size > this.limits.maxWaitingPublishBytes - this.waitingBytes)
+  private queue(size: number, signal: Readonly<AbortSignal> | undefined, internal = false) {
+    if (
+      !internal &&
+      (this.waitingItems >= this.limits.maxWaitingPublishes || size > this.limits.maxWaitingPublishBytes - this.waitingBytes)
+    )
       throw capacityExceeded();
     let cancellation: AbortSignal | undefined;
     const { promise, resolve } = Promise.withResolvers<void>();

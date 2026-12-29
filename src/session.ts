@@ -24,6 +24,8 @@ export interface UncertainPublication {
   readonly acknowledged: boolean;
   /** The `tag` of its publish call. Absent when the call had none. */
   readonly tag?: string;
+  /** A local outbox ID, present only for work the outbox still owns. */
+  readonly outboxId?: string;
 }
 
 /**
@@ -31,7 +33,7 @@ export interface UncertainPublication {
  * `acknowledged` is false the client hands over its copy, so `publish(topic, payload, options)` sends the message again.
  * When it is true the broker has the message, and the client dropped the payload at the PUBREC.
  */
-export type DroppedPublication = Omit<UncertainPublication, 'acknowledged' | 'qos'> &
+export type DroppedPublication = Omit<UncertainPublication, 'acknowledged' | 'qos' | 'outboxId'> &
   (
     | {
         readonly acknowledged: false;
