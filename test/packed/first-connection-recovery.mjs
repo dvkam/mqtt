@@ -48,7 +48,7 @@ await (await createTransportClient(accepted.bytes, { clientId: 'retry' }).connec
 assert.deepEqual(accepted.writes, [0x10, 0xe0]);
 
 const stalled = peer(undefined);
-const deadline = createTransportClient(stalled.bytes, { clientId: 'deadline', timeoutMs: 25 });
+const deadline = createTransportClient(stalled.bytes, { clientId: 'deadline', connectTimeoutMs: 25 });
 await assert.rejects(deadline.connect(), { code: 'ERR_MQTT_TIMEOUT', fatal: true });
 assert.deepEqual(stalled.writes, [0x10]);
 assert.deepEqual(stalled.closes, [true]);
