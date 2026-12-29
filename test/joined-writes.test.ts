@@ -7,7 +7,7 @@ import { createBrowserClient } from '../src/browserClient.js';
 import type { ClientFactory } from '../src/session.js';
 import type { ReadonlyBytes, ReadonlyDeep } from '../src/util/bytes.js';
 import { createWebSocketClient } from '../src/ws.js';
-import { joinWrites } from '../src/websocketWrites.js';
+import { joinWrites } from '../src/joinedWrites.js';
 
 function recorder() {
   const messages: number[][] = [];

@@ -328,7 +328,7 @@ The count includes rules that apply to both peers. A conditional rule is out of 
 | Statement | Status | Requirement and client behavior | Tests |
 | --- | --- | --- | --- |
 | `MQTT-6.0.0-1` | Implemented | Only binary WebSocket frames can carry MQTT. The adapters close on text. | [websocket](../test/websocket.test.ts), [browser-core-changes](../test/browser-core-changes.test.ts), [websocket-core-changes](../test/websocket-core-changes.test.ts) |
-| `MQTT-6.0.0-2` | Implemented | The receiver must handle packets that span or share frames. The adapters pass bytes to a framer on each connection. The client relies on the same rule when it sends the packets of one turn in one message. | [websocket-writes](../test/websocket-writes.test.ts), [websocket-packet-admission](../test/websocket-packet-admission.test.ts), [browser-receive-limit](../test/browser-receive-limit.test.ts), [browser-eof](../test/browser-eof.test.ts) |
+| `MQTT-6.0.0-2` | Implemented | The receiver must handle packets that span or share frames. The adapters pass bytes to a framer on each connection. The client relies on the same rule when it sends the packets of one turn in one message. | [joined-writes](../test/joined-writes.test.ts), [websocket-packet-admission](../test/websocket-packet-admission.test.ts), [browser-receive-limit](../test/browser-receive-limit.test.ts), [browser-eof](../test/browser-eof.test.ts) |
 | `MQTT-6.0.0-3` | Implemented | The client must offer the `mqtt` subprotocol on the WebSocket handshake. | [websocket](../test/websocket.test.ts), [websocket-core-changes](../test/websocket-core-changes.test.ts) |
 
 ### Other profile checks

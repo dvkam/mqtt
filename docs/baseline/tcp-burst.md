@@ -1,5 +1,7 @@
 # TCP burst writes
 
+This page records the first version, which corked the socket. The client now [joins the packets of one turn itself](../measurements.md#one-write-for-the-packets-of-one-turn), over TCP and TLS.
+
 The TCP writer sends the first packet immediately. A second write in the same turn corks the socket. One microtask uncorks it, and Node can write the remaining packets together. Each write keeps its callback and contributes to `writableLength`. This preserves MQTT packet order and control headroom. [#157](https://github.com/dvkam/mqtt/issues/157)
 
 If the next packet would exceed the native write budget, the core flushes a corked tail and checks `writableLength` again. A writable socket can submit that tail before applying the limit to the next packet. A genuinely backpressured socket still reports the original limit error. The private flush applies to plain TCP.
