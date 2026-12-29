@@ -62,6 +62,7 @@ The client reads only the options above from the message, including its `retain`
 The promise of `publish()` tells you how a message ended while its connection lasts. When the connection ends first, the promise rejects, and later reports about the message arrive as events. Set `tag` to recognize the message in them, for example with the key of its database row:
 
 ```ts
+const order = { id: 'order-7', body: '{"items":3}' };
 await session.publish('orders/created', order.body, { qos: 1, tag: order.id });
 ```
 
