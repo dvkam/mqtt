@@ -269,12 +269,11 @@ export async function openOutbox(path: string, options: Readonly<OutboxOptions>)
   }
 
   // Even a full wait queue can answer an existing ID. Only the digest crosses the worker boundary.
-  async function existing(query: ReturnType<typeof probe>, error: Readonly<Error>): Promise<OutboxReceipt> {
+  async function existing(query: ReturnType<typeof probe>): Promise<OutboxReceipt | undefined> {
     checking++;
     try {
       const reply = await request(() => query);
-      if (reply.kind === 'missing') throw error;
-      return receipt(reply);
+      return reply.kind === 'missing' ? undefined : receipt(reply);
     } finally {
       checking--;
     }
@@ -429,7 +428,9 @@ export async function openOutbox(path: string, options: Readonly<OutboxOptions>)
     else if (size > maxWaitingBytes - waitingBytes) error = capacity('maxWaitingBytes');
     if (error) {
       if (command.generated || checking >= 64) throw error;
-      return existing(probe(command), error);
+      const known = await existing(probe(command));
+      if (known) return known;
+      throw error;
     }
     // Aborting a call releases its queue slot before the worker can finish its ID check.
     if (!command.generated && probes >= maxWaitingAdds + 64) throw capacity('concurrent ID checks');
