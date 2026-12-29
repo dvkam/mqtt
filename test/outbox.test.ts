@@ -193,13 +193,13 @@ test('the handle owns the file until close and the two file layouts never open e
   await expect(openOutbox(other, discard)).rejects.toMatchObject(corrupt);
 });
 
-test('invalid input and an unguarded retained update never reach the worker', async () => {
+test('invalid options never reach the worker', async () => {
   const path = await location();
   await expect(openOutbox(path, { ...discard, maxInFlight: 65_536 })).rejects.toMatchObject(invalid);
   await using box = await openOutbox(path, discard);
   expect(box.created).toBe(true);
   for (const id of ['', 'a\0b', 'é'.repeat(129), '\ud800']) await expect(box.add('t', 'v', { id })).rejects.toMatchObject(invalid);
-  for (const field of ['qos', 'tag', 'signal', 'wait', 'expiresAt', 'retain'])
+  for (const field of ['qos', 'tag', 'signal', 'wait', 'expiresAt'])
     await expect(box.add('t', 'v', { id: 'a', [field]: true })).rejects.toMatchObject(invalid);
   await expect(box.add('t/+', 'v')).rejects.toMatchObject(invalid);
   await expect(box.add('t', 'v', { messageExpiryInterval: -1 })).rejects.toMatchObject(invalid);
@@ -227,13 +227,18 @@ test('opening checks counters and reading a damaged template fails closed', asyn
   await expect(openOutbox(path, discard)).rejects.toMatchObject(corrupt);
 });
 
-function crash(path: string, cut: string, dispatch = false): void {
+function crash(path: string, cut: string, dispatch = false, mode?: 'retained' | 'clear'): void {
   const loader = new URL('./experiments/session-file-loader.ts', import.meta.url);
   const writer = new URL(dispatch ? './experiments/outbox-dispatch-writer.ts' : './experiments/outbox-writer.ts', import.meta.url);
   const child = spawnSync(process.execPath, [fileURLToPath(writer), path], {
     encoding: 'utf8',
     timeout: 10_000,
-    env: { ...process.env, CUT: cut, NODE_OPTIONS: (process.env['NODE_OPTIONS'] ?? '') + ' --import=' + loader.href },
+    env: {
+      ...process.env,
+      CUT: cut,
+      OUTBOX_MODE: mode,
+      NODE_OPTIONS: (process.env['NODE_OPTIONS'] ?? '') + ' --import=' + loader.href,
+    },
   });
   if (child.error) throw child.error;
   if (cut === 'full') assert.equal(child.status, 0, child.stderr);
@@ -1127,3 +1132,232 @@ test('a fresh link cannot be acknowledged during native backpressure before its 
   expect(results).toEqual([]);
   expect(await box.lookup('a')).toMatchObject({ kind: 'linked' });
 });
+
+test('only retained successors wait for the same topic and a stalled result page cannot hold the next head', async () => {
+  const block = Promise.withResolvers<void>();
+  await using box = await openOutbox(await location(), { maxInFlight: 4, onResults: async () => block.promise });
+  await Promise.all([
+    box.add('x', 'one', { id: 'a', retain: true }),
+    box.add('x', '', { id: 'delete', retain: true }),
+    box.add('x', 'event', { id: 'b' }),
+    box.add('X', 'other', { id: 'c', retain: true }),
+    box.add('x', 'three', { id: 'd', retain: true }),
+  ]);
+  await expect(box.add('x', 'one', { id: 'a' })).rejects.toMatchObject(invalid);
+  const peer = exchangeBroker();
+  const session = await createTransportClient(peer.transport, { ...settings, sessionState: box }).connect();
+  const packets = () =>
+    peer
+      .connection(0)
+      .packets.filter((packet) => packet.cmd === 'publish')
+      .map(({ topic, retain, payload }) => [topic, retain, Buffer.from(payload).toString()]);
+  try {
+    await expect.poll(packets).toEqual([
+      ['x', true, 'one'],
+      ['x', false, 'event'],
+      ['X', true, 'other'],
+    ]);
+    for (const messageId of [2, 3]) peer.connection(0).deliver({ cmd: 'puback', messageId, reasonCode: 0 });
+    await expect.poll(() => box.stats().results).toBe(2);
+    expect(await box.lookup('delete')).toMatchObject({ kind: 'queued' });
+    expect(packets()).toHaveLength(3);
+    peer.connection(0).deliver({ cmd: 'puback', messageId: 1, reasonCode: 151 });
+    await expect.poll(() => packets().at(-1)).toEqual(['x', true, '']);
+    expect(await box.lookup('a')).toMatchObject({ kind: 'refused', reasonCode: 151 });
+    expect(await box.lookup('d')).toMatchObject({ kind: 'queued' });
+    peer.connection(0).deliver({ cmd: 'puback', messageId: 4, reasonCode: 0 });
+    await expect.poll(() => packets().at(-1)).toEqual(['x', true, 'three']);
+    peer.connection(0).deliver({ cmd: 'puback', messageId: 5, reasonCode: 0 });
+    await expect.poll(() => box.stats().results).toBe(5);
+    block.resolve();
+    await expect.poll(() => box.stats().bytes).toBe(0);
+  } finally {
+    block.resolve();
+    await session.disconnect({ drain: false });
+  }
+});
+
+test.each([true, false])(
+  'a blocked delete expires behind a linked head across restart with Session Present %s',
+  async (sessionPresent) => {
+    const path = await location();
+    const first = await openOutbox(path, discard);
+    const peer = exchangeBroker();
+    await first.add('x', 'first', { id: 'a', retain: true });
+    const session = await createTransportClient(peer.transport, { ...settings, sessionState: first }).connect();
+    await expect.poll(() => peer.sent(0)).toEqual(['publish x qos 1 id 1']);
+    const receipt = await first.add('x', '', { id: 'delete', retain: true, messageExpiryInterval: 2 });
+    await first.add('x', 'last', { id: 'b', retain: true });
+    await session.disconnect({ drain: false });
+    await first.close();
+    assert.ok(receipt.expiresAt !== undefined);
+    await delay(Math.max(0, receipt.expiresAt - Date.now() - 950));
+    const results: OutboxResult[] = [];
+    await using box = await openOutbox(path, {
+      onResults(page) {
+        results.push(...page);
+      },
+    });
+    await expect.poll(() => results).toMatchObject([{ id: 'delete', kind: 'expired' }]);
+    const after = exchangeBroker({ connack: () => ({ sessionPresent }) });
+    const current = await createTransportClient(after.transport, { ...settings, sessionState: box }).connect();
+    try {
+      await expect.poll(() => after.sent(0)).toEqual(['publish x qos 1 id 1' + (sessionPresent ? ' dup' : '')]);
+      expect(await box.lookup('b')).toMatchObject({ kind: 'queued' });
+      after.connection(0).deliver({ cmd: 'puback', messageId: 1, reasonCode: 0 });
+      await expect.poll(() => after.sent(0).length).toBe(2);
+      const sent = after.connection(0).packets.filter((packet) => packet.cmd === 'publish');
+      expect(sent.map((packet) => Buffer.from(packet.payload).toString())).toEqual(['first', 'last']);
+      expect(sent.every((packet) => packet.retain === true)).toBe(true);
+      const last = sent.at(-1);
+      assert.ok(last?.qos === 1);
+      after.connection(0).deliver({ cmd: 'puback', messageId: last.messageId, reasonCode: 0 });
+      await expect.poll(() => box.stats().bytes).toBe(0);
+      expect(results.map((r) => r.id)).toEqual(['delete', 'a', 'b']);
+    } finally {
+      await current.disconnect({ drain: false });
+    }
+  },
+);
+
+test('Retain Available 0 refuses fresh heads and deletions but cannot erase a mandatory retry', async () => {
+  const path = await location();
+  const first = await openOutbox(path, discard);
+  await first.add('x', 'first', { id: 'a', retain: true });
+  await first.add('x', '', { id: 'delete', retain: true });
+  const peer = exchangeBroker();
+  const session = await createTransportClient(peer.transport, { ...settings, sessionState: first }).connect();
+  await expect.poll(() => peer.sent(0)).toEqual(['publish x qos 1 id 1']);
+  await session.disconnect({ drain: false });
+  await first.close();
+  const results: OutboxResult[] = [];
+  await using box = await openOutbox(path, {
+    onResults(page) {
+      results.push(...page);
+    },
+  });
+  const conflict = exchangeBroker({ connack: () => ({ sessionPresent: true, retainAvailable: false }) });
+  await expect(createTransportClient(conflict.transport, { ...settings, sessionState: box }).connect()).rejects.toMatchObject({
+    code: 'ERR_MQTT_SESSION_CONFLICT',
+  });
+  expect(await box.lookup('a')).toMatchObject({ kind: 'linked' });
+  await box.add('x', '', { id: 'normal' });
+  const fresh = exchangeBroker({ connack: () => ({ sessionPresent: false, retainAvailable: false }), answer: acknowledge });
+  const current = await createTransportClient(fresh.transport, { ...settings, sessionState: box }).connect();
+  try {
+    await expect.poll(() => box.stats().bytes).toBe(0);
+    expect(fresh.sent(0)).toEqual(['publish x qos 1 id 1']);
+    expect(results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: 'a', kind: 'unsendable', reason: 'retain-unavailable', priorDeliveryPossible: true }),
+        expect.objectContaining({ id: 'delete', kind: 'unsendable', reason: 'retain-unavailable', priorDeliveryPossible: false }),
+        expect.objectContaining({ id: 'normal', kind: 'accepted' }),
+      ]),
+    );
+  } finally {
+    await current.disconnect();
+  }
+});
+
+test('the dispatch index skips a long blocked prefix and opening checks the derived ready bits', async () => {
+  const path = await location();
+  const box = await openOutbox(path, discard);
+  for (let page = 0; page < 16; page++)
+    await Promise.all(
+      Array.from({ length: 64 }, async (_, index) => box.add('x', 'value', { id: String(page * 64 + index), retain: true })),
+    );
+  await box.add('y', 'independent', { id: 'last', retain: true });
+  await box.close();
+  {
+    using db = new DatabaseSync(path);
+    expect(db.prepare('SELECT id FROM entry WHERE ready=1 ORDER BY seq LIMIT 2').all()).toEqual([{ id: '0' }, { id: 'last' }]);
+    const plans = db
+      .prepare(
+        'EXPLAIN QUERY PLAN SELECT CAST(seq AS TEXT) AS stamp,retained,charge-length(CAST(id AS BLOB))-256 AS size FROM entry WHERE ready=1 ORDER BY seq LIMIT 2',
+      )
+      .all();
+    expect(plans.map((row) => String(row['detail'])).join(' ')).toContain('dispatchable');
+    const lookup = db
+      .prepare(
+        'EXPLAIN QUERY PLAN SELECT CAST(seq AS TEXT) AS stamp FROM entry WHERE retained=1 AND result IS NULL AND topic=? ORDER BY seq LIMIT 1',
+      )
+      .all('x');
+    expect(lookup.map((row) => String(row['detail'])).join(' ')).toContain('retained_live');
+  }
+  {
+    await using restored = await openOutbox(path, discard);
+    const peer = exchangeBroker();
+    const session = await createTransportClient(peer.transport, { ...settings, sessionState: restored }).connect();
+    try {
+      await expect.poll(() => peer.sent(0)).toEqual(['publish x qos 1 id 1', 'publish y qos 1 id 2']);
+    } finally {
+      await session.disconnect({ drain: false });
+    }
+  }
+  {
+    using db = new DatabaseSync(path);
+    db.exec("UPDATE entry SET ready=1 WHERE id='1'");
+  }
+  await expect(openOutbox(path, discard)).rejects.toMatchObject(corrupt);
+});
+
+test.each(['before-6', 'after-6'])('a kill at %s commits both retained settlement and head promotion or neither', async (cut) => {
+  const path = await location();
+  crash(path, cut, true, 'retained');
+  expect(await readFile(path + '.writes', 'utf8')).toBe('x');
+  const settled = cut === 'after-6';
+  {
+    using db = new DatabaseSync(path);
+    expect(db.prepare('SELECT id,ready,result FROM entry ORDER BY seq').all()).toEqual([
+      { id: 'a', ready: 0, result: settled ? 'accepted' : null },
+      { id: 'b', ready: Number(settled), result: null },
+    ]);
+  }
+  await using box = await openOutbox(path, discard);
+  const peer = exchangeBroker({ connack: () => ({ sessionPresent: true }), answer: acknowledge });
+  const session = await createTransportClient(peer.transport, { ...settings, sessionState: box }).connect();
+  try {
+    await expect.poll(() => box.stats().bytes).toBe(0);
+    const sent = peer
+      .connection(0)
+      .packets.filter((packet) => packet.cmd === 'publish')
+      .map((packet) => [Buffer.from(packet.payload).toString(), packet.dup]);
+    expect(sent).toEqual(
+      settled
+        ? [['b', false]]
+        : [
+            ['a', true],
+            ['b', false],
+          ],
+    );
+  } finally {
+    await session.disconnect();
+  }
+});
+
+test.each(['before-1', 'after-1'])(
+  'a kill at %s of a lost session cannot promote a retained successor past its predecessor',
+  async (cut) => {
+    const path = await location();
+    crash(path, 'before-6', true, 'retained');
+    crash(path, cut, true, 'clear');
+    await using box = await openOutbox(path, discard);
+    expect(await box.lookup('a')).toMatchObject({ kind: cut === 'before-1' ? 'linked' : 'queued' });
+    expect(await box.lookup('b')).toMatchObject({ kind: 'queued' });
+    const peer = exchangeBroker({ answer: acknowledge });
+    const session = await createTransportClient(peer.transport, { ...settings, sessionState: box }).connect();
+    try {
+      await expect.poll(() => box.stats().bytes).toBe(0);
+      const sent = peer
+        .connection(0)
+        .packets.filter((packet) => packet.cmd === 'publish')
+        .map((packet) => [Buffer.from(packet.payload).toString(), packet.dup]);
+      expect(sent).toEqual([
+        ['a', false],
+        ['b', false],
+      ]);
+    } finally {
+      await session.disconnect();
+    }
+  },
+);

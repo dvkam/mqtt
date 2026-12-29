@@ -28,7 +28,15 @@ export type BoxCommand =
       maxItems: number;
       maxBytes: number;
     }
-  | { kind: 'pick'; items: number; bytes: number; packetLimit: number; byteLimit: number; qosOne: boolean }
+  | {
+      kind: 'pick';
+      items: number;
+      bytes: number;
+      packetLimit: number;
+      byteLimit: number;
+      qosOne: boolean;
+      retainAvailable: boolean;
+    }
   | { kind: 'reject'; sequence: string; reason: Unsendable }
   | { kind: 'lookup'; id: string }
   | { kind: 'next' }

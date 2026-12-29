@@ -98,6 +98,7 @@ export function claimSender(maxInFlight: number, attached: boolean, journal: Sen
       packetLimit: pool.packetLimit,
       byteLimit: pool.byteLimit,
       qosOne: connection.maximumQos > 0,
+      retainAvailable: connection.retainAvailable,
     }));
     if (stopped || reply.kind !== 'pick') return;
     if (reply.changed) again = true;

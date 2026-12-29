@@ -34,8 +34,10 @@ export interface OutboxOptions extends SessionFileOptions {
   maxPendingBytes?: number;
 }
 
-export interface OutboxAddOptions extends Omit<PublishProperties, 'correlationData'> {
+export interface OutboxAddOptions extends Omit<PublishProperties, 'correlationData' | 'retain'> {
   correlationData?: ReadonlyBytes;
+  /** Serialize retained updates and empty retained deletions on this exact topic within this outbox. */
+  retain?: boolean;
   /** Local ID of 1 through 256 MQTT UTF-8 bytes. Omit for a fresh UUID on every call. */
   id?: string;
 }
@@ -208,7 +210,6 @@ export async function openOutbox(path: string, options: Readonly<OutboxOptions>)
         throw capacity(budget === maxEntryBytes ? 'maxEntryBytes' : 'maxPendingBytes');
       const captured = capturePublication(topic, payload, given, true, budget, maxMqttPacketBytes, 1);
       const { properties, propertyBytes, payloadBytes, retain } = captured;
-      if (retain) throw invalid('retain is unavailable until ordered retained dispatch is enabled');
       const length = publishSize(Buffer.byteLength(topic), payloadBytes, propertyBytes, 1);
       if (length > maxEntryBytes || length > maxMqttPacketBytes) throw capacity('maxEntryBytes');
       if (length + metadata > maxPendingBytes - pendingBytes) throw capacity('maxPendingBytes');

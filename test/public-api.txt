@@ -582,8 +582,9 @@ export interface OutboxOptions extends SessionFileOptions {
     maxPendingAdds?: number;
     maxPendingBytes?: number;
 }
-export interface OutboxAddOptions extends Omit<PublishProperties, 'correlationData'> {
+export interface OutboxAddOptions extends Omit<PublishProperties, 'correlationData' | 'retain'> {
     correlationData?: ReadonlyBytes;
+    retain?: boolean;
     id?: string;
 }
 export interface OutboxReceipt {

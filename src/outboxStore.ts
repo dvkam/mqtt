@@ -69,19 +69,21 @@ function checksum(
   prior = false,
   kind?: string,
   reason?: string | number | null,
+  retainedTopic?: string,
 ): number {
   const values: unknown[] = [sequence, receipt.id, receipt.addedAt, receipt.expiresAt, charge, finished];
   // The initial offline layout had only queued and expired rows with no prior delivery.
   if (prior || (kind !== undefined && kind !== 'expired')) values.push(prior, kind, reason);
+  if (retainedTopic !== undefined) values.push('retained', retainedTopic);
   return crc32(JSON.stringify(values), crc32(hash));
 }
 
 // A live row splits the canonical QoS 1 packet after the placeholder Packet Identifier.
 // Reconstruct only a row being checked or used. The offline backlog never enters a snapshot.
-function packetFor(topic: string, body: ReadonlyBytes): Buffer<ArrayBuffer> {
+function packetFor(topic: string, body: ReadonlyBytes, retained: boolean): Buffer<ArrayBuffer> {
   const size = Buffer.byteLength(topic);
   let length = size + 4 + body.byteLength;
-  const header = [0x32];
+  const header = [retained ? 0x33 : 0x32];
   do {
     const low = length % 128;
     length = Math.floor(length / 128);
@@ -106,7 +108,7 @@ function metadataOf(row: Row) {
     typeof id !== 'string' ||
     !(hash instanceof Uint8Array) ||
     (prior !== 0 && prior !== 1) ||
-    retained !== 0 ||
+    (retained !== 0 && retained !== 1) ||
     (result !== null && typeof result !== 'string') ||
     (reason !== null && typeof reason !== 'string' && typeof reason !== 'number')
   )
@@ -116,12 +118,24 @@ function metadataOf(row: Row) {
   const charge = integer(row['charge']);
   const metadata = 256 + Buffer.byteLength(id);
   const uncertain = prior === 1;
+  const retainedTopic = retained === 1 && typeof row['topic'] === 'string' ? row['topic'] : undefined;
+  if (retained === 1 && retainedTopic === undefined) return broken();
   if (
     sum !==
-    checksum(sequence, receipt, charge, hash, finished === null ? null : integer(finished), uncertain, result ?? undefined, reason)
+    checksum(
+      sequence,
+      receipt,
+      charge,
+      hash,
+      finished === null ? null : integer(finished),
+      uncertain,
+      result ?? undefined,
+      reason,
+      retainedTopic,
+    )
   )
     return broken();
-  return { sequence, receipt, charge, hash, uncertain, metadata, ready: ready === 1, result, reason, finished };
+  return { sequence, receipt, charge, hash, uncertain, metadata, retainedTopic, ready: ready === 1, result, reason, finished };
 }
 
 function stored(row: Row) {
@@ -130,7 +144,7 @@ function stored(row: Row) {
   const { result, reason, charge, metadata, hash, receipt, finished, uncertain } = common;
   if (result === null) {
     if (typeof topic !== 'string' || !(body instanceof Uint8Array)) return broken();
-    const packet = packetFor(topic, body);
+    const packet = packetFor(topic, body, common.retainedTopic !== undefined);
     if (charge !== packet.length + metadata || !digest(packet).equals(hash)) return broken();
     return { ...common, topic, packet, terminal: undefined };
   }
@@ -170,16 +184,22 @@ export function openBox(db: Pick<DatabaseSync, 'exec' | 'prepare'>) {
   const fields =
     'SELECT CAST(seq AS TEXT) AS sequence, id, added, expiry, digest, charge, prior, checksum, retained, ready, result, reason, finished';
   const read = fields + ', topic, body FROM entry';
-  const metadataOnly = db.prepare(fields + ' FROM entry WHERE seq=?');
+  const metadataOnly = db.prepare(fields + ', CASE WHEN retained=1 THEN topic END AS topic FROM entry WHERE seq=?');
+  const head = db.prepare(
+    'SELECT CAST(seq AS TEXT) AS stamp FROM entry WHERE retained=1 AND result IS NULL AND topic=? ORDER BY seq LIMIT 1',
+  );
+  const promote = db.prepare(
+    'UPDATE entry SET ready=1 WHERE seq=? AND ready=0 AND NOT EXISTS (SELECT 1 FROM outgoing WHERE boxSeq=entry.seq)',
+  );
   const byId = db.prepare(read + ' WHERE id=?');
   const next = db.prepare(read + ' WHERE result IS NOT NULL ORDER BY seq LIMIT 64');
   const queued = 'result IS NULL AND expiry IS NOT NULL AND NOT EXISTS (SELECT 1 FROM outgoing WHERE boxSeq=entry.seq)';
   const due = db.prepare(read + ' WHERE ' + queued + ' AND expiry<=? ORDER BY expiry,seq LIMIT 1');
   const firstExpiry = db.prepare('SELECT MIN(expiry) AS deadline FROM entry WHERE ' + queued);
   const oldest = db.prepare('SELECT MIN(added) AS oldest FROM entry WHERE result IS NULL');
-  const insert = db.prepare('INSERT INTO entry VALUES(?,?,?,?,?,?,0,?,?,0,?,?,?,NULL,?)');
+  const insert = db.prepare('INSERT INTO entry VALUES(?,?,?,?,?,?,0,?,?,?,?,?,?,NULL,?)');
   const finish = db.prepare(
-    'UPDATE entry SET ready=0,topic=NULL,body=NULL,prior=?,result=?,reason=?,finished=?,charge=?,checksum=? WHERE seq=?',
+    'UPDATE entry SET ready=0,retained=0,topic=NULL,body=NULL,prior=?,result=?,reason=?,finished=?,charge=?,checksum=? WHERE seq=?',
   );
   const bySeq = db.prepare(read + ' WHERE seq=?');
   const link = db.prepare('INSERT INTO outgoing(id,checksum,boxSeq,ceiling) VALUES(?,?,?,?)');
@@ -189,7 +209,7 @@ export function openBox(db: Pick<DatabaseSync, 'exec' | 'prepare'>) {
   const update = db.prepare('UPDATE entry SET ready=?,prior=?,checksum=? WHERE seq=?');
   const guard = db.prepare('UPDATE box SET guard=? WHERE slot=1');
   const select = db.prepare(
-    'SELECT CAST(seq AS TEXT) AS stamp,charge-length(CAST(id AS BLOB))-256 AS size FROM entry WHERE ready=1 ORDER BY seq LIMIT ?',
+    'SELECT CAST(seq AS TEXT) AS stamp,retained,charge-length(CAST(id AS BLOB))-256 AS size FROM entry WHERE ready=1 ORDER BY seq LIMIT ?',
   );
   const collect = db.prepare('DELETE FROM entry WHERE seq=? AND id=? AND result IS NOT NULL RETURNING charge');
   const header = meta.get();
@@ -206,7 +226,11 @@ export function openBox(db: Pick<DatabaseSync, 'exec' | 'prepare'>) {
     db.prepare('PRAGMA foreign_key_check').get() ||
     db
       .prepare(
-        'SELECT 1 FROM entry LEFT JOIN outgoing ON boxSeq=seq WHERE (ready=1)<>(boxSeq IS NULL AND result IS NULL) OR (boxSeq IS NOT NULL AND result IS NOT NULL) LIMIT 1',
+        `SELECT 1 FROM entry e LEFT JOIN outgoing ON boxSeq=e.seq
+          WHERE (e.ready=1)<>(boxSeq IS NULL AND e.result IS NULL AND
+            (e.retained=0 OR e.seq=(SELECT seq FROM entry WHERE retained=1 AND result IS NULL AND topic=e.topic ORDER BY seq LIMIT 1)))
+          OR (boxSeq IS NOT NULL AND (e.result IS NOT NULL OR (e.retained=1 AND e.seq<>(SELECT seq FROM entry WHERE retained=1 AND result IS NULL AND topic=e.topic ORDER BY seq LIMIT 1))))
+          LIMIT 1`,
       )
       .get()
   )
@@ -236,6 +260,9 @@ export function openBox(db: Pick<DatabaseSync, 'exec' | 'prepare'>) {
       typeof decision === 'number' ? (decision < 128 ? 'accepted' : 'refused') : decision === 'expired' ? 'expired' : 'unsendable';
     const reason = decision === 'expired' ? null : decision;
     const smaller = 256 + Buffer.byteLength(receipt.id);
+    // Expiring a blocked update cannot promote a later update past the live head.
+    const topic = entry.retainedTopic;
+    const advanceHead = topic !== undefined && head.get(topic)?.['stamp'] === sequence;
     finish.run(
       Number(uncertain),
       kind,
@@ -245,13 +272,22 @@ export function openBox(db: Pick<DatabaseSync, 'exec' | 'prepare'>) {
       checksum(sequence, receipt, smaller, hash, now, uncertain, kind, reason),
       sequence,
     );
+    if (advanceHead) {
+      const nextHead = head.get(topic);
+      if (nextHead && promote.run(nextHead['stamp'] ?? null).changes !== 1) broken();
+    }
     release.run(0, charge - smaller);
     results++;
   }
 
   function mark(entry: ReadonlyDeep<Entry>, ready: boolean, uncertain: boolean) {
     const { sequence, receipt, charge, hash } = entry;
-    update.run(Number(ready), Number(uncertain), checksum(sequence, receipt, charge, hash, null, uncertain), sequence);
+    update.run(
+      Number(ready),
+      Number(uncertain),
+      checksum(sequence, receipt, charge, hash, null, uncertain, undefined, undefined, entry.retainedTopic),
+      sequence,
+    );
   }
 
   function linkedEntry(sequence: string, id: number) {
@@ -290,7 +326,8 @@ export function openBox(db: Pick<DatabaseSync, 'exec' | 'prepare'>) {
       const row = metadataOnly.get(sequence);
       if (row?.['result'] !== null) return false;
       const entry = metadataOf(row);
-      if (!entry.ready) return broken();
+      if (!entry.ready || (entry.retainedTopic !== undefined && head.get(entry.retainedTopic)?.['stamp'] !== sequence))
+        return broken();
       const ceiling = remaining(identity(entry), now) ?? null;
       if (ceiling === 0) {
         decide(entry, 'expired', now);
@@ -357,11 +394,13 @@ export function openBox(db: Pick<DatabaseSync, 'exec' | 'prepare'>) {
         const key = row['stamp'] ?? null;
         const reason = !command.qosOne
           ? 'maximum-qos'
-          : size > command.packetLimit
-            ? 'packet-size'
-            : size > command.byteLimit
-              ? 'local-limit'
-              : undefined;
+          : row['retained'] === 1 && !command.retainAvailable
+            ? 'retain-unavailable'
+            : size > command.packetLimit
+              ? 'packet-size'
+              : size > command.byteLimit
+                ? 'local-limit'
+                : undefined;
         if (reason) {
           const entry = metadataOf(metadataOnly.get(key) ?? {});
           if (!entry.ready || size !== entry.charge - entry.metadata) return broken();
@@ -443,7 +482,19 @@ export function openBox(db: Pick<DatabaseSync, 'exec' | 'prepare'>) {
     let offset = 1;
     while ((packet[offset++] ?? 0) >= 128) {}
     const body = packet.subarray(offset + 4 + Buffer.byteLength(topic));
-    const sum = checksum(sequence, receipt, charge, hash, expired ? now : null);
+    const retained = !expired && packet[0] === 0x33;
+    const ready = !expired && (!retained || !head.get(topic));
+    const sum = checksum(
+      sequence,
+      receipt,
+      charge,
+      hash,
+      expired ? now : null,
+      false,
+      undefined,
+      undefined,
+      retained ? topic : undefined,
+    );
     insert.run(
       sequence,
       id,
@@ -453,7 +504,8 @@ export function openBox(db: Pick<DatabaseSync, 'exec' | 'prepare'>) {
       charge,
       sum,
       expired ? null : topic,
-      Number(!expired),
+      Number(retained),
+      Number(ready),
       expired ? null : body,
       expired ? 'expired' : null,
       expired ? now : null,

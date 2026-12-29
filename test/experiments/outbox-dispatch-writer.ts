@@ -12,7 +12,12 @@ const box = await openOutbox(path, {
     appendFileSync(path + '.effects', page.map(({ id }) => id).join(','));
   },
 });
-await Promise.all(['a', 'b'].map(async (id) => box.add('t/' + id, id, { id })));
+const mode = process.env['OUTBOX_MODE'];
+if (mode !== 'clear') {
+  await Promise.all(
+    ['a', 'b'].map(async (id) => (mode === 'retained' ? box.add('x', id, { id, retain: true }) : box.add('t/' + id, id, { id }))),
+  );
+}
 const peer = exchangeBroker({
   immediate: true,
   answer(packet) {
