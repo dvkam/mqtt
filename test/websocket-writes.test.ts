@@ -70,9 +70,10 @@ describe('joinWrites', () => {
   });
 
   test('keeps the call order when sending a packet writes another one', async () => {
-    // One case per place that sends: the first packet, a full message, a flush and the end of the turn.
+    // One case per place that sends: the first packet, a full message, a long packet, a flush and the end of the turn.
     for (const [sends, before] of [
       [1, [1]],
+      [2, [1, 16_383, 2]],
       [2, [1, 16_384, 1]],
       [2, [1, 2, 'flush', 3]],
       [2, [1, 2, 3]],
