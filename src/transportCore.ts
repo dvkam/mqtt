@@ -267,6 +267,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
     // A writer can report end or failure synchronously while closing.
     start();
     await forcedClose;
+    return undefined;
   };
   // Between the open resolving and `writer` being set, neither branch reaches the transport. The session's `listen` then
   // reports the recorded failure at once, and the core closes the writer when `connectPortable` rejects.
@@ -429,7 +430,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
                     if (wait !== true) throw recordNativeBudgetFailure(packet, writeBudgetExceeded(name, 'publication'));
                     const delayed = bytes;
                     await nativeDrain.defer(delayed.length, packet, async () => opened.write(delayed));
-                    return;
+                    return undefined;
                   }
                 }
                 await opened.write(bytes);
@@ -438,6 +439,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
                 throw cause;
               }
               aliases.settle(packet, true);
+              return undefined;
             };
           };
     // If the transport ended or failed while it opened, `listen` reports that at once and the session fails before it writes.

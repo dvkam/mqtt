@@ -191,7 +191,7 @@ class Workload {
     return (inbox.workload = new Workload(peer));
   }
 
-  private receive(payload: ReadonlyBytes): void {
+  receive(payload: ReadonlyBytes): void {
     const sequence = new DataView(payload.buffer, payload.byteOffset, payload.length).getUint32(0);
     assert.equal(payload.length, payloadBytes);
     assert.equal(sequence, this.next, 'A message is missing, arrived twice or arrived out of order');

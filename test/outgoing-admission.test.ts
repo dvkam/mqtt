@@ -29,7 +29,7 @@ function peer() {
     async send(packet: ReadonlyDeep<ClientPacket>) {
       sent.push(packet.cmd);
       if (packet.cmd === 'publish')
-        return new Promise<void>((resolve, reject) => {
+        await new Promise<void>((resolve, reject) => {
           writes.push({ resolve, reject });
         });
       if (packet.cmd === 'connect') receive({ cmd: 'connack', reasonCode: 0, sessionPresent: false });

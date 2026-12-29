@@ -22,10 +22,14 @@ export async function trace() {
           const [packet] = decoder.push(bytes);
           if (packet === undefined) throw new Error('Missing request packet');
           packets.push(packet.cmd);
-          if (block)
-            return new Promise((resolve) => {
-              release = resolve;
+          if (block) {
+            await new Promise((resolve) => {
+              release = () => {
+                resolve(undefined);
+              };
             });
+            return;
+          }
           if (packet.cmd === 'connect') input.bytes(Uint8Array.of(0x20, 3, 0, 0, 0));
           if (packet.cmd === 'subscribe') input.bytes(encodePacket({ cmd: 'suback', messageId: packet.messageId, granted: [0] }));
           if (packet.cmd === 'publish') input.bytes(bytes);

@@ -56,11 +56,11 @@ function scriptedPeer(
               }, connackDelayMs);
           }
           if ((command === 1 && holdConnect) || (command === 12 && holdPing))
-            return new Promise((resolve) => {
+            await new Promise<void>((resolve) => {
               finishWrite = resolve;
             });
           if (command === 14 && holdDisconnect)
-            return new Promise((resolve) => {
+            await new Promise<void>((resolve) => {
               finishDisconnectWrite = resolve;
             });
         },

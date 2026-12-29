@@ -24,7 +24,7 @@ export const open = (url, clientId) => mqtt.connect(url, { clientId, protocolVer
 
 ## Reproduce the check
 
-Use the Node version in [`.node-version`](../.node-version) and the frozen lockfile. The baseline used Node 26.13.0, Vite 8.3.8 and Rolldown 1.2.19. Vite builds ES2022 modules with Oxc minification. Node compresses each module with gzip level 9.
+Use the Node version in [`.node-version`](../.node-version) and the frozen lockfile. The baseline used Node 26.13.0, Vite 8.3.8 and Rolldown 1.2.19. Vite 8.4.6 with Rolldown 1.6.0 makes the three client applications 266 to 281 minified bytes smaller and the codec application 134 bytes smaller. Vite builds ES2022 modules with Oxc minification. Node compresses each module with gzip level 9.
 
 ```sh
 pnpm install --frozen-lockfile
