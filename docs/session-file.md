@@ -47,6 +47,37 @@ For [automatic reconnects](reconnect.md#resuming-the-session), pass the file in 
 
 Use an [outbox](outbox.md#connect-the-sender) if the file must also hold offline publications and retry them after loss of the broker session. The two file layouts use different openers.
 
+### Mosquitto forgets a session that began with Clean Start
+
+Mosquitto writes a session to its own database only when the last connection of that session sent Clean Start false. If a new file connects with `cleanStart: true` and Mosquitto restarts before the client has reconnected, the session, its subscriptions and the messages it queued are gone, although the Session Expiry Interval has not passed. This is [Mosquitto issue 3759](https://github.com/eclipse-mosquitto/mosquitto/issues/3759). The issue names versions 2.0.14 to 2.1.2 with the built-in persistence, and we saw it in 2.0.22. The `persist-sqlite` plugin of version 2.1 does not have it.
+
+Mosquitto keeps sessions through a restart only with `persistence true` or that plugin in its configuration. The [local test broker](running-the-sample.md) has neither. With the built-in persistence, one short connection before the real one avoids the loss, because the second CONNECT resumes the session with Clean Start false:
+
+```ts
+import { createReconnectingClient, createTcpClient, type TcpClientOptions } from 'durable-mqtt';
+import { openSessionFile } from 'durable-mqtt/session-file';
+
+const file = await openSessionFile('./pump-3-session.db');
+const options: TcpClientOptions = {
+  host: '127.0.0.1',
+  clientId: 'pump-3',
+  sessionState: file,
+  sessionExpiryInterval: 86_400,
+  // The broker gets the acknowledgment when this returns, so do the work here.
+  onMessage: (message) => console.log(message.topic, message.payload.toString()),
+};
+if (file.clientId === undefined) {
+  const first = await createTcpClient({ ...options, cleanStart: true }).connect();
+  await first.disconnect();
+}
+const client = createReconnectingClient(createTcpClient, options, {
+  resume: true,
+  subscriptions: [{ topic: 'pump/3/command', qos: 1 }],
+});
+```
+
+The first `connect()` needs a reachable broker. Repeat it after a failure if the program can start during an outage. An [outbox](outbox.md) file works the same way.
+
 ## What survives
 
 The file keeps outstanding QoS 1 and QoS 2 publications, their order, tags, Packet Identifiers and acknowledgment phase. It records the identifiers of incoming QoS 2 deliveries that await PUBREL and the highest QoS the broker may deliver. Supply `onMessage` or the [subscription handlers](subscription-handlers.md#after-a-process-restart) again before connecting. Subscription callbacks, unresolved promises, QoS 0 messages and publications still in the local queue live only in the process.

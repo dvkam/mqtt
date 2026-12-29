@@ -66,6 +66,8 @@ try {
 
 With a [reconnecting client](reconnect.md#resuming-the-session), use `resume: true` and forward the attempt options to the factory. The file belongs to that client through retry delays. It sends queued outbox entries after restoring subscriptions. A handler that runs before SUBACK can already publish through `currentSession()` or [respond](request-response.md). These direct replies do not enter the outbox. A factory that selects another session state cannot send from this box. A direct connection owns the file until its lease ends. Closing while a client owns it rejects with `ERR_MQTT_INVALID_ARGUMENT`. Disconnect first. After that, `close()` waits for a connection attempt that is still being canceled. Offline admission, expiry and result reporting continue after disconnect.
 
+The outbox file is also the [session file](session-file.md) of its client. The same connection can subscribe, receive commands and [answer requests](request-response.md), and the broker queues QoS 1 messages for it while the process is down. Do not open a second file for that.
+
 Each entry starts queued. Before sending, the worker commits a link between its sequence and an MQTT Packet Identifier. The outbox shares the broker's Receive Maximum, the client's pending publication limits and the native write budget with direct traffic. One waiting outbox entry can join the admission queue even when the public wait queue is full. Outbox publications use the full topic. Direct publishes can still use Topic Aliases. There is no ordering guarantee between `add` and `session.publish`.
 
 The sender uses one ordered writer and can have several unacknowledged packets. If the broker answers an active resumed exchange before its replay reaches the writer, the client accepts the answer and skips that replay. If the broker resumes the session, the client finishes the stored exchanges in the original send order with their original Packet Identifiers and DUP set on PUBLISH. It waits for the available credit even when the new window is smaller. A conflicting packet size or Maximum QoS ends the attempt with `ERR_MQTT_SESSION_CONFLICT` and preserves the link. Restore compatible settings or explicitly [reset the session](session-file.md).
@@ -112,10 +114,12 @@ A PUBACK commits the result and releases the stored payload in the same transact
 
 | Result | Meaning |
 | --- | --- |
-| `accepted` | PUBACK was 0 or 16. Code 16 means no matching subscribers. Neither code proves a consumer stored the message. |
+| `accepted` | PUBACK was 0 or 16. Neither code proves a consumer stored the message. Code 16 means no matching subscribers. The broker dropped the message, unless it is retained, and the outbox does not send it again. |
 | `refused` | The broker rejected the exchange. The result carries the PUBACK reason code. Make any new attempt with a new outbox ID. |
 | `expired` | No fresh attempt could start before the deadline. |
 | `unsendable` | The broker allows only QoS 0, disallows the requested retained publication, the packet exceeds its maximum size or the entry cannot fit an empty local budget. Other work continues. |
+
+Code 16 on a topic that should always have a consumer usually means that the broker lost the consumer's session, for example in a restart. The outbox has deleted the payload by then. An application that must be able to send such a message again needs its own copy and adds it under a new ID when the consumer is back. That suits messages such as readings, which carry a sequence number or a time, because the message arrives after newer ones. Do not repeat a retained update this way. The broker has stored it despite code 16, and an old value would replace a newer one. A broker can also answer 0 without a subscriber, so only an answer from the consumer itself proves the delivery.
 
 `onResults` receives a page of 1 through 64 committed results in original sequence order among available results. A single result is enough to start a page. The callback runs once at a time and never waits to fill a page. A still-live earlier entry does not block it. The callback can call `lookup` and `add`. Record the whole page in one application transaction, then return or fulfill. The worker deletes that exact page and selects the next in one transaction. Throw or reject to retry the same page after 1, 2, 4, 8, 16, 32 and then 60 seconds between attempts. A hung callback holds later results. Later results cannot join a page during backoff. Reporting restarts immediately on reopen and the page boundaries may change.
 
