@@ -256,10 +256,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   };
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `forceClose` calls `close(true)` on `opened`, which releases the transport's connection. The rule accepts only a read-only type, and that would be false for this parameter.
   const forceClose = async (opened: ByteWriter): Promise<void> => {
-    if (forcedClose) {
-      await forcedClose;
-      return;
-    }
+    if (forcedClose) return forcedClose;
     let start = () => {};
     forcedClose = new Promise<void>((resolve) => {
       start = () => {
@@ -270,6 +267,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
     // A writer can report end or failure synchronously while closing.
     start();
     await forcedClose;
+    return undefined;
   };
   // Between the open resolving and `writer` being set, neither branch reaches the transport. The session's `listen` then
   // reports the recorded failure at once, and the core closes the writer when `connectPortable` rejects.
@@ -422,10 +420,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
               return allowed;
             };
             packets.send = async (packet, wait) => {
-              if (packet.cmd !== 'publish') {
-                await send(packet);
-                return;
-              }
+              if (packet.cmd !== 'publish') return send(packet);
               try {
                 let bytes = aliases.encode(packet);
                 if (!fits(bytes.length) || nativeDrain.busy) {
@@ -435,7 +430,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
                     if (wait !== true) throw recordNativeBudgetFailure(packet, writeBudgetExceeded(name, 'publication'));
                     const delayed = bytes;
                     await nativeDrain.defer(delayed.length, packet, async () => opened.write(delayed));
-                    return;
+                    return undefined;
                   }
                 }
                 await opened.write(bytes);
@@ -444,6 +439,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
                 throw cause;
               }
               aliases.settle(packet, true);
+              return undefined;
             };
           };
     // If the transport ended or failed while it opened, `listen` reports that at once and the session fails before it writes.

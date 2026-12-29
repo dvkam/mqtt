@@ -74,9 +74,9 @@ These sizes exclude the binaries above. For two versions the root comes first an
 | readable-stream uses string_decoder | 1.3.0 and 1.4.0 | 1.4.0, 2026-11-26 | MIT | | 4,622 and 4,574 |
 | Vitest uses @vitest/mocker | 5.1.2 | 5.1.2, 2026-11-25 | MIT | | 62,407 |
 | Vitest uses chai | 6.3.0 | 6.3.0, 2026-09-30 | MIT | >=18 | 30,712 |
-| Vite uses rolldown | 1.2.19 | 1.6.0, 2026-12-23 | MIT | ^20.19 or >=22.12 | 205,330 |
+| Vite uses rolldown | 1.6.0 | 1.6.0, 2026-12-23 | MIT | ^20.19 or >=22.12 | 253,784 |
 | Vite uses lightningcss | 1.33.0 | 1.33.0, 2026-07-20 | MPL-2.0 | >=12 | 87,655 |
-| Vite uses postcss | 8.5.32 | 8.5.35, 2026-12-11 | MIT | ^10 or ^12 or >=14 | 52,987 |
+| Vite uses postcss | 8.5.35 | 8.5.35, 2026-12-11 | MIT | ^10 or ^12 or >=14 | 53,292 |
 | Playwright uses playwright-core | 1.65.1 | 1.66.1, 2026-12-17 | Apache-2.0 | >=20 | 3,232,772 |
 | Oxfmt uses tinypool | 2.2.0 | 2.2.0, 2026-09-13 | MIT | ^20 or >=22 | 14,283 |
 
@@ -97,7 +97,7 @@ All use `@actions/core`. Both artifact actions use `@actions/artifact`. Cache an
 
 ## Installation and audit results
 
-The [workspace settings](../pnpm-workspace.yaml) save exact versions, enforce strict peers and require [1,440 minutes of release age](https://pnpm.io/settings/dependency-resolution#minimumreleaseage). There are no exceptions. Leave [dependency builds](https://pnpm.io/settings/build#allowbuilds) unapproved unless a change explains the script, its inputs and why the package needs it. The clean Linux install recorded an empty `allowBuilds` and no pending builds. None of the 71 installed root packages or 21 codec dependencies declared preinstall, install or postinstall scripts. CI installs the packed consumer and playground with npm's `--ignore-scripts`. The codec setup uses the same flag. Its explicit archive download is separate.
+The [workspace settings](../pnpm-workspace.yaml) save exact versions, enforce strict peers and require [1,440 minutes of release age](https://pnpm.io/settings/dependency-resolution#minimumreleaseage). There are no exceptions. Leave [dependency builds](https://pnpm.io/settings/build#allowbuilds) unapproved unless a change explains the script, its inputs and why the package needs it. The clean Linux install recorded an empty `allowBuilds` and no pending builds. None of the 69 installed root packages or 21 codec dependencies declared preinstall, install or postinstall scripts. CI installs the packed consumer and playground with npm's `--ignore-scripts`. The codec setup uses the same flag. Its explicit archive download is separate.
 
 The package manager itself is separate from those 71 packages. The [pnpm 12.31.0 manifest](https://registry.npmjs.org/pnpm/12.31.0) declares `node install.js` for both preinstall and postinstall. Contributors can use Corepack, as this audit did, and CI uses `pnpm/action-setup@v6`. Both read the `packageManager` pin before the frozen install.
 
