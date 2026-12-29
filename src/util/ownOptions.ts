@@ -5,7 +5,7 @@
 export function ownOptions<Options extends object>(options: Options): Options {
   const copy: Options = { ...options };
   // The names on Object.prototype are already in the copy. Its `constructor` keeps the one of a class out as well.
-  for (let source: unknown = options; typeof source === 'object' && source !== null; source = Object.getPrototypeOf(source))
-    for (const name of Object.getOwnPropertyNames(source)) if (!(name in copy)) Reflect.set(copy, name, Reflect.get(options, name));
+  for (let source: object | null = options; source !== null; source = Reflect.getPrototypeOf(source))
+    for (const name of Reflect.ownKeys(source)) if (!(name in copy)) Reflect.set(copy, name, Reflect.get(options, name));
   return copy;
 }
