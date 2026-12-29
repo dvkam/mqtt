@@ -17,6 +17,7 @@ type Connack = Extract<BrokerPacket, { cmd: 'connack' }>;
 function broker(
   connack: (index: number) => Readonly<Partial<Pick<Connack, 'topicAliasMaximum' | 'maximumPacketSize' | 'sessionPresent'>>>,
   acknowledge = (index: number) => index > 0,
+  frameOverhead?: (length: number) => number,
 ) {
   const connections: {
     readonly publish: Publish[];
@@ -79,6 +80,7 @@ function broker(
         if (response !== undefined) inbound.bytes(encodePacket(response));
       });
       return Promise.resolve({
+        frameOverhead,
         get bufferedBytes() {
           return buffered;
         },
@@ -197,6 +199,56 @@ test('releases a binding refused by the native write budget and charges the comp
     ['', 1],
   ]);
   await client.disconnect();
+});
+
+test.each([
+  { cap: 0, alias: undefined, lastTopic: topic },
+  { cap: 1, alias: 1, lastTopic: '' },
+] as const)('charges frame overhead and preserves the control reserve with alias cap $cap', async ({ cap, alias, lastTopic }) => {
+  const overhead = (length: number) => (length < 16 ? 4 : 8);
+  const peer = broker(
+    () => ({ topicAliasMaximum: 1 }),
+    () => true,
+    overhead,
+  );
+  const maxBufferedBytes = 100;
+  const reservedControlBytes = 16;
+  const limit = maxBufferedBytes - reservedControlBytes;
+  const fitsExactly = (length: number) => limit - length - overhead(length);
+  const client = await createTransportClient(peer.transport, {
+    clientId: 'budget',
+    outboundTopicAliasMaximum: cap,
+    maxBufferedBytes,
+    reservedControlBytes,
+  }).connect();
+  const { frames, publish, packets } = peer.connection(0);
+  const payload = Buffer.from('x');
+  const send = async () => client.publish(topic, payload, { qos: 1 });
+  const plain = encodePacket({ cmd: 'publish', topic, payload, qos: 1, messageId: 1 }).length;
+
+  // A new binding needs three more bytes than a plain topic. Falling back must leave the alias free.
+  peer.bufferedBytes(fitsExactly(plain));
+  await send();
+  expect(names(publish)).toEqual([[topic, undefined]]);
+  peer.bufferedBytes(0);
+  await send();
+
+  const length = cap === 0 ? plain : plain - Buffer.byteLength(topic) + 3;
+  peer.bufferedBytes(fitsExactly(length) + 1);
+  await expect(send()).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY', fatal: false });
+  expect(frames).toHaveLength(2);
+  peer.bufferedBytes(fitsExactly(length));
+  await send();
+  expect(frames[2]?.length).toBe(length);
+  expect(names(publish)).toEqual([
+    [topic, undefined],
+    [topic, alias],
+    [lastTopic, alias],
+  ]);
+
+  peer.bufferedBytes(limit);
+  await client.disconnect();
+  expect(packets.at(-1)?.cmd).toBe('disconnect');
 });
 
 test.each([127, 16_383])('encodes canonical Remaining Length widths around %s', async (remaining) => {
