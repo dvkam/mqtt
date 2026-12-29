@@ -62,6 +62,8 @@ check() {
 
 transport=TCP
 unset MQTT_TEST_WS_URL
+cp "$here/outbox-gateway.ts" ./outbox-gateway.ts
+timeout 40 node outbox-gateway.ts
 check publish-properties.mjs
 MQTT_TEST_ITERATIONS=6 MQTT_OUTBOUND_TOPIC_ALIAS_MAXIMUM=3 MQTT_INBOUND_TOPIC_ALIAS_MAXIMUM=3 check wire-bytes.ts
 for transport in TCP WebSocket; do

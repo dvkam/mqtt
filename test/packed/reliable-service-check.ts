@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { on, once } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect, createServer, Socket } from 'node:net';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -178,6 +178,18 @@ try {
   console.log(
     'Reliable service recipe answered commands across a lost connection and a killed process, and stopped during an outage',
   );
+
+  // The recipe uses an application outbox. Check the package outbox against the same broker and installed files.
+  const gateway = join(directory, 'outbox-gateway.ts');
+  copyFileSync(join(import.meta.dirname, 'outbox-gateway.ts'), gateway);
+  const recovery = spawn(process.execPath, [gateway], {
+    cwd: directory,
+    stdio: 'inherit',
+    env: { ...process.env, MQTT_TEST_PORT: String(port) },
+    timeout: 40_000,
+  });
+  children.push(recovery);
+  assert.deepEqual(await once(recovery, 'exit'), [0, null]);
 } finally {
   for (const child of children) child.kill('SIGKILL');
   if (proxy.listening) proxy.close();

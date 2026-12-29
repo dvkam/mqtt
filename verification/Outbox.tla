@@ -5,7 +5,7 @@
 \* Source: src/outboundQosOne.ts (dispatch, resume)
 \* Source: src/outboxSender.ts (dispatch, wrap)
 \* Source: src/outboxStore.ts (change, clear, decide)
-\* Tests: test/outbox.test.ts, test/session-file.test.ts
+\* Tests: test/outbox.test.ts, test/session-file.test.ts, test/packed/outbox-gateway.ts
 \* Mapping: Reserve stages a group in sequence order. Commit makes it durable. Submit hands one packet to
 \* the transport. Apply is the broker effect, separate from Ack and the settlement commit. Withdraw runs
 \* only before submission. Crash discards RAM. Recover chooses the broker's session independently of disk.

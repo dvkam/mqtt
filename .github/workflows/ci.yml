@@ -199,6 +199,10 @@ jobs:
           MQTT_TEST_PORT=18883 timeout 45 node "$RUNNER_TEMP/mqtt-consumer/session-file.mjs" | tee -a "$GITHUB_STEP_SUMMARY"
           MQTT_TEST_PORT=18883 timeout 30 node "$RUNNER_TEMP/mqtt-consumer/qos2.mjs" | tee -a "$GITHUB_STEP_SUMMARY"
           MQTT_PORT=18883 timeout 120 node test/bench/performance-gate.ts | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Recover the packed outbox after Mosquitto restarts
+        run: |
+          cp test/packed/outbox-gateway.ts "$RUNNER_TEMP/mqtt-consumer/"
+          timeout 120 node test/packed/outbox-restart.ts "$RUNNER_TEMP/mqtt-consumer/outbox-gateway.ts" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Bundle the portable browser import
         run: node test/packed/browser-build.mjs "$RUNNER_TEMP/mqtt-consumer" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Check the packed WebSocket browser graph

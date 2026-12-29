@@ -1,6 +1,6 @@
 # Store QoS 1 publications offline on Node
 
-A gateway can save a reading while its modem is off. A successful `add` means the SQLite transaction committed. The file keeps the work across a process restart, even if the application never connected. Pass the open box to a client to send queued work. This preview rejects retained messages. A receipt says nothing about broker or subscriber delivery.
+A gateway can save a reading while its modem is off. A successful `add` means the SQLite transaction committed. The file keeps the work across a process restart, even if the application never connected. Pass the open box to a client to send queued work. The outbox orders retained updates and deletions separately for each topic. A receipt says nothing about broker or subscriber delivery.
 
 ## Save a reading
 
@@ -73,6 +73,28 @@ If the broker lost the session or the application reset it, the same transaction
 
 A broker can process A and B, then lose the session before the sender saves either PUBACK. If B expires, the sender can publish A again. A subscriber can see A, B, A. Use `maxInFlight: 1` to wait for each durable settlement before sending the next outbox entry. Keep a business ID in each payload and deduplicate it where the application records the effect. QoS 1 can deliver duplicates even with a window of one.
 
+## Publish retained state
+
+Keep every retained change for a topic in the same outbox. A retained publication with an empty payload removes the broker's stored value. Each update and deletion has its own ID and outcome. They cannot overtake one another on that exact topic.
+
+```ts
+import { openOutbox } from 'mqtt/outbox';
+
+await using box = await openOutbox('./meter-state.db', {
+  onResults(results) {
+    for (const result of results) console.log(result.id, result.kind);
+  },
+});
+await box.add('meter/7/state', 'online', { id: 'start-812', retain: true });
+await box.add('meter/7/state', '', { id: 'remove-813', retain: true });
+```
+
+With a window of three, the outbox can send a retained update on `meter/7/state`, an ordinary reading on that same topic and a retained update on `meter/8/state` together. The deletion in the example waits until the first update has a committed result, even if the broker lost the session or the process restarted. A slow or failing `onResults` callback cannot delay that deletion. Topic names are case sensitive and use their original Unicode spelling.
+
+A waiting entry can expire. An expired deletion leaves the broker's stored value alone. When the broker advertises Retain Available 0, each fresh retained update or deletion gets an `unsendable` result with reason `retain-unavailable`. If a resumed session must replay an earlier retained exchange, the connection instead fails with `ERR_MQTT_SESSION_CONFLICT` and the file keeps the exchange.
+
+A direct retained `session.publish` can race an earlier offline update, even on a connection using this outbox. Another client, a Will or a restored backup can also change the broker's value. This ordering guarantee covers only one outbox. A refusal or expiry does not establish a new retained value.
+
 ## Choose an ID and a deadline
 
 Supply a stable application ID when a producer could repeat a call. It must take 1 through 256 bytes of MQTT UTF-8 text. IDs are local, case sensitive and compared without Unicode normalization. An omitted ID gets a fresh UUID. If the process dies after the commit and before the receipt, a caller that generated its own ID can reconcile against `lookup(id)` and its saved results. A missing lookup alone proves nothing about an earlier commit. The entry may have been collected already.
@@ -92,11 +114,23 @@ A PUBACK commits the result and releases the stored payload in the same transact
 | `accepted` | PUBACK was 0 or 16. Code 16 means no matching subscribers. Neither code proves a consumer stored the message. |
 | `refused` | The broker rejected the exchange. The result carries the PUBACK reason code. Make any new attempt with a new outbox ID. |
 | `expired` | No fresh attempt could start before the deadline. |
-| `unsendable` | The broker allows only QoS 0, the packet exceeds its maximum size or the entry cannot fit an empty local budget. Other work continues. |
+| `unsendable` | The broker allows only QoS 0, disallows the requested retained publication, the packet exceeds its maximum size or the entry cannot fit an empty local budget. Other work continues. |
 
 `onResults` receives a page of 1 through 64 committed results in original sequence order among available results. A single result is enough to start a page. The callback runs once at a time and never waits to fill a page. A still-live earlier entry does not block it. The callback can call `lookup` and `add`. Record the whole page in one application transaction, then return or fulfill. The worker deletes that exact page and selects the next in one transaction. Throw or reject to retry the same page after 1, 2, 4, 8, 16, 32 and then 60 seconds between attempts. A hung callback holds later results. Later results cannot join a page during backoff. Reporting restarts immediately on reopen and the page boundaries may change.
 
 A crash after the callback's effect and before the deletion commits can repeat every result on that page. Make effects idempotent, as the example does with a unique ID. Closing cancels timers and flushes requested storage work. It does not await a running callback, which may call `close()` itself. A return after close cannot collect the page. The next opener may receive those results again. Repeated close and async disposal return the same promise. New operations during close reject with `ERR_MQTT_CLOSING`.
+
+## Check recovery against a broker
+
+The [gateway test](../test/packed/outbox-gateway.ts) runs a producer, a receiving application and a supervisor against the installed package on Mosquitto and EMQX. It withholds PUBACKs, interrupts both applications after their own database commits and recovers with and without the original broker session. A fresh subscriber checks the retained values before and after the interruption. The test compares receipts, outcomes and consumer effects by application ID. Duplicate deliveries and repeated result callbacks count separately.
+
+The packed service and EMQX tests exercise session recovery on running brokers. The `packed-consumer` job also runs the [restart fixture](../test/packed/outbox-restart.ts) with a disposable Mosquitto container. It first preserves the broker database, then starts another broker with an empty directory. To reproduce the check from the repository root with Docker available, set `consumer` to a clean directory containing the installed tarball and run these commands.
+
+```sh
+bash test/packed/mosquitto-container.sh --pull
+cp test/packed/outbox-gateway.ts "$consumer/"
+timeout 120 node test/packed/outbox-restart.ts "$consumer/outbox-gateway.ts"
+```
 
 ## Bound the backlog
 
