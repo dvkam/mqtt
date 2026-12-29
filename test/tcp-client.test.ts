@@ -54,6 +54,50 @@ async function broker(reply: (packet: ReadonlyDeep<Packet>) => Packet | undefine
   };
 }
 
+test('messages keep their bytes while later reads use the same buffer', async () => {
+  // Each message has a byte of its own, and the large ones span several reads.
+  const payloads = Array.from({ length: 24 }, (_, index) => Buffer.alloc(index % 6 === 5 ? 150_000 : 1 + index * 40, index + 1));
+  const codec = { protocolVersion: 5 };
+  const bytes = Buffer.concat(
+    payloads.map((payload, index) =>
+      generate(
+        { cmd: 'publish', topic: `kept/${String(index)}`, payload, qos: 1, messageId: index + 1, dup: false, retain: false },
+        codec,
+      ),
+    ),
+  );
+  const peer = await broker((packet: Readonly<Pick<Packet, 'cmd'>>) => {
+    if (packet.cmd === 'connect') return connack;
+    return packet.cmd === 'pingreq' ? { cmd: 'pingresp' } : undefined;
+  });
+  peer.events.on('pingreq', (socket: Readonly<Pick<Socket, 'write'>>) => {
+    socket.write(bytes);
+  });
+  try {
+    const received: Readonly<{ topic: string; payload: Buffer }>[] = [];
+    const all = Promise.withResolvers<void>();
+    const client = await createTcpClient({
+      ...peer.options,
+      receiveMaximum: payloads.length,
+      onMessage(message) {
+        received.push(message);
+        if (received.length === payloads.length) all.resolve();
+      },
+    }).connect();
+    await client.ping();
+    await all.promise;
+    // Another read overwrites what the buffer still holds.
+    await client.ping();
+    expect(received.slice(0, payloads.length).map(({ topic }) => topic)).toEqual(
+      payloads.map((_, index) => `kept/${String(index)}`),
+    );
+    for (const [index, payload] of payloads.entries()) expect(received[index]?.payload.equals(payload)).toBe(true);
+    await client.disconnect();
+  } finally {
+    await peer.close();
+  }
+});
+
 test('reasoned broker DISCONNECT rejects ping and closes TCP before fixture cleanup', async () => {
   const peer = await broker((packet: Readonly<Pick<Packet, 'cmd'>>) => {
     if (packet.cmd === 'connect') return connack;

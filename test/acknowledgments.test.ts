@@ -542,6 +542,37 @@ test.each([undefined, parallel(2)])('a QoS 2 delivery becomes durable while a PU
   expect(sent()).toEqual(['puback 1', 'pubrec 2']);
 });
 
+test.each<[submitted: number, written: number, ping: number]>([
+  [100, 650, 1250],
+  [600, 900, 750],
+])(
+  'Keep Alive counts from the end of the PUBACK write: submitted at %d ms, written at %d ms, PINGREQ at %d ms',
+  async (submitted, written, ping) => {
+    for (const onDiagnostic of [undefined, () => {}]) {
+      const { connection, releaseWrites } = await receiver(
+        { keepAlive: 1, timeoutMs: 3000, onMessage: () => {}, ...(onDiagnostic === undefined ? {} : { onDiagnostic }) },
+        { hold: ({ cmd }) => cmd === 'puback' },
+      );
+      const start = performance.now();
+      let pingedAt: number | undefined;
+      const reach = async (time: number) => {
+        while (performance.now() - start < time) {
+          await vi.advanceTimersByTimeAsync(50);
+          if (connection.frames.some(([type]) => type === 0xc0)) pingedAt ??= performance.now() - start;
+        }
+      };
+      await reach(submitted);
+      connection.deliverBytes(chunk([1]));
+      await reach(written);
+      expect(connection.frames).toContainEqual(puback(1));
+      releaseWrites();
+      await reach(1500);
+      expect(pingedAt).toBe(ping);
+      connection.end();
+    }
+  },
+);
+
 test('a failed write lets the packets that wait for it go on, and nothing follows it', async () => {
   const events: string[] = [];
   const failure = new Error('write failed');
@@ -552,6 +583,9 @@ test('a failed write lets the packets that wait for it go on, and nothing follow
     async write() {
       writes += 1;
       await Promise.reject(failure);
+    },
+    wrote() {
+      events.push('written');
     },
     resume: () => {},
     fail(reason) {

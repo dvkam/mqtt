@@ -7,6 +7,11 @@ import { createByteClient, flushNativeWrites, type ByteClientOptions, type ByteW
 import { MqttError } from './mqttError.js';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 
+/** An idle connection keeps this much. It holds a burst of small messages. */
+const smallReadBytes = 4096;
+/** The most that Node reads at a time. */
+const largeReadBytes = 65_536;
+
 export type TcpTlsOptions = Pick<
   ConnectionOptions,
   | 'ca'
@@ -60,10 +65,24 @@ async function openTcpSocket(
   const alpnProtocols = tlsOptions?.ALPNProtocols;
   const connectionLabel = tlsOptions === undefined ? 'TCP' : 'TLS';
   const connectionEvent = tlsOptions === undefined ? 'connect' : 'secureConnect';
+  // Node would allocate a buffer and call a stream listener for each read. The core copies what it keeps, so the next read
+  // can use the same buffer. A read that fills the small one suggests that more bytes wait.
+  let readBuffer = new Uint8Array(smallReadBytes);
+  const reading = {
+    onread: {
+      buffer: () => readBuffer,
+      callback(length: number, buffer: ReadonlyBytes) {
+        if (length === smallReadBytes && readBuffer.length === smallReadBytes) readBuffer = new Uint8Array(largeReadBytes);
+        inbound.bytes(buffer.subarray(0, length));
+        return true;
+      },
+    },
+  };
   const socket =
     tlsOptions === undefined
-      ? createConnection({ host: options.host, port: options.port ?? 1883 })
+      ? createConnection({ ...reading, host: options.host, port: options.port ?? 1883 })
       : tls.connect({
+          ...reading,
           ca: tlsOptions.ca,
           cert: tlsOptions.cert,
           key: tlsOptions.key,
@@ -98,9 +117,6 @@ async function openTcpSocket(
   socket.once('end', () => {
     inbound.end(new MqttError('ERR_MQTT_TRANSPORT', connectionLabel + ' socket closed'));
   });
-  socket.on('data', (chunk: string | Readonly<Buffer<Readonly<ArrayBufferLike>>>) => {
-    inbound.bytes(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
-  });
 
   let writeBatch: 'idle' | 'first' | 'corked' = 'idle';
   const flushPending = () => {
@@ -122,7 +138,8 @@ async function openTcpSocket(
     get bufferedBytes() {
       return socket.writableLength;
     },
-    async write(bytes: ReadonlyBytes) {
+    // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and two more microtasks for every packet that the client sends. docs/measurements.md#one-read-buffer-and-one-promise-for-each-write records the cost.
+    write(bytes: ReadonlyBytes) {
       // Node's TLS writer already coalesces these writes before they reach the socket.
       if (tlsOptions === undefined && writeBatch === 'idle') {
         writeBatch = 'first';

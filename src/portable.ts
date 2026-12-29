@@ -97,7 +97,7 @@ export interface PacketTransport<Bytes extends Uint8Array = Uint8Array> {
      * is a function, because reading the counter of a custom transport can end the session.
      */
     readonly room: (entries: readonly number[], closing: () => boolean) => number;
-    /** Writes the entries that `room` admitted in the same turn. */
+    /** Writes the entries that `room` admitted in the same turn. Does not throw. */
     readonly write: (entries: readonly number[]) => Promise<void>;
   };
   readonly nativeDrain?: Pick<NativeDrain, 'ready' | 'watch' | 'stop'>;
@@ -314,7 +314,11 @@ class PortableClient<Bytes extends Uint8Array> {
     busy: () => this.inboundUnsettled > 0,
     room: (entries) =>
       this.transport.acknowledgments?.room(entries, () => this.closing !== undefined || this.failure !== undefined) ?? 1,
-    write: async (entries) => this.operations.run(async () => this.submitAcknowledgments(entries), 'inbound-publish'),
+    // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and a suspended call for every read that brings a QoS 1 message. docs/measurements.md#one-read-buffer-and-one-promise-for-each-write records the cost.
+    write: (entries) => this.operations.time(() => this.submitAcknowledgments(entries), 'inbound-publish'),
+    wrote: () => {
+      this.wrote = true;
+    },
     resume: () => {
       this.advanceInbound();
     },
@@ -1001,11 +1005,20 @@ class PortableClient<Bytes extends Uint8Array> {
   }
 
   /** Hand the acknowledgments to the transport in one write. A transport can throw, and the last write must not. */
-  private async submitAcknowledgments(entries: readonly number[]): Promise<void> {
-    const { onDiagnostic: observer } = this;
+  // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every read that brings a QoS 1 message. docs/measurements.md#one-read-buffer-and-one-promise-for-each-write records the cost.
+  private submitAcknowledgments(entries: readonly number[]): Promise<void> {
     const { acknowledgments } = this.transport;
     // They leave the Receive Maximum before the write, because the broker can send the next message in answer to it.
     this.inboundOutstanding -= entries.length;
+    return acknowledgments === undefined || this.onDiagnostic !== undefined
+      ? this.submitObserved(entries)
+      : acknowledgments.write(entries);
+  }
+
+  /** The same for a transport that takes one PUBACK at a time and for a client with an observer. */
+  private async submitObserved(entries: readonly number[]): Promise<void> {
+    const { onDiagnostic: observer } = this;
+    const { acknowledgments } = this.transport;
     let sent: Promise<void>;
     if (acknowledgments === undefined) {
       const [entry = 0] = entries;
@@ -1015,7 +1028,6 @@ class PortableClient<Bytes extends Uint8Array> {
       if (observer !== undefined) for (let left = entries.length; left > 0; left--) reportPacket(observer, 'outbound', 'puback');
     }
     await sent;
-    this.wrote = true;
     for (const entry of entries) if (entry < 0) this.reportUnhandled({ kind: 'refused', qos: 1 });
   }
 
