@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { encodePacket } from '../src/codec.js';
-import { validateTopic, validateTopics } from '../src/util/validateTopic.js';
+import { encodePacket, PacketDecoder } from '../src/codec.js';
+import { validateTopic } from '../src/util/validateTopic.js';
 
 describe('topic filter wildcards', () => {
   test.each(['#', '+/tennis/#', 'sport/+', '/+//+/'])('accepts %s', (filter) => {
@@ -38,12 +38,14 @@ describe('MQTT topic filter strings', () => {
     expect(validateTopic(filter)).toBe(true);
   });
 
-  test('array validation reports the first invalid original filter without changing the input', () => {
-    const filters = Object.freeze(['valid/+', 'a\u0000b', 'later/#']);
-    expect(validateTopics(filters)).toBe('a\u0000b');
-    expect(filters).toEqual(['valid/+', 'a\u0000b', 'later/#']);
-    expect(validateTopics(['é'.repeat(32_767) + 'a'])).toBeNull();
-    expect(validateTopics([])).toBe('empty_topic_list');
+  test.each(['subscribe', 'unsubscribe'] as const)('the %s encoder checks every filter and preserves the list', (cmd) => {
+    const topics = Object.freeze(['valid/+', 'a\u0000b', 'later/#']);
+    expect(() => encodePacket({ cmd, messageId: 1, topics })).toThrow('Invalid MQTT UTF-8 string');
+    expect(topics).toEqual(['valid/+', 'a\u0000b', 'later/#']);
+    expect(() => encodePacket({ cmd, messageId: 1, topics: [] })).toThrow('Empty ' + cmd.toUpperCase());
+    const limit = 'é'.repeat(32_767) + 'a';
+    const bytes = encodePacket({ cmd, messageId: 1, topics: [limit] });
+    expect(new PacketDecoder().push(bytes)).toMatchObject([{ cmd, topics: [limit] }]);
   });
 });
 

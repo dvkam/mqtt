@@ -49,6 +49,6 @@ The TCP opener in `src/tcpClient.ts` creates the socket, maps its `data`, `end`,
 - `nodePlatform` (`src/nodePlatform.ts`) frames each packet into one unpooled Buffer and delivers Buffer payloads. The TCP and `ws` clients use it.
 - `portablePlatform` (`src/portablePlatform.ts`) frames into plain `Uint8Array`s and delivers them as they are. The browser client uses it from step 4.
 
-The generic input is `PacketInput` (`src/packetInput.ts`), and the inbound rules are `inboundPacketListener` (`src/inboundPackets.ts`). `NodePacketInput` and `nodePacketListener` are their Node versions.
+Both platforms use [PacketInput](../src/packetInput.ts) and the same [inbound packet rules](../src/inboundPackets.ts).
 
 A conformance case bundles the core and `portablePlatform` with Vite for a browser and fails on any import outside the bundle, any dynamic import, and any `Buffer`, `node:` or browser-external stub in the output. That is the rule the packed browser check applies to the packed package. The shared conformance cases also run over the in-memory transport with `portablePlatform` and check that payloads are not Buffers.

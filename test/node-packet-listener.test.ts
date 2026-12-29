@@ -1,7 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import type { FramedPacket } from '../src/wireCodec.js';
-import { NodePacketInput } from '../src/nodePacketInput.js';
-import { nodePacketListener } from '../src/nodePacketListener.js';
+import { NodePacketInput, nodePacketListener } from './experiments/node-input.js';
 
 const publication: FramedPacket = { cmd: 'publish', topic: 'typed/message', payload: Buffer.from([0, 255]), retain: false };
 

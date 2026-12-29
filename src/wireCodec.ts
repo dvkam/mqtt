@@ -140,12 +140,6 @@ export function isClientOnlyCommand(command: string): command is (typeof clientO
   return clientOnly.has(command);
 }
 
-export function isClientOnlyPacket<Packet extends Readonly<{ cmd: string }>>(
-  packet: Packet,
-): packet is Extract<Packet, { cmd: (typeof clientOnlyCommands)[number] }> {
-  return clientOnly.has(packet.cmd);
-}
-
 const encoder = new TextEncoder();
 const connackCodes = new Set([
   0, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 140, 144, 149, 151, 153, 154, 155, 156, 157, 159,

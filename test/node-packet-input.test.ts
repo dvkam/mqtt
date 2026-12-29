@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest';
-import { NodePacketInput } from '../src/nodePacketInput.js';
+import { NodePacketInput } from './experiments/node-input.js';
 import { NodePacketDecoder } from '../src/nodePacketDecoder.js';
 import { nodePlatform } from '../src/nodePlatform.js';
 import { MqttError } from '../src/mqttError.js';

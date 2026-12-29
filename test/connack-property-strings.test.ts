@@ -1,7 +1,7 @@
 import { getEventListeners } from 'node:events';
 import { expect, test, vi } from 'vitest';
 import { PacketDecoder } from '../src/codec.js';
-import { NodePacketInput } from '../src/nodePacketInput.js';
+import { NodePacketInput } from './experiments/node-input.js';
 import { createTcpClient } from '../src/index.js';
 import { createWebSocketClient } from '../src/ws.js';
 import { createBrowserClient } from '../src/browser.js';
