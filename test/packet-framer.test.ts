@@ -44,8 +44,8 @@ test('the framer calls the injected allocator once per packet with the size afte
     return new Uint8Array(size);
   };
   const framer = new PacketFramer({ allocate, onPacket() {} });
-  framer.push(Uint8Array.of(...publication, 0xd0, 0, ...publication));
-  expect(sizes).toEqual([publication.length - 1, 1, publication.length - 1]);
+  framer.push(Uint8Array.of(...publication, 0xd0, 0, 0x40, 2, 0, 1, ...publication));
+  expect(sizes).toEqual([publication.length - 1, 1, 3, publication.length - 1]);
 });
 
 test('the framer checks the packet limit before it allocates', () => {
@@ -185,4 +185,72 @@ test('the Node decoder ignores an allocator a JavaScript caller passes', () => {
   });
   expect(allocate).not.toHaveBeenCalled();
   expect(Buffer.isBuffer(payload)).toBe(true);
+});
+
+test('short acknowledgments need no packet storage and keep the order of a coalesced read', () => {
+  const allocations = vi.spyOn(Buffer, 'allocUnsafeSlow');
+  const received = vi.fn<(packet: unknown) => void>();
+  const decoder = new NodePacketDecoder({ onPacket: received, maxPacketBytes: 5 });
+  try {
+    decoder.push(Uint8Array.of(0x40));
+    decoder.push(Uint8Array.of(2, 1, 2, 0x50, 3, 0, 3, 16, 0x62, 2, 0, 4, 0x70, 3, 0, 5, 0x92));
+    decoder.finish();
+    expect(allocations).not.toHaveBeenCalled();
+  } finally {
+    allocations.mockRestore();
+  }
+  expect(received.mock.calls.flat()).toEqual([
+    { cmd: 'puback', messageId: 258, reasonCode: 0 },
+    { cmd: 'pubrec', messageId: 3, reasonCode: 16 },
+    { cmd: 'pubrel', messageId: 4, reasonCode: 0 },
+    { cmd: 'pubcomp', messageId: 5, reasonCode: 0x92 },
+  ]);
+});
+
+test.each([0x40, 0x50, 0x62, 0x70])('short acknowledgments with header %i give the same result at every split', (header) => {
+  for (const body of [
+    [0, 0],
+    [1, 0],
+    [0, 1, 16],
+    [0, 1, 0x92],
+    [0, 1, 1],
+    [0, 1, 0, 0],
+  ]) {
+    const bytes = Uint8Array.of(header, body.length, ...body);
+    const decode = (split: number) => {
+      const received = vi.fn<(packet: unknown) => void>();
+      const decoder = new PacketFramer({ onPacket: received });
+      try {
+        decoder.push(bytes.subarray(0, split));
+        decoder.push(bytes.subarray(split));
+        decoder.finish();
+        return received.mock.calls;
+      } catch (reason) {
+        return { reason, calls: received.mock.calls };
+      }
+    };
+    const assembled = decode(2);
+    for (let split = 0; split <= bytes.length; split++) expect(decode(split)).toEqual(assembled);
+  }
+});
+
+test('the packet limit includes the header of a short acknowledgment', () => {
+  const received = vi.fn<(packet: unknown) => void>();
+  const decoder = new PacketFramer({ maxPacketBytes: 4, onPacket: received });
+  expect(() => {
+    decoder.push(Uint8Array.of(0x40, 2, 0, 1, 0x40, 3, 0, 2, 0));
+  }).toThrow('MQTT packet allocation limit exceeded');
+  expect(received).toHaveBeenCalledExactlyOnceWith({ cmd: 'puback', messageId: 1, reasonCode: 0 });
+});
+
+test('stopping on a short acknowledgment leaves the next one unread', () => {
+  const stopped = new Error('stopped');
+  const received = vi.fn<() => void>(() => {
+    decoder.stop(stopped);
+  });
+  const decoder: PacketFramer = new PacketFramer({ onPacket: received });
+  expect(() => {
+    decoder.push(Uint8Array.of(0x40, 2, 0, 1, 0x40, 2, 0, 2));
+  }).toThrow(stopped);
+  expect(received).toHaveBeenCalledTimes(1);
 });

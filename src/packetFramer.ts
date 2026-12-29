@@ -1,4 +1,4 @@
-import { decodeFramedPacket, isClientOnlyCommand, type FramedPacket } from './wireCodec.ts';
+import { decodeAcknowledgment, decodeFramedPacket, isClientOnlyCommand, type FramedPacket } from './wireCodec.ts';
 import { MqttError, PacketLimitError } from './mqttError.ts';
 import { brokerPacketDirectionError, ProtocolInputError } from './protocolInputError.ts';
 import type { ReadonlyBytes } from './util/bytes.js';
@@ -65,10 +65,10 @@ function plainAllocation(size: number): Uint8Array<ArrayBuffer> {
 
 /**
  * Frames broker packets from byte chunks of any size, checks each fixed header on its first byte, bounds each packet by
- * `maxPacketBytes` before allocating it, copies it into one allocation and decodes it with the codec. It uses no Node API.
+ * `maxPacketBytes` before decoding it with the codec. Only a short acknowledgment can skip assembly. It uses no Node API.
  */
 export class PacketFramer {
-  private open = true;
+  private readonly assembleAll: boolean;
   private readonly onPacket: FramerOptions['onPacket'];
   private readonly allocate: PacketAllocator;
   readonly maxPacketBytes: number;
@@ -80,14 +80,17 @@ export class PacketFramer {
   private ended = false;
   private pushing = false;
 
-  constructor(options: FramerOptions) {
+  constructor(options: FramerOptions, platformAllocate: PacketAllocator = plainAllocation) {
     const { maxPacketBytes: capacity = DEFAULT_MAX_PACKET_BYTES } = options;
     if (!Number.isInteger(capacity) || capacity < 2 || capacity > 268_435_460) {
       throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT packet capacity must be an integer from 2 to 268435460');
     }
     this.maxPacketBytes = capacity;
     this.onPacket = options.onPacket;
-    this.allocate = options.allocate ?? plainAllocation;
+    const { allocate } = options;
+    this.allocate = allocate ?? platformAllocate;
+    // An injected allocator observes every admitted packet and can stop the framer.
+    this.assembleAll = allocate !== undefined;
   }
 
   push(bytes: ReadonlyBytes): void {
@@ -116,29 +119,50 @@ export class PacketFramer {
           validateFixedHeader(digit);
           continue;
         }
-        this.lengthBytes.push(digit);
+        const { lengthBytes, header } = this;
+        lengthBytes.push(digit);
         if (digit & 128) {
-          if (this.lengthBytes.length === 4) {
+          if (lengthBytes.length === 4) {
             throw new ProtocolInputError('Malformed MQTT Remaining Length', 0x81);
           }
           continue;
         }
-        if (digit === 0 && this.lengthBytes.length > 1) throw new ProtocolInputError('Non-canonical MQTT Remaining Length', 0x81);
+        if (digit === 0 && lengthBytes.length > 1) throw new ProtocolInputError('Non-canonical MQTT Remaining Length', 0x81);
         let remainingLength = 0;
         let multiplier = 1;
-        for (const byte of this.lengthBytes) {
+        for (const byte of lengthBytes) {
           remainingLength += (byte & 127) * multiplier;
           multiplier *= 128;
         }
-        const size = 1 + this.lengthBytes.length + remainingLength;
+        const size = 1 + lengthBytes.length + remainingLength;
         if (size > this.maxPacketBytes) throw new PacketLimitError();
+        // These bodies contain only numbers. No view of the input chunk reaches the packet listener.
+        if (
+          !this.assembleAll &&
+          (header === 0x40 || header === 0x50 || header === 0x62 || header === 0x70) &&
+          (remainingLength === 2 || remainingLength === 3) &&
+          index + remainingLength <= bytes.length
+        ) {
+          const high = bytes[index];
+          const low = bytes[index + 1];
+          const code = remainingLength === 2 ? 0 : bytes[index + 2];
+          if (high !== undefined && low !== undefined && code !== undefined) {
+            index += remainingLength;
+            lengthBytes.length = 0;
+            this.header = undefined;
+            this.assertOpen();
+            this.onPacket(decodeAcknowledgment(header, high * 256 + low, code));
+            this.assertOpen();
+            continue;
+          }
+        }
         const region = this.allocate(size - 1);
         // The allocator is caller code and can stop the framer.
         this.assertOpen();
         if (region.length !== size - 1) throw new RangeError('MQTT packet allocator returned the wrong size');
         this.remainder = region;
-        this.remainder.set(this.lengthBytes);
-        this.offset = this.lengthBytes.length;
+        this.remainder.set(lengthBytes);
+        this.offset = lengthBytes.length;
         this.flush();
       }
     } catch (reason) {
@@ -153,7 +177,6 @@ export class PacketFramer {
     if (this.pushing) throw this.reject(new MqttError('ERR_MQTT_TRANSPORT', 'MQTT decoder completion is reentrant'));
     if (this.header !== undefined) throw this.reject(new MqttError('ERR_MQTT_TRANSPORT', 'Truncated MQTT packet at end of input'));
     this.ended = true;
-    this.open = false;
   }
 
   stop(reason: Readonly<Error>): void {
@@ -168,7 +191,7 @@ export class PacketFramer {
     this.offset = 0;
     this.header = undefined;
     this.lengthBytes = [];
-    if (!this.open) throw this.failure ?? new Error('MQTT decoder has ended');
+    this.assertOpen();
     this.onPacket(decodeFramedPacket(header, completed));
     this.assertOpen();
   }
@@ -179,11 +202,7 @@ export class PacketFramer {
 
   private reject(reason: unknown): Error {
     this.failure ??= reason instanceof Error ? reason : new Error('MQTT decode failed', { cause: reason });
-    this.open = false;
     this.remainder = undefined;
-    this.lengthBytes = [];
-    this.offset = 0;
-    this.header = undefined;
     return this.failure;
   }
 }

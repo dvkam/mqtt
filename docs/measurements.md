@@ -359,6 +359,27 @@ The table splits the sampled bytes before that change by the function that alloc
 | QoS 2 | Writes of PUBLISH and PUBREL, `sendIdentified` | 1,056 |
 | QoS 2 | Incoming PUBREC and PUBCOMP bytes, `packetFramer.push` | 1,027 |
 
+### Short acknowledgments
+
+On 29 December 2026 the byte clients started reading PUBACK, PUBREC, PUBREL and PUBCOMP directly when the Remaining Length is 2 or 3 and the body arrives with it. These packets contain only numbers. A split body or a property section still goes through packet assembly. Both paths use the same Packet Identifier and reason code checks.
+
+On a shared i7-7500U with Node 26.13.0, a local TCP loop sent 16,384 four-byte PUBACKs at once and checked the identifiers in order. Three decoders ran in rotation, reversing order on alternate rounds. After 12 warmup rounds the decoder from `0902277` took 0.55 µs of main thread CPU per packet (0.42 to 1.26), an identical copy took 0.57 (0.45 to 1.04) and the new decoder took 0.16 (0.11 to 0.39). It beat both controls in all 60 rounds. This trial includes both ends of a loopback socket in one process. It leaves out the broker, the session and the PUBLISH writes.
+
+In a separate in-memory trial the Node client published 64-byte messages in bursts of 32 at QoS 1. The writer returned a settled promise and the client received all 32 PUBACKs together. In 240 alternating blocks of 1,024 publishes after 64,000 warmups per build, the median paired ratio of process CPU per publish was 0.885 against the previous build and 0.857 against the copy. The copy took 1.030 times the CPU of the previous build. The difference was harder to see over TCP. With Mosquitto 2.0.22, 48 blocks of 2,048 messages gave paired ratios of 0.956 and 0.979 for sending, and 0.992 and 1.008 for a QoS 1 echo. The local trials have no checked-in runner.
+
+The packed in-memory [QoS 0](../test/bench/packed-qos0.ts) and [QoS 1 and 2](../test/bench/packed-qos1-qos2.ts) loops ran six alternating pairs of 60,000 publishes after 10,000 warmups and two separate pairs with allocation sampling. The table gives medians. QoS 0 serves as a control. The paired rate ratio compares throughput with the baseline in the same round.
+
+| QoS | Build | Publishes/s | p50 µs | p99 µs | Sampled bytes/publish | Paired rate ratio |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 0 | Before | 277,748 | 2.43 | 11.87 | 1,837 | 1.000 |
+| 0 | After | 287,812 | 2.28 | 12.43 | 1,796 | 1.018 |
+| 1 | Before | 150,047 | 4.62 | 22.27 | 4,528 | 1.000 |
+| 1 | After | 193,992 | 3.82 | 13.44 | 4,041 | 1.286 |
+| 2 | Before | 95,195 | 7.54 | 34.25 | 8,879 | 1.000 |
+| 2 | After | 133,540 | 5.76 | 17.45 | 7,862 | 1.457 |
+
+The spread was wide. The paired throughput ratio ranged from 1.059 to 1.815 at QoS 1 and from 0.948 to 1.565 at QoS 2. These loops measure the client in isolation. They do not predict the speed of a round trip through a broker.
+
 ### Forwarded and async promises
 
 `promise-function-async` asks for an `async` function wherever a function returns a promise, and `require-await` asks an `async` function to wait for something or to return a promise. [The benchmark](../test/bench/promise-forwarding.ts) measures what each form costs for a call that returns a promise it was given, which is what the QoS 0 publish path and a transport writer do. It has no client and no I/O. Three runs under Node 26.13.0 on Linux x64, 4,000,000 calls per timing and 100,000 calls per allocation reading:

@@ -30,12 +30,7 @@ const plain: Readonly<Record<string, readonly string[]>> = {
   // The worker reports damaged rows to sessionFile.ts, which wraps them with ERR_MQTT_SESSION_STORE.
   'outboxStore.ts': ['Invalid MQTT outbox data'],
   // A wrong allocator or a call after the end is a mistake in src/. The last one holds the value that a callback threw.
-  'packetFramer.ts': [
-    'MQTT decoder has ended',
-    'MQTT packet allocator returned the wrong size',
-    'MQTT decoder has ended',
-    'MQTT decode failed',
-  ],
+  'packetFramer.ts': ['MQTT decoder has ended', 'MQTT packet allocator returned the wrong size', 'MQTT decode failed'],
   // Two wrong calls inside src/, two values that a callback threw, and the reason for a stopped decoder that nobody reads.
   'packetInput.ts': [
     'MQTT packet input already registered',

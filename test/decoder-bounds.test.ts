@@ -87,3 +87,17 @@ test('the portable decoder does not complete a frame with bytes that a view clai
     decoder.finish();
   }).toThrow('Truncated MQTT packet at end of input');
 });
+
+test('a short acknowledgment waits for the reason byte even when the view overstates its length', () => {
+  const commands: string[] = [];
+  const framer = new PacketFramer({
+    onPacket(packet: Readonly<{ cmd: string }>) {
+      commands.push(packet.cmd);
+    },
+  });
+  framer.push(overlong([0x40, 3, 0, 1], 1));
+  expect(commands).toEqual([]);
+  framer.push(Uint8Array.of(16));
+  expect(commands).toEqual(['puback']);
+  framer.finish();
+});

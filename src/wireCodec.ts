@@ -699,6 +699,20 @@ function subscriptionFields(byte: number): Pick<SubscribePacket, 'qos' | 'noLoca
   };
 }
 
+/** MQTT-2.2.1-3 forbids a zero Packet Identifier. */
+function packetIdentifier(messageId: number): number {
+  if (messageId === 0) throw new ProtocolInputError('MQTT integer out of range', 0x82);
+  return messageId;
+}
+
+/** All four acknowledgments share the same fields before the optional property section. */
+export function decodeAcknowledgment(header: 0x40 | 0x50 | 0x62 | 0x70, messageId: number, reasonCode: number) {
+  packetIdentifier(messageId);
+  const cmd = header === 0x40 ? 'puback' : header === 0x50 ? 'pubrec' : header === 0x62 ? 'pubrel' : 'pubcomp';
+  if (!isAcknowledgmentReason(cmd, reasonCode)) throw new ProtocolInputError('Invalid ' + cmd.toUpperCase() + ' reason code', 0x82);
+  return { cmd, messageId, reasonCode } as const;
+}
+
 class Reader {
   private readonly bytes: Uint8Array;
   offset = 0;
@@ -714,12 +728,6 @@ class Reader {
     const value = this.bytes.subarray(this.offset, this.offset + size);
     this.offset += size;
     return value;
-  }
-  /** Read a packet identifier. MQTT-2.2.1-3 forbids zero, which is a protocol error. */
-  packetIdentifier(): number {
-    const messageId = this.uint16();
-    if (messageId === 0) throw new ProtocolInputError('MQTT integer out of range', 0x82);
-    return messageId;
   }
   byte(): number {
     const value = this.bytes[this.offset];
@@ -966,7 +974,7 @@ function decodeBody(header: number, bytes: Uint8Array, start: number, checkInbou
     case 0x3c:
     case 0x3d: {
       const name = reader.publishTopic();
-      const messageId = (header & 6) === 0 ? undefined : reader.packetIdentifier();
+      const messageId = (header & 6) === 0 ? undefined : packetIdentifier(reader.uint16());
       const props = reader.properties('publish');
       // The public decoder rejects any Topic Alias here. The framed decode leaves that policy to its caller.
       if (checkInboundTopic) validateInboundTopic(name, props.topicAlias !== undefined);
@@ -981,18 +989,10 @@ function decodeBody(header: number, bytes: Uint8Array, start: number, checkInbou
         messageId === undefined ? fields : { ...fields, qos: (header & 4) === 0 ? 1 : 2, messageId, dup: (header & 8) !== 0 };
       break;
     }
-    case 0x40: {
-      const messageId = reader.packetIdentifier();
-      const reasonCode = reader.remaining === 0 ? 0 : reader.byte();
-      if (!isAcknowledgmentReason('puback', reasonCode)) throw new ProtocolInputError('Invalid PUBACK reason code', 0x82);
-      const props = reader.remaining === 0 ? {} : reader.properties('puback');
-      packet = { cmd: 'puback', messageId, reasonCode, ...props };
-      break;
-    }
     case 0x82:
     case 0xa2: {
       const cmd = header === 0x82 ? 'subscribe' : 'unsubscribe';
-      const messageId = reader.packetIdentifier();
+      const messageId = packetIdentifier(reader.uint16());
       const props = reader.properties(cmd);
       const topics = [];
       let shared: number | undefined;
@@ -1016,7 +1016,7 @@ function decodeBody(header: number, bytes: Uint8Array, start: number, checkInbou
     case 0x90:
     case 0xb0: {
       const cmd = header === 0x90 ? 'suback' : 'unsuback';
-      const messageId = reader.packetIdentifier();
+      const messageId = packetIdentifier(reader.uint16());
       const props = reader.properties(cmd);
       const granted = Array.from(reader.take(reader.remaining));
       if (granted.length === 0) throw new ProtocolInputError('Invalid ' + cmd.toUpperCase(), 0x81);
@@ -1031,16 +1031,13 @@ function decodeBody(header: number, bytes: Uint8Array, start: number, checkInbou
     case 0xd0:
       packet = { cmd: 'pingresp' };
       break;
+    case 0x40:
     case 0x50:
     case 0x62:
     case 0x70: {
-      const cmd = header === 0x50 ? 'pubrec' : header === 0x62 ? 'pubrel' : 'pubcomp';
-      const messageId = reader.packetIdentifier();
-      const reasonCode = reader.remaining === 0 ? 0 : reader.byte();
-      if (!isAcknowledgmentReason(cmd, reasonCode))
-        throw new ProtocolInputError('Invalid ' + cmd.toUpperCase() + ' reason code', 0x82);
-      const props = reader.remaining === 0 ? {} : reader.properties(cmd);
-      packet = { cmd, messageId, reasonCode, ...props };
+      const messageId = reader.uint16();
+      const acknowledgment = decodeAcknowledgment(header, messageId, reader.remaining === 0 ? 0 : reader.byte());
+      packet = reader.remaining === 0 ? acknowledgment : { ...acknowledgment, ...reader.properties(acknowledgment.cmd) };
       break;
     }
     case 0xf0: {
