@@ -224,3 +224,15 @@ export async function connectWithFile(path: string) {
     await session.disconnect();
   }
 }
+
+import { openOutbox, OutboxSettledError, type Outbox, type OutboxResult } from 'mqtt/outbox';
+
+export async function saveReading(path: string, id: string, onResult: (result: OutboxResult) => void) {
+  await using box: Outbox = await openOutbox(path, { onResult });
+  try {
+    return await box.add('readings', Buffer.from(id), { id, messageExpiryInterval: 60 });
+  } catch (error) {
+    if (error instanceof OutboxSettledError) return error.result;
+    throw error;
+  }
+}

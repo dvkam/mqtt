@@ -1,3 +1,4 @@
+import type { BoxBatch, BoxCounts, BoxReply } from './outboxProtocol.js';
 import { closeSync, existsSync, linkSync, mkdtempSync, openSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
@@ -21,6 +22,7 @@ export interface Batch {
 }
 
 export interface Snapshot {
+  readonly box?: BoxCounts;
   readonly created: boolean;
   readonly client: string | null;
   readonly first: string | null;
@@ -30,14 +32,23 @@ export interface Snapshot {
   readonly delivered: readonly number[];
 }
 
-export type Reply = Snapshot | 'committed' | { error: Error; busy: boolean };
+export type Reply = BoxReply | Snapshot | 'committed' | { error: Error; busy: boolean };
 
 // "MQTT". Check both the owner and the layout before doing any work on an existing database.
 const application = 0x4d515454;
-const version = 2;
+const settings: unknown = workerData;
+const withBox = typeof settings === 'object' && settings !== null && 'outbox' in settings;
+const path = withBox ? settings.outbox : settings;
+// A plain session never loads the outbox schema or its hashing code.
+const layout = withBox ? await import('./outboxStore.ts') : undefined;
+const version = withBox ? 3 : 2;
 const schema = [
   'CREATE TABLE session (slot INTEGER PRIMARY KEY CHECK(slot=1), client TEXT, first TEXT CHECK(client IS NULL OR first IS NULL), qos INTEGER NOT NULL CHECK(qos BETWEEN 0 AND 2), pending INTEGER NOT NULL CHECK(pending IN (0,1))) STRICT',
-  'CREATE TABLE outgoing (sequence INTEGER PRIMARY KEY, id INTEGER UNIQUE NOT NULL CHECK(id BETWEEN 1 AND 65535), topic TEXT NOT NULL, tag TEXT, packet BLOB, checksum INTEGER NOT NULL) STRICT',
+  ...(layout
+    ? layout.boxSchema
+    : [
+        'CREATE TABLE outgoing (sequence INTEGER PRIMARY KEY, id INTEGER UNIQUE NOT NULL CHECK(id BETWEEN 1 AND 65535), topic TEXT NOT NULL, tag TEXT, packet BLOB, checksum INTEGER NOT NULL) STRICT',
+      ]),
   'CREATE TABLE delivered (id INTEGER PRIMARY KEY CHECK(id BETWEEN 1 AND 65535)) STRICT',
 ];
 
@@ -61,7 +72,7 @@ function create(path: string): boolean {
       using db = new DatabaseSync(temporary);
       db.exec(`${durability}; PRAGMA journal_mode=WAL;
         BEGIN EXCLUSIVE; PRAGMA application_id=${String(application)}; PRAGMA user_version=${String(version)};
-        ${schema.join(';')}; INSERT INTO session VALUES(1,NULL,NULL,0,0); COMMIT`);
+        ${schema.join(';')}; ${withBox ? 'INSERT INTO box VALUES(1,1,0,0,NULL);' : ''} INSERT INTO session VALUES(1,NULL,NULL,0,0); COMMIT`);
     }
     try {
       linkSync(temporary, path);
@@ -121,6 +132,7 @@ function open(path: string, created: boolean, send: (snapshot: ReadonlyDeep<Snap
     if (db.prepare('PRAGMA journal_mode').get()?.['journal_mode'] !== 'wal')
       throw new InvalidFile('MQTT session file requires WAL');
     db.exec('BEGIN EXCLUSIVE');
+    const box = layout?.openBox(db);
     const { client, first, qos, pending } = db.prepare('SELECT client,first,qos,pending FROM session WHERE slot=1').get() ?? {};
     if (
       (client !== null && typeof client !== 'string') ||
@@ -159,8 +171,9 @@ function open(path: string, created: boolean, send: (snapshot: ReadonlyDeep<Snap
     const released = db.prepare('DELETE FROM outgoing WHERE id=? AND packet IS NULL');
     const deliver = db.prepare('INSERT INTO delivered VALUES(?)');
     const complete = db.prepare('DELETE FROM delivered WHERE id=?');
-    send({ created, client, first, qos, pending: pending === 1, exchanges, delivered });
+    send({ created, client, first, qos, pending: pending === 1, exchanges, delivered, ...(box ? { box: box.counts() } : {}) });
     return {
+      box,
       close() {
         db.close();
       },
@@ -196,7 +209,6 @@ function open(path: string, created: boolean, send: (snapshot: ReadonlyDeep<Snap
 }
 
 const port = parentPort;
-const path: unknown = workerData;
 if (!port || typeof path !== 'string') throw new InvalidFile('Missing MQTT session file worker arguments');
 let store: ReturnType<typeof open> | undefined;
 function failed(reason: unknown): void {
@@ -209,13 +221,18 @@ try {
   store = await acquire(path, (snapshot) => {
     port.postMessage(snapshot);
   });
-  port.on('message', (batch: ReadonlyDeep<Batch> | null) => {
+  port.on('message', (batch: ReadonlyDeep<Batch | BoxBatch> | null) => {
     if (batch === null) {
       store?.close();
       port.close();
       return;
     }
     try {
+      if ('outbox' in batch) {
+        if (!store?.box) throw new InvalidFile('Missing outbox');
+        port.postMessage(store.box.apply(batch));
+        return;
+      }
       store?.commit(batch);
       port.postMessage('committed' satisfies Reply);
     } catch (error) {

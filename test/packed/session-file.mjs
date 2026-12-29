@@ -12,7 +12,8 @@ import { setTimeout } from 'node:timers/promises';
 const guard = registerHooks({
   /** @param {unknown} _context */
   resolve(id, _context, next) {
-    if (id === 'node:sqlite' || id.includes('sessionFile')) throw new Error('Unexpected session file dependency: ' + id);
+    if (id === 'node:sqlite' || id.includes('sessionFile') || id.includes('outbox'))
+      throw new Error('Unexpected session file dependency: ' + id);
     return next(id);
   },
 });
@@ -87,6 +88,16 @@ if (directory !== undefined && route !== undefined) {
 } else {
   const root = mkdtempSync(join(tmpdir(), 'mqtt-packed-'));
   try {
+    const { openOutbox } = await import('mqtt/outbox');
+    const storage = join(root, 'box');
+    const first = await openOutbox(storage, { onResult() {} });
+    const receipt = await first.add('readings', 'value', { id: 'reading-1' });
+    await first.close();
+    {
+      await using box = await openOutbox(storage, { onResult() {} });
+      assert.deepEqual(await box.lookup(receipt.id), { kind: 'queued', ...receipt });
+    }
+    console.log('The packed outbox recovered a committed offline reading.');
     for (const direction of ['send', 'receive', 'subscribe'])
       for (const q of [1, 2]) {
         assert.ok(q === 1 || q === 2);

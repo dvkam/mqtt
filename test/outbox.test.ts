@@ -1,0 +1,402 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { fileURLToPath } from 'node:url';
+import { afterEach, expect, test } from 'vitest';
+import { openOutbox, OutboxSettledError, type OutboxResult } from '../src/outbox.js';
+import { createTransportClient } from '../src/portableClient.js';
+import { exchangeBroker } from './experiments/exchange-broker.js';
+import { openSessionFile } from '../src/sessionFileEntry.js';
+
+const directories: string[] = [];
+async function location(): Promise<string> {
+  const directory = await mkdtemp(join(tmpdir(), 'mqtt-outbox-'));
+  directories.push(directory);
+  return join(directory, 'box.db');
+}
+afterEach(async () => {
+  for (const directory of directories.splice(0)) await rm(directory, { force: true, recursive: true });
+});
+const discard = { onResult() {} };
+const invalid = { code: 'ERR_MQTT_INVALID_ARGUMENT' };
+const full = { code: 'ERR_MQTT_CAPACITY' };
+const corrupt = { code: 'ERR_MQTT_SESSION_STORE' };
+
+test('a live retry returns the original receipt after restart, with all bytes owned before add returns', async () => {
+  const path = await location();
+  const first = await openOutbox(path, discard);
+  const bytes = Buffer.from('xhello!');
+  const correlation = Buffer.from([1, 2, 3]);
+  const pair: [string, string] = ['k', 'one'];
+  const adding = first.add('é/1', bytes.subarray(1, 6), {
+    id: 'é',
+    messageExpiryInterval: 60,
+    correlationData: correlation.subarray(1),
+    userProperties: [pair, ['k', 'two']],
+  });
+  expect(first.stats()).toMatchObject({ pendingAdds: 1, queued: 0 });
+  bytes.fill(0);
+  correlation.fill(9);
+  pair[1] = 'changed';
+  const receipt = await adding;
+  expect(receipt.expiresAt).toBe(receipt.addedAt + 60_000);
+  expect(first.stats()).toMatchObject({ pendingAdds: 0, pendingBytes: 0, queued: 1, oldestAddedAt: receipt.addedAt });
+  await first.close();
+  await using box = await openOutbox(path, { ...discard, maxBytes: 1 });
+  expect(box.created).toBe(false);
+  const options = {
+    id: 'é',
+    retain: false,
+    correlationData: Uint8Array.of(2, 3),
+    messageExpiryInterval: 60,
+    userProperties: [
+      ['k', 'one'],
+      ['k', 'two'],
+    ],
+  } as const;
+  await expect(box.add('é/1', 'hello', options)).resolves.toEqual(receipt);
+  await expect(box.add('é/1', 'other', options)).rejects.toMatchObject(invalid);
+  await expect(
+    box.add('é/1', 'hello', { ...options, userProperties: [...options.userProperties].reverse() }),
+  ).rejects.toMatchObject(invalid);
+  await expect(box.add('é/1', 'hello', { ...options, messageExpiryInterval: 30 })).rejects.toMatchObject(invalid);
+  await expect(box.add('é/1', 'hello')).rejects.toMatchObject(full);
+  expect(await box.lookup('é')).toEqual({ kind: 'queued', ...receipt });
+});
+
+test('one commit preserves capture order, charges duplicates once and refuses only the excess entry', async () => {
+  await using box = await openOutbox(await location(), { ...discard, maxItems: 1 });
+  const first = box.add('t', 'v', { id: 'a' });
+  const same = box.add('t', 'v', { id: 'a' });
+  const other = box.add('t', 'v', { id: 'b' });
+  const all = await Promise.allSettled([first, same, other]);
+  expect(all).toMatchObject([{ status: 'fulfilled' }, { status: 'fulfilled' }, { status: 'rejected', reason: full }]);
+  expect(all[1]).toEqual(all[0]);
+  expect(box.stats()).toMatchObject({ queued: 1, bytes: 266 });
+  expect(await box.lookup('b')).toBeUndefined();
+});
+
+test('the byte limits include the full frame and UTF-8 ID and distinguish staged and committed work', async () => {
+  await using box = await openOutbox(await location(), { ...discard, maxBytes: 267, maxEntryBytes: 9, maxPendingBytes: 267 });
+  const adding = box.add('t', 'v', { id: 'é' });
+  expect(box.stats().pendingBytes).toBe(267);
+  await expect(box.add('t', 'v', { id: 'é' })).rejects.toMatchObject(full);
+  await adding;
+  await expect(box.add('t', 'vv', { id: 'x' })).rejects.toMatchObject(full);
+  await expect(box.add('t', 'v', { id: 'x' })).rejects.toMatchObject(full);
+  expect(box.stats()).toMatchObject({ pendingAdds: 0, pendingBytes: 0, bytes: 267 });
+});
+
+test('a result remains available until the callback fulfills and cannot be resubmitted silently', async () => {
+  const hold = Promise.withResolvers<void>();
+  const calls: OutboxResult[] = [];
+  await using box = await openOutbox(await location(), {
+    async onResult(result) {
+      calls.push(result);
+      await hold.promise;
+    },
+  });
+  const options = { id: 'a', messageExpiryInterval: 0 };
+  const receipt = await box.add('readings', 'hello', options);
+  await expect.poll(() => calls.length).toBe(1);
+  const result = await box.lookup('a');
+  expect(result).toEqual(calls[0]);
+  expect(result).toMatchObject({ ...receipt, kind: 'expired', priorDeliveryPossible: false });
+  expect(box.stats()).toMatchObject({ bytes: 257, results: 1, reporting: { id: 'a', failures: 0 } });
+  const error: unknown = await box.add('readings', 'hello', options).catch((reason: unknown) => reason);
+  expect(error).toBeInstanceOf(OutboxSettledError);
+  expect(error).toMatchObject({ ...invalid, result, fatal: false });
+  await expect(box.add('readings', 'different', options)).rejects.toMatchObject(invalid);
+  await box.add('readings', 'hello', { id: 'b', messageExpiryInterval: 0 });
+  expect(calls).toHaveLength(1);
+  hold.resolve();
+  await expect.poll(() => box.stats().results).toBe(0);
+  expect(calls.map((x) => x.id)).toEqual(['a', 'b']);
+  expect(box.stats().bytes).toBe(0);
+  expect(await box.lookup('a')).toBeUndefined();
+});
+
+test('a hung result handler can close its own file and a late return cannot affect a new handle', async () => {
+  const path = await location();
+  const stopped = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const first = await openOutbox(path, {
+    async onResult() {
+      await first.close();
+      stopped.resolve();
+      await finish.promise;
+    },
+  });
+  await first.add('t', 'v', { id: 'a', messageExpiryInterval: 0 });
+  await stopped.promise;
+  const calls: string[] = [];
+  await using box = await openOutbox(path, {
+    onResult({ id }) {
+      calls.push(id);
+    },
+  });
+  await expect.poll(() => box.stats().results).toBe(0);
+  expect(calls).toEqual(['a']);
+  await box.add('t', 'other', { id: 'a' });
+  finish.resolve();
+  expect(await box.lookup('a')).toMatchObject({ id: 'a', kind: 'queued' });
+});
+
+test('a rejection backs off while other calls work, and reopening retries immediately', async () => {
+  const path = await location();
+  const first = await openOutbox(path, {
+    onResult() {
+      throw new Error('offline');
+    },
+  });
+  await first.add('t', 'v', { messageExpiryInterval: 0, id: 'a' });
+  await expect.poll(() => first.stats().reporting?.failures).toBe(1);
+  expect(first.stats().reporting?.retryAt).toBeGreaterThan(Date.now());
+  await first.add('t', 'other', { id: 'live' });
+  await first.close();
+  const calls: string[] = [];
+  await using box = await openOutbox(path, {
+    onResult({ id }) {
+      calls.push(id);
+    },
+  });
+  await expect.poll(() => box.stats().results).toBe(0);
+  expect(calls).toEqual(['a']);
+  expect(await box.lookup('live')).toMatchObject({ kind: 'queued' });
+});
+
+test('the handle owns the file until close and the two file layouts never open each other', async () => {
+  const path = await location();
+  const first = await openOutbox(path, discard);
+  await expect(openOutbox(path, discard)).rejects.toMatchObject({ code: 'ERR_MQTT_SESSION_IN_USE' });
+  const adding = first.add('t', 'v');
+  const closing = first.close();
+  expect(first.close()).toBe(closing);
+  expect(first[Symbol.asyncDispose]()).toBe(closing);
+  await expect(first.add('t', 'v')).rejects.toMatchObject({ code: 'ERR_MQTT_CLOSING' });
+  const { id } = await adding;
+  expect(id).toMatch(/^[a-f0-9-]{36}$/u);
+  await closing;
+  await expect(openSessionFile(path)).rejects.toMatchObject(corrupt);
+  await using second = await openOutbox(path, discard);
+  expect(await second.lookup(id)).toMatchObject({ kind: 'queued' });
+  const other = await location();
+  await (await openSessionFile(other)).close();
+  await expect(openOutbox(other, discard)).rejects.toMatchObject(corrupt);
+});
+
+test('invalid input and an unguarded retained update never reach the worker', async () => {
+  const path = await location();
+  await expect(openOutbox(path, { ...discard, maxInFlight: 65_536 })).rejects.toMatchObject(invalid);
+  await using box = await openOutbox(path, discard);
+  expect(box.created).toBe(true);
+  for (const id of ['', 'a\0b', 'é'.repeat(129), '\ud800']) await expect(box.add('t', 'v', { id })).rejects.toMatchObject(invalid);
+  for (const field of ['qos', 'tag', 'signal', 'wait', 'expiresAt', 'retain'])
+    await expect(box.add('t', 'v', { id: 'a', [field]: true })).rejects.toMatchObject(invalid);
+  await expect(box.add('t/+', 'v')).rejects.toMatchObject(invalid);
+  await expect(box.add('t', 'v', { messageExpiryInterval: -1 })).rejects.toMatchObject(invalid);
+  expect(box.stats()).toMatchObject({ pendingAdds: 0, pendingBytes: 0, queued: 0 });
+});
+
+test('opening checks counters and reading a damaged template fails closed', async () => {
+  const path = await location();
+  const box = await openOutbox(path, discard);
+  await box.add('t', 'hello', { id: 'a' });
+  await box.close();
+  {
+    using db = new DatabaseSync(path);
+    db.exec('UPDATE entry SET body=zeroblob(length(body))');
+  }
+  const damaged = await openOutbox(path, discard);
+  await expect(damaged.lookup('a')).rejects.toMatchObject(corrupt);
+  await expect(damaged.add('t', 'v')).rejects.toMatchObject(corrupt);
+  expect(damaged.stats().sender).toBe('failed');
+  await damaged.close();
+  {
+    using db = new DatabaseSync(path);
+    db.exec('UPDATE box SET items=2');
+  }
+  await expect(openOutbox(path, discard)).rejects.toMatchObject(corrupt);
+});
+
+function crash(path: string, cut: string): void {
+  const loader = new URL('./experiments/session-file-loader.ts', import.meta.url);
+  const writer = new URL('./experiments/outbox-writer.ts', import.meta.url);
+  const child = spawnSync(process.execPath, [fileURLToPath(writer), path], {
+    encoding: 'utf8',
+    timeout: 10_000,
+    env: { ...process.env, CUT: cut, NODE_OPTIONS: (process.env['NODE_OPTIONS'] ?? '') + ' --import=' + loader.href },
+  });
+  if (child.error) throw child.error;
+  if (cut === 'full') assert.equal(child.status, 0, child.stderr);
+  else if (process.platform === 'win32') assert.notEqual(child.status, 0);
+  else assert.equal(child.signal, 'SIGKILL', child.stderr);
+}
+
+test.each(['staged', 'before-1', 'after-1', 'effect', 'before-3', 'after-3'])(
+  'crashing at %s preserves exactly the outstanding results',
+  async (cut) => {
+    const path = await location();
+    crash(path, cut);
+    const expected = ['after-1', 'effect', 'before-3'].includes(cut);
+    const calls: string[] = [];
+    const box = await openOutbox(path, {
+      onResult({ id }) {
+        calls.push(id);
+      },
+    });
+    await expect.poll(() => box.stats().results).toBe(0);
+    expect(calls).toEqual(expected ? ['a'] : []);
+    await box.close();
+    const effect = await readFile(path + '.effects', 'utf8').catch(() => undefined);
+    expect(effect).toBe(['effect', 'before-3', 'after-3'].includes(cut) ? 'a' : undefined);
+    await using reopened = await openOutbox(path, discard);
+    expect(reopened.stats().bytes).toBe(0);
+  },
+);
+
+test('a disk full rollback preserves earlier work without exposing an uncommitted receipt', async () => {
+  const path = await location();
+  crash(path, 'full');
+  await using box = await openOutbox(path, discard);
+  expect(await box.lookup('a')).toMatchObject({ kind: 'queued' });
+  expect(await box.lookup('b')).toBeUndefined();
+});
+
+test('two creators and two later openers each have one exclusive winner', async () => {
+  const path = await location();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const results = await Promise.allSettled([openOutbox(path, discard), openOutbox(path, discard)]);
+    const winners = results.filter((result) => result.status === 'fulfilled');
+    try {
+      expect(winners).toHaveLength(1);
+      expect(results.find((result) => result.status === 'rejected')).toMatchObject({ reason: { code: 'ERR_MQTT_SESSION_IN_USE' } });
+    } finally {
+      for (const opened of winners) await opened.value.close();
+    }
+  }
+});
+
+test('one stalled callback leaves expiry, lookup and insertion available and releases template bytes', async () => {
+  const path = await location();
+  const hold = Promise.withResolvers<void>();
+  const first = await openOutbox(path, {
+    async onResult() {
+      await hold.promise;
+    },
+  });
+  try {
+    await first.add('t', 'v', { messageExpiryInterval: 0, id: 'a' });
+    const { expiresAt } = await first.add('t', new Uint8Array(16384), { messageExpiryInterval: 2, id: 'b' });
+    expect(first.stats().queued).toBe(1);
+    expect(first.stats().bytes).toBeGreaterThan(16384);
+    await expect.poll(async () => (await first.lookup('b'))?.kind, { interval: 10, timeout: 4000 }).toBe('expired');
+    expect(first.stats()).toMatchObject({ results: 2, bytes: 514, queued: 0, reporting: { id: 'a' } });
+    expect(await first.lookup('b')).toMatchObject({ expiresAt, kind: 'expired' });
+  } finally {
+    await first.close();
+    hold.resolve();
+  }
+  using db = new DatabaseSync(path);
+  const rows = db.prepare('SELECT topic,body,length(digest) AS size FROM entry ORDER BY seq').all();
+  expect(rows).toEqual([
+    { topic: null, body: null, size: 32 },
+    { topic: null, body: null, size: 32 },
+  ]);
+});
+
+test('pending calls are bounded even when the options reenter add before capture', async () => {
+  await using box = await openOutbox(await location(), { ...discard, maxPendingAdds: 1 });
+  let nested: Promise<unknown> | undefined;
+  const adding = box.add('a', '1', {
+    get id() {
+      nested = box.add('b', '2').catch((error: unknown) => error);
+      return 'a';
+    },
+  });
+  await expect(nested).resolves.toMatchObject(full);
+  await adding;
+  const queries = Array.from({ length: 64 }, async () => box.lookup('a'));
+  await expect(box.lookup('a')).rejects.toMatchObject(full);
+  expect(await Promise.all(queries)).toHaveLength(64);
+  expect((await box.lookup('a'))?.kind).toBe('queued');
+});
+
+test('a large ID sequence survives collection and another open without being rounded to a JavaScript number', async () => {
+  const path = await location();
+  const first = await openOutbox(path, discard);
+  await first.close();
+  {
+    using db = new DatabaseSync(path);
+    db.exec('UPDATE box SET next=9007199254740993');
+  }
+  const done = Promise.withResolvers<void>();
+  const second = await openOutbox(path, {
+    onResult() {
+      done.resolve();
+    },
+  });
+  await second.add('t', 'v', { id: 'a', messageExpiryInterval: 0 });
+  await done.promise;
+  await expect.poll(() => second.stats().results).toBe(0);
+  await second.add('t', 'v', { id: 'a' });
+  await second.close();
+  using db = new DatabaseSync(path);
+  expect(db.prepare('SELECT CAST(seq AS TEXT) AS stamp FROM entry').get()).toEqual({ stamp: '9007199254740994' });
+});
+
+test('the callback can look up its own result, try the same ID and retry without overlapping another result', async () => {
+  const calls: string[] = [];
+  const repeated: unknown[] = [];
+  const options = { messageExpiryInterval: 0, id: 'a' };
+  await using box = await openOutbox(await location(), {
+    async onResult(result) {
+      calls.push(result.id);
+      repeated.push(await box.lookup(result.id));
+      if (calls.length === 1) {
+        repeated.push(await box.add('t', 'v', options).catch((error: unknown) => error));
+        await box.add('t', 'v', { ...options, id: 'b' });
+        throw new Error('Try again');
+      }
+    },
+  });
+  await box.add('t', 'v', options);
+  await expect.poll(() => box.stats().results, { timeout: 4000 }).toBe(0);
+  expect(calls).toEqual(['a', 'a', 'b']);
+  expect(repeated).toMatchObject([
+    { id: 'a', kind: 'expired' },
+    { result: { id: 'a', kind: 'expired' } },
+    { id: 'a', kind: 'expired' },
+    { id: 'b', kind: 'expired' },
+  ]);
+});
+
+test.each(['before-2', 'after-2'])('reopening after %s of an expiry reports exactly the committed outcome', async (cut) => {
+  const path = await location();
+  crash(path, cut);
+  const seen: string[] = [];
+  await using box = await openOutbox(path, {
+    onResult(result) {
+      seen.push(result.kind);
+    },
+  });
+  await expect.poll(() => seen).toEqual(['expired']);
+  await expect.poll(() => box.stats().results).toBe(0);
+});
+
+test('the offline preview cannot attach a sender or start a transport', async () => {
+  await using box = await openOutbox(await location(), discard);
+  const peer = exchangeBroker();
+  const client = createTransportClient(peer.transport, {
+    sessionState: box,
+    clientId: 'offline',
+    cleanStart: false,
+    sessionExpiryInterval: 60,
+  });
+  await expect(client.connect()).rejects.toThrow(/outbox dispatch/);
+  expect(peer.connections).toHaveLength(0);
+  expect(box.stats().sender).toBe('detached');
+});

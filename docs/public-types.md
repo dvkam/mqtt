@@ -104,6 +104,8 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `WillOptions` | `mqtt`, `mqtt/ws`, `mqtt/browser`, `mqtt/portable` | Will topic, string or byte payload, QoS 0, 1, or 2, retain, and Will properties |
 | `PublishResult` | `mqtt`, `mqtt/ws`, `mqtt/browser`, `mqtt/portable` | The broker's answer to a successful QoS 1 or QoS 2 publication. |
 | `ConnectionInfo`, `SubscribeResult`, `UnsubscribeResult` | `mqtt`, `mqtt/ws`, `mqtt/browser`, `mqtt/portable` | Negotiated connection snapshot and successful subscription outcomes |
+| `openOutbox`, `Outbox`, `OutboxOptions`, `OutboxStats` | `mqtt/outbox` | Open a [Node outbox](outbox.md) and inspect its storage and reporting state. |
+| `OutboxAddOptions`, `OutboxReceipt`, `OutboxEntry`, `OutboxResult`, `OutboxSettledError` | `mqtt/outbox` | Record a QoS 1 publication, look it up by ID and handle a terminal decision. |
 | `openSessionFile`, `SessionFile`, `SessionFileOptions`, `SessionFileHandler` | `mqtt/session-file` | A [session file](session-file.md) for Node that holds QoS 1 and QoS 2 exchanges across restarts, and the handlers of its subscriptions. |
 | `SessionOptions`, `SessionState`, `createSessionState` | `mqtt`, `mqtt/browser`, `mqtt/portable` | Clean Start, Session Expiry Interval and the state, held in memory, that keeps unfinished QoS 1 and QoS 2 exchanges for the next connection. A file from `openSessionFile` is also a `SessionState`. See [resuming the session](reconnect.md#resuming-the-session). |
 | `ByteClientOptions`, `ByteTransport`, `ByteInbound`, `ByteWriter`, `OpenContext` | `mqtt`, `mqtt/portable` | Session options and the [custom transport contract](#custom-transport-contract) |

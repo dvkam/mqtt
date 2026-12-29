@@ -76,6 +76,10 @@
       "types": "./dist/ws.d.ts",
       "import": "./dist/ws.js"
     },
+    "./outbox": {
+      "types": "./dist/outbox.d.ts",
+      "import": "./dist/outbox.js"
+    },
     "./session-file": {
       "types": "./dist/sessionFileEntry.d.ts",
       "import": "./dist/sessionFileEntry.js"

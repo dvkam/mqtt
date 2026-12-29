@@ -1,9 +1,9 @@
 ------------------------------ MODULE OutboxStore ------------------------------
 \* Rule: An add receipt requires a commit. Retrying an ID neither changes the deadline nor accepts
 \* conflicting work. Report a result only after its commit and collect only after fulfillment.
-\* Source: src/sessionFileWorker.ts (open, commit)
-\* Source: src/sessionFile.ts (openSessionStore)
-\* Tests: test/session-file.test.ts
+\* Source: src/outboxStore.ts (openBox, run, stored)
+\* Source: src/outbox.ts (request, flush, add, report)
+\* Tests: test/outbox.test.ts, test/session-file.test.ts
 \* Mapping: Capture reserves one unit of staging capacity. Commit inserts a live row or a result,
 \* or collects a fulfilled result. Open handles have separate callback lifetimes. Crash loses a
 \* pending commit and all memory, including knowledge that a callback already had an effect.
