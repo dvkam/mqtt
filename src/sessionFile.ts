@@ -145,7 +145,7 @@ function bind(memory: SessionBinding, { note, commit, unavailable }: Journal): S
         completed(id, code, resent) {
           if (current !== lease) return;
           lease.completed(id, code, resent);
-          note({ kind: 'remove', id });
+          note({ kind: 'released', id });
         },
         inbound: {
           ...inbound,
@@ -184,9 +184,25 @@ function bind(memory: SessionBinding, { note, commit, unavailable }: Journal): S
   return binding;
 }
 
+function workerArguments(): string[] {
+  // A file worker cannot use --input-type. Keep only the permission model and its filesystem grants.
+  if (!Object.hasOwn(process, 'permission')) return [];
+  const args = ['--permission'];
+  for (const [index, flag] of process.execArgv.entries()) {
+    if (/^--allow-fs-(read|write)=/u.test(flag)) args.push(flag);
+    else if (flag === '--allow-fs-read' || flag === '--allow-fs-write') {
+      const path = process.execArgv[index + 1];
+      if (path !== undefined) args.push(flag, path);
+    }
+  }
+  return args;
+}
+
 export async function openSessionStore(path: string): Promise<SessionFileStore> {
-  const source = import.meta.url.endsWith('.ts') ? './sessionFileWorker.ts' : './sessionFileWorker.js';
-  const worker = new Worker(new URL(source, import.meta.url), { workerData: resolve(path) });
+  const options = { workerData: resolve(path), execArgv: workerArguments() };
+  const worker = import.meta.url.endsWith('.ts')
+    ? new Worker(new URL('./sessionFileWorker.ts', import.meta.url), options)
+    : new Worker(new URL('./sessionFileWorker.js', import.meta.url), options);
   let ready: PromiseWithResolvers<ReadonlyDeep<Snapshot>> | undefined = Promise.withResolvers<ReadonlyDeep<Snapshot>>();
   const exited = Promise.withResolvers<void>();
   let failure: Readonly<Error> | undefined;

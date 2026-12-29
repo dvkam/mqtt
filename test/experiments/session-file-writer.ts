@@ -16,7 +16,7 @@ if (process.env['CUT'] === 'shared') {
 }
 const timeout = process.env['CUT'] === 'timeout';
 const barrier = new Int32Array(new SharedArrayBuffer(8));
-if (timeout) setEnvironmentData('sessionFileBarrier', barrier.buffer);
+if (timeout || process.env['CUT'] === 'full') setEnvironmentData('sessionFileBarrier', barrier.buffer);
 const store = await openSessionStore(path);
 try {
   const lease = store.binding.claim('client');
@@ -27,6 +27,7 @@ try {
   if (timeout) {
     await Atomics.waitAsync(barrier, 0, 0, 5000).value;
     assert.equal(Atomics.load(barrier, 0), 1);
+    const sameBatch = lease.commit?.();
     assert.equal(await Promise.race([first, setTimeout(5, 'expired')]), 'expired');
     process.send?.('timed out');
     await new Promise<void>((resolve) => {
@@ -36,6 +37,7 @@ try {
     });
     Atomics.store(barrier, 1, 1);
     Atomics.notify(barrier, 1);
+    assert.equal(sameBatch, first);
     await first;
     process.disconnect?.();
   } else {
@@ -73,4 +75,9 @@ try {
   process.stdout.write('disk full');
 } finally {
   await store.shutdown();
+}
+if (process.env['CUT'] === 'full') {
+  assert.equal(Atomics.load(barrier, 0), 1);
+  const reopened = await openSessionStore(path);
+  await reopened.shutdown();
 }

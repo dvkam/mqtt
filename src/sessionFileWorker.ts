@@ -3,13 +3,14 @@ import { dirname, join } from 'node:path';
 import type { ReadonlyDeep } from './util/bytes.js';
 import { DatabaseSync, type SQLOutputValue } from 'node:sqlite';
 import { setTimeout } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { parentPort, workerData } from 'node:worker_threads';
 import { crc32 } from 'node:zlib';
 
 export type Change =
   | { kind: 'clear' }
   | { kind: 'publish'; id: number; topic: string; packet: ArrayBuffer }
-  | { kind: 'release' | 'remove' | 'delivered' | 'complete'; id: number };
+  | { kind: 'release' | 'remove' | 'released' | 'delivered' | 'complete'; id: number };
 
 export interface Batch {
   readonly client: string | null;
@@ -41,6 +42,10 @@ const schema = [
 
 class InvalidFile extends Error {}
 
+// SQLite defaults fullfsync to off. On macOS, enable F_FULLFSYNC for every sync, including checkpoints.
+// https://sqlite.org/pragma.html#pragma_fullfsync
+const durability = 'PRAGMA fullfsync=ON; PRAGMA synchronous=FULL';
+
 function create(path: string): boolean {
   // SQLite can replay an orphaned WAL into a new database with the same page layout.
   const orphan = existsSync(path + '-wal') || existsSync(path + '-journal') || existsSync(path + '-shm');
@@ -53,7 +58,7 @@ function create(path: string): boolean {
     closeSync(openSync(temporary, 'wx', 0o600));
     {
       using db = new DatabaseSync(temporary);
-      db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+      db.exec(`${durability}; PRAGMA journal_mode=WAL;
         BEGIN EXCLUSIVE; PRAGMA application_id=${String(application)}; PRAGMA user_version=1;
         ${schema.join(';')}; INSERT INTO session VALUES(1,NULL,NULL,0,0); COMMIT`);
     }
@@ -89,10 +94,13 @@ async function acquire(path: string, send: (snapshot: ReadonlyDeep<Snapshot>) =>
 }
 
 function open(path: string, created: boolean, send: (snapshot: ReadonlyDeep<Snapshot>) => void) {
-  const db = new DatabaseSync(path, { timeout: 0 });
+  // A dangling link or a deletion after create() must not let SQLite create an empty database.
+  const url = pathToFileURL(path);
+  url.searchParams.set('mode', 'rw');
+  const db = new DatabaseSync(url, { timeout: 0 });
   try {
     // Set EXCLUSIVE before the first WAL access. The same connection keeps the lock across commits.
-    db.exec('PRAGMA trusted_schema=OFF; PRAGMA locking_mode=EXCLUSIVE; PRAGMA synchronous=FULL');
+    db.exec(`PRAGMA trusted_schema=OFF; PRAGMA locking_mode=EXCLUSIVE; ${durability}`);
     if (
       db.prepare('PRAGMA application_id').get()?.['application_id'] !== application ||
       db.prepare('PRAGMA user_version').get()?.['user_version'] !== 1
@@ -141,7 +149,8 @@ function open(path: string, created: boolean, send: (snapshot: ReadonlyDeep<Snap
     db.exec('END');
     const update = db.prepare('UPDATE session SET client=?, first=?, qos=?, pending=? WHERE slot=1');
     const insert = db.prepare('INSERT INTO outgoing(id,topic,packet,checksum) VALUES(?,?,?,?)');
-    const remove = db.prepare('DELETE FROM outgoing WHERE id=? RETURNING topic');
+    const remove = db.prepare('DELETE FROM outgoing WHERE id=? AND packet IS NOT NULL RETURNING topic');
+    const released = db.prepare('DELETE FROM outgoing WHERE id=? AND packet IS NULL');
     const deliver = db.prepare('INSERT INTO delivered VALUES(?)');
     const complete = db.prepare('DELETE FROM delivered WHERE id=?');
     send({ created, client, first, qos, pending: pending === 1, exchanges, delivered });
@@ -161,7 +170,8 @@ function open(path: string, created: boolean, send: (snapshot: ReadonlyDeep<Snap
           if (kind === 'publish') {
             const packet = new Uint8Array(change.packet);
             insert.run(id, change.topic, packet, crc32(packet, id));
-          } else if (kind === 'delivered') deliver.run(id);
+          } else if (kind === 'released') released.run(id);
+          else if (kind === 'delivered') deliver.run(id);
           else if (kind === 'complete') complete.run(id);
           else {
             const topic = remove.get(id)?.['topic'];

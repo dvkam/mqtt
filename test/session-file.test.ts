@@ -4,7 +4,7 @@ import { fork, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createTransportClient } from '../src/portableClient.js';
 import { acknowledge, exchangeBroker } from './experiments/exchange-broker.js';
-import { mkdtemp, readFile, rm, writeFile, stat, truncate } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile, stat, symlink, truncate } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -148,11 +148,16 @@ test('the file keeps owned bytes, duplicate properties, canonical topics and sta
   expect((await open(path)).binding.requiresCleanStart()).toBe(true);
 });
 
-function writeUntil(path: string, cut: string): void {
+function writerEnvironment(cut: string) {
   const loader = new URL('./experiments/session-file-loader.ts', import.meta.url);
+  // Preload the fault hook in both the process and its worker, independent of the process's own command line.
+  return { ...process.env, CUT: cut, NODE_OPTIONS: (process.env['NODE_OPTIONS'] ?? '') + ' --import=' + loader.href };
+}
+
+function writeUntil(path: string, cut: string): void {
   const writer = new URL('./experiments/session-file-writer.ts', import.meta.url);
-  const child = spawnSync(process.execPath, ['--import', loader.href, fileURLToPath(writer), path], {
-    env: { ...process.env, CUT: cut },
+  const child = spawnSync(process.execPath, [fileURLToPath(writer), path], {
+    env: writerEnvironment(cut),
     encoding: 'utf8',
     timeout: 10000,
   });
@@ -224,8 +229,8 @@ test('SQLITE_FULL leaves the previous commit readable', async () => {
 test('a caller that times out can read back the later commit, with no second writer', async () => {
   const path = await location();
   const child = fork(new URL('./experiments/session-file-writer.ts', import.meta.url), [path], {
-    execArgv: ['--import', new URL('./experiments/session-file-loader.ts', import.meta.url).href],
-    env: { ...process.env, CUT: 'timeout' },
+    execArgv: [],
+    env: writerEnvironment('timeout'),
     timeout: 10000,
   });
   const exit = once(child, 'exit');
@@ -248,6 +253,10 @@ test('a lost first CONNACK leaves the attempted Client Identifier without assumi
   const first = await open(path);
   expect(first.firstConnectPending).toBeUndefined();
   await first.beginFirstConnect('client');
+  const attempt = first.binding.claim('client', true);
+  if (attempt instanceof MqttError) throw attempt;
+  attempt.setCleanStartPending(true);
+  await attempt.release();
   await first.shutdown();
   const second = await open(path);
   expect(second.created).toBe(false);
@@ -354,4 +363,154 @@ test('recovery replays the WAL beside its database even when a crash also left s
   const { binding } = await open(path);
   expect(binding.requiresCleanStart()).toBe(true);
   expect(binding.state.inFlight).toEqual([{ topic: 'plant/7', messageId: 7, qos: 2, acknowledged: false }]);
+});
+
+test('opening a dangling link never creates its missing target', async () => {
+  const path = await location();
+  const target = path + '.missing';
+  await symlink(target, path, 'file');
+  await expect(open(path)).rejects.toMatchObject({ code: 'ERR_MQTT_SESSION_STORE' });
+  await expect(stat(target)).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+test('a session file path keeps spaces, percent signs and number signs', async () => {
+  const path = (await location()) + ' #100%';
+  const first = await open(path);
+  await first.beginFirstConnect('client');
+  await first.shutdown();
+  expect((await open(path)).firstConnectPending).toBe('client');
+});
+
+test('a step for the wrong phase cannot remove or reorder a stored exchange', async () => {
+  const path = await location();
+  const first = await open(path);
+  const lease = first.binding.claim('client');
+  if (lease instanceof MqttError) throw lease;
+  lease.resume(connectionInfo(), false);
+  for (const id of [1, 2, 3, 4, 5]) {
+    lease.record(
+      { topic: 't', payload: Uint8Array.of(id), payloadBytes: 1, propertyBytes: 1, properties: undefined, retain: false, qos: 2 },
+      id,
+    );
+    if (id !== 5) lease.received(id, 0, false);
+  }
+  lease.received(1, 0, false);
+  lease.forget(2);
+  lease.settle(3, 0, false);
+  lease.received(4, 128, false);
+  lease.completed(5, 0, false);
+  await lease.release();
+  await first.shutdown();
+  expect((await open(path)).binding.state.inFlight).toEqual(first.binding.state.inFlight);
+});
+
+test.each(['plain', 'granted', 'denied'])('a worker started from --input-type=module keeps %s file access', async (mode) => {
+  const path = await location();
+  const loader = new URL('./experiments/session-file-loader.ts', import.meta.url);
+  const source = new URL('../src/sessionFile.ts', import.meta.url);
+  const flags = mode === 'plain' ? [] : ['--permission', '--allow-worker', '--allow-fs-read=*'];
+  if (mode === 'granted') flags.push('--allow-fs-write', join(path, '..'));
+  const child = spawnSync(
+    process.execPath,
+    [
+      ...flags,
+      '--import',
+      loader.href,
+      '--input-type=module',
+      '-e',
+      `import { openSessionStore } from ${JSON.stringify(source.href)};
+     const store = await openSessionStore(process.argv[1]);
+     await store.beginFirstConnect("client");
+     await store.shutdown();`,
+      path,
+    ],
+    { encoding: 'utf8', timeout: 10000 },
+  );
+  if (child.error) throw child.error;
+  expect(child.status).toBe(mode === 'denied' ? 1 : 0);
+  if (mode === 'denied') {
+    assert.match(child.stderr, /ERR_ACCESS_DENIED|Access to this API has been restricted/);
+    await assert.rejects(stat(path), { code: 'ENOENT' });
+    return;
+  }
+  expect((await open(path)).firstConnectPending).toBe('client');
+});
+
+test('the first open retries when a competing reader releases its lock', async () => {
+  const path = await location();
+  writeUntil(path, 'busy');
+  expect((await open(path)).firstConnectPending).toBe('client');
+});
+
+test('a restart preserves PUBLISH and PUBREL order across Packet Identifier wraparound', async () => {
+  const path = await location();
+  const first = await open(path);
+  const lease = first.binding.claim('client');
+  if (lease instanceof MqttError) throw lease;
+  lease.resume(connectionInfo(), false);
+  for (const id of [65534, 65535, 1, 2, 3, 4])
+    lease.record(
+      { topic: 't', payload: Uint8Array.of(id), payloadBytes: 1, propertyBytes: 1, properties: undefined, retain: false, qos: 2 },
+      id,
+    );
+  for (const id of [3, 65535, 2]) lease.received(id, 0, false);
+  lease.received(4, 0x80, false);
+  lease.granted(2);
+  lease.inbound.delivered(42, lease.inbound.begin(42));
+  await lease.release();
+  await first.shutdown();
+  const reopened = await open(path);
+  const stored = reopened.binding.state.inFlight;
+  expect(stored.map(({ messageId }) => messageId)).toEqual([3, 65535, 2, 65534, 1]);
+  await reopened.beginFirstConnect('client');
+  const next = reopened.binding.claim('client');
+  if (next instanceof MqttError) throw next;
+  expect(next.resume(connectionInfo({ sessionPresent: true }), false)).toHaveLength(5);
+  next.granted(2);
+  await next.release();
+  await reopened.shutdown();
+  const { binding } = await open(path);
+  expect(binding.state.inFlight).toEqual(stored);
+  expect(binding.deliveryQos()).toBe(2);
+  const last = binding.claim('client');
+  if (last instanceof MqttError) throw last;
+  expect(last.inbound.phase(42)).toBe('delivered');
+  await last.release();
+});
+
+test('shutdown waits for a requested commit before the worker starts the batch', async () => {
+  const path = await location();
+  const store = await open(path);
+  const commit = store.beginFirstConnect('client');
+  await Promise.all([commit, store.shutdown()]);
+  expect((await open(path)).firstConnectPending).toBe('client');
+});
+
+test('an unanswered Clean Start survives a refusal and a restart until the broker starts a fresh session', async () => {
+  const path = await location();
+  const first = await open(path);
+  const lost = first.binding.claim('client');
+  if (lost instanceof MqttError) throw lost;
+  lost.resume(connectionInfo(), false);
+  lost.setCleanStartPending(true);
+  await lost.release();
+  await first.shutdown();
+
+  const second = await open(path);
+  const refused = second.binding.claim('client', true);
+  if (refused instanceof MqttError) throw refused;
+  refused.setCleanStartPending(true);
+  refused.setCleanStartPending(false);
+  await refused.release();
+  await second.shutdown();
+
+  const third = await open(path);
+  expect(third.binding.requiresCleanStart()).toBe(true);
+  const fresh = third.binding.claim('client', true);
+  if (fresh instanceof MqttError) throw fresh;
+  fresh.setCleanStartPending(true);
+  expect(fresh.resume(connectionInfo(), false)).toEqual([]);
+  await fresh.release();
+  await third.shutdown();
+  expect((await open(path)).binding.requiresCleanStart()).toBe(false);
 });

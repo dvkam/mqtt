@@ -288,12 +288,14 @@ const cases: readonly Case[] = [
       ]);
       // The same holds while a later connection has the state, also for a second release.
       lease.forget(1);
+      lease.forget(2);
       lease.received(2, 0, false);
       next.settle(1, 0, true);
       await disconnect(store, lease);
       expect(store.binding.state.inFlight).toEqual(stored.slice(1));
       await disconnect(store, next);
       expect(store.binding.state.inFlight).toEqual(stored.slice(1));
+      if (store.durable) expect((await store.durable.reopen()).binding.state.inFlight).toEqual(stored.slice(1));
     },
   ],
   [
