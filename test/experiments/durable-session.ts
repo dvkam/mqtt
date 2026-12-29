@@ -217,6 +217,7 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
         note({ kind: 'forget', messageId });
       },
       routes: inner.routes,
+      deliveryQos: inner.deliveryQos,
       inbound: {
         ...inbound,
         // A handler can settle after its connection ended, so these two reach the log without the lease.

@@ -151,7 +151,7 @@ const early = [
 
 // MQTT-3.2.0-1: the broker sends CONNACK before any packet other than AUTH.
 test.each(configurations.flatMap(({ name, handlers }) => early.map((vector) => ({ name, handlers, ...vector }))))(
-  '$packet before CONNACK ends the attempt of a client with $name without DISCONNECT',
+  '$packet before CONNACK ends the attempt of a client with $name with DISCONNECT 0x82',
   async ({ handlers, command, bytes }: Readonly<{ handlers: Handlers; command: string; bytes: readonly number[] }>) => {
     const peer = exchangeBroker({ early: bytes });
     const called = vi.fn<() => void>();
@@ -171,7 +171,7 @@ test.each(configurations.flatMap(({ name, handlers }) => early.map((vector) => (
     });
     await settle();
     expect(called).not.toHaveBeenCalled();
-    expect(peer.connection(0).frames).toEqual([]);
+    expect(peer.connection(0).frames).toEqual([[0xe0, 1, 0x82]]);
     expect(peer.connection(0).closes).toEqual([true]);
   },
 );

@@ -41,7 +41,11 @@ Change the value for these reasons.
 
 ## Failure and close
 
-A handler rejection, inbound deadline, or failed PUBACK write retires the connection and preserves its first failure. An excess publication triggers a bounded attempt to send DISCONNECT with reason 0x93 before forcing transport closure. The public error keeps code 0x93 if that report cannot be written. Graceful disconnect stops new deliveries, discards the waiting publications and prevents late PUBACK submission. An already-running handler can finish its own application work. The client cannot cancel that work.
+A handler rejection, inbound deadline, or failed PUBACK write retires the connection and preserves its first failure. An excess publication triggers a bounded attempt to send DISCONNECT with reason 0x93 before forcing transport closure. The public error keeps code 0x93 if that report cannot be written. Calling `disconnect()` stops new deliveries. A running handler that fulfills during the drain still gets its PUBACK before DISCONNECT. Nothing follows DISCONNECT (MQTT-3.14.4-1). The client does not wait for a running handler, which may itself await `disconnect()`.
+
+### Known limit
+
+The client discards messages waiting behind the running handler. It leaves them and new PUBLISH packets unanswered during the drain. MQTT-4.5.0-2 requires acknowledgment regardless of whether the application processes a message, but sets no deadline. Acknowledging an unfinished delivery would lose the message. The broker can send it again when the session resumes.
 
 `disconnect()` does not wait for a running handler, because the handler itself may call it. A message whose acknowledgment did not go out arrives again when the session resumes. To make that rare at a planned stop, wait for your handlers and then for one round trip, such as `session.ping()`. The application still has to accept a repeated message.
 
@@ -78,11 +82,11 @@ The client does not refuse at QoS 2 because of [a bug in Mosquitto](https://gith
 
 MQTT.js 5.18.1 acknowledges such a message with success, also when the application has no `message` listener. The publisher and the broker then cannot tell it from a message that was processed.
 
-A PUBLISH above the Maximum QoS of the broker's CONNACK ends the session with `ERR_MQTT_PROTOCOL`, and the client sends DISCONNECT with reason 0x9B. MQTT 5 section 3.3.4 names that code: "If a Client receives an unsolicited Application Message (not resulting from a subscription) which has a QoS greater than Maximum QoS, it uses a DISCONNECT packet with Reason Code 0x9B (QoS not supported) as described in section 4.13 Handling errors."
+MQTT 5 section 3.3.4 calls for DISCONNECT with reason 0x9B for an unsolicited PUBLISH above the Maximum QoS in CONNACK. The client reports `ERR_MQTT_PROTOCOL` only when the message also exceeds the highest QoS granted to a subscription in this session or requested by a SUBSCRIBE still awaiting SUBACK. That upper bound survives an unsubscribe. The client cannot tell whether a particular message matched a subscription from the QoS alone.
 
 ### Before CONNACK
 
-MQTT-3.2.0-1 reads "The Server MUST send a CONNACK with a 0x00 (Success) Reason Code before sending any Packet other than AUTH". A PUBLISH of any QoS, a PUBACK, PUBREC, PUBREL, PUBCOMP, SUBACK, UNSUBACK or PINGRESP that arrives before CONNACK ends the attempt, whatever handlers the client has. `connect()` rejects with `ERR_MQTT_PROTOCOL` and reason 0x82, and the error is a `ProtocolInputError`. The client sends no DISCONNECT and closes the transport, as for every protocol error before CONNACK. MQTT 5 section 4.13.1 recommends a DISCONNECT with the reason code and does not require one. A DISCONNECT before CONNACK ends the attempt with `ERR_MQTT_BROKER_DISCONNECT` and the broker's reason code. AUTH is a protocol error in every phase.
+MQTT-3.2.0-1 reads "The Server MUST send a CONNACK with a 0x00 (Success) Reason Code before sending any Packet other than AUTH". A PUBLISH of any QoS, a PUBACK, PUBREC, PUBREL, PUBCOMP, SUBACK, UNSUBACK or PINGRESP that arrives before CONNACK ends the attempt, whatever handlers the client has. `connect()` rejects with `ERR_MQTT_PROTOCOL` and reason 0x82, and the error is a `ProtocolInputError`. After CONNECT the client tries to send DISCONNECT 0x82 and closes the transport without waiting for the write. A DISCONNECT before CONNACK ends the attempt with `ERR_MQTT_BROKER_DISCONNECT` and the broker's reason code. AUTH is a protocol error in every phase.
 
 ### Resumed sessions
 

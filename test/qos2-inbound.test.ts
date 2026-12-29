@@ -378,7 +378,7 @@ test('a QoS 2 subscription delivers publications of every QoS to onMessage', asy
   await session.disconnect();
 });
 
-test('disconnect() answers no PUBREL afterwards, and DISCONNECT is the last packet', async () => {
+test('a release received before the DISCONNECT write still gets a PUBCOMP', async () => {
   const { session, connection } = await receiver();
   connection.deliver(publication(7));
   await settle();
@@ -390,11 +390,13 @@ test('disconnect() answers no PUBREL afterwards, and DISCONNECT is the last pack
   await settle();
   expect(answers(connection.frames)).toEqual([
     [0x50, 2, 0, 7],
+    [0x70, 2, 0, 7],
+    [0x70, 3, 0, 9, 0x92],
     [0xe0, 0],
   ]);
 });
 
-test('a handler that finishes after disconnect() sends no PUBREC', async () => {
+test('disconnect() can finish before the handler, which then sends no PUBREC', async () => {
   const handler = gate();
   const { session, connection } = await receiver(
     {},
@@ -406,9 +408,8 @@ test('a handler that finishes after disconnect() sends no PUBREC', async () => {
   );
   connection.deliver(publication(7));
   await settle();
-  const closing = session.disconnect();
+  await session.disconnect();
   handler.release();
-  await closing;
   await settle();
   expect(answers(connection.frames)).toEqual([[0xe0, 0]]);
 });
@@ -424,4 +425,59 @@ test('a QoS 2 PUBLISH before CONNACK ends the connection attempt', async () => {
     reasonCode: 0x82,
     message: 'MQTT PUBLISH arrived before CONNACK',
   });
+});
+
+test.each([1, 2] as const)('a QoS %i handler can finish during the drain without starting another delivery', async (qos) => {
+  const peer = exchangeBroker();
+  const gate = Promise.withResolvers<void>();
+  const onMessage = vi.fn<() => Promise<void>>(async () => gate.promise);
+  const session = await createTransportClient(peer.transport, { clientId: 'c', onMessage }).connect();
+  const connection = peer.connection(0);
+  const sending = session.publish('out', 'x', { qos: 1 });
+  await settle();
+  connection.deliver(publication(7, qos));
+  connection.deliver(publication(8));
+  const closing = session.disconnect();
+  await settle();
+  connection.deliver(publication(9, 1));
+  connection.deliver(publication(10));
+  gate.resolve();
+  await settle();
+  connection.deliver({ cmd: 'puback', messageId: 1, reasonCode: 0 });
+  await Promise.all([closing, sending]);
+  expect(onMessage).toHaveBeenCalledTimes(1);
+  expect(answers(connection.frames)).toEqual([
+    [qos === 1 ? 0x40 : 0x50, 2, 0, 7],
+    [0xe0, 0],
+  ]);
+});
+
+test('a drain answers a duplicate, a release and an unexpected successful PUBREC until DISCONNECT', async () => {
+  const { session, connection, delivered, releaseWrites } = await receiver({ hold: ({ cmd }) => cmd === 'disconnect' });
+  const sending = session.publish('out', 'x', { qos: 1 });
+  connection.deliver(publication(7));
+  await settle();
+  const closing = session.disconnect();
+  await settle();
+  connection.deliver(publication(7, 2, true));
+  await settle();
+  connection.deliver({ cmd: 'pubrel', messageId: 7, reasonCode: 0 });
+  connection.deliver({ cmd: 'pubrec', messageId: 8, reasonCode: 0 });
+  connection.deliver({ cmd: 'pubrec', messageId: 9, reasonCode: 0x80 });
+  await settle();
+  connection.deliver({ cmd: 'puback', messageId: 1, reasonCode: 0 });
+  await settle();
+  connection.deliver({ cmd: 'pubrel', messageId: 7, reasonCode: 0 });
+  connection.deliver({ cmd: 'pubrec', messageId: 8, reasonCode: 0 });
+  await settle();
+  releaseWrites();
+  await Promise.all([closing, sending]);
+  expect(delivered).toEqual([7]);
+  expect(answers(connection.frames)).toEqual([
+    [0x50, 2, 0, 7],
+    [0x50, 2, 0, 7],
+    [0x70, 2, 0, 7],
+    [0x62, 3, 0, 8, 0x92],
+    [0xe0, 0],
+  ]);
 });

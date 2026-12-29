@@ -4,7 +4,7 @@ The client supports a user name and password. It does not support MQTT 5 enhance
 
 The client sends CONNECT without an Authentication Method. The shared session rejects unsolicited AUTH packets and CONNACK Authentication Method or Authentication Data properties.
 
-The session checks these fields synchronously before marking CONNACK accepted. This prevents a coalesced publication or acknowledgment from using an invalid opening attempt. An unsolicited AUTH on an active connection ends the session with `ERR_MQTT_PROTOCOL` and sends DISCONNECT with reason 0x82 on both Node and browser transports.
+The session checks these fields synchronously before marking CONNACK accepted. This prevents a coalesced publication or acknowledgment from using an invalid opening attempt. An unsolicited AUTH after CONNECT ends the attempt or session with `ERR_MQTT_PROTOCOL`. Both Node and browser clients attempt DISCONNECT 0x82. Before CONNACK they close without waiting for the write.
 
 The session also validates Receive Maximum and Maximum QoS and checks the session state before acceptance. No packets that follow a CONNACK rejected by the session state reach a handler or change the rejection. A QoS 0 PUBLISH that follows accepted CONNACK can reach `onMessage` before `connect()` resolves. Receipt of CONNACK establishes broker acceptance even if the local CONNECT write promise is still settling. A later failure can still reject `connect()` and stop subsequent delivery. If the CONNECT write rejects, the byte core stops input as soon as it observes the rejection. QoS 1 still waits for activation. [#149](https://github.com/dvkam/mqtt/issues/149)
 

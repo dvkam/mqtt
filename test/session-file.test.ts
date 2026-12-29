@@ -862,7 +862,7 @@ test('a file rejects an empty Client Identifier before the transport opens even 
   expect(peer.connections).toHaveLength(0);
 });
 
-test.each(['timeout', 'abort', 'failure'])('the client ends the wait for the commit before CONNECT on %s', async (outcome) => {
+test.each(['timeout', 'abort', 'failure', 'protocol'])('the wait before CONNECT ends on %s', async (outcome) => {
   vi.useFakeTimers();
   try {
     const memory = bindSessionState();
@@ -899,12 +899,15 @@ test.each(['timeout', 'abort', 'failure'])('the client ends the wait for the com
     await vi.advanceTimersByTimeAsync(99);
     expect(errors).toEqual([]);
     if (outcome === 'abort') controller.abort();
+    if (outcome === 'protocol') peer.connection(0).deliverBytes([0xe1, 0]);
     if (outcome === 'failure') commit.reject(new MqttError('ERR_MQTT_SESSION_STORE', 'commit failed'));
     await vi.advanceTimersByTimeAsync(outcome === 'timeout' ? 1 : 0);
     const expected =
       outcome === 'abort'
         ? { name: 'AbortError' }
-        : { code: outcome === 'timeout' ? 'ERR_MQTT_TIMEOUT' : 'ERR_MQTT_SESSION_STORE' };
+        : outcome === 'protocol'
+          ? { code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x81 }
+          : { code: outcome === 'timeout' ? 'ERR_MQTT_TIMEOUT' : 'ERR_MQTT_SESSION_STORE' };
     expect(errors).toMatchObject([expected]);
     expect(vi.getTimerCount()).toBe(0);
     commit.resolve();

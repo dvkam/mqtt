@@ -18,13 +18,15 @@
 \* begin and onMessage. Hold is deliverQosTwo waiting for outcome. HandlerSuccess is delivered and the start of
 \* the PUBREC write, and HandlerFailure is failed, both in deliverQosTwo. ReceivedSettled is its finally block. Release
 \* is receiveRelease, which calls release. Complete is advanceExchange and the start of the PUBCOMP write, and
-\* CompleteSettled is that write settled in answer. Stop is disconnect. Drop ends the connection while a handler may
-\* still run. LateSuccess and LateFailure are delivered and failed for that handler, at any later time, and the outcome
-\* they report to the connection that waits. Resume and Fresh are resume in the session state, and Fresh calls clear.
+\* CompleteSettled is that write settled in answer. Drain is disconnect. Stop is the DISCONNECT write.
+\* Drop ends the connection while a handler may still run. LateSuccess and LateFailure are delivered and failed
+\* for that handler, at any later time, and the outcome they report to the connection that waits. Resume and
+\* Fresh are resume in the session state, and Fresh calls clear.
 \* owner is the map from Packet Identifier to the token of a running delivery. It says which handler the token belongs
 \* to, because at most two handlers run in the model. acked holds the identifiers whose exchange got a PUBREC, or a
 \* PUBCOMP with reason 0 without one. window and order are the publications that the broker has open on this connection,
-\* and the client has no copy of them. Replaced is a Session Present true for a broker session that replaced the
+\* and the client has no copy of them. During the drain, order omits the deliveries left unanswered for a resume.
+\* Replaced is a Session Present true for a broker session that replaced the
 \* recorded one, which the client cannot tell from Resume. old holds the identifiers that the client still has recorded
 \* from the replaced session. The broker's first PUBLISH with such an identifier has DUP 0, which is how deliverQosTwo
 \* tells it from a PUBLISH that is sent again. The transit configuration removes no guard of the client. It drops the
@@ -95,7 +97,8 @@ Answer(id) == /\ slot' = "settling" /\ live' = id /\ received' = received \cup {
 \* The turn fault answers the duplicate of a delivered publication at once, although others wait before it.
 Publish == \E id \in Ids, resent \in (IF Fault = "transit" THEN BOOLEAN ELSE {FALSE}):
   LET dup == Fault # "duplicate" /\ (id \notin old \/ Fault = "stale" \/ resent) IN
-  /\ status = "active" /\ Len(queue) < 3
+  /\ status = "active" \/ (status = "draining" /\ dup /\ Recorded(id))
+  /\ Len(queue) < 3
   /\ UNCHANGED <<limit, slot, live, completing, owner, waiting, handled, failed, drops, orphan, stale, kept, old>>
   /\ IF id \in held \ released /\ Fault # "duplicate"
      THEN UNCHANGED <<status, queue, held, received, released, window, order, acked>>
@@ -111,23 +114,25 @@ Publish == \E id \in Ids, resent \in (IF Fault = "transit" THEN BOOLEAN ELSE {FA
 \* The oldest waiting publication starts once no handler, wait, PUBREC write or PUBCOMP write is left. The immediate
 \* fault answers the duplicate of an earlier connection's handler at once, as the client did before it held that PUBREC.
 Turn ==
-  /\ status = "active" /\ slot = "idle" /\ completing = 0 /\ queue # <<>>
+  /\ status \in {"active", "draining"} /\ slot = "idle" /\ completing = 0 /\ queue # <<>>
   /\ queue' = Tail(queue)
   /\ UNCHANGED <<limit, status, held, released, completing, window, order, drops, orphan, stale, kept>>
   /\ LET id == Head(queue)[1]
          dup == Head(queue)[2]
      IN IF dup /\ (id \in waiting \/ (owner[id] = "orphan" /\ Fault = "immediate"))
         THEN Answer(id)
-        ELSE IF dup /\ owner[id] = "orphan" THEN Hold(id) ELSE Start(id)
+        ELSE IF dup /\ owner[id] = "orphan" THEN Hold(id)
+        ELSE IF status = "active" THEN Start(id)
+        ELSE UNCHANGED <<slot, live, owner, waiting, handled, failed, old, received, acked>>
 
-\* The handler fulfilled, so its delivery waits for PUBREL. An active session sends PUBREC. The slot fault gives up the
+\* The handler fulfilled, so its delivery waits for PUBREL. The session sends PUBREC until DISCONNECT. The slot fault gives up the
 \* place in the Receive Maximum with it.
 HandlerSuccess ==
   /\ slot = "handling"
   /\ IF owner[live] = "live"
      THEN owner' = [owner EXCEPT ![live] = "none"] /\ waiting' = waiting \cup {live}
      ELSE UNCHANGED <<owner, waiting>>
-  /\ IF status = "active"
+  /\ IF status \in {"active", "draining"}
      THEN /\ slot' = "settling" /\ acked' = acked \cup {live} /\ UNCHANGED live
           /\ IF Fault = "slot"
              THEN held' = held \ {live} /\ UNCHANGED received
@@ -143,13 +148,18 @@ ReceivedSettled ==
   /\ UNCHANGED <<owner, waiting, handled, failed, window, order, drops>>
   /\ UNCHANGED <<orphan, stale, kept, acked, old>>
 
-\* The handler failed. The session ends without PUBREC, and the delivery leaves the record.
+\* The handler failed. The delivery leaves the record and gets no PUBREC. A drain still owns shutdown.
 HandlerFailure ==
-  /\ slot = "handling" /\ status \in {"active", "stopping"}
+  /\ slot = "handling" /\ status \in {"active", "draining", "stopping"}
   /\ owner' = IF owner[live] = "live" /\ Fault # "keep" THEN [owner EXCEPT ![live] = "none"] ELSE owner
   /\ handled' = [handled EXCEPT ![live] = @ - 1]
   /\ failed' = failed \cup {live}
-  /\ Retire /\ UNCHANGED <<limit, waiting, drops, orphan, stale, kept, acked, old>>
+  /\ IF status = "draining"
+     THEN /\ slot' = "idle" /\ live' = None
+          /\ order' = SelectSeq(order, LAMBDA id: id # live)
+          /\ UNCHANGED <<status, queue, held, received, released, completing, window>>
+     ELSE Retire
+  /\ UNCHANGED <<limit, waiting, drops, orphan, stale, kept, acked, old>>
 
 \* PUBREL arrives. A publication that waits for it leaves the record and gets PUBCOMP. A publication of this connection
 \* keeps its place until Complete writes that PUBCOMP. The early fault gives the place up here, as the client did
@@ -157,7 +167,7 @@ HandlerFailure ==
 \* connection or since an earlier one, no PUBREC was sent, so the PUBREL is a protocol error. The release fault answers
 \* it for the handler of an earlier connection, as the client did before. A stopped session answers nothing.
 Release == \E id \in Ids:
-  /\ status = "active" \/ (status = "stopping" /\ Fault = "late")
+  /\ status \in {"active", "draining"} \/ (status = "stopping" /\ Fault = "late")
   /\ IF id \in held \ (received \cup released) \/ owner[id] = "live" \/ (owner[id] = "orphan" /\ Fault # "release")
      THEN Retire /\ UNCHANGED <<limit, owner, waiting, handled, failed, drops, orphan, stale, kept, acked, old>>
      ELSE IF ~Recorded(id)
@@ -175,6 +185,7 @@ Release == \E id \in Ids:
 
 \* The client writes the PUBCOMP, and the publication gives up its place.
 Complete == \E id \in released:
+  /\ status \in {"active", "draining"}
   /\ released' = released \ {id} /\ held' = held \ {id}
   /\ window' = window \ {id} /\ order' = SelectSeq(order, LAMBDA other: other # id)
   /\ UNCHANGED <<limit, status, slot, live, queue, received, completing, owner, waiting, handled, failed, drops>>
@@ -187,15 +198,21 @@ CompleteSettled ==
   /\ UNCHANGED <<owner, waiting, handled, failed, window, order, drops>>
   /\ UNCHANGED <<orphan, stale, kept, acked, old>>
 
-\* disconnect() discards the waiting PUBLISH packets and answers nothing more.
-Stop == /\ status = "active" /\ status' = "stopping" /\ queue' = <<>> /\ kept' = waiting
+\* disconnect() drops queued deliveries. Only repeats of recorded publications can enter the queue now.
+Drain == /\ status = "active" /\ status' = "draining" /\ queue' = <<>>
+         /\ order' = SelectSeq(order, LAMBDA id: id \notin {queue[i][1] : i \in 1..Len(queue)})
+         /\ UNCHANGED <<limit, slot, live, held, received, released, completing>>
+         /\ UNCHANGED <<owner, waiting, handled, failed, window, drops, orphan, stale, kept, acked, old>>
+
+\* DISCONNECT ends all answers.
+Stop == /\ status = "draining" /\ status' = "stopping" /\ queue' = <<>> /\ kept' = waiting
         /\ UNCHANGED <<limit, slot, live, held, received, released, completing>>
         /\ UNCHANGED <<owner, waiting, handled, failed, window, order, drops>>
         /\ UNCHANGED <<orphan, stale, acked, old>>
 
 \* The connection ends. A handler that still runs keeps its token and settles later. One such handler at a time bounds
 \* the model. A connection that waited for that handler leaves it running.
-Drop == /\ status \in {"active", "stopping"} /\ drops < 2
+Drop == /\ status \in {"active", "draining", "stopping"} /\ drops < 2
         /\ slot = "handling" => orphan = None
         /\ status' = "down" /\ drops' = drops + 1
         /\ Disconnected
@@ -209,13 +226,13 @@ Drop == /\ status \in {"active", "stopping"} /\ drops < 2
 Waits == slot = "holding" /\ live = orphan /\ Fault # "silent"
 
 \* The handler of an earlier connection fulfilled. Its delivery waits for PUBREL when the record still has its token.
-\* An active connection that waited for it sends PUBREC.
+\* A connection that waited for it sends PUBREC until DISCONNECT.
 LateSuccess ==
   /\ orphan # None
   /\ IF owner[orphan] = "orphan"
      THEN owner' = [owner EXCEPT ![orphan] = "none"] /\ waiting' = waiting \cup {orphan}
      ELSE UNCHANGED <<owner, waiting>>
-  /\ IF Waits /\ status = "active"
+  /\ IF Waits /\ status \in {"active", "draining"}
      THEN slot' = "settling" /\ acked' = acked \cup {orphan} /\ received' = received \cup {orphan} /\ UNCHANGED live
      ELSE IF Waits
      THEN slot' = "idle" /\ live' = None /\ UNCHANGED <<acked, received>>
@@ -229,7 +246,10 @@ LateSuccess ==
 LateFailure ==
   /\ orphan # None
   /\ orphan' = None /\ stale' = FALSE
-  /\ UNCHANGED <<limit, status, queue, held, received, released, completing, window, order, drops, kept, acked, old>>
+  /\ UNCHANGED <<limit, status, queue, held, received, released, completing, window, drops, kept, acked, old>>
+  \* The drain starts no replacement handler, so this publication gets no PUBREC on this connection.
+  /\ order' = IF status = "draining" /\ owner[orphan] = "orphan"
+              THEN SelectSeq(order, LAMBDA id: id # orphan) ELSE order
   /\ IF Waits /\ status = "active"
      THEN /\ slot' = "handling" /\ UNCHANGED live
           /\ owner' = [owner EXCEPT ![orphan] = "live"]
@@ -267,7 +287,7 @@ Replaced == /\ status = "down" /\ status' = "active"
             /\ UNCHANGED <<limit, connection, owner, waiting, drops, orphan, kept>>
 
 Next == Publish \/ Turn \/ HandlerSuccess \/ ReceivedSettled \/ HandlerFailure \/ Release \/ Complete
-        \/ CompleteSettled \/ Stop \/ Drop \/ LateSuccess \/ LateFailure \/ Resume \/ Fresh \/ Replaced
+        \/ CompleteSettled \/ Drain \/ Stop \/ Drop \/ LateSuccess \/ LateFailure \/ Resume \/ Fresh \/ Replaced
 Spec == Init /\ [][Next]_vars
 
 \* MQTT-4.3.3-10: one exchange delivers to the application at most once, also across a resumed session.

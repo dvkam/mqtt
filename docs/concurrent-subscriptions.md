@@ -62,7 +62,7 @@ A subscription change retains its identifier and byte charge until both its actu
 
 An invalid first matching SUBACK or UNSUBACK retires the session before admitting more work. An absent identifier or unreadable result shape uses Malformed Packet 0x81. A zero or out-of-range identifier, a nonempty result count other than one, a disallowed reason byte or a grant above the requested QoS uses Protocol Error 0x82. Identifier validation runs before matching. Unknown valid IDs, wrong ACK kinds and duplicate results for an already accepted lease do not complete a request. [MQTT 5 sections 2.2.1, 3.8–3.11 and 4.13](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)
 
-After accepting CONNACK, the client tries to write one reasoned DISCONNECT within the operation deadline before forced closure. The client closes without a report before CONNACK or once graceful disconnect has started. Pending callers retain the first Error instance.
+After accepting CONNACK, the client tries to write one reasoned DISCONNECT within the operation deadline before forced closure. While waiting for CONNACK it submits the notice and closes immediately. During the drain it can still report an error until it writes DISCONNECT. Pending callers retain the first Error instance.
 
 Both built-in decoders report reserved SUBACK and UNSUBACK reason bytes as 0x82. The browser decoder also reports a zero identifier as 0x82 and an empty results list as 0x81. Node delivers those fields to the session for the same validation. The Node mapping for reserved reason bytes uses the pinned mqtt-packet parser diagnostics. Other decoder failures retain the adapter close path.
 

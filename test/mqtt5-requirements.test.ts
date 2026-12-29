@@ -79,7 +79,7 @@ test('resuming a session does not restore a Topic Alias from the previous connec
   resumed = true;
   const second = await createTransportClient(transport, { ...options, cleanStart: false }).connect();
   expect(second.connection.sessionPresent).toBe(true);
-  await expect(second.ping()).rejects.toMatchObject({ reasonCode: 0x94 });
+  await expect(second.ping()).rejects.toMatchObject({ reasonCode: 0x82 });
   expect(topics).toEqual(['t', 't']);
 });
 
@@ -150,4 +150,76 @@ test('a QoS 2 receiver finishes the exchange even with zero Message Expiry Inter
     [0x62, 2, 0, 10],
     [0xe0, 0],
   ]);
+});
+
+test('the client sends both empty credentials in CONNECT', async () => {
+  const peer = exchangeBroker();
+  const client = await createTransportClient(peer.transport, { clientId: 'c', username: '', password: new Uint8Array() }).connect();
+  expect(peer.connection(0).packets[0]).toMatchObject({ cmd: 'connect', username: '', password: new Uint8Array() });
+  await client.disconnect();
+});
+
+test('a Session Expiry Interval from the broker in DISCONNECT is a protocol error', async () => {
+  const peer = exchangeBroker();
+  const client = await createTransportClient(peer.transport, { clientId: 'c' }).connect();
+  const remote = peer.connection(0);
+  remote.deliverBytes([0xe0, 7, 0, 5, 0x11, 0, 0, 0, 0]);
+  await settle();
+  expect(remote.frames).toEqual([[0xe0, 1, 0x82]]);
+  expect(remote.closes).toEqual([true]);
+  await expect(client.ping()).rejects.toMatchObject({ reasonCode: 0x82 });
+});
+
+test.each([1, 2] as const)('a granted QoS %i subscription can receive above the broker Maximum QoS', async (qos) => {
+  const peer = exchangeBroker({ connack: () => ({ maximumQoS: 0 }) });
+  const received: string[] = [];
+  const client = await createTransportClient(peer.transport, {
+    clientId: 'c',
+    onMessage({ topic }: Readonly<{ topic: string }>) {
+      received.push(topic);
+    },
+  }).connect();
+  await client.subscribe('t', { qos });
+  peer.connection(0).deliver({ cmd: 'publish', topic: 't', payload: 'v', qos, messageId: 7 });
+  await settle();
+  expect(received).toEqual(['t']);
+  expect(peer.sent(0)).toEqual(['subscribe', qos === 1 ? 'puback 7' : 'pubrec 7']);
+  await expect(client.publish('t', 'v', { qos })).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+  await client.disconnect();
+});
+
+test('a pending request counts until SUBACK lowers its QoS, even in one read', async () => {
+  const peer = exchangeBroker({ connack: () => ({ maximumQoS: 0 }), withholdSuback: () => true });
+  const client = await createTransportClient(peer.transport, { clientId: 'c', onMessage() {} }).connect();
+  const subscribing = client.subscribe('t', { qos: 2 });
+  const result = Promise.allSettled([subscribing]);
+  const remote = peer.connection(0);
+  await settle();
+  remote.deliver({ cmd: 'publish', topic: 't', payload: 'v', qos: 2, messageId: 7 });
+  await settle();
+  expect(peer.sent(0)).toEqual(['subscribe', 'pubrec 7']);
+  remote.deliverBytes([0x90, 4, 0, 1, 0, 1, 0x34, 6, 0, 1, 0x74, 0, 8, 0]);
+  await result;
+  await settle();
+  expect(remote.frames.at(-1)).toEqual([0xe0, 1, 0x9b]);
+});
+
+test('the delivery QoS follows Session Present before a PUBLISH in the same read', async () => {
+  const peer = exchangeBroker({
+    connack: (index) => ({ maximumQoS: 0, sessionPresent: index === 2 }),
+    answer: ({ cmd }, index) =>
+      cmd === 'connect' && index > 1 ? [{ cmd: 'publish', topic: 't', qos: 1, messageId: 7, payload: 'v' }] : undefined,
+  });
+  const options = { clientId: 'c', sessionExpiryInterval: 60, sessionState: createSessionState(), onMessage() {} };
+  const first = await createTransportClient(peer.transport, options).connect();
+  await first.subscribe('t', { qos: 1 });
+  await first.disconnect();
+  const resume = async () => createTransportClient(peer.transport, { ...options, cleanStart: false }).connect();
+  const second = await resume();
+  await settle();
+  expect(peer.sent(1)).toEqual(['puback 7']);
+  await second.disconnect();
+  await expect(resume()).rejects.toMatchObject({ reasonCode: 0x9b });
+  await settle();
+  expect(peer.connection(2).frames).toEqual([[0xe0, 1, 0x9b]]);
 });
