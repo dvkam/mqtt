@@ -9,7 +9,6 @@ interface Operation {
   readonly reject: ((reason: unknown) => void) | undefined;
   previous: Operation | undefined;
   next: Operation | undefined;
-  settled: boolean;
 }
 
 interface IdleTimer {
@@ -76,7 +75,7 @@ export class Operations {
   private begin(owner: DeadlineOwner, reject: Operation['reject']): Operation {
     const { last } = this;
     const expiry = performance.now() + this.timeoutMs;
-    const operation: Operation = { owner, expiry, reject, previous: last, next: undefined, settled: false };
+    const operation: Operation = { owner, expiry, reject, previous: last, next: undefined };
     this.watch();
     if (last === undefined) this.first = operation;
     else last.next = operation;
@@ -86,8 +85,8 @@ export class Operations {
 
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. This method writes `operation`. A closure over it would cost every QoS 1 and QoS 2 message another object.
   private end(operation: Operation): void {
-    if (operation.settled) return;
-    operation.settled = true;
+    // `retire` dropped the list.
+    if (this.stopped) return;
     const { previous, next } = operation;
     if (previous === undefined) this.first = next;
     else previous.next = next;
@@ -101,10 +100,7 @@ export class Operations {
     this.stopped = reason;
     clearTimeout(this.timer.handle);
     this.timer = {};
-    for (let operation = this.first; operation !== undefined; operation = operation.next) {
-      operation.settled = true;
-      operation.reject?.(reason);
-    }
+    for (let operation = this.first; operation !== undefined; operation = operation.next) operation.reject?.(reason);
     this.first = undefined;
     this.last = undefined;
   }
