@@ -9,6 +9,7 @@ The last column says what CI checks. Other versions may work, but nobody checks 
 | Bun | Not promised | Bun 1.5.0 runs [the packed programs](../test/packed/runtimes.sh) on Ubuntu for each pull request. |
 | Deno | Not promised | Deno 2.9.10 runs the same programs. The Deno team [ends its development](#bun-and-deno) of the runtime in October 2027. |
 | Cloudflare Workers | Not promised | [One test](recipes/cloudflare-workers.md#what-ci-checks) bundles the package with Wrangler 4.177.0 and runs it in the local Workers runtime. |
+| Vercel Functions | Not promised | Nothing runs on Vercel. [What to look out for](#vercel-and-other-serverless-functions) |
 | Operating system | Ubuntu 26.04 and Windows | The test suite on both. The installed package on Ubuntu. |
 | Browser | Chrome 136, Firefox 138 and Safari 26, or later | Chromium, Firefox and WebKit from Playwright, weekly, in a manual run, and for a pull request that changes the source, the packed checks or the build setup. The minimums come from [the language features](toolchain-baseline.md) and are not tested. An older browser can connect and then lose each session at its first ping, for example with `Promise.withResolvers is not a function` in Chrome 101. |
 | Broker | Any MQTT 5 broker | Eclipse Mosquitto 2.0.22 and EMQX 6.1.1. [Packed broker checks](packed-broker.md) |
@@ -34,6 +35,17 @@ Deno asks for permissions. `--allow-net` is enough for `createTcpClient`. `durab
 `durable-mqtt` and `durable-mqtt/browser` work in a Worker and in a Durable Object. [The guide](recipes/cloudflare-workers.md) has a program that publishes for each request, and lists the differences from Node. The most important one is that a Worker takes only `tls: {}`. Vite+ and Void build for Workers with the same export condition. We have not tried them.
 
 "Not promised" means the same as for Bun and Deno. In addition, CI deploys nothing, so the network and the limits of Cloudflare are not tested.
+
+## Vercel and other serverless functions
+
+A Vercel Function on the Node runtime can use every entry except the [session file](session-file.md) and the [outbox](outbox.md), because an instance and its files can disappear at any time. The program for [Cloudflare Workers](recipes/cloudflare-workers.md#publish-a-reading-for-each-request) shows the pattern: open a connection for the request, await the PUBACK, disconnect and then answer. The `tls` settings of Node work there.
+
+- Choose Node 24 or 26. Vercel [picks the minor version itself](https://vercel.com/docs/functions/runtimes/node-js/node-js-versions). The client needs 24.24.0 or 26.13.0, or a later one in the same line, so log `process.version` once.
+- Give each request its own `clientId`. [One instance can run several requests at the same time](https://vercel.com/docs/fluid-compute), and a broker closes the older of two connections with one identifier.
+- A function ends after [300 seconds unless you raise the limit](https://vercel.com/docs/functions/limitations), so it cannot stay subscribed. Run a subscriber as a normal Node process.
+- The Edge runtime has no TCP sockets. Vercel [advises against it](https://vercel.com/docs/functions/runtimes/edge).
+
+We ran two such handlers at the same time in Node on our own machine. We did not deploy to Vercel.
 
 ## Left out
 
