@@ -2,10 +2,10 @@ import type { Agent } from 'node:http';
 import { TLSSocket } from 'node:tls';
 import type { TcpTlsOptions } from './tcpClient.js';
 import WebSocket from 'ws';
-import type { ByteInbound, OpenContext } from './byteTransport.js';
+import type { ByteInbound, ByteWriter, OpenContext } from './byteTransport.js';
 import type { ClientFactory } from './session.js';
 import { nodePlatform } from './nodePlatform.js';
-import { createByteClient, flushNativeWrites, type ByteClientOptions, type ByteWriterWithFlush } from './transportCore.js';
+import { createByteClient, type ByteClientOptions } from './transportCore.js';
 import { resolveWebSocketMessageLimit } from './websocketLimits.js';
 import { joinWrites } from './websocketWrites.js';
 import { MqttError } from './mqttError.js';
@@ -70,7 +70,7 @@ async function openSocket(
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This function calls `end` and `fail` on `inbound`, which end the session's input. The rule accepts only a read-only type, and that would be false for this parameter.
   inbound: ByteInbound,
   context: ReadonlyDeep<OpenContext>,
-): Promise<ByteWriterWithFlush> {
+): Promise<ByteWriter> {
   for (const key of tlsKeys) {
     if (key in options) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Move WebSocket option ' + key + ' into tls');
   }
@@ -161,10 +161,7 @@ async function openSocket(
     },
     (chunks, size) => Buffer.concat(chunks, size),
   );
-  const writer: ByteWriterWithFlush = {
-    [flushNativeWrites]() {
-      writes.flush();
-    },
+  const writer: ByteWriter = {
     onDrain(wake) {
       drained = wake;
       // Automatic WebSocket replies can leave the queue without a callback on one of our sends.

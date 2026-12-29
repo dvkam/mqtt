@@ -57,10 +57,14 @@ describe('joinWrites', () => {
     expect(messages).toEqual([[1], [2], [3, 4]]);
   });
 
-  test('a joined message stays within 16 KiB, and a longer packet goes alone', async () => {
+  test('a joined message stays within 16 KiB, and a longer packet goes alone and at once', async () => {
     const { messages, writes } = recorder();
     const sizes = [1, 16_000, 384, 1, 16_385, 5, 6];
-    await Promise.all(sizes.map(async (size, index) => writes.write(new Uint8Array(size).fill(index))));
+    const settled = sizes.map(async (size, index) => writes.write(new Uint8Array(size).fill(index)));
+    // Only the last two packets wait for the end of the turn.
+    expect(writes.waitingBytes()).toBe(11);
+    expect(messages).toHaveLength(4);
+    await Promise.all(settled);
     expect(messages.map((message: readonly number[]) => message.length)).toEqual([1, 16_384, 1, 16_385, 11]);
     expect(messages.flat()).toEqual(sizes.flatMap((size, index) => Array.from({ length: size }, () => index)));
   });
@@ -163,14 +167,15 @@ const createBrowser: Create = (options) => {
   };
 };
 const payload = 'x'.repeat(80);
-// 300 of the 400 bytes are for publications, so three fit. ws passes them to the system at once when the client asks,
-// which makes room for the next three. A browser empties its buffer only after the turn.
-const clients: readonly (readonly [string, Create, number, readonly number[]])[] = [
-  ['the Node client', createNode, 8, [1, 1, 3, 3, 1, 1]],
-  ['the browser client', createBrowser, 3, [1, 1, 2, 1]],
+// 300 of the 400 bytes are for publications, so three fit. The clients do not send early to make room, because a
+// packet that this send triggers would overtake the one that needs the room.
+const admitted = 3;
+const clients: readonly (readonly [string, Create])[] = [
+  ['the Node client', createNode],
+  ['the browser client', createBrowser],
 ];
 
-describe.each(clients)('%s', (_name, create, admitted, packetsPerMessage) => {
+describe.each(clients)('%s', (_name, create) => {
   test('joins the publications of one turn and sends DISCONNECT after them', async () => {
     const peer = await broker();
     try {
@@ -215,7 +220,7 @@ describe.each(clients)('%s', (_name, create, admitted, packetsPerMessage) => {
       expect(outcomes).toEqual(outcomes.map((_outcome, index) => (index < admitted ? 'sent' : 'WebSocket write budget exceeded')));
       await session.disconnect();
       await expect.poll(() => peer.messages.flat().at(-1)).toBe('disconnect');
-      expect(peer.messages.map((packets: readonly string[]) => packets.length)).toEqual(packetsPerMessage);
+      expect(peer.messages.map((packets: readonly string[]) => packets.length)).toEqual([1, 1, 2, 1]);
     } finally {
       peer.server.close();
     }

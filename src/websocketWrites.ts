@@ -57,6 +57,8 @@ export function joinWrites<Chunk extends ReadonlyBytes>(
         settle = resolve;
       }));
       full?.();
+      // A long packet gains nothing from waiting, and it would hold back the write budget until the turn ends.
+      if (size >= JOINED_BYTES) flush();
       return joined;
     },
   };
