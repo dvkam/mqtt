@@ -227,6 +227,41 @@ export const reconnectingWithOwnFactory = createReconnectingClient(
   ({ clientId, tls, will }: OwnOptions) => createTcpClient({ host: tls ? 'secure' : will, clientId }),
   { clientId: 'reconnecting', tls: true, will: 'plain' },
 );
+declare function readToken(signal: AbortSignal): Promise<string>;
+// The attempt always has a signal, and an asynchronous factory keeps the message type of its handlers.
+export const reconnectingWithToken = createReconnectingClient(
+  async (options) => createTcpClient({ ...options, password: await readToken(options.signal) }),
+  { host: 'localhost', clientId: 'reconnecting' },
+  {
+    subscriptions: [
+      {
+        topic: 'sensor/+',
+        onMessage(message) {
+          const payload: Buffer = message.payload;
+          payload.fill(0);
+        },
+      },
+    ],
+  },
+);
+// Options that name a replaced field as undefined, and a union of options, keep their fields.
+createReconnectingClient((options) => createTcpClient({ ...options, host: 'localhost' }), { clientId: 'x', signal: undefined });
+createReconnectingClient((options) => createTcpClient({ ...options, host: 'localhost' }), {
+  clientId: 'x',
+  onSessionEnd: undefined,
+});
+declare const withoutSignal: { clientId: string; signal?: never };
+createReconnectingClient((options) => createTcpClient({ ...options, host: 'localhost' }), withoutSignal);
+declare const eitherLogin: { kind: 'token'; clientId: string; token: string } | { kind: 'path'; clientId: string; path: string };
+createReconnectingClient(
+  (options) =>
+    createTcpClient({
+      clientId: options.clientId,
+      host: 'localhost',
+      password: options.kind === 'token' ? options.token : options.path,
+    }),
+  eitherLogin,
+);
 const invalidWill = { topic: 'status', payload: 'offline', qos: 3 } as const;
 // @ts-expect-error A Will has QoS 0, 1 or 2.
 createReconnectingClient(createTcpClient, { host: 'localhost', clientId: 'reconnecting', will: invalidWill });

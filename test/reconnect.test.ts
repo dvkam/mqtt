@@ -4,6 +4,7 @@ import { MqttError } from '../src/mqttError.js';
 import { createTransportClient } from '../src/portableClient.js';
 import { createReconnectingClient, type ReconnectEvent, type ReconnectOptions, type SubscriptionIntent } from '../src/reconnect.js';
 import type { ByteClientOptions } from '../src/transportCore.js';
+import type { ClientFactory } from '../src/session.js';
 import { broker } from './experiments/scripted-broker.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
 
@@ -287,6 +288,9 @@ test('rejects invalid reconnect options at once', () => {
   );
   expect(() => reconnecting(transport, { maxAttempts: Number.NaN })).toThrow(
     new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'maxAttempts must be a number of 0 or more'),
+  );
+  expect(() => reconnecting(transport, { createTimeoutMs: 0 })).toThrow(
+    new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT timeout must be a positive integer and fit in a timer'),
   );
 });
 
@@ -790,3 +794,292 @@ test.each(['connected', 'waiting', 'inside random'] as const)(
     await expect(client.session()).rejects.toBe(controller.signal.reason);
   },
 );
+
+/** A reconnecting client whose factory waits for `credentials` on each attempt. */
+function preparing(
+  transport: Readonly<ByteTransport>,
+  credentials: (signal: AbortSignal) => Promise<string>,
+  reconnect: Readonly<ReconnectOptions> = {},
+  factory: ReadonlyDeep<FactoryOptions> = {},
+) {
+  const events: ReconnectEvent[] = [];
+  const client = createReconnectingClient(
+    async (options) => createTransportClient(transport, { ...options, password: await credentials(options.signal) }),
+    { clientId: 'reconnect', onMessage() {}, ...factory },
+    {
+      random: () => 0,
+      ...reconnect,
+      onReconnect(event) {
+        events.push(event);
+      },
+    },
+  );
+  return { client, events };
+}
+
+test('an asynchronous create supplies a new password for each attempt', async () => {
+  const peer = broker();
+  let count = 0;
+  const { client } = preparing(peer.transport, async () => Promise.resolve(`token ${String(++count)}`));
+  await client.session();
+  peer.connections[0]?.end();
+  await vi.advanceTimersByTimeAsync(500);
+  await client.session();
+  const passwords = peer.connections.map(({ packets: [connect] }) =>
+    connect?.cmd === 'connect' ? new TextDecoder().decode(connect.password) : undefined,
+  );
+  expect(passwords).toEqual(['token 1', 'token 2']);
+  await client.disconnect();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test.each([
+  ['a RangeError', new RangeError('no token')],
+  ['a fatal MqttError', new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'no token')],
+])('retries after create rejected with %s and counts the attempt', async (_name, error) => {
+  const peer = broker();
+  const { client, events } = preparing(peer.transport, async () => Promise.reject(error), { maxAttempts: 2 });
+  const session = client.session().catch((reason: unknown) => reason);
+  await vi.advanceTimersByTimeAsync(500);
+  await expect(session).resolves.toBe(error);
+  expect(events).toEqual([
+    { kind: 'retrying', attempt: 2, delayMs: 500, error },
+    { kind: 'stopped', reason: 'exhausted', error },
+  ]);
+  expect(peer.connections).toHaveLength(0);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('a rejected create sends no CONNECT, so the client still knows its subscriptions', async () => {
+  const peer = broker({ sessionPresent: (connection) => connection > 1 });
+  let count = 0;
+  const { client, events } = preparing(
+    peer.transport,
+    async () => (++count === 2 ? Promise.reject(new Error('no token')) : Promise.resolve('token')),
+    { resume: true, subscriptions: [{ topic: 'sensor/+' }] },
+    { sessionExpiryInterval: 60 },
+  );
+  await client.session();
+  peer.connections[0]?.end();
+  await vi.advanceTimersByTimeAsync(5000);
+  await client.session();
+  expect(events.map(({ kind }) => kind)).toEqual(['connected', 'retrying', 'retrying', 'connected']);
+  expect(events.at(-1)).toMatchObject({ resumed: true, subscriptions: [] });
+  expect(peer.received(1).commands).toEqual(['connect']);
+  await client.disconnect();
+});
+
+test('aborts and retries when the promise of create outlives createTimeoutMs', async () => {
+  const peer = broker();
+  const first = Promise.withResolvers<string>();
+  const signals: AbortSignal[] = [];
+  const { client, events } = preparing(
+    peer.transport,
+    async (signal) => {
+      signals.push(signal);
+      return signals.length === 1 ? first.promise : Promise.resolve('token');
+    },
+    { createTimeoutMs: 2000 },
+  );
+  await vi.advanceTimersByTimeAsync(1999);
+  expect(signals[0]?.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(signals[0]?.reason).toMatchObject({ code: 'ERR_MQTT_TIMEOUT' });
+  expect(events).toMatchObject([{ kind: 'retrying', attempt: 2, error: { code: 'ERR_MQTT_TIMEOUT' } }]);
+  // This result comes too late, so its factory never connects.
+  first.resolve('late');
+  await vi.advanceTimersByTimeAsync(500);
+  await client.session();
+  expect(peer.connections).toHaveLength(1);
+  await client.disconnect();
+});
+
+test('a create that rejects because its signal aborted reports the timeout', async () => {
+  const { client, events } = preparing(
+    broker().transport,
+    async (signal) => {
+      const canceled = Promise.withResolvers<string>();
+      signal.addEventListener('abort', () => {
+        canceled.reject(new Error('request canceled'));
+      });
+      return canceled.promise;
+    },
+    { createTimeoutMs: 10 },
+  );
+  await vi.advanceTimersByTimeAsync(10);
+  expect(events).toMatchObject([{ kind: 'retrying', error: { code: 'ERR_MQTT_TIMEOUT' } }]);
+  await client.disconnect();
+});
+
+test('an asynchronous create can stop the client before it returns', async () => {
+  const peer = broker();
+  const controller = new AbortController();
+  const reason = new Error('signed out');
+  const { client, events } = preparing(
+    peer.transport,
+    async () => {
+      controller.abort(reason);
+      return new Promise<string>(() => {});
+    },
+    {},
+    { signal: controller.signal },
+  );
+  await expect(client.session()).rejects.toBe(reason);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(peer.connections).toHaveLength(0);
+  expect(events).toEqual([{ kind: 'stopped', reason: 'aborted', error: reason }]);
+});
+
+test('a factory that arrives when its signal aborts opens no connection', async () => {
+  const peer = broker({ sessionPresent: (connection) => connection > 1 });
+  let count = 0;
+  const { client, events } = preparing(
+    peer.transport,
+    async (signal) => {
+      if (++count !== 2) return 'token';
+      const late = Promise.withResolvers<string>();
+      signal.addEventListener('abort', () => {
+        late.resolve('late');
+      });
+      return late.promise;
+    },
+    { resume: true, createTimeoutMs: 10, subscriptions: [{ topic: 'sensor/+' }] },
+    { sessionExpiryInterval: 60 },
+  );
+  await client.session();
+  peer.connections[0]?.end();
+  await vi.advanceTimersByTimeAsync(5000);
+  await client.session();
+  expect(events.map(({ kind }) => kind)).toEqual(['connected', 'retrying', 'retrying', 'connected']);
+  expect(peer.connections).toHaveLength(2);
+  expect(peer.received(1).commands).toEqual(['connect']);
+  await client.disconnect();
+});
+
+test('an abort listener that fulfills with a factory in the same turn opens no connection', async () => {
+  const peer = broker();
+  let opened = 0;
+  const client = createReconnectingClient(
+    async (options) =>
+      new Promise<ClientFactory>((resolve) => {
+        options.signal.addEventListener('abort', () => {
+          resolve({
+            async connect() {
+              opened++;
+              return createTransportClient(peer.transport, options).connect();
+            },
+          });
+        });
+      }),
+    { clientId: 'reconnect' },
+    { createTimeoutMs: 10, maxAttempts: 1 },
+  );
+  const session = client.session().catch((error: unknown) => error);
+  await vi.advanceTimersByTimeAsync(10);
+  await expect(session).resolves.toMatchObject({ code: 'ERR_MQTT_TIMEOUT' });
+  expect(opened).toBe(0);
+});
+
+test.each([
+  ['the timeout', 'ERR_MQTT_TIMEOUT'],
+  ['disconnect', 'ERR_MQTT_CLOSING'],
+])('a listener that stops the abort event does not keep the client from %s', async (how, code) => {
+  const { client, events } = preparing(
+    broker().transport,
+    async (signal) => {
+      signal.addEventListener('abort', (event) => {
+        event.stopImmediatePropagation();
+      });
+      return new Promise<string>(() => {});
+    },
+    { createTimeoutMs: 1000, maxAttempts: 1 },
+  );
+  const session = client.session().catch((error: unknown) => error);
+  await vi.advanceTimersByTimeAsync(0);
+  if (how === 'disconnect') await client.disconnect();
+  else await vi.advanceTimersByTimeAsync(1000);
+  await expect(session).resolves.toMatchObject({ code });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(events.map(({ kind }) => kind)).toEqual(['stopped']);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+test('a synchronous create connects in the same turn', async () => {
+  const { transport } = broker();
+  const order: string[] = [];
+  const client = createReconnectingClient(
+    (options: ReadonlyDeep<ByteClientOptions>) => {
+      const factory = createTransportClient(transport, options);
+      queueMicrotask(() => {
+        order.push('microtask');
+      });
+      return {
+        then: undefined,
+        async connect() {
+          order.push('connect');
+          return factory.connect();
+        },
+      };
+    },
+    { clientId: 'reconnect' },
+  );
+  await client.session();
+  expect(order).toEqual(['connect', 'microtask']);
+  await client.disconnect();
+});
+
+test('waits for a promise of another realm', async () => {
+  const { transport } = broker();
+  const events: ReconnectEvent[] = [];
+  const client = createReconnectingClient(
+    (options) => {
+      const created = Promise.resolve(createTransportClient(transport, options));
+      return {
+        then: created.then.bind(created),
+        catch: created.catch.bind(created),
+        finally: created.finally.bind(created),
+        [Symbol.toStringTag]: 'Promise',
+      };
+    },
+    { clientId: 'reconnect' },
+    {
+      onReconnect(event) {
+        events.push(event);
+      },
+    },
+  );
+  await client.session();
+  expect(events.map(({ kind }) => kind)).toEqual(['connected']);
+  await client.disconnect();
+});
+
+test.each([
+  ['disconnect', { code: 'ERR_MQTT_CLOSING' }],
+  ['abort', { message: 'shutdown' }],
+])('a client that stops by %s while create is pending opens no connection', async (how, error) => {
+  const peer = broker();
+  const credentials = Promise.withResolvers<string>();
+  const controller = new AbortController();
+  const signals: AbortSignal[] = [];
+  const { client, events } = preparing(
+    peer.transport,
+    async (signal) => {
+      signals.push(signal);
+      return credentials.promise;
+    },
+    {},
+    { signal: controller.signal },
+  );
+  const session = client.session().catch((error: unknown) => error);
+  await vi.advanceTimersByTimeAsync(0);
+  if (how === 'abort') controller.abort(new Error('shutdown'));
+  else await client.disconnect();
+  await expect(session).resolves.toMatchObject(error);
+  expect(signals.map(({ aborted }) => aborted)).toEqual([true]);
+  credentials.resolve('late');
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(peer.connections).toHaveLength(0);
+  expect(events.map(({ kind }) => kind)).toEqual(['stopped']);
+  expect(vi.getTimerCount()).toBe(0);
+});

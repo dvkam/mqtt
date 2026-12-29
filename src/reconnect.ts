@@ -3,6 +3,7 @@ import { notifyObserver } from './diagnostics.js';
 import { checkConnectionSignal } from './util/signal.js';
 import { validateTopic } from './util/validateTopic.js';
 import { MqttError, transportFailure, type MqttErrorCode } from './mqttError.js';
+import { resolveConnectTimeout } from './timeout.js';
 import type {
   ClientFactory,
   ClientSession,
@@ -203,9 +204,9 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
    * The subscriptions the session is to hold. After a CONNACK the client sends one SUBSCRIBE for each, unless it knows
    * that the session already holds them. It knows that once a `connected` event has listed a SUBACK, also a refused
    * one, or an `ERR_MQTT_INVALID_ARGUMENT` error for every entry. It no longer knows after a CONNACK with Session
-   * Present false, and after an attempt that ended without a `connected` event unless a refused CONNACK ended it. A
-   * SUBSCRIBE for a subscription that the session holds replaces it, and the broker sends the retained messages that
-   * match the filter again.
+   * Present false, and after an attempt that ended without a `connected` event. An attempt that ended with a refused
+   * CONNACK, or before `create` supplied a factory, changes nothing. A SUBSCRIBE for a subscription that the session
+   * holds replaces it, and the broker sends the retained messages that match the filter again.
    */
   readonly subscriptions?: readonly SubscriptionIntent<Bytes>[];
   /**
@@ -236,6 +237,11 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
    * number of 0 or more. Defaults to `maxDelayMs`.
    */
   readonly stableAfterMs?: number;
+  /**
+   * How long the client waits for a promise that `create` returned, in milliseconds. An integer from 1 to 2,147,483,647.
+   * Defaults to 30,000. After that the client aborts the `signal` of the attempt and retries.
+   */
+  readonly createTimeoutMs?: number;
   /** A source of numbers in [0, 1) for the jitter. Defaults to `Math.random`. */
   readonly random?: () => number;
   /** Receives every `connected`, `retrying` and `stopped` event. A thrown error or a rejection is ignored. */
@@ -368,18 +374,70 @@ function waiter<Bytes extends Uint8Array>(): Waiter<Bytes> {
   return { promise, resolve, reject };
 }
 
+/** A promise of another realm, such as one of node:fs inside a Jest test, is no instance of this Promise. */
+function isPromise<Value extends object>(value: Readonly<Value | Promise<Value>>): value is Promise<Value> {
+  return 'then' in value && typeof value.then === 'function';
+}
+
+/** Wait for `pending`, which does not have to observe `signal`. The deadline aborts `controller`, and so `signal`. */
+async function beforeDeadline<Value>(
+  pending: Readonly<Promise<Value>>,
+  signal: AbortSignal,
+  controller: Readonly<AbortController>,
+  timeoutMs: number,
+): Promise<Value> {
+  const aborted = Promise.withResolvers<never>();
+  const abort = (): void => {
+    aborted.reject(signal.reason);
+  };
+  // A listener of `create` can stop the event of its own signal, so this one listens to another.
+  const observed = AbortSignal.any([signal]);
+  // `create` can stop the client before it returns its promise.
+  if (observed.aborted) abort();
+  else observed.addEventListener('abort', abort, { once: true });
+  const deadline = setTimeout(() => {
+    controller.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT client factory timed out'));
+  }, timeoutMs);
+  try {
+    const value = await Promise.race([pending, aborted.promise]);
+    // A listener of `create` can fulfill its promise when the signal aborts, before the abort rejects.
+    signal.throwIfAborted();
+    return value;
+  } catch (error) {
+    // The rejection of a canceled request can arrive first, and its error may not name the cause.
+    throw signal.aborted ? signal.reason : error;
+  } finally {
+    clearTimeout(deadline);
+    observed.removeEventListener('abort', abort);
+  }
+}
+
+interface Attempt {
+  readonly signal: AbortSignal;
+  readonly onSessionEnd: SessionEndObserver;
+}
+
 // Each attempt replaces the signal and observer. A resumed session can also replace the identifier, Clean Start and
 // session state. A factory must accept those values even if the caller supplied a narrower type.
-type AttemptOptions<Options> = {
+type ReplacedOptions<Options> = {
   [Key in keyof Options]:
     | Options[Key]
     | (Key extends 'signal' | 'onSessionEnd' | 'clientId' | 'cleanStart' | 'sessionState' ? Required<Reconnectable>[Key] : never);
 };
 
+/** The same fields in one object type. A union keeps its members, and the editor shows the fields of the options. */
+type Fields<Type> = { [Key in keyof Type]: Type[Key] };
+
+// Every attempt has a signal, so `create` can cancel a request for credentials.
+type AttemptOptions<Options> = Fields<ReplacedOptions<Options> & Attempt>;
+
 /**
  * Keep a connection to the broker. `create` builds a fresh one-shot factory for each attempt. For a custom transport
  * with `mqtt/portable`, use `(options: ByteClientOptions) => createTransportClient(transport, options)` so TypeScript
  * can infer the message type of an inline handler.
+ *
+ * `create` can return a promise, for example to fetch a new password or a signed URL for each attempt. The client retries
+ * after a rejection of that promise, whatever the error is. An error that `create` throws synchronously stops the client.
  *
  * After a CONNACK, the client makes `subscriptions` unless it knows that the session already holds them. A QoS 1 or
  * QoS 2 publication that was in flight when a session ended is reported in the next `connected` event. A session
@@ -388,7 +446,7 @@ type AttemptOptions<Options> = {
  * invalid, or when `resume` is set and `options` has no `sessionExpiryInterval` from 1 to 4,294,967,295.
  */
 export function createReconnectingClient<Options extends Reconnectable & InlineOptions, Bytes extends Uint8Array = Uint8Array>(
-  create: (options: AttemptOptions<Options>) => ClientFactory<Bytes>,
+  create: (options: AttemptOptions<Options>) => ClientFactory<Bytes> | Promise<ClientFactory<Bytes>>,
   options: Options,
   reconnect: Readonly<ReconnectOptions<Bytes>> = {},
 ): ReconnectingClient<Bytes> {
@@ -404,6 +462,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
   // The types exclude the values that some of these checks catch, but a JavaScript caller can pass them.
   if (typeof maxAttempts !== 'number' || !(maxAttempts >= 0)) throw invalid('maxAttempts must be a number of 0 or more');
   const stableAfterMs = milliseconds(reconnect.stableAfterMs, maxDelayMs, 'stableAfterMs');
+  const createTimeoutMs = resolveConnectTimeout(reconnect.createTimeoutMs);
   if (typeof random !== 'function') throw invalid('random must be a function');
   if (onReconnect !== undefined && typeof onReconnect !== 'function') throw invalid('onReconnect must be a function');
   if (typeof resume !== 'boolean') throw invalid('resume must be a boolean');
@@ -501,7 +560,8 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     );
   }
 
-  const ended = (event: SessionEnd): void => {
+  /** `unsent` says that the attempt ended before it had a factory, so its error says nothing about the broker. */
+  const ended = (event: SessionEnd, unsent: boolean): void => {
     if (stopped()) {
       current = undefined;
       return;
@@ -516,7 +576,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     }
     if (userSignal?.aborted === true) return;
     const { error } = event;
-    const reason = stopReason(error);
+    const reason = unsent ? undefined : stopReason(error);
     if (reason !== undefined) {
       stop(reason, error);
       return;
@@ -568,15 +628,16 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     const known = subscribed;
     subscribed = false;
     const thisAttempt = { accepted: false, ended: false };
-    const end = (event: SessionEnd): void => {
+    const end = (event: SessionEnd, unsent = false): void => {
       if (thisAttempt.ended) return;
       thisAttempt.ended = true;
       sessionState = factory?.sessionState ?? sessionState;
       // A refused CONNACK is the exception. The broker processes Clean Start only for a CONNECT that it accepts (MQTT 5
       // section 3.1.4), so it started no session and the client still knows what it knew. Once connect() resolved, the
       // broker accepted the CONNECT, and an error that then looks like a refused CONNACK comes from the application.
-      if (!thisAttempt.accepted && event.kind === 'error' && refusedConnack(event.error)) subscribed = known;
-      ended(event);
+      // An attempt without a factory sent no CONNECT either.
+      if (unsent || (!thisAttempt.accepted && event.kind === 'error' && refusedConnack(event.error))) subscribed = known;
+      ended(event, unsent);
     };
     const superseded = (): boolean => thisAttempt.ended || stopped();
     const controller = new AbortController();
@@ -589,7 +650,8 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       await userEnd?.(event);
     };
     let stored: readonly UncertainPublication[] = [];
-    let attemptOptions: AttemptOptions<Options> = { ...options, onSessionEnd, signal };
+    const replaced: Options & Attempt = { ...options, onSessionEnd, signal };
+    let attemptOptions: AttemptOptions<Options> = replaced;
     // A getter in the options can stop the client. Its stopped event is out, so a reset could no longer report anything.
     if (stopped()) return;
     if (shared !== undefined) {
@@ -607,13 +669,22 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
         attemptOptions = { ...attemptOptions, clientId: assignedClientId };
     }
     let factory: ClientFactory<Bytes> | undefined;
+    let created: ClientFactory<Bytes> | Promise<ClientFactory<Bytes>>;
     try {
-      factory = create(attemptOptions);
+      created = create(attemptOptions);
     } catch (error) {
       stop('fatal', transportFailure(error, 'MQTT client factory failed'));
       return;
     }
     void (async () => {
+      try {
+        factory = isPromise(created) ? await beforeDeadline(created, signal, controller, createTimeoutMs) : created;
+      } catch (error) {
+        end({ kind: 'error', error: transportFailure(error, 'MQTT client factory failed') }, true);
+        return;
+      }
+      // The client can stop before the promise fulfills. Then this factory must not open a connection.
+      if (superseded()) return;
       let session: Readonly<ClientSession<Bytes>>;
       try {
         session = await factory.connect();

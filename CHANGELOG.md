@@ -27,6 +27,7 @@ Nothing is on npm yet. The first release will contain the following.
 - Until the client writes DISCONNECT it still acknowledges completed deliveries and answers QoS 2 exchanges. Calling `disconnect()` stops new deliveries and does not wait for running handlers.
 - A protocol error during the drain replaces the requested DISCONNECT reason with the error code. Before CONNACK the client tries to report the error without delaying the rejection of `connect()`.
 - Over WebSocket, the packets of one turn share a message of up to 16 KiB. A broker that accepts only one packet for each message does not follow MQTT 5.
+- `create` in `createReconnectingClient` can return a promise, for example to fetch a new token or a signed URL for each attempt. The options it gets always have a `signal`. `createTimeoutMs` limits the wait.
 - Automatic Keep Alive, reconnecting with restored subscriptions, and resuming an MQTT session within one process.
 - `createReconnectingClient` now retries temporary failures indefinitely by default, including before the first connection. Set `maxAttempts: 10` to keep the previous limit.
 - When the broker or the client sets a positive effective Session Expiry Interval, the client keeps unfinished exchanges in memory. The factory, session and reconnecting client expose `sessionState` for a [manual resume](docs/reconnect.md#keep-the-state-for-a-manual-resume).

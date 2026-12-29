@@ -49,6 +49,30 @@ The client passes the options to the factory on every attempt. It replaces `onSe
 
 A custom factory must accept the values that the client supplies on each attempt. For example, take an ordinary `AbortSignal` even if your original signal has extra fields. With `resume`, the client can also replace `clientId`, `cleanStart` and `sessionState`. A factory that requires `cleanStart: true` cannot resume a session.
 
+## Fresh credentials for each attempt
+
+A token or a signed URL can expire while the client waits for the network. Return a promise from the first argument to fetch a new one before each connection.
+
+```ts
+import { createReconnectingClient, createTcpClient } from 'mqtt';
+
+declare function readToken(signal: AbortSignal): Promise<string>;
+
+const client = createReconnectingClient(
+  async (options) => createTcpClient({ ...options, password: await readToken(options.signal) }),
+  { host: 'broker.example', port: 8883, tls: {}, clientId: 'sensor-7', username: 'sensor-7' },
+  { subscriptions: [{ topic: 'commands/sensor-7/#', qos: 1 }] },
+);
+```
+
+In a browser, return `createBrowserClient({ ...options, url: await signUrl(options.signal) })` in the same way. Pass on all the other options, because the client sets some of them for each attempt.
+
+The `signal` aborts when the client stops during the attempt and when the promise takes longer than `createTimeoutMs`, 30 seconds by default. Hand it to `fetch` or your token library so that the request ends too. A result that arrives later is ignored and opens no connection.
+
+If the promise rejects, the client retries with the [usual delays](#retries), whatever the error is, and the attempt counts toward `maxAttempts`. The `retrying` event has the error. A mistake in your own function also rejects the promise, so log that event. Call `client.disconnect()` when retrying makes no sense, for example after the user signed out. When the broker refuses the credentials in CONNACK, the client stops as [the table](#retries) says.
+
+To renew a token without a new connection, use [enhanced authentication](authentication.md#renew-a-token-on-an-existing-connection) if your broker supports it.
+
 ## Try a reconnect
 
 Start the [local broker](running-the-sample.md). Save this as `reconnect.mjs` in the ESM project where you installed the tarball and run `node reconnect.mjs`. When it prints `Subscribed on connection 1`, stop the broker and start it again with the same configuration. The client prints `Retrying after` and the error code at least once, then `Subscribed on connection 2` and disconnects.
@@ -95,7 +119,7 @@ Without `resume`, every attempt sends the factory's `cleanStart` flag, which def
 
 The client knows that the session holds the subscriptions once a `connected` event has listed a settled outcome for each of them. A SUBACK settles a subscription, and so does a refused SUBACK, because the broker has given its answer. `ERR_MQTT_INVALID_ARGUMENT` settles it too. The client raises that error from its own options before it writes a SUBSCRIBE, for example for a QoS 1 subscription without a handler or for a `$share/` filter on a transport without shared subscriptions, and it would raise it again on every connection. It also raises the error for a wildcard or `$share/` filter after a CONNACK that says the broker does not support it, which counts as the broker's answer. `ERR_MQTT_CAPACITY` does not settle a subscription, because the next connection can have another Maximum Packet Size.
 
-After a resumed connection the client therefore usually sends no SUBSCRIBE. It subscribes again when it can no longer be sure that the broker has the subscriptions. That is the case after a CONNACK with Session Present false, after a session that ends before its `connected` event, and after an attempt that fails before a CONNACK arrives. The CONNECT of such an attempt may have started a new broker session whose CONNACK the client never read. The client cannot tell that from a connection that never opened, such as a refused TCP connection, so it subscribes again after both. A refused CONNACK changes nothing. Section 3.1.4 of MQTT 5 has the broker process Clean Start only for a CONNECT that it accepted, so a refused CONNECT starts no session. The client takes an attempt for refused when it ends before `connect()` resolves with a fatal `ERR_MQTT_REFUSED` error that has no `cause`, so an error with those properties that a message handler or the factory from `create` throws at that point counts as a refused CONNACK too. While the client knows, it sends no SUBSCRIBE after a CONNACK with Session Present true, and the event's `subscriptions` is empty.
+After a resumed connection the client therefore usually sends no SUBSCRIBE. It subscribes again when it can no longer be sure that the broker has the subscriptions. That is the case after a CONNACK with Session Present false, after a session that ends before its `connected` event, and after an attempt that fails before a CONNACK arrives. The CONNECT of such an attempt may have started a new broker session whose CONNACK the client never read. The client cannot tell that from a connection that never opened, such as a refused TCP connection, so it subscribes again after both. An attempt whose `create` promise rejected or timed out sent no CONNECT and changes nothing. A refused CONNACK changes nothing. Section 3.1.4 of MQTT 5 has the broker process Clean Start only for a CONNECT that it accepted, so a refused CONNECT starts no session. The client takes an attempt for refused when it ends before `connect()` resolves with a fatal `ERR_MQTT_REFUSED` error that has no `cause`, so an error with those properties that a message handler or the factory from `create` throws at that point counts as a refused CONNACK too. While the client knows, it sends no SUBSCRIBE after a CONNACK with Session Present true, and the event's `subscriptions` is empty.
 
 In every other case the client subscribes, on a resumed session too. Examples are a connection that ended before a SUBACK arrived, a resume that follows a failed attempt, and a new process that continues the session an earlier process left at the broker with its [session file](session-file.md). The client then makes all the `subscriptions`, and the event lists an outcome for each. So `resumed: true` does not mean that the event has no outcome to check. Its `subscriptions` can hold a refused SUBACK or another error then.
 
@@ -277,7 +301,8 @@ The count includes failed connection attempts and sessions that end before `stab
 | Any other broker DISCONNECT | Retry |
 | Any other `MqttError` code, such as `ERR_MQTT_PROTOCOL`, `ERR_MQTT_INVALID_ARGUMENT` or `ERR_MQTT_SESSION_MISSING` | Stop with reason `fatal` |
 | A `RangeError`, such as the one of Node for a port above 65,535 | Stop with reason `fatal` |
-| Any error thrown by `create` | Stop with reason `fatal` |
+| Any error that `create` throws before it returns | Stop with reason `fatal` |
+| Any rejection of a promise that `create` returned, or no result within `createTimeoutMs` | Retry |
 | `maxAttempts` attempts since the last stable session | Stop with reason `exhausted` |
 | `client.disconnect()` or `disconnect()` on the session | Stop with reason `disconnect` |
 | The `signal` in the options aborts | Stop with reason `aborted` |
