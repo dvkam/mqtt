@@ -101,8 +101,8 @@ const entries = [
     source: 'export {createTcpClient} from "durable-mqtt";',
     module: 'tcpClient.js',
     node: true,
-    minifiedLimit: 113_150,
-    gzipLimit: 32_225,
+    minifiedLimit: 113_700,
+    gzipLimit: 32_450,
   },
 ];
 

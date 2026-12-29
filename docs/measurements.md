@@ -26,6 +26,7 @@ Keep workload, environment, tool versions, individual observations, summary and 
 | Mixed traffic preview                  | [Six observations](baseline/mixed-traffic-probe.md) and [method](mixed-traffic-probe.md)                  | QoS 0 bursts, capacity rejection, ping, subscriptions, delayed echoes and same-process metrics       |
 | Property decoding | [Three runs before and after](property-decoding.md#measurements) | Node decode throughput for packets with and without properties; no allocation or browser measurement |
 | Parallel delivery | [Slow handlers and control packets](#parallel-delivery) | QoS 1 deliveries with one or four handlers, and the QoS 0 mixed traffic probe |
+| Bursts over TCP and TLS | [One write for the packets of one turn](#one-write-for-the-packets-of-one-turn) | Instructions for each publish at two payload sizes |
 | Reading and writing over TCP | [One read buffer and one promise for each write](#one-read-buffer-and-one-promise-for-each-write) | Instructions for each message and memory for each connection |
 | Joined acknowledgments | [QoS 1 messages that arrive in bursts](#joined-acknowledgments) | Rate, CPU time and instructions for each received message, with MQTT.js |
 | Inbound receive window | [Receive Maximum over a 20 ms link](#inbound-receive-window) | QoS 1 and QoS 2 delivery rate for five values, with MQTT.js at the same values |
@@ -502,6 +503,25 @@ The packed client of `7f0532a` and the client with both changes ran on an i7-750
 The QoS 0 ranges overlap. These publishes bring no answer to read, and the second promise is a small part of their cost.
 
 A process that opened 1,000 connections and published once on each grew by 49.1 KiB for each connection before (39.7 to 49.8) and by 52.8 KiB after (52.7 to 53.0). A first version with a buffer of 64 KiB for every connection grew by 92.0 KiB, so the client starts with the small one.
+
+### One write for the packets of one turn
+
+On 29 December 2026 the TCP and TLS clients started to [join the packets of one turn](design-decisions.md#several-packets-in-one-websocket-message) themselves. The first packet still leaves at once. Before, the TCP client corked the socket for the rest, so Node kept an object and a callback for each packet and passed a list of buffers to `writev`. The TLS client passed each packet to Node on its own. Now the rest of the turn is one buffer with one callback. PUBLISH frames from 65 to 1,024 bytes [lie next to each other in memory](#storage-for-outgoing-tcp-frames), so one view covers them without a copy. Other packets are copied together, up to 16 KiB in one write.
+
+The packed client before and after the change ran on an i7-7500U with Node 26.13.0 against a loopback peer in another process. `perf stat` counted the instructions of the client process at two message counts. The difference divided by the added messages leaves out the start. The TCP cells are medians of three runs in alternating order with the range, and the TLS cells are the means of two. The peers and the counter scripts are outside the repository.
+
+| Transport | Payload bytes | Burst | QoS | Instructions per publish before | After | Change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| TCP | 64 | 32 | 0 | 10,886 (10,729 to 11,009) | 10,299 (9,915 to 10,343) | -5.4% |
+| TCP | 64 | 32 | 1 | 16,716 (16,480 to 17,128) | 15,761 (15,669 to 16,141) | -5.7% |
+| TCP | 16 | 32 | 0 | 13,526 (13,414 to 13,661) | 9,484 (9,401 to 9,573) | -29.9% |
+| TCP | 16 | 32 | 1 | 19,233 (18,985 to 26,835) | 15,539 (15,472 to 15,595) | -19.2% |
+| TCP | 64 | 4 | 1 | 34,875 (34,638 to 35,159) | 34,105 (33,374 to 34,442) | -2.2% |
+| TCP | 64 | 1 | 1 | 60,489 (58,854 to 60,667) | 59,985 (59,833 to 60,312) | -0.8% |
+| TLS | 64 | 32 | 0 | 12,083 (11,898 to 12,268) | 11,199 (10,882 to 11,515) | -7.3% |
+| TLS | 64 | 32 | 1 | 25,318 (24,857 to 25,779) | 20,804 (20,687 to 20,922) | -17.8% |
+
+Small messages gain the most. V8 keeps an array of up to 64 bytes in its own heap, and Node needs memory outside of it for each buffer that it writes. This run did not measure that step on its own. The ranges for bursts of four and for single messages overlap.
 
 ### Forwarded and async promises
 
