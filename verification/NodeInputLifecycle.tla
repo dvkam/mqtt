@@ -1,13 +1,16 @@
 --------------------------- MODULE NodeInputLifecycle ---------------------------
-\* Rule: The packet input keeps its first terminal cause, stops the framer when it retires, reports a truncation
-\* when the peer ends inside a packet, replays its cause to a listener that registers late, and never reports its
-\* internal detach reason.
+\* Rule: The packet input keeps its first terminal cause and stops the framer when it retires. When the peer ends
+\* inside a packet it reports a truncation. An abort or an error inside a packet keeps its own cause. The input
+\* replays its cause to a listener that registers late, and never reports its internal detach reason.
 \* Source: src/packetInput.ts (PacketInput, listen, push, retire, remoteEnd, detachCore, notify)
 \* Source: src/packetFramer.ts (PacketFramer, finish, stop)
-\* Tests: test/node-packet-input.test.ts
+\* Source: src/browserClient.ts (openBrowserSocket, nativeClosed)
+\* Source: src/transportCore.ts (connectOverBytes, abort)
+\* Tests: test/node-packet-input.test.ts, test/browser-eof.test.ts
 \* Mapping: Begin and Boundary are the framer entering and leaving a partial packet. Register is listen. Retire is
-\* retire. RemoteEnd is remoteEnd. DetachCore is detachCore. UnlistenInput is the function that listen returns. The
-\* expected faults add RepeatEnd, ReplaceCause and LateRead.
+\* retire. RemoteEnd is remoteEnd, which nativeClosed of the browser client reaches through inbound.end. DetachCore is
+\* detachCore. UnlistenInput is the function that listen returns. The expected faults add RepeatEnd, ReplaceCause and
+\* LateRead.
 \* Not modeled: Packet contents, the protocol error path, which ParserAckNotice covers, and teardown in the
 \* transport core.
 \* The name predates the shared byte core. The browser client uses the same class.
@@ -33,9 +36,10 @@ Register == /\ ~everRegistered /\ owner # "core" /\ registered' = TRUE /\ everRe
             /\ UNCHANGED <<owner, kind, partial, remotePartial, reason, firstReason,
                            decoderStopped, finishes, lateRead, unownedNotification>>
 Retire(cause) == /\ owner = "open" /\ owner' = "input" /\ kind' = cause
-                 /\ reason' = "original" /\ firstReason' = "original"
+                 /\ reason' = IF partial /\ Fault = "replace" THEN "truncation" ELSE "original"
+                 /\ firstReason' = reason'
                  /\ decoderStopped' = (Fault # "stop") /\ notified' = registered
-                 /\ notifiedReason' = IF registered THEN "original" ELSE "none"
+                 /\ notifiedReason' = IF registered THEN reason' ELSE "none"
                  /\ unownedNotification' = (registered /\ Fault = "order")
                  /\ UNCHANGED <<partial, remotePartial, registered, everRegistered, finishes, lateRead>>
 RemoteEnd == /\ owner = "open" /\ owner' = "input" /\ kind' = "remote"
@@ -68,6 +72,7 @@ Next == Begin \/ Boundary \/ Register \/ (\E cause \in {"error", "abort"}: Retir
 Spec == Init /\ [][Next]_vars
 PreserveInputCause == owner = "input" => reason = firstReason
 RemoteTruncation == (owner = "input" /\ kind = "remote") => reason = IF remotePartial THEN "truncation" ELSE "original"
+PreserveOtherCause == (owner = "input" /\ kind \in {"error", "abort"}) => reason = "original"
 FinishAtMostOnce == finishes <= 1
 RetirementStopsDecoder == owner # "open" => decoderStopped
 NoSyntheticLeak == reason # "synthetic" /\ notifiedReason # "synthetic"
