@@ -198,6 +198,8 @@ async function openSocket(
     socket.terminate();
   };
   context.signal.addEventListener('abort', cancel, { once: true });
+  // The caller's agent can abort the attempt before the listener exists.
+  if (context.signal.aborted) cancel();
   try {
     await new Promise<void>((resolve, reject) => {
       const opened = () => {

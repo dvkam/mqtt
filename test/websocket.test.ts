@@ -139,3 +139,32 @@ test('a completed opening leaves no timer and no abort listener behind', async (
     vi.useRealTimers();
   }
 });
+
+test('an abort while the URL is read ends the opening', async () => {
+  const controller = new AbortController();
+  const closed: string[] = [];
+  class StalledSocket extends EventTarget {
+    static readonly CLOSING = 2;
+    readonly readyState = 0;
+    constructor(url: Readonly<{ toString: () => string }>) {
+      super();
+      closed.push(`opened ${url.toString()}`);
+    }
+    close(): void {
+      closed.push('closed');
+    }
+  }
+  vi.stubGlobal('WebSocket', StalledSocket);
+  class AbortingUrl extends URL {
+    override toString(): string {
+      controller.abort();
+      return super.toString();
+    }
+  }
+  try {
+    await expect(openMqttWebSocket(new AbortingUrl('ws://127.0.0.1/'), controller.signal)).rejects.toBe(controller.signal.reason);
+    expect(closed).toEqual(['opened ws://127.0.0.1/', 'closed']);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

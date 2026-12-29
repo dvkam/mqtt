@@ -199,6 +199,7 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
         inner.record(publication, messageId);
         note({ kind: 'record', messageId, publication: copied(publication) });
       },
+      recorded: inner.recorded,
       settle(messageId, reasonCode, resent) {
         inner.settle(messageId, reasonCode, resent);
         note({ kind: 'settle', messageId, reasonCode });

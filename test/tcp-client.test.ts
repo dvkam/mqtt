@@ -441,3 +441,21 @@ test('rejects an unsent QoS 1 publication without retiring a corked TCP session'
     await peer.close();
   }
 });
+
+test('an abort while the options are read closes the socket at once', async () => {
+  const peer = await broker(() => undefined);
+  const controller = new AbortController();
+  const { host, ...options } = peer.options;
+  const client = createTcpClient({
+    ...options,
+    signal: controller.signal,
+    // A server that never answers the TLS handshake keeps the attempt open.
+    tls: {},
+    get host() {
+      controller.abort();
+      return host;
+    },
+  });
+  await expect(client.connect()).rejects.toBe(controller.signal.reason);
+  await peer.close();
+});

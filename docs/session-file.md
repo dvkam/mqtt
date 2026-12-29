@@ -67,9 +67,9 @@ The worker owns one SQLite connection in exclusive locking mode. Use a private d
 | `ERR_MQTT_SESSION_CONFLICT` | Restore the [broker limits or write budget](errors.md) needed by the stored exchanges.                                                                                                                    |
 | `ERR_MQTT_INVALID_ARGUMENT` | Check the identifier, interval, handler and Clean Start requirements. Disconnect before closing the file.                                                                                                 |
 
-A failed commit ends the connection. A reconnecting client stops with reason `fatal` on a store error. A timeout alone does not say whether a commit finished. Close the file and reopen it to read what reached disk.
+A failed commit ends the connection that waits for it. A reconnecting client stops with reason `fatal` on a store error. A timeout alone does not say whether a commit finished. Close the file and reopen it to read what reached disk.
 
-Without `await using`, call `await file.close()`. Closing while a connection uses the file or a reconnecting client holds it for resumption rejects and leaves the file open. Try again after disconnect. Once closing starts, repeated calls return the same promise. It waits for requested commits and worker exit. A closed file cannot serve another connection.
+Without `await using`, call `await file.close()`. Closing while a connection uses the file or a reconnecting client holds it for resumption rejects and leaves the file open. Try again after disconnect. `disconnect()` does not wait for a running message handler. A QoS 2 handler that finishes after its connection ended is still recorded while the file is open. Wait for your handlers before you close the file. Otherwise the message arrives again after a restart. If such a late record cannot be saved, the next commit fails, and `close()` rejects with `ERR_MQTT_SESSION_STORE` after it released the file. Once closing starts, repeated calls return the same promise. It waits for requested commits and worker exit. A closed file cannot serve another connection.
 
 ## Bundling
 

@@ -943,3 +943,98 @@ test('Clean Start until the file holds a session recovers from a lost first CONN
   expect(next.clientId).toBe('client');
   expect(next.firstConnectPending).toBeUndefined();
 });
+
+test.each([1, 2] as const)(
+  'an aborted QoS %s publish sends the bytes of the call after the caller reuses its buffers',
+  async (qos) => {
+    await using file = await openSessionFile(await location());
+    const peer = exchangeBroker({ answer: acknowledge });
+    const session = await createTransportClient(peer.transport, { ...settings, sessionState: file }).connect();
+    const payload = Uint8Array.of(1, 2);
+    const correlationData = Uint8Array.of(3);
+    const controller = new AbortController();
+    const published = session.publish('topic', payload, { qos, correlationData, signal: controller.signal });
+    controller.abort();
+    await expect(published).rejects.toMatchObject({ name: 'AbortError' });
+    payload.fill(9);
+    correlationData.fill(9);
+    await expect.poll(() => file.inFlight).toEqual([]);
+    expect(peer.connection(0).packets[1]).toMatchObject({
+      cmd: 'publish',
+      payload: Uint8Array.of(1, 2),
+      correlationData: Uint8Array.of(3),
+    });
+    await session.disconnect();
+  },
+);
+
+test('a QoS 2 handler that finishes after disconnect is recorded before the file closes', async () => {
+  const path = await location();
+  const handler = Promise.withResolvers<void>();
+  const deliveries: string[] = [];
+  const message = { cmd: 'publish', topic: 'topic', payload: 'once', qos: 2, messageId: 7 } as const;
+  {
+    await using file = await openSessionFile(path);
+    const peer = exchangeBroker({ answer: ({ cmd }) => (cmd === 'connect' ? [message] : undefined) });
+    const session = await createTransportClient(peer.transport, {
+      ...settings,
+      sessionState: file,
+      async onMessage() {
+        deliveries.push('first process');
+        await handler.promise;
+      },
+    }).connect();
+    await expect.poll(() => deliveries).toHaveLength(1);
+    await session.disconnect();
+    handler.resolve();
+    // The file closes at once, before the client saw that the handler settled.
+  }
+  await using file = await openSessionFile(path);
+  const peer = exchangeBroker({
+    connack: () => ({ sessionPresent: true }),
+    answer: ({ cmd }) => (cmd === 'connect' ? [{ ...message, dup: true }] : undefined),
+  });
+  const session = await createTransportClient(peer.transport, {
+    ...settings,
+    sessionState: file,
+    onMessage() {
+      deliveries.push('second process');
+    },
+  }).connect();
+  await expect.poll(() => peer.sent(0)).toContain('pubrec 7');
+  expect(deliveries).toEqual(['first process']);
+  await session.disconnect();
+});
+
+test.each(['after', 'before'] as const)(
+  'close() reports an unsaved delivery of a handler that settles %s the end',
+  async (order) => {
+    const store = await openSessionStore(await location());
+    const { state } = store.binding;
+    const handler = Promise.withResolvers<void>();
+    const message = { cmd: 'publish', topic: 'topic', payload: 'once', qos: 2, messageId: 7 } as const;
+    const peer = exchangeBroker({ answer: ({ cmd }) => (cmd === 'connect' ? [message] : undefined) });
+    const started = Promise.withResolvers<void>();
+    const session = await createTransportClient(peer.transport, {
+      ...settings,
+      sessionState: state,
+      async onMessage() {
+        started.resolve();
+        await handler.promise;
+      },
+    }).connect();
+    await started.promise;
+    if (order === 'before') {
+      handler.resolve();
+      await handler.promise;
+    }
+    const ending = session.disconnect({ drain: false }).catch(() => {});
+    const failure = new MqttError('ERR_MQTT_SESSION_STORE', 'The disk is full');
+    if (order === 'after') await ending;
+    else await Promise.resolve();
+    store.fail(failure);
+    handler.resolve();
+    await ending;
+    await expect(store.binding.state.close()).rejects.toBe(failure);
+  },
+);

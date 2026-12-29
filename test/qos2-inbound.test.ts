@@ -121,6 +121,16 @@ test('a broker Maximum Packet Size of 4 gets the PUBCOMP for an unknown PUBREL w
   await session.disconnect();
 });
 
+test('a broker Maximum Packet Size of 4 also limits the answer to a PUBREL in the chunk of the CONNACK', async () => {
+  const { session, connection } = await receiver({
+    connack: () => ({ maximumPacketSize: 4 }),
+    answer: ({ cmd }) => (cmd === 'connect' ? [{ cmd: 'pubrel', messageId: 9, reasonCode: 0 }] : undefined),
+  });
+  await settle();
+  expect(answers(connection.frames)).toEqual([[0x70, 2, 0, 9]]);
+  await session.disconnect();
+});
+
 test('PUBREC follows the handler, and a duplicate PUBLISH while it runs starts no second delivery', async () => {
   const handler = gate();
   let calls = 0;
