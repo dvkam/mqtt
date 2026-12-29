@@ -1,9 +1,9 @@
 # Reconnecting
 
-Each client factory opens one session. `createReconnectingClient` keeps a connection by building a fresh factory for each attempt. It starts the first attempt by itself, so there is no `connect()` to call. It is exported from `mqtt`, `mqtt/browser` and `mqtt/portable`.
+Each client factory opens one session. `createReconnectingClient` keeps a connection by building a fresh factory for each attempt. It starts the first attempt by itself, so there is no `connect()` to call. It is exported from `durable-mqtt`, `durable-mqtt/browser` and `durable-mqtt/portable`.
 
 ```ts
-import { createReconnectingClient, createTcpClient } from 'mqtt';
+import { createReconnectingClient, createTcpClient } from 'durable-mqtt';
 
 const client = createReconnectingClient(
   createTcpClient,
@@ -28,7 +28,7 @@ Each entry of `subscriptions` can have an `onMessage` [handler of its own](subsc
 The first argument can be `createTcpClient`, `createWebSocketClient`, `createBrowserClient` or a custom factory. For a custom transport, annotate the factory parameter with `ByteClientOptions` so TypeScript can infer the message type of an inline handler.
 
 ```ts
-import { createReconnectingClient, createTransportClient, type ByteClientOptions, type ByteTransport } from 'mqtt/portable';
+import { createReconnectingClient, createTransportClient, type ByteClientOptions, type ByteTransport } from 'durable-mqtt/portable';
 
 declare const transport: ByteTransport;
 const client = createReconnectingClient(
@@ -54,7 +54,7 @@ A custom factory must accept the values that the client supplies on each attempt
 A token or a signed URL can expire while the client waits for the network. Return a promise from the first argument to fetch a new one before each connection.
 
 ```ts
-import { createReconnectingClient, createTcpClient } from 'mqtt';
+import { createReconnectingClient, createTcpClient } from 'durable-mqtt';
 
 declare function readToken(signal: AbortSignal): Promise<string>;
 
@@ -80,7 +80,7 @@ Start the [local broker](running-the-sample.md). Save this as `reconnect.mjs` in
 The client retries temporary failures without limit, even if the first connection fails. If you see `Retrying after ECONNREFUSED`, check that the broker is listening on port 1883. Press Ctrl+C to stop the example. In an application, set `maxAttempts` beside `subscriptions` to [limit attempts](#retries) or pass an `AbortSignal` as `signal` beside `host` and abort it to stop the client.
 
 ```js
-import { createReconnectingClient, createTcpClient } from 'mqtt';
+import { createReconnectingClient, createTcpClient } from 'durable-mqtt';
 
 const restored = Promise.withResolvers();
 const client = createReconnectingClient(
@@ -148,7 +148,7 @@ To be sure that a message arrives, keep it in the application until its `publish
 Set `resume: true` and a `sessionExpiryInterval` of at least 1 second in the factory options to keep one MQTT session across connections.
 
 ```ts
-import { createReconnectingClient, createTcpClient } from 'mqtt';
+import { createReconnectingClient, createTcpClient } from 'durable-mqtt';
 
 const client = createReconnectingClient(
   createTcpClient,
@@ -193,7 +193,7 @@ An [outbox](outbox.md#connect-the-sender) owns its queued and linked publication
 Publish an entry again if a repeated message does no harm:
 
 ```ts
-import { createReconnectingClient, createTcpClient } from 'mqtt';
+import { createReconnectingClient, createTcpClient } from 'durable-mqtt';
 
 const client = createReconnectingClient(
   createTcpClient,
@@ -231,7 +231,7 @@ When the effective Session Expiry Interval is positive, the client keeps the ses
 Keep the factory or its `sessionState`. The factory and the connected session expose the same object. It remains available on the factory if the connection ends after the client accepts CONNACK but before `connect()` resolves. A refused CONNACK gives the factory no state.
 
 ```ts
-import { createTcpClient } from 'mqtt';
+import { createTcpClient } from 'durable-mqtt';
 
 const options = { host: 'broker.example', sessionExpiryInterval: 600 };
 const factory = createTcpClient({ ...options, clientId: '' });
@@ -324,7 +324,7 @@ In Node, the retry timer keeps the process alive until the client connects or st
 `client.status()` tells what the client does right now. The events tell only what changed. Use it for a health check, a log line on a timer or a debug view.
 
 ```ts
-import { createReconnectingClient, createTcpClient } from 'mqtt';
+import { createReconnectingClient, createTcpClient } from 'durable-mqtt';
 
 const client = createReconnectingClient(createTcpClient, { host: 'localhost', clientId: 'sensor-7' });
 
@@ -366,7 +366,7 @@ During an outage, limit how many readings the application keeps while it waits f
 This gateway allows up to 4,096 waiting readings and waits at most 1 second between attempts.
 
 ```ts
-import { createReconnectingClient, createTcpClient } from 'mqtt';
+import { createReconnectingClient, createTcpClient } from 'durable-mqtt';
 
 const client = createReconnectingClient(
   createTcpClient,

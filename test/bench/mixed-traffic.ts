@@ -7,10 +7,10 @@ import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { runMixedTrafficProbe } from '../experiments/mixed-traffic.ts';
 import { observeProbe } from '../experiments/mixed-traffic-metrics.ts';
-import { createTcpClient, isMqttError } from 'mqtt';
-import { createWebSocketClient } from 'mqtt/ws';
+import { createTcpClient, isMqttError } from 'durable-mqtt';
+import { createWebSocketClient } from 'durable-mqtt/ws';
 
-const packageUrl = new URL('../package.json', import.meta.resolve('mqtt'));
+const packageUrl = new URL('../package.json', import.meta.resolve('durable-mqtt'));
 const repositoryRoot = fileURLToPath(new URL('.', packageUrl));
 const mode = process.argv[2];
 const repetitions = Number(process.env['MQTT_MIXED_REPETITIONS'] ?? 3);

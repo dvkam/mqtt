@@ -1,238 +1,238 @@
-mqtt browser = ./dist/browserRoot.js
-mqtt types = ./dist/index.d.ts
-mqtt import = ./dist/index.js
-mqtt/portable types = ./dist/portableClient.d.ts
-mqtt/portable import = ./dist/portableClient.js
-mqtt/auth types = ./dist/auth.d.ts
-mqtt/auth import = ./dist/auth.js
-mqtt/scram types = ./dist/scram.d.ts
-mqtt/scram import = ./dist/scram.js
-mqtt/delivery types = ./dist/delivery.d.ts
-mqtt/delivery import = ./dist/delivery.js
-mqtt/request types = ./dist/request.d.ts
-mqtt/request import = ./dist/request.js
-mqtt/codec types = ./dist/codec.d.ts
-mqtt/codec import = ./dist/codec.js
-mqtt/browser types = ./dist/browser.d.ts
-mqtt/browser import = ./dist/browser.js
-mqtt/ws types = ./dist/ws.d.ts
-mqtt/ws import = ./dist/ws.js
-mqtt/outbox types = ./dist/outbox.d.ts
-mqtt/outbox import = ./dist/outbox.js
-mqtt/session-file types = ./dist/sessionFileEntry.d.ts
-mqtt/session-file import = ./dist/sessionFileEntry.js
+durable-mqtt browser = ./dist/browserRoot.js
+durable-mqtt types = ./dist/index.d.ts
+durable-mqtt import = ./dist/index.js
+durable-mqtt/portable types = ./dist/portableClient.d.ts
+durable-mqtt/portable import = ./dist/portableClient.js
+durable-mqtt/auth types = ./dist/auth.d.ts
+durable-mqtt/auth import = ./dist/auth.js
+durable-mqtt/scram types = ./dist/scram.d.ts
+durable-mqtt/scram import = ./dist/scram.js
+durable-mqtt/delivery types = ./dist/delivery.d.ts
+durable-mqtt/delivery import = ./dist/delivery.js
+durable-mqtt/request types = ./dist/request.d.ts
+durable-mqtt/request import = ./dist/request.js
+durable-mqtt/codec types = ./dist/codec.d.ts
+durable-mqtt/codec import = ./dist/codec.js
+durable-mqtt/browser types = ./dist/browser.d.ts
+durable-mqtt/browser import = ./dist/browser.js
+durable-mqtt/ws types = ./dist/ws.d.ts
+durable-mqtt/ws import = ./dist/ws.js
+durable-mqtt/outbox types = ./dist/outbox.d.ts
+durable-mqtt/outbox import = ./dist/outbox.js
+durable-mqtt/session-file types = ./dist/sessionFileEntry.d.ts
+durable-mqtt/session-file import = ./dist/sessionFileEntry.js
 
 ## Exports
-mqtt ByteClientOptions
-mqtt ByteInbound
-mqtt ByteTransport
-mqtt ByteWriter
-mqtt ClientDiagnostic
-mqtt ClientFactory
-mqtt ClientSession
-mqtt ConnectionInfo
-mqtt DiagnosticObserver
-mqtt DisconnectOptions
-mqtt DroppedPublication
-mqtt MessageHandler
-mqtt MessageProperties
-mqtt MqttError
-mqtt MqttErrorCode
-mqtt MqttErrorDetails
-mqtt NodeMessage
-mqtt OpenContext
-mqtt PublicationTag
-mqtt PublishOptions
-mqtt PublishProperties
-mqtt PublishResult
-mqtt QosOneMessage
-mqtt QosTwoMessage
-mqtt ReadonlyBytes
-mqtt ReceivedMessage
-mqtt ReconnectEvent
-mqtt ReconnectFailure
-mqtt ReconnectOptions
-mqtt ReconnectStatus
-mqtt Reconnectable
-mqtt ReconnectingClient
-mqtt SessionEnd
-mqtt SessionEndObserver
-mqtt SessionOptions
-mqtt SessionState
-mqtt SessionStatus
-mqtt SubscribeOptions
-mqtt SubscribeResult
-mqtt SubscriptionIntent
-mqtt SubscriptionRestore
-mqtt TcpClientOptions
-mqtt TcpTlsOptions
-mqtt UncertainPublication
-mqtt UnsubscribeResult
-mqtt UserProperty
-mqtt WillOptions
-mqtt createReconnectingClient
-mqtt createSessionState
-mqtt createTcpClient
-mqtt createTransportClient
-mqtt isMqttError
-mqtt/auth Authentication
-mqtt/auth AuthenticationExchange
-mqtt/auth AuthenticationInput
-mqtt/auth AuthenticationProvider
-mqtt/auth AuthenticationReply
-mqtt/auth AuthenticationStart
-mqtt/auth ReauthenticateOptions
-mqtt/auth enhancedAuthentication
-mqtt/browser BrowserClientOptions
-mqtt/browser BrowserMessage
-mqtt/browser BrowserSession
-mqtt/browser ClientDiagnostic
-mqtt/browser ClientFactory
-mqtt/browser ClientSession
-mqtt/browser ConnectionInfo
-mqtt/browser DiagnosticObserver
-mqtt/browser DisconnectOptions
-mqtt/browser DroppedPublication
-mqtt/browser MessageHandler
-mqtt/browser MessageProperties
-mqtt/browser MqttError
-mqtt/browser MqttErrorCode
-mqtt/browser MqttErrorDetails
-mqtt/browser PageLifecycleOptions
-mqtt/browser PageReturn
-mqtt/browser PublicationTag
-mqtt/browser PublishOptions
-mqtt/browser PublishProperties
-mqtt/browser PublishResult
-mqtt/browser QosOneMessage
-mqtt/browser QosTwoMessage
-mqtt/browser ReceivedMessage
-mqtt/browser ReconnectEvent
-mqtt/browser ReconnectFailure
-mqtt/browser ReconnectOptions
-mqtt/browser ReconnectStatus
-mqtt/browser Reconnectable
-mqtt/browser ReconnectingClient
-mqtt/browser SessionEnd
-mqtt/browser SessionEndObserver
-mqtt/browser SessionOptions
-mqtt/browser SessionState
-mqtt/browser SessionStatus
-mqtt/browser SubscribeOptions
-mqtt/browser SubscribeResult
-mqtt/browser SubscriptionIntent
-mqtt/browser SubscriptionRestore
-mqtt/browser UncertainPublication
-mqtt/browser UnsubscribeResult
-mqtt/browser UserProperty
-mqtt/browser WillOptions
-mqtt/browser createBrowserClient
-mqtt/browser createReconnectingClient
-mqtt/browser createSessionState
-mqtt/browser isMqttError
-mqtt/browser watchPageLifecycle
-mqtt/codec AuthPacket
-mqtt/codec BrokerPacket
-mqtt/codec ClientPacket
-mqtt/codec PacketDecoder
-mqtt/codec ReadonlyBytes
-mqtt/codec UserProperty
-mqtt/codec WillMessage
-mqtt/codec WirePacket
-mqtt/codec encodePacket
-mqtt/delivery BatchHandler
-mqtt/delivery BatchOptions
-mqtt/delivery DeliveryOptions
-mqtt/delivery DeliveryPolicy
-mqtt/delivery batch
-mqtt/delivery parallel
-mqtt/outbox Outbox
-mqtt/outbox OutboxAddOptions
-mqtt/outbox OutboxEntry
-mqtt/outbox OutboxOptions
-mqtt/outbox OutboxReceipt
-mqtt/outbox OutboxResult
-mqtt/outbox OutboxSettledError
-mqtt/outbox OutboxStats
-mqtt/outbox openOutbox
-mqtt/portable BrokerPacket
-mqtt/portable ByteClientOptions
-mqtt/portable ByteInbound
-mqtt/portable ByteTransport
-mqtt/portable ByteWriter
-mqtt/portable ClientDiagnostic
-mqtt/portable ClientFactory
-mqtt/portable ClientPacket
-mqtt/portable ClientSession
-mqtt/portable ConnectionInfo
-mqtt/portable DiagnosticObserver
-mqtt/portable DisconnectOptions
-mqtt/portable DroppedPublication
-mqtt/portable MessageHandler
-mqtt/portable MessageProperties
-mqtt/portable MqttError
-mqtt/portable MqttErrorCode
-mqtt/portable MqttErrorDetails
-mqtt/portable OpenContext
-mqtt/portable ProtocolInputCode
-mqtt/portable ProtocolInputError
-mqtt/portable PublicationTag
-mqtt/portable PublishMessage
-mqtt/portable PublishOptions
-mqtt/portable PublishProperties
-mqtt/portable PublishResult
-mqtt/portable QosOneMessage
-mqtt/portable QosTwoMessage
-mqtt/portable ReadonlyBytes
-mqtt/portable ReceivedMessage
-mqtt/portable ReceivedPacket
-mqtt/portable ReconnectEvent
-mqtt/portable ReconnectFailure
-mqtt/portable ReconnectOptions
-mqtt/portable ReconnectStatus
-mqtt/portable Reconnectable
-mqtt/portable ReconnectingClient
-mqtt/portable SessionEnd
-mqtt/portable SessionEndObserver
-mqtt/portable SessionOptions
-mqtt/portable SessionState
-mqtt/portable SessionStatus
-mqtt/portable SubscribeOptions
-mqtt/portable SubscribeResult
-mqtt/portable SubscriptionIntent
-mqtt/portable SubscriptionRestore
-mqtt/portable UncertainPublication
-mqtt/portable UnsubscribeResult
-mqtt/portable WillOptions
-mqtt/portable createReconnectingClient
-mqtt/portable createSessionState
-mqtt/portable createTransportClient
-mqtt/portable isMqttError
-mqtt/request Reply
-mqtt/request ReplyClient
-mqtt/request RequestHandler
-mqtt/request RequestOptions
-mqtt/request RequestProperties
-mqtt/request Requester
-mqtt/request RequesterOptions
-mqtt/request RespondOptions
-mqtt/request createRequester
-mqtt/request respond
-mqtt/scram ScramOptions
-mqtt/scram scram
-mqtt/session-file SessionFile
-mqtt/session-file SessionFileHandler
-mqtt/session-file SessionFileOptions
-mqtt/session-file openSessionFile
-mqtt/ws ConnectionInfo
-mqtt/ws MessageHandler
-mqtt/ws PublishResult
-mqtt/ws ReceivedMessage
-mqtt/ws SubscribeResult
-mqtt/ws UnsubscribeResult
-mqtt/ws WebSocketClientOptions
-mqtt/ws WillOptions
-mqtt/ws createWebSocketClient
+durable-mqtt ByteClientOptions
+durable-mqtt ByteInbound
+durable-mqtt ByteTransport
+durable-mqtt ByteWriter
+durable-mqtt ClientDiagnostic
+durable-mqtt ClientFactory
+durable-mqtt ClientSession
+durable-mqtt ConnectionInfo
+durable-mqtt DiagnosticObserver
+durable-mqtt DisconnectOptions
+durable-mqtt DroppedPublication
+durable-mqtt MessageHandler
+durable-mqtt MessageProperties
+durable-mqtt MqttError
+durable-mqtt MqttErrorCode
+durable-mqtt MqttErrorDetails
+durable-mqtt NodeMessage
+durable-mqtt OpenContext
+durable-mqtt PublicationTag
+durable-mqtt PublishOptions
+durable-mqtt PublishProperties
+durable-mqtt PublishResult
+durable-mqtt QosOneMessage
+durable-mqtt QosTwoMessage
+durable-mqtt ReadonlyBytes
+durable-mqtt ReceivedMessage
+durable-mqtt ReconnectEvent
+durable-mqtt ReconnectFailure
+durable-mqtt ReconnectOptions
+durable-mqtt ReconnectStatus
+durable-mqtt Reconnectable
+durable-mqtt ReconnectingClient
+durable-mqtt SessionEnd
+durable-mqtt SessionEndObserver
+durable-mqtt SessionOptions
+durable-mqtt SessionState
+durable-mqtt SessionStatus
+durable-mqtt SubscribeOptions
+durable-mqtt SubscribeResult
+durable-mqtt SubscriptionIntent
+durable-mqtt SubscriptionRestore
+durable-mqtt TcpClientOptions
+durable-mqtt TcpTlsOptions
+durable-mqtt UncertainPublication
+durable-mqtt UnsubscribeResult
+durable-mqtt UserProperty
+durable-mqtt WillOptions
+durable-mqtt createReconnectingClient
+durable-mqtt createSessionState
+durable-mqtt createTcpClient
+durable-mqtt createTransportClient
+durable-mqtt isMqttError
+durable-mqtt/auth Authentication
+durable-mqtt/auth AuthenticationExchange
+durable-mqtt/auth AuthenticationInput
+durable-mqtt/auth AuthenticationProvider
+durable-mqtt/auth AuthenticationReply
+durable-mqtt/auth AuthenticationStart
+durable-mqtt/auth ReauthenticateOptions
+durable-mqtt/auth enhancedAuthentication
+durable-mqtt/browser BrowserClientOptions
+durable-mqtt/browser BrowserMessage
+durable-mqtt/browser BrowserSession
+durable-mqtt/browser ClientDiagnostic
+durable-mqtt/browser ClientFactory
+durable-mqtt/browser ClientSession
+durable-mqtt/browser ConnectionInfo
+durable-mqtt/browser DiagnosticObserver
+durable-mqtt/browser DisconnectOptions
+durable-mqtt/browser DroppedPublication
+durable-mqtt/browser MessageHandler
+durable-mqtt/browser MessageProperties
+durable-mqtt/browser MqttError
+durable-mqtt/browser MqttErrorCode
+durable-mqtt/browser MqttErrorDetails
+durable-mqtt/browser PageLifecycleOptions
+durable-mqtt/browser PageReturn
+durable-mqtt/browser PublicationTag
+durable-mqtt/browser PublishOptions
+durable-mqtt/browser PublishProperties
+durable-mqtt/browser PublishResult
+durable-mqtt/browser QosOneMessage
+durable-mqtt/browser QosTwoMessage
+durable-mqtt/browser ReceivedMessage
+durable-mqtt/browser ReconnectEvent
+durable-mqtt/browser ReconnectFailure
+durable-mqtt/browser ReconnectOptions
+durable-mqtt/browser ReconnectStatus
+durable-mqtt/browser Reconnectable
+durable-mqtt/browser ReconnectingClient
+durable-mqtt/browser SessionEnd
+durable-mqtt/browser SessionEndObserver
+durable-mqtt/browser SessionOptions
+durable-mqtt/browser SessionState
+durable-mqtt/browser SessionStatus
+durable-mqtt/browser SubscribeOptions
+durable-mqtt/browser SubscribeResult
+durable-mqtt/browser SubscriptionIntent
+durable-mqtt/browser SubscriptionRestore
+durable-mqtt/browser UncertainPublication
+durable-mqtt/browser UnsubscribeResult
+durable-mqtt/browser UserProperty
+durable-mqtt/browser WillOptions
+durable-mqtt/browser createBrowserClient
+durable-mqtt/browser createReconnectingClient
+durable-mqtt/browser createSessionState
+durable-mqtt/browser isMqttError
+durable-mqtt/browser watchPageLifecycle
+durable-mqtt/codec AuthPacket
+durable-mqtt/codec BrokerPacket
+durable-mqtt/codec ClientPacket
+durable-mqtt/codec PacketDecoder
+durable-mqtt/codec ReadonlyBytes
+durable-mqtt/codec UserProperty
+durable-mqtt/codec WillMessage
+durable-mqtt/codec WirePacket
+durable-mqtt/codec encodePacket
+durable-mqtt/delivery BatchHandler
+durable-mqtt/delivery BatchOptions
+durable-mqtt/delivery DeliveryOptions
+durable-mqtt/delivery DeliveryPolicy
+durable-mqtt/delivery batch
+durable-mqtt/delivery parallel
+durable-mqtt/outbox Outbox
+durable-mqtt/outbox OutboxAddOptions
+durable-mqtt/outbox OutboxEntry
+durable-mqtt/outbox OutboxOptions
+durable-mqtt/outbox OutboxReceipt
+durable-mqtt/outbox OutboxResult
+durable-mqtt/outbox OutboxSettledError
+durable-mqtt/outbox OutboxStats
+durable-mqtt/outbox openOutbox
+durable-mqtt/portable BrokerPacket
+durable-mqtt/portable ByteClientOptions
+durable-mqtt/portable ByteInbound
+durable-mqtt/portable ByteTransport
+durable-mqtt/portable ByteWriter
+durable-mqtt/portable ClientDiagnostic
+durable-mqtt/portable ClientFactory
+durable-mqtt/portable ClientPacket
+durable-mqtt/portable ClientSession
+durable-mqtt/portable ConnectionInfo
+durable-mqtt/portable DiagnosticObserver
+durable-mqtt/portable DisconnectOptions
+durable-mqtt/portable DroppedPublication
+durable-mqtt/portable MessageHandler
+durable-mqtt/portable MessageProperties
+durable-mqtt/portable MqttError
+durable-mqtt/portable MqttErrorCode
+durable-mqtt/portable MqttErrorDetails
+durable-mqtt/portable OpenContext
+durable-mqtt/portable ProtocolInputCode
+durable-mqtt/portable ProtocolInputError
+durable-mqtt/portable PublicationTag
+durable-mqtt/portable PublishMessage
+durable-mqtt/portable PublishOptions
+durable-mqtt/portable PublishProperties
+durable-mqtt/portable PublishResult
+durable-mqtt/portable QosOneMessage
+durable-mqtt/portable QosTwoMessage
+durable-mqtt/portable ReadonlyBytes
+durable-mqtt/portable ReceivedMessage
+durable-mqtt/portable ReceivedPacket
+durable-mqtt/portable ReconnectEvent
+durable-mqtt/portable ReconnectFailure
+durable-mqtt/portable ReconnectOptions
+durable-mqtt/portable ReconnectStatus
+durable-mqtt/portable Reconnectable
+durable-mqtt/portable ReconnectingClient
+durable-mqtt/portable SessionEnd
+durable-mqtt/portable SessionEndObserver
+durable-mqtt/portable SessionOptions
+durable-mqtt/portable SessionState
+durable-mqtt/portable SessionStatus
+durable-mqtt/portable SubscribeOptions
+durable-mqtt/portable SubscribeResult
+durable-mqtt/portable SubscriptionIntent
+durable-mqtt/portable SubscriptionRestore
+durable-mqtt/portable UncertainPublication
+durable-mqtt/portable UnsubscribeResult
+durable-mqtt/portable WillOptions
+durable-mqtt/portable createReconnectingClient
+durable-mqtt/portable createSessionState
+durable-mqtt/portable createTransportClient
+durable-mqtt/portable isMqttError
+durable-mqtt/request Reply
+durable-mqtt/request ReplyClient
+durable-mqtt/request RequestHandler
+durable-mqtt/request RequestOptions
+durable-mqtt/request RequestProperties
+durable-mqtt/request Requester
+durable-mqtt/request RequesterOptions
+durable-mqtt/request RespondOptions
+durable-mqtt/request createRequester
+durable-mqtt/request respond
+durable-mqtt/scram ScramOptions
+durable-mqtt/scram scram
+durable-mqtt/session-file SessionFile
+durable-mqtt/session-file SessionFileHandler
+durable-mqtt/session-file SessionFileOptions
+durable-mqtt/session-file openSessionFile
+durable-mqtt/ws ConnectionInfo
+durable-mqtt/ws MessageHandler
+durable-mqtt/ws PublishResult
+durable-mqtt/ws ReceivedMessage
+durable-mqtt/ws SubscribeResult
+durable-mqtt/ws UnsubscribeResult
+durable-mqtt/ws WebSocketClientOptions
+durable-mqtt/ws WillOptions
+durable-mqtt/ws createWebSocketClient
 
 ## auth.d.ts
 import { type Authentication } from './authBinding.js';

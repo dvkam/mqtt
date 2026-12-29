@@ -68,7 +68,7 @@ Without a resumed session the client sends neither packet again. An entry with `
 ## Receive at QoS 2
 
 ```ts
-import { createTcpClient } from 'mqtt';
+import { createTcpClient } from 'durable-mqtt';
 
 const client = await createTcpClient({
   host: 'localhost',

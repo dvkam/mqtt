@@ -1,6 +1,6 @@
-import { parallel, type DeliveryPolicy } from 'mqtt/delivery';
-import { enhancedAuthentication, type Authentication } from 'mqtt/auth';
-import { scram } from 'mqtt/scram';
+import { parallel, type DeliveryPolicy } from 'durable-mqtt/delivery';
+import { enhancedAuthentication, type Authentication } from 'durable-mqtt/auth';
+import { scram } from 'durable-mqtt/scram';
 import {
   createBrowserClient,
   createReconnectingClient,
@@ -15,9 +15,9 @@ import {
   type ReconnectingClient,
   type SessionEnd,
   type SubscribeOptions,
-} from 'mqtt/browser';
-import { createTransportClient, type ReadonlyBytes } from 'mqtt/portable';
-import { createRequester, respond, type Requester } from 'mqtt/request';
+} from 'durable-mqtt/browser';
+import { createTransportClient, type ReadonlyBytes } from 'durable-mqtt/portable';
+import { createRequester, respond, type Requester } from 'durable-mqtt/request';
 import { recovery, urlProblem } from './recovery.ts';
 import { scriptedBroker } from './scripted.ts';
 

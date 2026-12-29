@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { isMqttError } from 'mqtt';
-import { createWebSocketClient } from 'mqtt/ws';
+import { isMqttError } from 'durable-mqtt';
+import { createWebSocketClient } from 'durable-mqtt/ws';
 
 const endpoint = process.argv[2];
 assert.ok(endpoint !== undefined, 'Expected receive-test endpoint');

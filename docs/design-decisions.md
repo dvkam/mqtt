@@ -76,19 +76,27 @@ On 28 December 2026 the owner chose where an application supplies the TLS settin
 
 The owner gave no separate reason. A misplaced authority could silently change which certificates the client trusts. TypeScript rejects the old fields and `connect()` points JavaScript callers to `tls`. The browser still manages its own certificates. See [TLS](tcp-tls.md).
 
+## The package is called `durable-mqtt`
+
+Decided by the owner on 29 December 2026 for [#24](https://github.com/dvkam/mqtt/issues/24).
+
+The name `mqtt` on npm belongs to MQTT.js, so this package needs its own. `durable-mqtt` was free that day. It says what sets the client apart: a session file, an outbox and acknowledgment after the handler keep messages across lost connections and restarts.
+
+What follows: every import starts with `durable-mqtt`. The repository keeps its name. Entries below that describe removed modules, such as `mqtt/websocket` and `mqtt/legacy`, keep the names that these modules had. Recorded measurements call this client `mqtt`.
+
 ## One package with an entry for each platform
 
-Written on 28 December 2026 for [#5](https://github.com/dvkam/mqtt/issues/5). The package already has this layout, and [the move of `ws`](#ws-moves-to-its-own-entry-mqttws) and other entries below record the owner's choices about parts of it. The comparison with split packages was not put to the owner as a question. It can change until the first release.
+Written on 28 December 2026 for [#5](https://github.com/dvkam/mqtt/issues/5). The package already has this layout, and [the move of `ws`](#ws-moves-to-its-own-entry-durable-mqttws) and other entries below record the owner's choices about parts of it. The comparison with split packages was not put to the owner as a question. It can change until the first release.
 
 Question: does each transport get a package of its own?
 
 | Option | Trade-off |
 | --- | --- |
-| One package with the entries `mqtt`, `mqtt/browser`, `mqtt/ws`, `mqtt/portable` and `mqtt/codec` (chosen) | One version covers the session core and every transport, so they always match. An application downloads the files of all platforms, but a bundle holds only what it imports. |
+| One package with the entries `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/ws`, `durable-mqtt/portable` and `durable-mqtt/codec` (chosen) | One version covers the session core and every transport, so they always match. An application downloads the files of all platforms, but a bundle holds only what it imports. |
 | A core package and one package for each transport | An application installs only its transport. Each fix in the core needs releases that fit together, and an install can hold two versions of the core. Two copies of `MqttError` would exist then. |
 | One entry that chooses the transport from the URL, as MQTT.js 5 does | One import for all platforms. The bundle then has to hold every transport, or the package has to load it at run time. |
 
-Reason, given by the author of this file: splitting saves disk space and nothing in a bundle. The tarball has 121 KB and unpacks to 486 KB with all platforms. The package has no runtime dependency, and `ws` is an optional peer that only `mqtt/ws` loads. A browser application with `createBrowserClient` has about a quarter of the size of one with MQTT.js 5.18.1. [Packed bundle sizes](bundle-size.md)
+Reason, given by the author of this file: splitting saves disk space and nothing in a bundle. The tarball has 121 KB and unpacks to 486 KB with all platforms. The package has no runtime dependency, and `ws` is an optional peer that only `durable-mqtt/ws` loads. A browser application with `createBrowserClient` has about a quarter of the size of one with MQTT.js 5.18.1. [Packed bundle sizes](bundle-size.md)
 
 Other clients decided this in different ways:
 
@@ -99,9 +107,9 @@ The parts of the contract, with the reason for each:
 
 | Part of `package.json` | Reason |
 | --- | --- |
-| `type: module`, and no `require` condition | There is one build, so one installation cannot load the client twice, once as an ES module and once as CommonJS. Two separate installations still can. `require('mqtt')` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`. CommonJS code loads the client with `await import('mqtt')`. |
-| `exports` names five entries and nothing else | A path inside `dist` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`, so files can move without breaking an application. No deep import is public. MQTT.js and u8-mqtt export their build directories. |
-| `browser` before `types` and `import` in the root entry | Conditions match in order. A bundler for browsers gets a module that throws and names `mqtt/browser`, instead of an error about `node:net`. Node's documentation recommends `types` first. Here `browser` comes before it, so that TypeScript with the `browser` condition reads the declarations of that module and not those of the Node entry. |
+| `type: module`, and no `require` condition | There is one build, so one installation cannot load the client twice, once as an ES module and once as CommonJS. Two separate installations still can. `require('durable-mqtt')` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`. CommonJS code loads the client with `await import('durable-mqtt')`. |
+| `exports` names the entries and nothing else | A path inside `dist` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`, so files can move without breaking an application. No deep import is public. MQTT.js and u8-mqtt export their build directories. |
+| `browser` before `types` and `import` in the root entry | Conditions match in order. A bundler for browsers gets a module that throws and names `durable-mqtt/browser`, instead of an error about `node:net`. Node's documentation recommends `types` first. Here `browser` comes before it, so that TypeScript with the `browser` condition reads the declarations of that module and not those of the Node entry. |
 | `types` before `import` in every entry | TypeScript uses the first condition that matches. |
 | `sideEffects` lists `browserRoot.js` only | A bundler may drop every other module that an application does not use. Without this entry it could drop the module whose only purpose is to throw. |
 | `engines` with `^24.24.0 \|\| ^26.13.0` | CI runs the tests on both minimums. An odd release or a later major version is not tested, so the range leaves it out. |
@@ -111,7 +119,7 @@ The parts of the contract, with the reason for each:
 
 The package has no command line tool. MQTT.js ships one in the library, and its plan for version 6 moves the tool to a package of its own because its dependencies reach every application.
 
-What follows: the packed checks install the tarball and compare its files, entries, declarations and bundle sizes with this contract. The package name stays with [#24](https://github.com/dvkam/mqtt/issues/24).
+What follows: the packed checks install the tarball and compare its files, entries, declarations and bundle sizes with this contract.
 
 ## One protocol version and one calling style
 
@@ -125,7 +133,7 @@ Which parts of the reach of MQTT.js does 1.0 have to match?
 | Callbacks | No | Every asynchronous operation returns a promise. A second style would need overloads and tests of its own for each of them. |
 | Command line tool | No | [The package layout](#one-package-with-an-entry-for-each-platform) explains why. |
 | Bun and Deno | Tested, not promised | The packed programs run there without a change to the public API, and testing one fixed version of each takes about 20 seconds. [The Deno team ends its development](https://deno.com/blog/cloudflare) in October 2027, so Deno gets no further work. MQTT.js does not mention either runtime in its README or its `package.json`. |
-| Browser worker | Supported | `mqtt/browser` needs only `WebSocket` and timers, which a worker has. |
+| Browser worker | Supported | `durable-mqtt/browser` needs only `WebSocket` and timers, which a worker has. |
 | Mini programs | No | MQTT.js supports WeChat and Alipay. We have no device or account to test them. The byte transport lets an application supply that socket. |
 | Other transports | Through the byte transport | [A packed program](../test/packed/custom-transport.mjs) runs a session over an application's own stream. |
 
@@ -149,7 +157,7 @@ The default remains rejection. Waiting calls have [separate limits on count and 
 
 This updates the earlier [Receive Maximum decision](#the-caller-sets-the-inbound-receive-maximum-and-handlers-still-run-one-at-a-time) for [#158](https://github.com/dvkam/mqtt/issues/158).
 
-Receive Maximum controls what the broker can send. It cannot say whether application effects may finish out of order. The client keeps serial delivery by default. Importing `parallel` from `mqtt/delivery` opts into a separate work limit and lets bundles omit the coordinator when the application keeps the default.
+Receive Maximum controls what the broker can send. It cannot say whether application effects may finish out of order. The client keeps serial delivery by default. Importing `parallel` from `durable-mqtt/delivery` opts into a separate work limit and lets bundles omit the coordinator when the application keeps the default.
 
 One message occupies one place across all matching handlers until they settle. A finished delivery frees a place while its reply waits. An earlier failure ends the connection and prevents later acknowledgments. MQTT-4.6.0-2 and MQTT-4.6.0-3 require order separately by level. One writer preserves both orders and the existing order across levels. A stalled QoS 2 commit can therefore hold back a QoS 1 reply. See [parallel delivery](qos1-receive.md#parallel-delivery).
 
@@ -168,7 +176,7 @@ Written on 29 December 2026 (UTC), for [#118](https://github.com/dvkam/mqtt/issu
 
 Written on 29 December 2026 (UTC). The guide is [Request and response](request-response.md).
 
-`mqtt/request` is a module over the public client. The client does not know about it.
+`durable-mqtt/request` is a module over the public client. The client does not know about it.
 
 - **One connection.** A second one would need another Client Identifier, which many brokers and quotas do not give. The price is a request inside a QoS 1 or QoS 2 handler. MQTT 5 section 4.9 allows a broker to hold back its answer until that handler is acknowledged. The guide says so, and an application can pass a separate client.
 - **The caller names the reply topic.** Only the access rules of the broker keep others from reading answers or forging them, so the application has to know the topic. MQTT 5 calls the Response Information in CONNACK optional, and the client does not use it.
@@ -589,7 +597,7 @@ Consequences, added by the pull request author:
 - A recovered publication holds copies of its payload and Correlation Data. A view would keep the whole segment in memory for as long as one small publication is stored.
 - A stored PUBLISH that is marked as text must hold UTF-8, on the way in and at recovery, as `capturePublication` requires. The check is `isUtf8` of `node:buffer`, which builds no string.
 - Damage inside the last frame of a segment looks like a torn tail, and recovery drops that frame. A second sync for every commit would tell the two apart.
-- The module imports `node:zlib`, so it is for Node. `mqtt`, `mqtt/browser` and `mqtt/portable` do not import it, and the browser bundles do not change.
+- The module imports `node:zlib`, so it is for Node. `durable-mqtt`, `durable-mqtt/browser` and `durable-mqtt/portable` do not import it, and the browser bundles do not change.
 
 What follows: [Session journal](https://github.com/dvkam/mqtt/blob/804cf04/docs/journal.md) describes the format. The storage that reads and writes the segments, the lock, the entry point and the client changes are later pull requests for #14. The durability level, the session expiry rule, the error codes, the entry point name, the fields of a recovered publication, the inbound Receive Maximum and the takeover option are choices of those pull requests, and each records its own entry.
 
@@ -673,7 +681,7 @@ Consequences, added by the pull request author:
 - A second PUBREC for an exchange and a PUBCOMP without an exchange are ignored, as an unmatched PUBACK is. A PUBREC below 0x80 for an identifier without an exchange gets PUBREL with reason 0x92, and a PUBREL for an unknown identifier gets PUBCOMP with reason 0x92, because MQTT 5 defines that reason for both packets. A PUBREL that arrives while the handler still runs is a protocol error with reason 0x82.
 - The reconnecting client reports a continued QoS 2 exchange through two new event kinds, `pubrec` and `pubcomp`, with the fields of the `puback` event. A `switch` over `event.kind` without a `default` branch no longer compiles as exhaustive.
 - `SubscribeOptions.qos`, `SubscribeResult.grantedQos` and `SubscriptionIntent.qos` widen to `0 | 1 | 2`. A SUBACK that grants less than the request resolves with the granted QoS. Before, a QoS 1 request resolved only with a grant of 0 or 1, which is the same rule.
-- The public `mqtt/codec` entry now encodes and decodes QoS 2 PUBLISH, PUBREC, PUBREL and PUBCOMP, so `ClientPacket` and `BrokerPacket` gain three commands. The session needs the encoder, and a codec that decodes four packets it cannot encode would give a custom broker test double no way to answer. The codec still tracks no exchange.
+- The public `durable-mqtt/codec` entry now encodes and decodes QoS 2 PUBLISH, PUBREC, PUBREL and PUBCOMP, so `ClientPacket` and `BrokerPacket` gain three commands. The session needs the encoder, and a codec that decodes four packets it cannot encode would give a custom broker test double no way to answer. The codec still tracks no exchange.
 - QoS 2 is not an opt-in import. `publish(topic, payload, { qos: 2 })` is a runtime option, so a bundler cannot drop the exchange code, and every client carries it. [QoS 2](qos2.md#cost) has the measured size.
 - The drain deadline message changed from `MQTT QoS 1 drain expired. Delivery outcome is unknown` to `MQTT publish drain expired. Delivery outcome is unknown`, because one error now rejects QoS 1 and QoS 2 publications. The code stays `ERR_MQTT_TIMEOUT`.
 - The session state keeps the phase of each outbound QoS 2 exchange and the inbound identifiers that wait for PUBREL. It drops the payload of a publication when its PUBREC arrives.
@@ -752,7 +760,7 @@ Question: how does a reconnecting client in a browser notice a stale connection,
 
 | Option | Trade-off |
 | --- | --- |
-| `watchPageLifecycle(client, options)` in `mqtt/browser`, which pings on return and calls a new `retryNow()` (chosen) | The clients listen for no page event, and a bundle without the import does not grow. `ReconnectingClient` gains one method. A stale session ends only at its ping deadline, and a session that answers slower than `timeoutMs` ends too. |
+| `watchPageLifecycle(client, options)` in `durable-mqtt/browser`, which pings on return and calls a new `retryNow()` (chosen) | The clients listen for no page event, and a bundle without the import does not grow. `ReconnectingClient` gains one method. A stale session ends only at its ping deadline, and a session that answers slower than `timeoutMs` ends too. |
 | The reconnecting client listens for page events itself | No extra import, but every browser bundle and every Node process carries browser event code. |
 | The application aborts the client's `signal` on hide and builds a new client on return | No API change, but each return builds a new client, so the old client's uncertain publications never reach a connected event. |
 
@@ -953,7 +961,7 @@ The implementation departs from the #155 proposal in the places below. They were
 - Option validation still throws `RangeError` (see the update below). The choice is between a Node-style `RangeError` that also has a `code` and an `MqttError` that drops `instanceof RangeError`.
 - When an `onMessage` or `onQosOneMessage` handler rethrows a non-fatal rejection, the session ends with a fatal copy that keeps the code and sets `cause` to the original.
 - A refused SUBACK, UNSUBACK or PUBACK carries `reasonCode` only. #155 also asks for `reasonString` and `userProperties`, which only DISCONNECT and CONNACK carry so far.
-- `ProtocolInputError` stays a subclass of `MqttError`, exported from `mqtt/portable`, instead of becoming an alias. A caller's `instanceof ProtocolInputError` check keeps working.
+- `ProtocolInputError` stays a subclass of `MqttError`, exported from `durable-mqtt/portable`, instead of becoming an alias. A caller's `instanceof ProtocolInputError` check keeps working.
 
 Update, 28 December 2026: the pull request for `feat/complete-error-codes` gives a code to every error that the client creates, before the API is frozen. A later change of an error's class or code would break its readers.
 
@@ -990,7 +998,7 @@ What follows: step 4 lists each change in its pull request and pins it with a te
 
 Update, 18 November 2026: step 4 moved the browser client onto the core. A browser cannot force a WebSocket closed, so the fourth change above takes this form: a close that misses its deadline stops waiting and resolves. Besides the four changes above, the browser now treats a QoS 0 PUBLISH with DUP set as protocol error 0x81, drops a QoS 2 PUBLISH without a QoS 1 handler, and ignores PUBREC, PUBREL and PUBCOMP, as the Node clients do. The packet-limit error is a RangeError, an invalid packet limit names its range, an abort with a non-Error reason reads `WebSocket connection aborted`, and the timeout is validated before the packet limit. The browser also rejects a client-only packet on its first byte with 0x82 and DISCONNECT, a pre-aborted signal wins over invalid options, a non-canonical Remaining Length names the Remaining Length, and a forced close drops the close listener at once. Each change case in `test/browser-core-changes.test.ts` fails against the browser client before the move, and each case in its kept block passes against it.
 
-## `ws` moves to its own entry, `mqtt/ws`
+## `ws` moves to its own entry, `durable-mqtt/ws`
 
 Decided on 16 November 2026 (UTC), for [#171](https://github.com/dvkam/mqtt/issues/171). Status: step 3 of the #171 plan, not merged when this entry was written.
 
@@ -999,24 +1007,24 @@ Question: where does the `ws` dependency go, so that TCP-only and browser applic
 | Option | Trade-off |
 | --- | --- |
 | Optional peer, lazy import (recommended) | `createWebSocketClient` stays in the root entry and loads `ws` with a dynamic import when it connects. Without `ws` installed, the factory's `connect()` rejects with an install instruction. No import path changes. |
-| Own entry `mqtt/ws` (chosen) | `createWebSocketClient` moves to a new `mqtt/ws` entry, with `ws` as an optional peer dependency. Callers change one import path. |
+| Own entry `durable-mqtt/ws` (chosen) | `createWebSocketClient` moves to a new `durable-mqtt/ws` entry, with `ws` as an optional peer dependency. Callers change one import path. |
 | Keep `ws` as a dependency | No change for users, but every install pulls `ws`. |
 
 Reason given: the clearest separation.
 
 Consequences, added by the author of this file:
 
-- The root entry no longer refers to `ws` at all. With the lazy import it would still contain `import('ws')`, which a bundler tries to resolve. `mqtt/browser` has no reference to `ws` under any of the options.
+- The root entry no longer refers to `ws` at all. With the lazy import it would still contain `import('ws')`, which a bundler tries to resolve. `durable-mqtt/browser` has no reference to `ws` under any of the options.
 - Node WebSocket users change one import path and install `ws` themselves, because an optional peer is not installed automatically.
-- If `ws` is missing, importing `mqtt/ws` fails with Node's module-not-found error, unless step 3 adds a clearer message. The lazy import would have failed later, at `connect()`, with an install instruction.
+- If `ws` is missing, importing `durable-mqtt/ws` fails with Node's module-not-found error, unless step 3 adds a clearer message. The lazy import would have failed later, at `connect()`, with an install instruction.
 
 What follows: step 3 adds the entry and a packed check that a TCP-only consumer never loads `ws`. Changes to `package.json` exports also fall under [#5](https://github.com/dvkam/mqtt/issues/5).
 
-Update, 16 November 2026: step 3 added `mqtt/ws` and made `ws` an optional peer dependency with the range `^8.22.1`, the tested version. The package has no runtime dependency left. A packed check installs the tarball without `ws` and confirms that every other entry loads and that `mqtt/ws` fails with the module-not-found error naming `ws`. No clearer message was added.
+Update, 16 November 2026: step 3 added `durable-mqtt/ws` and made `ws` an optional peer dependency with the range `^8.22.1`, the tested version. The package has no runtime dependency left. A packed check installs the tarball without `ws` and confirms that every other entry loads and that `durable-mqtt/ws` fails with the module-not-found error naming `ws`. No clearer message was added.
 
 Update, 26 November 2026: the dependency update raises the optional peer minimum to `8.23.0`. [ws 8.23.0](https://github.com/websockets/ws/releases/tag/8.23.0) fixes a remote memory exhaustion denial of service: a peer that floods Ping frames while reads are paused makes ws buffer Pong replies until the process runs out of memory.
 
-Update, 28 December 2026: the [dependency audit](dependency-audit.md) raises the optional peer minimum and the tested version to `ws` 8.23.4. The [8.23.2](https://github.com/websockets/ws/releases/tag/8.23.2) and [8.23.4](https://github.com/websockets/ws/releases/tag/8.23.4) releases include denial of service fixes. Applications that import `mqtt/ws` need to update `ws`. The other entries do not load it.
+Update, 28 December 2026: the [dependency audit](dependency-audit.md) raises the optional peer minimum and the tested version to `ws` 8.23.4. The [8.23.2](https://github.com/websockets/ws/releases/tag/8.23.2) and [8.23.4](https://github.com/websockets/ws/releases/tag/8.23.4) releases include denial of service fixes. Applications that import `durable-mqtt/ws` need to update `ws`. The other entries do not load it.
 
 ## One byte-level transport replaces the packet-level seams
 

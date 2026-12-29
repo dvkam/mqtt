@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 const port = Number(process.env['MQTT_PORT'] ?? '1883');
 const topic = 'bench/connection';
 const modes = ['start', 'repeat', 'idle'] as const;
-const packages = ['mqtt', 'mqttjs'] as const;
+const packages = ['durable-mqtt', 'mqttjs'] as const;
 /** The runs of each mode for each package. A start is short and spreads widely, so it runs more often. */
 const runs = { start: 12, repeat: 3, idle: 2 } as const;
 
@@ -36,8 +36,8 @@ function call(target: unknown, name: string, ...parameters: readonly unknown[]):
 async function load(name: string): Promise<Open> {
   const host = '127.0.0.1';
   const clientId = (index: number) => `connection-${process.pid}-${index}`;
-  if (name === 'mqtt') {
-    const { createTcpClient } = await import('mqtt');
+  if (name === 'durable-mqtt') {
+    const { createTcpClient } = await import('durable-mqtt');
     return async (index) => {
       const session = await createTcpClient({ host, port, clientId: clientId(index) }).connect();
       return { publish: async () => session.publish(topic, 'x', { qos: 1 }), end: async () => session.disconnect() };

@@ -1,6 +1,6 @@
 // Values and functions of the application that an example in the guides may use without declaring them. Everything from
 // the package has to be imported in the example. lint/docExamples.ts adds a session to an example without an import.
-type Bytes = import('mqtt/portable').ReadonlyBytes;
+type Bytes = import('durable-mqtt/portable').ReadonlyBytes;
 
 declare const signal: AbortSignal;
 declare const payload: Uint8Array;

@@ -1,4 +1,4 @@
-# MQTT 5 client rewrite
+# durable-mqtt
 
 This fork of [mqttjs-v5](https://github.com/mqttjs/mqttjs-v5) explores a TypeScript-first MQTT 5 client for new Node and browser applications. It builds on work from [MQTT.js](https://github.com/mqttjs/MQTT.js). The current preview supports a small, tested protocol profile; it is not yet a full MQTT.js replacement. [Moving from MQTT.js](https://github.com/dvkam/mqtt/blob/main/docs/migrate-from-mqttjs.md) compares the two and shows the same work in both.
 
@@ -8,7 +8,7 @@ The package is ESM only. Use Node 24.24.0 or later in the 24.x line, or Node 26.
 
 To try a publish and a subscription without a broker, run the [playground](https://github.com/dvkam/mqtt/blob/main/playground/README.md#run-it) in scripted mode. For your own project, use the tarball below. The [public API reference](https://github.com/dvkam/mqtt/blob/main/docs/public-types.md#public-exports) lists the imports and types for each platform.
 
-Use the downloadable `mqtt-tarball` artifact from a successful [CI run](https://github.com/dvkam/mqtt/actions), or build and pack this checkout. Install that tarball into a separate project. The current package name is `mqtt`; installing `mqtt` from the public registry does not install this fork. The publishing name and canary process remain under [#24](https://github.com/dvkam/mqtt/issues/24).
+Use the downloadable `mqtt-tarball` artifact from a successful [CI run](https://github.com/dvkam/mqtt/actions), or build and pack this checkout. Install that tarball into a separate project. The package is not on npm yet. [#24](https://github.com/dvkam/mqtt/issues/24) prepares the first release as `durable-mqtt`.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -21,10 +21,8 @@ If you downloaded the CI artifact, unzip it first. In a separate directory, crea
 ```sh
 npm init -y
 npm pkg set type=module
-npm install /absolute/path/to/artifacts/mqtt-0.1.0.tgz
+npm install /absolute/path/to/artifacts/durable-mqtt-0.1.0.tgz
 ```
-
-npm can flag [GHSA-hg78-c92r-hvwr](https://github.com/advisories/GHSA-hg78-c92r-hvwr) because the preview identifies itself as `mqtt@0.1.0`, within the advisory's range of `mqtt` versions through 0.3.13. The advisory describes a crash in the old MQTT.js parser, which this tarball does not include.
 
 ## TypeScript
 
@@ -42,14 +40,14 @@ For a Node project, run `npm install -D typescript @types/node`. Use TypeScript 
 
 Copy [sample.ts](https://github.com/dvkam/mqtt/blob/main/sample/sample.ts) into this project. With the [local broker](https://github.com/dvkam/mqtt/blob/main/docs/running-the-sample.md) running, use `npx tsc --noEmit` to check the types and `node sample.ts` to run it. After the echo and a ping it prints `Received an echo on example/echo`.
 
-Browser projects can use `mqtt/browser` with the DOM library and no Node types. Bundlers that select the `browser` condition for `mqtt` get an error at import time directing them to `mqtt/browser`.
+Browser projects can use `durable-mqtt/browser` with the DOM library and no Node types. Bundlers that select the `browser` condition for `durable-mqtt` get an error at import time directing them to `durable-mqtt/browser`.
 
 ## Node TCP
 
 Start a local MQTT 5 broker first. Save this as `echo.mjs` and run `node echo.mjs` in the project where you installed the tarball. A successful run prints `Received an echo on example/echo`. [Local broker setup](https://github.com/dvkam/mqtt/blob/main/docs/running-the-sample.md)
 
 ```js
-import { createTcpClient } from 'mqtt';
+import { createTcpClient } from 'durable-mqtt';
 
 const topic = 'example/echo';
 let receive;
@@ -89,12 +87,12 @@ TCP now defaults to a 1 MiB incoming packet limit. The [packet-input guide](http
 
 ## Node WebSocket
 
-Run `npm install ws@^8.23.4` in the project where you installed the tarball. Without this optional peer, importing `mqtt/ws` fails with `ERR_MODULE_NOT_FOUND`. The other entry points work without it.
+Run `npm install ws@^8.23.4` in the project where you installed the tarball. Without this optional peer, importing `durable-mqtt/ws` fails with `ERR_MODULE_NOT_FOUND`. The other entry points work without it.
 
 Save this as `echo-ws.mjs`. With the same [local broker](https://github.com/dvkam/mqtt/blob/main/docs/running-the-sample.md) running, `node echo-ws.mjs` prints `Received an echo on example/echo`. Use the WebSocket listener on port 18884. The TCP listener on 1883 cannot accept a WebSocket upgrade.
 
 ```js
-import { createWebSocketClient } from 'mqtt/ws';
+import { createWebSocketClient } from 'durable-mqtt/ws';
 
 const topic = 'example/echo';
 const echo = Promise.withResolvers();
@@ -133,7 +131,7 @@ The broker must expose an MQTT WebSocket endpoint. The local configuration uses 
 In the project where you installed the tarball, run `npm install -D vite`. Save the example as `echo.ts` and create an `index.html` containing `<script type="module" src="/echo.ts"></script>`. Run `npx vite` and open its local URL. The browser console prints `Received an echo on example/echo`.
 
 ```ts
-import { createBrowserClient } from 'mqtt/browser';
+import { createBrowserClient } from 'durable-mqtt/browser';
 
 const topic = 'example/echo';
 let receive: (() => void) | undefined;
@@ -194,7 +192,7 @@ The [native write reserve](https://github.com/dvkam/mqtt/blob/main/docs/native-w
 
 - The supported clients open MQTT 5 sessions with a Keep Alive of 60 seconds and a clean session by default, except with a [session file](https://github.com/dvkam/mqtt/blob/main/docs/session-file.md). `cleanStart: false` with a `sessionExpiryInterval` and a `sessionState` resumes the broker session that the state holds. [Reconnecting](https://github.com/dvkam/mqtt/blob/main/docs/reconnect.md#resuming-the-session) They support ordinary QoS 0, 1 and 2 subscriptions, text and byte publishing at each QoS with retain and the MQTT 5 PUBLISH properties, received binary payloads, explicit ping and graceful disconnect. [Publishing](https://github.com/dvkam/mqtt/blob/main/docs/publishing.md)
 - `keepAlive` sets the Keep Alive in seconds, and 0 turns automatic pings off. A Server Keep Alive in CONNACK replaces it. The client sends a ping before three quarters of the interval passed without a write. [Keep Alive](https://github.com/dvkam/mqtt/blob/main/docs/deadlines.md#keep-alive) Manual and automatic pings share one PINGRESP exchange. A failed ping retires the connection because a later PINGRESP cannot identify which request it answers.
-- `receiveMaximum` sets how many QoS 1 and QoS 2 messages the broker may send before the client acknowledged them. The default is 16. The waiting messages can take that many times `maxPacketBytes` of memory. Handlers run one at a time by default. To run up to four deliveries together, import `parallel` from `mqtt/delivery` and set [`delivery: parallel(4)`](https://github.com/dvkam/mqtt/blob/main/docs/qos1-receive.md#parallel-delivery). The client still sends acknowledgments in arrival order. [Choosing a Receive Maximum](https://github.com/dvkam/mqtt/blob/main/docs/qos1-receive.md#choosing-a-receive-maximum)
+- `receiveMaximum` sets how many QoS 1 and QoS 2 messages the broker may send before the client acknowledged them. The default is 16. The waiting messages can take that many times `maxPacketBytes` of memory. Handlers run one at a time by default. To run up to four deliveries together, import `parallel` from `durable-mqtt/delivery` and set [`delivery: parallel(4)`](https://github.com/dvkam/mqtt/blob/main/docs/qos1-receive.md#parallel-delivery). The client still sends acknowledgments in arrival order. [Choosing a Receive Maximum](https://github.com/dvkam/mqtt/blob/main/docs/qos1-receive.md#choosing-a-receive-maximum)
 - Session rejections are `MqttError` values with a stable `code` and a `fatal` flag. MQTT reason codes are in `reasonCode`. The [error code guide](https://github.com/dvkam/mqtt/blob/main/docs/errors.md) lists each code.
 - Any operation timeout retires the session and starts forced cleanup. Later work cannot send. Already-admitted QoS 0 bytes may still reach the broker; a timeout does not prove non-delivery. The deadline guide explains custom transport cleanup requirements.
 - Successful QoS 0 publication reports local send completion or admission according to the adapter. It does not prove broker receipt or durable storage.
@@ -202,25 +200,25 @@ The [native write reserve](https://github.com/dvkam/mqtt/blob/main/docs/native-w
 - Set `inboundTopicAliasMaximum` to opt in to [inbound Topic Aliases](https://github.com/dvkam/mqtt/blob/main/docs/inbound-publication-validation.md) from brokers that send them. Received messages still carry full topics.
 - The browser transport has a write budget and the browser codec has a separate packet allocation limit. These are not a bound on every retained application object or an offline message queue.
 - [Reconnecting](https://github.com/dvkam/mqtt/blob/main/docs/reconnect.md) opens a new connection after a failure and reports QoS 1 and QoS 2 publications with an unknown outcome. With `resume`, it resumes the MQTT session and continues each unfinished QoS 1 and QoS 2 exchange with its Packet Identifier. Otherwise it makes the subscriptions again. In a browser, [`watchPageLifecycle`](https://github.com/dvkam/mqtt/blob/main/docs/page-lifecycle.md) checks the connection when the page comes back from hiding, a freeze or the back-forward cache.
-- On Node, `openSessionFile` keeps QoS 1 and QoS 2 exchanges across process restarts. Use [mqtt/auth](https://github.com/dvkam/mqtt/blob/main/docs/authentication.md) to answer challenges, verify the broker and renew credentials on an open connection. The [codec profile](https://github.com/dvkam/mqtt/blob/main/docs/codec.md) lists accepted packets and properties.
+- On Node, `openSessionFile` keeps QoS 1 and QoS 2 exchanges across process restarts. Use [durable-mqtt/auth](https://github.com/dvkam/mqtt/blob/main/docs/authentication.md) to answer challenges, verify the broker and renew credentials on an open connection. The [codec profile](https://github.com/dvkam/mqtt/blob/main/docs/codec.md) lists accepted packets and properties.
 - The package has no `connect()` export. Create a client with `createTcpClient`, `createWebSocketClient` or `createBrowserClient`. The MQTT.js-style client that earlier previews kept for baseline comparisons was removed in #170.
 
 ## Entry points
 
 | Import           | Purpose                                                           |
 | ---------------- | ----------------------------------------------------------------- |
-| `mqtt`           | Node TCP client factory                                           |
-| `mqtt/ws`        | Node WS/WSS client factory, which needs the optional peer `ws`    |
-| `mqtt/browser`   | Browser MQTT client                                               |
-| `mqtt/codec`     | Portable `Uint8Array` encoder and incremental decoder             |
-| `mqtt/outbox` | [Store QoS 1 publications offline on Node](https://github.com/dvkam/mqtt/blob/main/docs/outbox.md) |
-| `mqtt/request` | [Send a request and wait for its answer, or answer one](https://github.com/dvkam/mqtt/blob/main/docs/request-response.md) |
-| `mqtt/session-file` | [Resume a session after a process restart on Node](https://github.com/dvkam/mqtt/blob/main/docs/session-file.md) |
-| `mqtt/portable`  | Custom byte transport client with Uint8Array payloads              |
+| `durable-mqtt`           | Node TCP client factory                                           |
+| `durable-mqtt/ws`        | Node WS/WSS client factory, which needs the optional peer `ws`    |
+| `durable-mqtt/browser`   | Browser MQTT client                                               |
+| `durable-mqtt/codec`     | Portable `Uint8Array` encoder and incremental decoder             |
+| `durable-mqtt/outbox` | [Store QoS 1 publications offline on Node](https://github.com/dvkam/mqtt/blob/main/docs/outbox.md) |
+| `durable-mqtt/request` | [Send a request and wait for its answer, or answer one](https://github.com/dvkam/mqtt/blob/main/docs/request-response.md) |
+| `durable-mqtt/session-file` | [Resume a session after a process restart on Node](https://github.com/dvkam/mqtt/blob/main/docs/session-file.md) |
+| `durable-mqtt/portable`  | Custom byte transport client with Uint8Array payloads              |
 
-Use `createTransportClient` from `mqtt` for a custom byte transport with Buffer payloads. See the [custom transport guide](https://github.com/dvkam/mqtt/blob/main/docs/recipes/using-custom-transports.md).
+Use `createTransportClient` from `durable-mqtt` for a custom byte transport with Buffer payloads. See the [custom transport guide](https://github.com/dvkam/mqtt/blob/main/docs/recipes/using-custom-transports.md).
 
-The browser client, the Node adapters and the shared session all use the in-repository portable codec and its packet types. The package has no runtime dependency. The Node WebSocket client in `mqtt/ws` needs `ws` as an optional peer dependency. `mqtt-packet` is a development dependency that the tests use as an independent reference. The remaining protocol profile is tracked in [#8](https://github.com/dvkam/mqtt/issues/8) and [#15](https://github.com/dvkam/mqtt/issues/15).
+The browser client, the Node adapters and the shared session all use the in-repository portable codec and its packet types. The package has no runtime dependency. The Node WebSocket client in `durable-mqtt/ws` needs `ws` as an optional peer dependency. `mqtt-packet` is a development dependency that the tests use as an independent reference. The remaining protocol profile is tracked in [#8](https://github.com/dvkam/mqtt/issues/8) and [#15](https://github.com/dvkam/mqtt/issues/15).
 
 The [public type guide](https://github.com/dvkam/mqtt/blob/main/docs/public-types.md) lists named options, factories, sessions and platform message types.
 

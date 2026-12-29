@@ -8,10 +8,10 @@ import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createReconnectingClient, createTcpClient, isMqttError } from 'mqtt';
-import { PacketDecoder } from 'mqtt/codec';
-import { openOutbox } from 'mqtt/outbox';
-import { openSessionFile } from 'mqtt/session-file';
+import { createReconnectingClient, createTcpClient, isMqttError } from 'durable-mqtt';
+import { PacketDecoder } from 'durable-mqtt/codec';
+import { openOutbox } from 'durable-mqtt/outbox';
+import { openSessionFile } from 'durable-mqtt/session-file';
 
 const host = '127.0.0.1';
 let port = Number(process.env['MQTT_TEST_PORT'] ?? 1883);

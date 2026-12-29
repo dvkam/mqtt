@@ -10,12 +10,12 @@ All wire rules reference the [MQTT Version 5.0 OASIS Standard](https://docs.oasi
 
 | Entry point | Factory | Transport | Payload type | Shared subscriptions (`$share/`) |
 | --- | --- | --- | --- | --- |
-| `mqtt` | `createTcpClient` | Node TCP and TLS (`net`, `tls`) | `Buffer` | Supported |
-| `mqtt/ws` | `createWebSocketClient` | Node WebSocket (`ws` optional peer, `mqtt` subprotocol) | `Buffer` | Supported |
-| `mqtt/browser` | `createBrowserClient` | Browser `WebSocket` (`mqtt` subprotocol, `arraybuffer`) | `Uint8Array` | Rejected with `ERR_MQTT_INVALID_ARGUMENT` |
-| `mqtt` | `createTransportClient` | Caller-supplied `ByteTransport` | `Buffer` | Controlled by transport capability |
-| `mqtt/portable` | `createTransportClient` | Caller-supplied `ByteTransport` | `Uint8Array` | Controlled by transport capability |
-| `mqtt/codec` | `encodePacket`, `PacketDecoder` | Framing-free portable codec | `Uint8Array` | Opt-in via `{ sharedSubscriptions: true }` |
+| `durable-mqtt` | `createTcpClient` | Node TCP and TLS (`net`, `tls`) | `Buffer` | Supported |
+| `durable-mqtt/ws` | `createWebSocketClient` | Node WebSocket (`ws` optional peer, `mqtt` subprotocol) | `Buffer` | Supported |
+| `durable-mqtt/browser` | `createBrowserClient` | Browser `WebSocket` (`mqtt` subprotocol, `arraybuffer`) | `Uint8Array` | Rejected with `ERR_MQTT_INVALID_ARGUMENT` |
+| `durable-mqtt` | `createTransportClient` | Caller-supplied `ByteTransport` | `Buffer` | Controlled by transport capability |
+| `durable-mqtt/portable` | `createTransportClient` | Caller-supplied `ByteTransport` | `Uint8Array` | Controlled by transport capability |
+| `durable-mqtt/codec` | `encodePacket`, `PacketDecoder` | Framing-free portable codec | `Uint8Array` | Opt-in via `{ sharedSubscriptions: true }` |
 
 Transport details live in the [TCP packet input guide](tcp-packet-input.md), [TCP TLS guide](tcp-tls.md), [WebSocket packet input guide](websocket-packet-input.md), [browser client profile](browser-client.md) and [byte transport core](byte-transport.md).
 
@@ -43,7 +43,7 @@ The following MQTT 5 features are not implemented in this preview:
 - MQTT 3.1.1 protocol support.
 - Automatic redirect following, tracked under [#16](https://github.com/dvkam/mqtt/issues/16).
 - Multi-filter `subscribe()` or `unsubscribe()` calls, and Subscription Identifiers that the application chooses.
-- CONNECT Request Problem Information, Request Response Information and standalone User Properties on the high-level client factories (`mqtt/codec` supports CONNECT User Properties directly).
+- CONNECT Request Problem Information, Request Response Information and standalone User Properties on the high-level client factories (`durable-mqtt/codec` supports CONNECT User Properties directly).
 
 ## Response to unsupported options and broker capabilities
 

@@ -1,12 +1,12 @@
 # Request and response
 
-`mqtt/request` sends a command and waits for its answer in one call. MQTT 5 has the parts for it: a Response Topic, which says where the answer goes, and Correlation Data, which ties the answer to its request ([section 4.10](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). The broker does not know that the two messages belong together, so the client has to match them.
+`durable-mqtt/request` sends a command and waits for its answer in one call. MQTT 5 has the parts for it: a Response Topic, which says where the answer goes, and Correlation Data, which ties the answer to its request ([section 4.10](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). The broker does not know that the two messages belong together, so the client has to match them.
 
 ## Send a request
 
 ```ts
-import { createReconnectingClient, createTcpClient, isMqttError } from 'mqtt';
-import { createRequester } from 'mqtt/request';
+import { createReconnectingClient, createTcpClient, isMqttError } from 'durable-mqtt';
+import { createRequester } from 'durable-mqtt/request';
 
 const client = createReconnectingClient(createTcpClient, { host: 'localhost', clientId: 'control-room' });
 const requester = createRequester(client, { replyTopic: 'replies/control-room' });
@@ -41,8 +41,8 @@ Give each requester a topic of its own, and let the broker allow only this clien
 `respond` makes a message handler that publishes what your function returns.
 
 ```ts
-import { createReconnectingClient, createTcpClient, type ReconnectingClient } from 'mqtt';
-import { respond } from 'mqtt/request';
+import { createReconnectingClient, createTcpClient, type ReconnectingClient } from 'durable-mqtt';
+import { respond } from 'durable-mqtt/request';
 
 let valveOpen = false;
 const client: ReconnectingClient<Buffer> = createReconnectingClient(

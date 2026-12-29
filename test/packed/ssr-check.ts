@@ -15,7 +15,7 @@ export async function checkSsrConsumer(root: string) {
       root,
       configFile: false,
       logLevel: 'silent',
-      ssr: { noExternal: mode === 'bundled' ? ['mqtt'] : [] },
+      ssr: { noExternal: mode === 'bundled' ? ['durable-mqtt'] : [] },
       build: { write: false, ssr: resolve(fixture, 'consumer.ts') },
     });
     const bundles = Array.isArray(result) ? result : [result];
@@ -30,7 +30,7 @@ export async function checkSsrConsumer(root: string) {
     const chunk = chunks[0];
     assert.ok(chunk !== undefined);
     assert.deepEqual(chunk.dynamicImports, []);
-    assert.deepEqual(chunk.imports, mode === 'bundled' ? [] : ['mqtt/browser']);
+    assert.deepEqual(chunk.imports, mode === 'bundled' ? [] : ['durable-mqtt/browser']);
     assert.doesNotMatch(chunk.code, /__vite-browser-external|\bBuffer\b|\bnode:/);
     const entry = resolve(fixture, mode + '.mjs');
     writeFileSync(entry, chunk.code);

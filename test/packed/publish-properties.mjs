@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createTcpClient } from 'mqtt';
+import { createTcpClient } from 'durable-mqtt';
 
 const host = '127.0.0.1';
 const port = Number(process.env['MQTT_TEST_PORT'] ?? 1883);
@@ -12,13 +12,13 @@ const userProperties = [
   ['trace', 'b'],
 ];
 
-/** @typedef {NonNullable<import('mqtt').TcpClientOptions['onMessage']>} OnMessage */
+/** @typedef {NonNullable<import('durable-mqtt').TcpClientOptions['onMessage']>} OnMessage */
 
-/** @returns {{ next: Promise<import('mqtt').NodeMessage>, onMessage: OnMessage }} */
+/** @returns {{ next: Promise<import('durable-mqtt').NodeMessage>, onMessage: OnMessage }} */
 function messageWaiter() {
   /** @type {OnMessage} */
   let resolve = () => {};
-  /** @type {Promise<import('mqtt').NodeMessage>} */
+  /** @type {Promise<import('durable-mqtt').NodeMessage>} */
   const arrived = new Promise((settle) => {
     resolve = settle;
   });

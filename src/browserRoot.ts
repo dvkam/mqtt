@@ -1,6 +1,6 @@
 // Expose the Node entry's names so that a named import reaches the same error as a bare import.
 function wrongEntry(): never {
-  throw new Error('Import "mqtt/browser" in browser code');
+  throw new Error('Import "durable-mqtt/browser" in browser code');
 }
 
 const unavailable = wrongEntry();

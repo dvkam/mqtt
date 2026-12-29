@@ -35,7 +35,7 @@ const entries = [
   {
     name: 'Browser',
     source:
-      'import {createBrowserClient} from "mqtt/browser"; export const open = (url, clientId) => createBrowserClient({url, clientId}).connect();',
+      'import {createBrowserClient} from "durable-mqtt/browser"; export const open = (url, clientId) => createBrowserClient({url, clientId}).connect();',
     module: 'browserClient.js',
     minifiedLimit: 109_450,
     gzipLimit: 30_700,
@@ -43,7 +43,7 @@ const entries = [
   {
     name: 'Browser with parallel delivery',
     source:
-      'import {createBrowserClient} from "mqtt/browser"; import {parallel} from "mqtt/delivery"; export const open = (url, clientId, onMessage) => createBrowserClient({url, clientId, onMessage, delivery: parallel(4)}).connect();',
+      'import {createBrowserClient} from "durable-mqtt/browser"; import {parallel} from "durable-mqtt/delivery"; export const open = (url, clientId, onMessage) => createBrowserClient({url, clientId, onMessage, delivery: parallel(4)}).connect();',
     module: 'delivery.js',
     minifiedLimit: 110_800,
     gzipLimit: 31_100,
@@ -51,7 +51,7 @@ const entries = [
   {
     name: 'Browser with batches',
     source:
-      'import {createBrowserClient} from "mqtt/browser"; import {batch, parallel} from "mqtt/delivery"; export const open = (url, clientId, store) => createBrowserClient({url, clientId, onMessage: batch({maxItems: 16}, store), delivery: parallel(16)}).connect();',
+      'import {createBrowserClient} from "durable-mqtt/browser"; import {batch, parallel} from "durable-mqtt/delivery"; export const open = (url, clientId, store) => createBrowserClient({url, clientId, onMessage: batch({maxItems: 16}, store), delivery: parallel(16)}).connect();',
     module: 'batch.js',
     minifiedLimit: 112_000,
     gzipLimit: 31_500,
@@ -59,7 +59,7 @@ const entries = [
   {
     name: 'Browser with requests',
     source:
-      'import {createBrowserClient, createReconnectingClient} from "mqtt/browser"; import {createRequester} from "mqtt/request"; export const open = (url, clientId, replyTopic) => createRequester(createReconnectingClient(createBrowserClient, {url, clientId}), {replyTopic});',
+      'import {createBrowserClient, createReconnectingClient} from "durable-mqtt/browser"; import {createRequester} from "durable-mqtt/request"; export const open = (url, clientId, replyTopic) => createRequester(createReconnectingClient(createBrowserClient, {url, clientId}), {replyTopic});',
     module: 'request.js',
     minifiedLimit: 120_000,
     gzipLimit: 34_100,
@@ -67,7 +67,7 @@ const entries = [
   {
     name: 'Browser with SCRAM',
     source:
-      'import {createBrowserClient} from "mqtt/browser"; import {scram} from "mqtt/scram"; export const open = (url, clientId, username, password) => createBrowserClient({url, clientId, username, authentication: scram({username, password})}).connect();',
+      'import {createBrowserClient} from "durable-mqtt/browser"; import {scram} from "durable-mqtt/scram"; export const open = (url, clientId, username, password) => createBrowserClient({url, clientId, username, authentication: scram({username, password})}).connect();',
     module: 'scram.js',
     minifiedLimit: 117_000,
     gzipLimit: 33_450,
@@ -75,7 +75,7 @@ const entries = [
   {
     name: 'Browser with authentication',
     source:
-      'import {createBrowserClient} from "mqtt/browser"; import {enhancedAuthentication} from "mqtt/auth"; export const open = (url, clientId, provider) => createBrowserClient({url, clientId, authentication: enhancedAuthentication(provider)}).connect();',
+      'import {createBrowserClient} from "durable-mqtt/browser"; import {enhancedAuthentication} from "durable-mqtt/auth"; export const open = (url, clientId, provider) => createBrowserClient({url, clientId, authentication: enhancedAuthentication(provider)}).connect();',
     module: 'auth.js',
     minifiedLimit: 113_800,
     gzipLimit: 32_100,
@@ -83,21 +83,21 @@ const entries = [
   {
     name: 'Reconnecting browser',
     source:
-      'import {createBrowserClient, createReconnectingClient} from "mqtt/browser"; export const open = (url, clientId) => createReconnectingClient(createBrowserClient, {url, clientId});',
+      'import {createBrowserClient, createReconnectingClient} from "durable-mqtt/browser"; export const open = (url, clientId) => createReconnectingClient(createBrowserClient, {url, clientId});',
     module: 'reconnect.js',
     minifiedLimit: 117_250,
     gzipLimit: 33_200,
   },
   {
     name: 'Codec',
-    source: 'export {encodePacket, PacketDecoder} from "mqtt/codec";',
+    source: 'export {encodePacket, PacketDecoder} from "durable-mqtt/codec";',
     module: 'wireCodec.js',
     minifiedLimit: 27_300,
     gzipLimit: 7_900,
   },
   {
     name: 'Node TCP',
-    source: 'export {createTcpClient} from "mqtt";',
+    source: 'export {createTcpClient} from "durable-mqtt";',
     module: 'tcpClient.js',
     node: true,
     minifiedLimit: 108_700,
@@ -130,7 +130,7 @@ async function measure(root: string, entry: Readonly<(typeof entries)[number]>) 
   const [chunk] = bundle.output;
   assert.equal(bundle.output.length, 1, 'Expected one JavaScript file');
   const { code, imports, dynamicImports, moduleIds } = chunk;
-  const dist = normalizePath(resolve(root, 'node_modules/mqtt/dist')) + '/';
+  const dist = normalizePath(resolve(root, 'node_modules/durable-mqtt/dist')) + '/';
   const modules = moduleIds.map(normalizePath);
   assert.ok(modules.includes(dist + entry.module), entry.name + ' must include the packed ' + entry.module);
   assert.equal(modules.includes(dist + 'delivery.js'), entry.module === 'delivery.js' || entry.module === 'batch.js');

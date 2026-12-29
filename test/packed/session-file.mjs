@@ -19,10 +19,10 @@ const refuseSqlite = {
   },
 };
 const guard = 'registerHooks' in nodeModule ? nodeModule.registerHooks(refuseSqlite) : undefined;
-const { createTcpClient, createTransportClient } = await import('mqtt');
-for (const name of ['mqtt/browser', 'mqtt/portable', 'mqtt/ws', 'mqtt/codec']) await import(name);
+const { createTcpClient, createTransportClient } = await import('durable-mqtt');
+for (const name of ['durable-mqtt/browser', 'durable-mqtt/portable', 'durable-mqtt/ws', 'durable-mqtt/codec']) await import(name);
 guard?.deregister();
-const { openSessionFile } = await import('mqtt/session-file');
+const { openSessionFile } = await import('durable-mqtt/session-file');
 
 function killWriter() {
   process.kill(process.pid, 'SIGKILL');
@@ -42,10 +42,10 @@ if (directory !== undefined && route !== undefined) {
   await using file = await openSessionFile(path);
   const sending = route === 'send';
   const cut = sending ? (qos === 1 ? 3 : 6) : qos === 1 ? 4 : 5;
-  /** @type {import('mqtt').ByteTransport} */
+  /** @type {import('durable-mqtt').ByteTransport} */
   const transport = {
     name: 'TCP',
-    /** @param {Readonly<import('mqtt').ByteInbound>} inbound */
+    /** @param {Readonly<import('durable-mqtt').ByteInbound>} inbound */
     async open(inbound) {
       const socket = connect(port, host);
       socket.on('data', inbound.bytes);
@@ -90,7 +90,7 @@ if (directory !== undefined && route !== undefined) {
 } else {
   const root = mkdtempSync(join(tmpdir(), 'mqtt-packed-'));
   try {
-    const { openOutbox } = await import('mqtt/outbox');
+    const { openOutbox } = await import('durable-mqtt/outbox');
     const storage = join(root, 'box');
     const first = await openOutbox(storage, { onResults() {} });
     const receipt = await first.add('readings', 'value', { id: 'reading-1' });

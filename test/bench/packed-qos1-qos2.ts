@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { Session } from 'node:inspector/promises';
-import { createSessionState, createTransportClient, type ByteInbound, type ByteTransport } from 'mqtt';
+import { createSessionState, createTransportClient, type ByteInbound, type ByteTransport } from 'durable-mqtt';
 import { summarizeLatencies } from '../experiments/latencies.ts';
 
 // An in-memory QoS 1 or QoS 2 publish loop. The writer answers each PUBLISH and PUBREL at once, so the numbers show the

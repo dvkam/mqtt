@@ -2,19 +2,19 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { promisify } from 'node:util';
 import { createConnection } from 'node:net';
-import { createTransportClient, isMqttError, MqttError } from 'mqtt';
-import { MqttError as BrowserMqttError } from 'mqtt/browser';
-import { MqttError as PortableMqttError } from 'mqtt/portable';
+import { createTransportClient, isMqttError, MqttError } from 'durable-mqtt';
+import { MqttError as BrowserMqttError } from 'durable-mqtt/browser';
+import { MqttError as PortableMqttError } from 'durable-mqtt/portable';
 
-assert.equal(BrowserMqttError, MqttError, 'mqtt/browser must export the same MqttError class');
-assert.equal(PortableMqttError, MqttError, 'mqtt/portable must export the same MqttError class');
+assert.equal(BrowserMqttError, MqttError, 'durable-mqtt/browser must export the same MqttError class');
+assert.equal(PortableMqttError, MqttError, 'durable-mqtt/portable must export the same MqttError class');
 
-/** @param {import('node:stream').Duplex} stream @returns {import('mqtt').ByteTransport} */
+/** @param {import('node:stream').Duplex} stream @returns {import('durable-mqtt').ByteTransport} */
 function useDuplex(stream) {
   return {
     name: 'Duplex',
     async open(
-      /** @type {Readonly<import('mqtt').ByteInbound>} */ inbound,
+      /** @type {Readonly<import('durable-mqtt').ByteInbound>} */ inbound,
       /** @type {Readonly<{ timeoutMs: number }>} */ { timeoutMs },
     ) {
       stream.on('data', inbound.bytes).on('end', inbound.end).on('error', inbound.fail);
@@ -29,7 +29,10 @@ function useDuplex(stream) {
           return stream.writableLength;
         },
         write: promisify(
-          (/** @type {import('mqtt').ReadonlyBytes} */ bytes, /** @type {(error?: Readonly<Error> | null) => void} */ done) => {
+          (
+            /** @type {import('durable-mqtt').ReadonlyBytes} */ bytes,
+            /** @type {(error?: Readonly<Error> | null) => void} */ done,
+          ) => {
             stream.write(bytes, done);
           },
         ),

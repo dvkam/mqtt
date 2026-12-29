@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { connect, createServer } from 'node:net';
-import { createReconnectingClient, createSessionState, createTcpClient } from 'mqtt';
+import { createReconnectingClient, createSessionState, createTcpClient } from 'durable-mqtt';
 
 const host = '127.0.0.1';
 const brokerPort = Number(process.env['MQTT_TEST_PORT'] ?? 1883);
@@ -93,7 +93,7 @@ assert.ok(address !== null && typeof address !== 'string');
 const peerReceived = [];
 /** @type {{ readonly payload: string, readonly dup: boolean }[]} */
 const clientReceived = [];
-/** @type {import('mqtt').ReconnectEvent[]} */
+/** @type {import('durable-mqtt').ReconnectEvent[]} */
 const events = [];
 
 /** @param {Readonly<{ qos: number }>} message */

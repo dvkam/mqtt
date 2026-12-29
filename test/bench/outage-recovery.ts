@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { pathToFileURL } from 'node:url';
-import { createReconnectingClient, createTcpClient, isMqttError, type ReadonlyBytes } from 'mqtt';
+import { createReconnectingClient, createTcpClient, isMqttError, type ReadonlyBytes } from 'durable-mqtt';
 
 // What an outage of the link costs an application that publishes readings at QoS 1. The link works for 2 seconds, fails
 // for MQTT_TEST_OUTAGE_MS and works again. With the outage `cut` every connection drops and new ones are refused. With
@@ -216,7 +216,7 @@ const firstAfter = Math.min(...[...arrivals.values()].filter((time) => time >= r
 const missing = offered - arrivals.size;
 console.log(
   JSON.stringify({
-    client: upstreamPath === undefined ? 'mqtt' : 'MQTT.js',
+    client: upstreamPath === undefined ? 'durable-mqtt' : 'MQTT.js',
     outage,
     outageMs,
     ...(upstreamPath === undefined ? { isTuned } : {}),

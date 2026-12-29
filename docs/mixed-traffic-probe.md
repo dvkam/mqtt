@@ -37,7 +37,7 @@ node .type-fixtures/mixed-probe/test/bench/mixed-traffic.js
 
 The parent starts six fresh child processes, alternating TCP/WS order across three repetitions. Run sequentially without tests, builds or formal checks alongside it. The entry locates repository metadata through package self-resolution and gives child processes that directory. Results include the source commit and runtime environment.
 
-For an installed comparison, copy the emitted `test/bench` and `test/experiments` directories into each clean tarball consumer, preserving their sibling layout. The runner imports the installed `mqtt` and `mqtt/ws`. Install the pinned `mqtt-packet` development peer for the scripted broker in the consumer. Supply the package digest or source reference as `MQTT_BENCH_REVISION`. Repeat each transport with both packages in alternating order.
+For an installed comparison, copy the emitted `test/bench` and `test/experiments` directories into each clean tarball consumer, preserving their sibling layout. The runner imports the installed `durable-mqtt` and `durable-mqtt/ws`. Install the pinned `mqtt-packet` development peer for the scripted broker in the consumer. Supply the package digest or source reference as `MQTT_BENCH_REVISION`. Repeat each transport with both packages in alternating order.
 
 ```sh
 MQTT_BENCH_REVISION=<source-or-package-digest> MQTT_MIXED_REPETITIONS=5 MQTT_MIXED_ROUNDS=250 \

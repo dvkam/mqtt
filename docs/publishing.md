@@ -43,7 +43,7 @@ The [`PublishResult`](public-types.md#broker-acknowledgment-results) also carrie
 A received message has the same property fields, so a client can forward it to another broker:
 
 ```ts
-import { createTcpClient } from 'mqtt';
+import { createTcpClient } from 'durable-mqtt';
 
 const archive = await createTcpClient({ host: 'archive.example', clientId: 'archive' }).connect();
 const source = await createTcpClient({
@@ -77,7 +77,7 @@ The tag stays on your side and never reaches the broker. A subscriber that must 
 
 ## Request and response
 
-[`mqtt/request`](request-response.md) sends a request and waits for its answer, and it answers requests of others. To do it yourself, set `responseTopic` and `correlationData`. The responder publishes its reply to that topic with the same Correlation Data, and the requester compares the bytes.
+[`durable-mqtt/request`](request-response.md) sends a request and waits for its answer, and it answers requests of others. To do it yourself, set `responseTopic` and `correlationData`. The responder publishes its reply to that topic with the same Correlation Data, and the requester compares the bytes.
 
 ```ts
 await session.subscribe('reply/sensor-7');

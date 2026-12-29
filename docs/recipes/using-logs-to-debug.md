@@ -3,7 +3,7 @@
 The supported client factories and the experimental portable client accept an optional `onDiagnostic` callback. Package imports and default sessions emit no fork diagnostics.
 
 ```ts
-import { createTcpClient } from 'mqtt';
+import { createTcpClient } from 'durable-mqtt';
 import { pino } from 'pino';
 
 const logger = pino({ level: 'debug' });

@@ -1,4 +1,4 @@
-import { createTcpClient, type ReadonlyBytes } from 'mqtt';
+import { createTcpClient, type ReadonlyBytes } from 'durable-mqtt';
 
 let receive: ((payload: string) => void) | undefined;
 const client = await createTcpClient({

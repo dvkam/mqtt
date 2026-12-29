@@ -89,7 +89,7 @@ export async function createFixture(
   brokerUrl: Readonly<{ hostname: string; port: string; pathname: string }>,
   host = '127.0.0.1',
 ): Promise<Fixture> {
-  // Bundle a copy inside the consumer, so mqtt/browser resolves to the installed tarball.
+  // Bundle a copy inside the consumer, so durable-mqtt/browser resolves to the installed tarball.
   const entry = resolve(root, 'packed/page-lifecycle-page.ts');
   mkdirSync(resolve(root, 'packed'), { recursive: true });
   cpSync(new URL('./page-lifecycle-page.ts', import.meta.url), entry);

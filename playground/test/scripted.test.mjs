@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate as macrotask } from 'node:timers/promises';
-import { encodePacket, PacketDecoder } from 'mqtt/codec';
+import { encodePacket, PacketDecoder } from 'durable-mqtt/codec';
 import { matches, scriptedBroker } from '../src/scripted.ts';
 
 const context = { signal: new AbortController().signal, timeoutMs: 1000 };
@@ -16,7 +16,7 @@ function harness() {
   /** Opens a connection, sends CONNECT and returns the writer with the packets the broker sends. */
   const connect = async (withWill = false, receiveMaximum = 65_535, offerMethod = false, willProperties = {}) => {
     const decoder = new PacketDecoder();
-    /** @type {import('mqtt/codec').WirePacket[]} */
+    /** @type {import('durable-mqtt/codec').WirePacket[]} */
     const received = [];
     const writer = await broker.transport.open(
       {
@@ -268,7 +268,7 @@ await test('the Will is published unless the client sent DISCONNECT with reason 
 await test('a blank Client Identifier receives an Assigned Client Identifier in CONNACK', async () => {
   const broker = scriptedBroker();
   const decoder = new PacketDecoder();
-  /** @type {import('mqtt/codec').WirePacket[]} */
+  /** @type {import('durable-mqtt/codec').WirePacket[]} */
   const received = [];
   const writer = await broker.transport.open(
     {

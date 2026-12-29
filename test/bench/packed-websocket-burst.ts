@@ -1,7 +1,7 @@
-// Bursts of publications in one turn, and single ones, over `mqtt/ws` against a broker. Each publication comes back.
+// Bursts of publications in one turn, and single ones, over `durable-mqtt/ws` against a broker. Each publication comes back.
 import assert from 'node:assert/strict';
 import { Session } from 'node:inspector/promises';
-import { createWebSocketClient } from 'mqtt/ws';
+import { createWebSocketClient } from 'durable-mqtt/ws';
 import { summarizeLatencies } from '../experiments/latencies.ts';
 
 const url = process.env['MQTT_TEST_WS_URL'];

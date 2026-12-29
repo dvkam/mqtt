@@ -4,7 +4,7 @@ import {
   isMqttError,
   watchPageLifecycle,
   type ReconnectingClient,
-} from 'mqtt/browser';
+} from 'durable-mqtt/browser';
 
 /** The retry policy of the page's client. The defaults keep the retry timer pending for the whole check. */
 export interface Retry {

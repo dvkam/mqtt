@@ -1,5 +1,11 @@
-import { createBrowserClient, isMqttError, MqttError } from 'mqtt/browser';
-import { createTransportClient, type ByteInbound, type ByteTransport, type ClientFactory, type OpenContext } from 'mqtt/portable';
+import { createBrowserClient, isMqttError, MqttError } from 'durable-mqtt/browser';
+import {
+  createTransportClient,
+  type ByteInbound,
+  type ByteTransport,
+  type ClientFactory,
+  type OpenContext,
+} from 'durable-mqtt/portable';
 import { summarizeLatencies } from './latencies.js';
 
 // The page side of test/bench/websocket-stream.ts. It has a transport over WebSocketStream and runs the same work over

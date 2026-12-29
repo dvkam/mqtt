@@ -6,7 +6,7 @@ Install the preview tarball in an ESM project. Start the local broker and run th
 
 After `connect()`, check `session.connection.clientId` for the accepted Client Identifier. After `const grant = await session.subscribe(topic)`, check `grant.grantedQos`. A broker can grant less than you requested. A successful `unsubscribe()` returns `reasonCode` 0 or 17. The latter means there was no subscription. See [broker acknowledgment results](../public-types.md#broker-acknowledgment-results).
 
-The README TCP and browser echoes replace connection errors with a fixed message. To diagnose a refusal, import `isMqttError` from `mqtt` on Node or `mqtt/browser` in the browser. Change `.catch(() => {` to `.catch((error) => {` and add this check before the `throw`. Log only the fields you need. A URL, the broker's reason text and the full error can contain private information.
+The README TCP and browser echoes replace connection errors with a fixed message. To diagnose a refusal, import `isMqttError` from `durable-mqtt` on Node or `durable-mqtt/browser` in the browser. Change `.catch(() => {` to `.catch((error) => {` and add this check before the `throw`. Log only the fields you need. A URL, the broker's reason text and the full error can contain private information.
 
 ```js
 if (isMqttError(error)) {
@@ -20,7 +20,7 @@ if (isMqttError(error)) {
 
 | What happens | What to do |
 | --- | --- |
-| Importing `mqtt/ws` fails with `ERR_MODULE_NOT_FOUND` for `ws` | Run `npm install ws` in the application directory. Use `mqtt` for TCP and `mqtt/browser` in a browser. |
+| Importing `durable-mqtt/ws` fails with `ERR_MODULE_NOT_FOUND` for `ws` | Run `npm install ws` in the application directory. Use `durable-mqtt` for TCP and `durable-mqtt/browser` in a browser. |
 | A WebSocket URL throws `SyntaxError` or the upgrade fails | Check the scheme, listener, path and port. Use `ws://127.0.0.1:18884/mqtt` with the local sample broker and an HTTP page. Use `wss://` on an HTTPS page. A native error can reach you without an MQTT code. |
 | CONNECT fails with `ERR_MQTT_REFUSED` | Read `reasonCode`. Check the Client Identifier for `0x85`, credentials for `0x86` and access for `0x87`. Correct the options and create a fresh factory. |
 | The attempt ends with `ERR_MQTT_TIMEOUT` | Check the listener and [deadlines](../deadlines.md) before opening another connection. |

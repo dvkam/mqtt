@@ -1,9 +1,9 @@
 # Node WebSocket packet input
 
-`createWebSocketClient` from `mqtt/ws` runs on the same [byte transport core](byte-transport.md) as TCP, with the same private bounded decoder and input helper. It parses each frame with the portable codec and keeps mutable Buffer payloads. The browser client continues to use the portable codec; accepted packet profiles have not converged.
+`createWebSocketClient` from `durable-mqtt/ws` runs on the same [byte transport core](byte-transport.md) as TCP, with the same private bounded decoder and input helper. It parses each frame with the portable codec and keeps mutable Buffer payloads. The browser client continues to use the portable codec; accepted packet profiles have not converged.
 
 ```ts
-import { createWebSocketClient } from 'mqtt/ws';
+import { createWebSocketClient } from 'durable-mqtt/ws';
 
 const factory = createWebSocketClient({
   url: 'wss://broker.example/mqtt',

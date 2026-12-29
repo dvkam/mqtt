@@ -8,7 +8,7 @@ import { build, parseSync, Visitor } from 'vite';
 const consumer = process.argv[2];
 assert.ok(consumer !== undefined && consumer !== '', 'Expected a directory with the tarball installed');
 const root = resolve(consumer);
-const installed = resolve(root, 'node_modules/mqtt');
+const installed = resolve(root, 'node_modules/durable-mqtt');
 const manifest: unknown = JSON.parse(readFileSync(resolve(installed, 'package.json'), 'utf8'));
 assert.ok(typeof manifest === 'object' && manifest !== null && 'type' in manifest && 'exports' in manifest);
 assert.equal(manifest.type, 'module');
@@ -43,7 +43,7 @@ for (const [path, name] of Object.entries(modules)) {
     import: './dist/' + name + '.js',
   };
   assert.deepEqual(Object.entries(conditions), Object.entries(expected), path);
-  const specifier = 'mqtt' + path.slice(1);
+  const specifier = 'durable-mqtt' + path.slice(1);
   assert.throws(() => consumerRequire.resolve(specifier), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' }, specifier);
 }
 
@@ -90,7 +90,7 @@ async function bundle(name: string, source: string, node = false) {
     root,
     configFile: false,
     logLevel: 'silent',
-    ssr: { noExternal: ['mqtt'] },
+    ssr: { noExternal: ['durable-mqtt'] },
     build: { write: false, ...(node ? { ssr: entry } : { lib: { entry, formats: ['es'] } }) },
   });
   const bundles = Array.isArray(output) ? output : [output];
@@ -107,7 +107,7 @@ async function bundle(name: string, source: string, node = false) {
   return { modules: chunk.moduleIds, url: pathToFileURL(file).href };
 }
 
-const tcp = await bundle('tcp', 'export { createTcpClient } from "mqtt";', true);
+const tcp = await bundle('tcp', 'export { createTcpClient } from "durable-mqtt";', true);
 assert.ok(tcp.modules.some((id) => id.endsWith('/dist/tcpClient.js')));
 assert.ok(!tcp.modules.some((id) => id.endsWith('/dist/client.js') || id.endsWith('/dist/delivery.js')));
 assert.ok(!tcp.modules.some((id) => /\/dist\/(?:outbox|sessionFile)/u.test(id)));
@@ -118,17 +118,17 @@ assert.deepEqual(Object.keys(loaded), ['createTcpClient']);
 
 const unused = await bundle(
   'unused',
-  'import "mqtt/browser"; import "mqtt/auth"; import "mqtt/scram"; import "mqtt/delivery"; import "mqtt/request"; export const marker = 1;',
+  'import "durable-mqtt/browser"; import "durable-mqtt/auth"; import "durable-mqtt/scram"; import "durable-mqtt/delivery"; import "durable-mqtt/request"; export const marker = 1;',
 );
 assert.deepEqual(
-  unused.modules.filter((id) => id.includes('/node_modules/mqtt/')),
+  unused.modules.filter((id) => id.includes('/node_modules/durable-mqtt/')),
   [],
 );
 for (const [name, source] of [
-  ['bare', 'import "mqtt";'],
-  ['named', 'export { createTcpClient } from "mqtt";'],
+  ['bare', 'import "durable-mqtt";'],
+  ['named', 'export { createTcpClient } from "durable-mqtt";'],
 ] as const) {
   const browser = await bundle(name, source);
-  await assert.rejects(import(browser.url), { message: 'Import "mqtt/browser" in browser code' });
+  await assert.rejects(import(browser.url), { message: 'Import "durable-mqtt/browser" in browser code' });
 }
 console.log('The packed TCP bundle excludes the legacy client. Browser bundles drop unused imports and reject the Node entry.');

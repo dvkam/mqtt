@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createTcpClient } from 'mqtt';
+import { createTcpClient } from 'durable-mqtt';
 import { startTcpPacketPeer } from '../experiments/tcp-packet-peer.ts';
 
 for (const mode of ['limit-connect', 'prefix-connect']) {

@@ -3,7 +3,7 @@
 `createBrowserClient` opens the browser's native WebSocket with the `mqtt` subprotocol and runs it on the shared [byte transport core](byte-transport.md), the same core as the TCP and Node WebSocket clients. It frames with the portable framer and delivers `Uint8Array` payloads.
 
 ```ts
-import { createBrowserClient } from 'mqtt/browser';
+import { createBrowserClient } from 'durable-mqtt/browser';
 
 const client = await createBrowserClient({
   url: 'wss://broker.example/mqtt',
@@ -32,7 +32,7 @@ Construction performs no I/O. Repeated `connect` calls on one factory return the
 Pass `username` and `password` to authenticate. `password` is a string, which the client sends as its UTF-8 bytes, or a `Uint8Array`, which it copies when `connect()` starts. MQTT 5 allows a password without a username. A password over 65,535 bytes rejects `connect()` with `ERR_MQTT_INVALID_ARGUMENT` before the socket opens. A broker that refuses the credentials rejects it with `ERR_MQTT_REFUSED`. `reasonCode` holds the broker's reason, such as 0x86, Bad User Name or Password, or 0x87, Not authorized.
 
 ```ts
-import { createBrowserClient } from 'mqtt/browser';
+import { createBrowserClient } from 'durable-mqtt/browser';
 
 const client = await createBrowserClient({
   url: 'wss://broker.example/mqtt',
@@ -81,6 +81,6 @@ A failed ping retires the session before another ping can reuse the acknowledgme
 
 Browser TLS trust, client certificates and proxy settings belong to the browser. The packed tests exercise the public client against Mosquitto over WS, WSS through an HTTP/1.1 TLS gateway and a CONNECT proxy.
 
-The packed Vite SSR check covers import and factory construction with WebSocket, window, document and navigator absent. It exercises Vite's default externalized dependency and ssr.noExternal with mqtt bundled. Import and construction start no connection. Create a factory per application session and call connect from the application's client startup hook. Server rendering, hydration, framework lifecycle and server-side connection policy need their own application handling. This check does not claim those behaviors.
+The packed Vite SSR check covers import and factory construction with WebSocket, window, document and navigator absent. It exercises Vite's default externalized dependency and ssr.noExternal with durable-mqtt bundled. Import and construction start no connection. Create a factory per application session and call connect from the application's client startup hook. Server rendering, hydration, framework lifecycle and server-side connection policy need their own application handling. This check does not claim those behaviors.
 
 The [playground](../playground/README.md) runs the browser client in a page against a scripted broker or a local Mosquitto. [Page lifecycle](page-lifecycle.md) describes `watchPageLifecycle`, which checks a [reconnecting client](reconnect.md) when the page comes back from hiding, a freeze or the back-forward cache, and lists the browsers it was not checked in. [QoS 2](qos2.md) describes QoS 2 publishing and delivery; the playground exposes QoS 0 and 1. The client uses `WebSocket` and not [WebSocketStream](websocket-comparison.md#websocketstream). The bounded consumption experiment and its remaining lifecycle work are documented in docs/message-stream-comparison.md and #54.

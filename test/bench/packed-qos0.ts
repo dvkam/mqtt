@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { Session } from 'node:inspector/promises';
-import { createTransportClient, type ByteTransport, type PublishOptions, type ByteInbound, type ReadonlyBytes } from 'mqtt';
+import { createTransportClient, type ByteTransport, type PublishOptions, type ByteInbound, type ReadonlyBytes } from 'durable-mqtt';
 import { summarizeLatencies } from '../experiments/latencies.ts';
 
 const iterations = Number(process.env['MQTT_TEST_ITERATIONS'] ?? 200_000);

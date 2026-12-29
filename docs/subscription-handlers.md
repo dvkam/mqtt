@@ -3,7 +3,7 @@
 `subscribe()` accepts an `onMessage` handler for the messages of that subscription. `onMessage` in the client options receives every message that no subscription handler takes.
 
 ```ts
-import { createTcpClient } from 'mqtt';
+import { createTcpClient } from 'durable-mqtt';
 
 const client = await createTcpClient({
   host: 'localhost',
@@ -69,7 +69,7 @@ The handlers belong to the MQTT session. A session that the broker resumed deliv
 `createReconnectingClient` takes the handler in its subscription list:
 
 ```ts
-import { createReconnectingClient, createTcpClient } from 'mqtt';
+import { createReconnectingClient, createTcpClient } from 'durable-mqtt';
 
 const client = createReconnectingClient(
   createTcpClient,
@@ -85,8 +85,8 @@ A message that the broker stored for an earlier subscription to the same filter 
 With a [session file](session-file.md) the broker can deliver to the subscriptions of the earlier process as soon as it accepted the connection. Give their handlers to the file, so that they are there in time.
 
 ```ts
-import { createTcpClient, type MessageHandler } from 'mqtt';
-import { openSessionFile } from 'mqtt/session-file';
+import { createTcpClient, type MessageHandler } from 'durable-mqtt';
+import { openSessionFile } from 'durable-mqtt/session-file';
 
 const onMessage: MessageHandler<Buffer> = (message) => run(message);
 await using file = await openSessionFile('./worker.db', { handlers: [{ topic: 'commands/#', onMessage }] });

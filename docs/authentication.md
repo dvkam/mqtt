@@ -1,14 +1,14 @@
 # Enhanced authentication and renewal
 
-Use `enhancedAuthentication` from `mqtt/auth` when the broker requires an MQTT 5 authentication method. Pass its result as `authentication` to any client factory. The broker and the application must agree on the method and on what the bytes mean. The package supplies the MQTT exchange. Your provider supplies the credentials and verifies any proof the method requires. Use TLS or a secure WebSocket for credentials.
+Use `enhancedAuthentication` from `durable-mqtt/auth` when the broker requires an MQTT 5 authentication method. Pass its result as `authentication` to any client factory. The broker and the application must agree on the method and on what the bytes mean. The package supplies the MQTT exchange. Your provider supplies the credentials and verifies any proof the method requires. Use TLS or a secure WebSocket for credentials.
 
 ## Log in with SCRAM
 
-With SCRAM the password never leaves the client. The broker sends a random challenge, the client answers with a proof, and the broker proves that it knows the credentials too. `scram` from `mqtt/scram` does this exchange as [RFC 5802](https://www.rfc-editor.org/rfc/rfc5802.html) and [RFC 7677](https://www.rfc-editor.org/rfc/rfc7677.html) describe it. The broker needs SCRAM support over MQTT 5 enhanced authentication. EMQX has it. Mosquitto 2 does not have it without a plugin.
+With SCRAM the password never leaves the client. The broker sends a random challenge, the client answers with a proof, and the broker proves that it knows the credentials too. `scram` from `durable-mqtt/scram` does this exchange as [RFC 5802](https://www.rfc-editor.org/rfc/rfc5802.html) and [RFC 7677](https://www.rfc-editor.org/rfc/rfc7677.html) describe it. The broker needs SCRAM support over MQTT 5 enhanced authentication. EMQX has it. Mosquitto 2 does not have it without a plugin.
 
 ```ts
-import { createReconnectingClient, createTcpClient } from 'mqtt';
-import { scram } from 'mqtt/scram';
+import { createReconnectingClient, createTcpClient } from 'durable-mqtt';
+import { scram } from 'durable-mqtt/scram';
 
 export function connectWithScram(host: string, username: string, password: string) {
   const authentication = scram({ username, password });
@@ -37,8 +37,8 @@ Use one name in both places. The broker checks the name inside the exchange. EMQ
 [Azure Event Grid documents OAUTH2-JWT](https://learn.microsoft.com/en-us/azure/event-grid/mqtt-client-microsoft-entra-token-and-rbac) for the initial token and its renewal. Call the token source inside `start` so the value can change on each connection and renewal. The example uses a broker that accepts the token directly. Call `renew` before the current token expires.
 
 ```ts
-import { enhancedAuthentication } from 'mqtt/auth';
-import { createTcpClient } from 'mqtt';
+import { enhancedAuthentication } from 'durable-mqtt/auth';
+import { createTcpClient } from 'durable-mqtt';
 
 export async function connectWithToken(
   host: string,

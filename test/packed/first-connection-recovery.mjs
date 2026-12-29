@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { createTransportClient } from 'mqtt';
-import { createBrowserClient } from 'mqtt/browser';
-import { encodePacket, PacketDecoder } from 'mqtt/codec';
-import { createWebSocketClient } from 'mqtt/ws';
+import { createTransportClient } from 'durable-mqtt';
+import { createBrowserClient } from 'durable-mqtt/browser';
+import { encodePacket, PacketDecoder } from 'durable-mqtt/codec';
+import { createWebSocketClient } from 'durable-mqtt/ws';
 import { WebSocketServer } from 'ws';
 
 /** @param {number | undefined} connack The actual MQTT reason, or undefined to withhold a reply. */
@@ -13,14 +13,14 @@ function peer(connack) {
   /** @type {boolean[]} */
   const closes = [];
   let opens = 0;
-  /** @type {import('mqtt').ByteTransport} */
+  /** @type {import('durable-mqtt').ByteTransport} */
   const bytes = {
     name: 'Recovery fixture',
-    async open(/** @type {Readonly<import('mqtt').ByteInbound>} */ inbound) {
+    async open(/** @type {Readonly<import('durable-mqtt').ByteInbound>} */ inbound) {
       opens++;
       return Promise.resolve({
         bufferedBytes: 0,
-        async write(/** @type {import('mqtt').ReadonlyBytes} */ packet) {
+        async write(/** @type {import('durable-mqtt').ReadonlyBytes} */ packet) {
           writes.push(packet[0] ?? -1);
           if (packet[0] === 0x10 && connack !== undefined)
             inbound.bytes(encodePacket({ cmd: 'connack', sessionPresent: false, reasonCode: connack }));

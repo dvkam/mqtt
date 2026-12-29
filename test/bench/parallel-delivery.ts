@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createTcpClient } from 'mqtt';
-import { parallel } from 'mqtt/delivery';
+import { createTcpClient } from 'durable-mqtt';
+import { parallel } from 'durable-mqtt/delivery';
 import { summarizeLatencies } from '../experiments/latencies.ts';
 
 // Time a slow independent operation on each QoS 1 message while the same receiver keeps pinging.

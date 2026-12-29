@@ -5,13 +5,13 @@
     "lib": ["ES2025", "DOM"],
     "types": [],
     "paths": {
-      "mqtt/delivery": ["../../../.type-fixtures/browser-api/delivery.d.ts"],
-      "mqtt/request": ["../../../.type-fixtures/browser-api/request.d.ts"],
-      "mqtt/scram": ["../../../.type-fixtures/browser-api/scram.d.ts"],
-      "mqtt/auth": ["../../../.type-fixtures/browser-api/auth.d.ts"],
-      "mqtt/browser": ["../../../.type-fixtures/browser-api/browser.d.ts"],
-      "mqtt/codec": ["../../../.type-fixtures/browser-api/codec.d.ts"],
-      "mqtt/portable": ["../../../.type-fixtures/browser-api/portableClient.d.ts"]
+      "durable-mqtt/delivery": ["../../../.type-fixtures/browser-api/delivery.d.ts"],
+      "durable-mqtt/request": ["../../../.type-fixtures/browser-api/request.d.ts"],
+      "durable-mqtt/scram": ["../../../.type-fixtures/browser-api/scram.d.ts"],
+      "durable-mqtt/auth": ["../../../.type-fixtures/browser-api/auth.d.ts"],
+      "durable-mqtt/browser": ["../../../.type-fixtures/browser-api/browser.d.ts"],
+      "durable-mqtt/codec": ["../../../.type-fixtures/browser-api/codec.d.ts"],
+      "durable-mqtt/portable": ["../../../.type-fixtures/browser-api/portableClient.d.ts"]
     },
     "strict": true,
     "skipLibCheck": false,

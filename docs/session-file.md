@@ -7,8 +7,8 @@ Start the [local broker](running-the-sample.md). Save this as `session.ts` in th
 The worker keeps Node running until you close the file. Disconnect the client first. Here `finally` disconnects the session even if the publish fails, then `await using` closes the file.
 
 ```ts
-import { createTcpClient } from 'mqtt';
-import { openSessionFile } from 'mqtt/session-file';
+import { createTcpClient } from 'durable-mqtt';
+import { openSessionFile } from 'durable-mqtt/session-file';
 
 await using file = await openSessionFile('./sensor-7.db');
 const session = await createTcpClient({
@@ -75,7 +75,7 @@ Without `await using`, call `await file.close()`. Closing while a connection use
 
 ## Bundling
 
-Keep `mqtt` and all of its entry points external in a Node bundle. Install the package alongside the application so Node can find the worker beside the module that opens it. The entry points must share the same copy of the package, which registers the session state. The browser has no file entry.
+Keep `durable-mqtt` and all of its entry points external in a Node bundle. Install the package alongside the application so Node can find the worker beside the module that opens it. The entry points must share the same copy of the package, which registers the session state. The browser has no file entry.
 
 ## Cost on one machine
 

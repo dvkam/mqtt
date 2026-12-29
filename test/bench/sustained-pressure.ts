@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
-import { createTcpClient, isMqttError, type ReadonlyBytes } from 'mqtt';
+import { createTcpClient, isMqttError, type ReadonlyBytes } from 'durable-mqtt';
 
 // How much memory a client holds while its peer is slower than the application, and whether every call settles.
 // `link` publishes 10 MiB per second over a link of 2 MiB per second. `reader` receives a flood with a slow handler.
@@ -257,7 +257,7 @@ async function measure(): Promise<void> {
   };
   assert.ok(scenario === 'link' || scenario === 'reader' || scenario === 'cut', 'MQTT_TEST_SCENARIO must be link, reader or cut');
   const result = await scenarios[scenario]();
-  console.log(JSON.stringify({ client: upstreamPath === undefined ? 'mqtt' : 'MQTT.js', scenario, qos, wait, ...result }));
+  console.log(JSON.stringify({ client: upstreamPath === undefined ? 'durable-mqtt' : 'MQTT.js', scenario, qos, wait, ...result }));
   process.exit(0);
 }
 

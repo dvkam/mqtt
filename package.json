@@ -1,5 +1,5 @@
 {
-  "name": "mqtt",
+  "name": "durable-mqtt",
   "version": "0.1.0",
   "description": "MQTT client preview for Node and browsers",
   "keywords": [

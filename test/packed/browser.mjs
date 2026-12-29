@@ -1,24 +1,24 @@
-import { encodePacket, PacketDecoder } from 'mqtt/codec';
-import { createTransportClient } from 'mqtt/portable';
+import { encodePacket, PacketDecoder } from 'durable-mqtt/codec';
+import { createTransportClient } from 'durable-mqtt/portable';
 
 export async function trace() {
-  /** @type {import('mqtt/portable').ByteInbound | undefined} */
+  /** @type {import('durable-mqtt/portable').ByteInbound | undefined} */
   let inbound;
   let block = false;
   /** @type {string[]} */
   const packets = [];
   /** @type {string[]} */
   const messages = [];
-  /** @type {import('mqtt/portable').ByteTransport} */
+  /** @type {import('durable-mqtt/portable').ByteTransport} */
   const transport = {
     name: 'Scripted browser peer',
-    async open(/** @type {Readonly<import('mqtt/portable').ByteInbound>} */ input) {
+    async open(/** @type {Readonly<import('durable-mqtt/portable').ByteInbound>} */ input) {
       inbound = input;
       const decoder = new PacketDecoder();
       let release = () => {};
       return Promise.resolve({
         bufferedBytes: 0,
-        async write(/** @type {import('mqtt/portable').ReadonlyBytes} */ bytes) {
+        async write(/** @type {import('durable-mqtt/portable').ReadonlyBytes} */ bytes) {
           const [packet] = decoder.push(bytes);
           if (packet === undefined) throw new Error('Missing request packet');
           packets.push(packet.cmd);
@@ -44,7 +44,7 @@ export async function trace() {
   /** @type {Parameters<typeof createTransportClient>[1]} */
   const options = {
     clientId: 'browser-ci',
-    onMessage: (/** @type {Readonly<{ payload: import('mqtt/portable').ReadonlyBytes }>} */ packet) => {
+    onMessage: (/** @type {Readonly<{ payload: import('durable-mqtt/portable').ReadonlyBytes }>} */ packet) => {
       messages.push(new TextDecoder().decode(packet.payload));
     },
   };

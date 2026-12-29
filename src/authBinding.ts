@@ -59,7 +59,7 @@ export interface AuthenticationFlow {
 type Create = (host: AuthHost) => AuthenticationFlow;
 const providers = new WeakMap<object, Create>();
 
-/** Keep the exchange implementation behind the optional mqtt/auth import. */
+/** Keep the exchange implementation behind the optional durable-mqtt/auth import. */
 export function bindAuthentication(create: Create): Authentication {
   const authentication = Object.freeze({ [brand]: true } as const);
   providers.set(authentication, create);

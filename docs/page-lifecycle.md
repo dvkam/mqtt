@@ -1,9 +1,9 @@
 # Page lifecycle in the browser
 
-A browser can hide a page, freeze it or keep it in the back-forward cache. While the page is away, its timers run late or not at all, and its WebSocket can close or stop answering. The clients listen for no page event. `watchPageLifecycle` from `mqtt/browser` is an optional adapter that checks a [reconnecting client](reconnect.md) each time the page comes back. The other entries do not export it, and a bundle that does not import it does not contain it.
+A browser can hide a page, freeze it or keep it in the back-forward cache. While the page is away, its timers run late or not at all, and its WebSocket can close or stop answering. The clients listen for no page event. `watchPageLifecycle` from `durable-mqtt/browser` is an optional adapter that checks a [reconnecting client](reconnect.md) each time the page comes back. The other entries do not export it, and a bundle that does not import it does not contain it.
 
 ```ts
-import { createBrowserClient, createReconnectingClient, watchPageLifecycle } from 'mqtt/browser';
+import { createBrowserClient, createReconnectingClient, watchPageLifecycle } from 'durable-mqtt/browser';
 
 const client = createReconnectingClient(createBrowserClient, { url: 'wss://broker.example/mqtt', clientId: 'dashboard-7' });
 const stopWatching = watchPageLifecycle(client, {

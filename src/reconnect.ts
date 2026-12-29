@@ -522,7 +522,7 @@ type AttemptOptions<Options> = Fields<ReplacedOptions<Options> & Attempt>;
 
 /**
  * Keep a connection to the broker. `create` builds a fresh one-shot factory for each attempt. For a custom transport
- * with `mqtt/portable`, use `(options: ByteClientOptions) => createTransportClient(transport, options)` so TypeScript
+ * with `durable-mqtt/portable`, use `(options: ByteClientOptions) => createTransportClient(transport, options)` so TypeScript
  * can infer the message type of an inline handler.
  *
  * `create` can return a promise, for example to fetch a new password or a signed URL for each attempt. The client retries

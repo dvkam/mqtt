@@ -1,10 +1,10 @@
-/** @typedef {Pick<Readonly<import('mqtt/browser').BrowserClientOptions>, 'clientId' | 'signal' | 'will' | 'onMessage'>} WillClientOptions */
+/** @typedef {Pick<Readonly<import('durable-mqtt/browser').BrowserClientOptions>, 'clientId' | 'signal' | 'will' | 'onMessage'>} WillClientOptions */
 
 /**
  * Connects the device. EMQX refuses an identifier with reason 0x89 while it still removes the last connection that had it,
  * so this tries again for up to five seconds.
  */
-async function connectDevice(/** @type {() => import('mqtt').ClientFactory} */ create) {
+async function connectDevice(/** @type {() => import('durable-mqtt').ClientFactory} */ create) {
   for (let left = 50; ; left--) {
     try {
       return await create().connect();
@@ -18,7 +18,7 @@ async function connectDevice(/** @type {() => import('mqtt').ClientFactory} */ c
 }
 
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `options` holds an AbortSignal and a Will with byte views, so `Readonly<WillClientOptions>` still fails the rule. The deep read-only type is internal and this file imports only the published package, so the accepted type would be a hand-written copy of the option type.
-export async function checkWills(/** @type {(options: WillClientOptions) => import('mqtt').ClientFactory} */ create) {
+export async function checkWills(/** @type {(options: WillClientOptions) => import('durable-mqtt').ClientFactory} */ create) {
   const decoded = new TextDecoder();
   /** @type {{topic: string, payload: string}[]} */
   const messages = [];

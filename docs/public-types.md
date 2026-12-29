@@ -30,7 +30,7 @@ Code that follows these rules keeps compiling and running:
 - Export by name if your module passes on exports of this package. With `export *` from two packages, a new name here can collide with a name there.
 
 ```ts
-import { createReconnectingClient, createTcpClient } from 'mqtt';
+import { createReconnectingClient, createTcpClient } from 'durable-mqtt';
 
 export const client = createReconnectingClient(
   createTcpClient,
@@ -62,60 +62,60 @@ Only a major release can do one of these:
 
 ## Public exports
 
-Use `import type` for types. Import `mqtt` on Node and `mqtt/browser` in a browser. The browser condition on the root entry throws an error that points to `mqtt/browser`.
+Use `import type` for types. Import `durable-mqtt` on Node and `durable-mqtt/browser` in a browser. The browser condition on the root entry throws an error that points to `durable-mqtt/browser`.
 
 TypeScript 7.0.2 is the supported compiler floor for the preview. The repository builds with 7.1.2. The packed CI job checks the installed Node and DOM-only browser consumers with both versions.
 
 | Export | Entry points | Contract |
 | --- | --- | --- |
-| `createTcpClient`, `TcpClientOptions`, `TcpTlsOptions` | `mqtt` | Connect to a host and port over TCP with optional [TLS settings](tcp-tls.md). |
-| `createWebSocketClient` | `mqtt/ws` | Connect over a Node WebSocket with the optional `ws` peer. |
-| `createBrowserClient` | `mqtt/browser` | Connect over a browser WebSocket. |
-| `createTransportClient` | `mqtt`, `mqtt/portable` | Connect over a custom byte transport. The Node entry delivers `Buffer` payloads and the portable entry delivers `Uint8Array` payloads. |
-| `MessageHandler`, `ReceivedMessage` | `mqtt`, `mqtt/browser`, `mqtt/portable`, `mqtt/ws` | The type of `onMessage`, in the client options and for one subscription, and the message it receives. |
-| `MessageProperties` | `mqtt`, `mqtt/browser`, `mqtt/portable` | MQTT 5 properties of a received message. |
-| `UserProperty` | `mqtt`, `mqtt/browser`, `mqtt/codec` | One name and value pair in the order sent. |
-| `PublishMessage`, `ReceivedPacket` | `mqtt/portable` | A QoS 0 message and the union of packets a session can receive. |
-| `parallel`, `DeliveryOptions`, `DeliveryPolicy` | `mqtt/delivery` | Run [several handlers at once](qos1-receive.md#parallel-delivery) with ordered acknowledgments. |
-| `batch`, `BatchHandler`, `BatchOptions` | `mqtt/delivery` | Hand [several messages to one handler call](qos1-receive.md#batches), for example for one transaction. |
-| `createRequester`, `Requester`, `RequesterOptions`, `RequestOptions` | `mqtt/request` | [Send a request](request-response.md#send-a-request) and wait for its answer. |
-| `respond`, `ReplyClient`, `RequestHandler`, `Reply`, `RespondOptions` | `mqtt/request` | [Answer requests](request-response.md#answer-a-request) in a message handler. |
-| `RequestProperties` | `mqtt/request` | The PUBLISH properties that a request and a reply can set. |
-| `enhancedAuthentication`, `Authentication`, `AuthenticationProvider` | `mqtt/auth` | Create a reusable [authentication provider](authentication.md). |
-| `AuthenticationStart`, `AuthenticationExchange`, `AuthenticationInput`, `AuthenticationReply` | `mqtt/auth` | One exchange and the inputs and replies of its callbacks. |
-| `scram`, `ScramOptions` | `mqtt/scram` | Log in with [SCRAM-SHA-256 or SCRAM-SHA-512](authentication.md#log-in-with-scram). |
-| `ReauthenticateOptions` | `mqtt/auth` | Cancellation and timeout for `session.reauthenticate()`. |
-| `AuthPacket` | `mqtt/codec` | An AUTH packet in either direction, including the required Authentication Method. |
-| `BrokerPacket`, `ClientPacket` | `mqtt/portable`, `mqtt/codec` | Packets sent by the broker and by the client, respectively. |
-| `PacketDecoder`, `encodePacket`, `WirePacket`, `WillMessage` | `mqtt/codec` | Incremental decoding, packet encoding, the packet union and the Will carried by CONNECT. |
-| `WebSocketClientOptions` | `mqtt/ws` | Pass the URL, optional `tls` and `agent`, session options and local write budget here. |
-| `NodeMessage` | `mqtt` | A received message of any QoS with a mutable Buffer payload, short for `ReceivedMessage<Buffer>` |
-| `BrowserClientOptions` | `mqtt/browser` | URL, session options, cancellation and independent byte and packet budgets |
-| `BrowserMessage` | `mqtt/browser` | A received message of any QoS with a mutable Uint8Array payload, short for `ReceivedMessage` |
-| `QosOneMessage`, `QosTwoMessage` | `mqtt`, `mqtt/browser`, `mqtt/portable` | A received message type with `qos` 1 or 2, a `messageId` and a `dup` flag |
-| `ClientDiagnostic`, `DiagnosticObserver` | `mqtt`, `mqtt/browser`, `mqtt/portable` | Optional packet command, connection state and refusal metadata |
-| `SessionEnd`, `SessionEndObserver`, `UncertainPublication` | `mqtt`, `mqtt/browser`, `mqtt/portable` | First logical retirement, the QoS 1 and QoS 2 publications in flight at that point with their `qos`, `tag`, optional [`outboxId`](outbox.md#connect-the-sender) and `acknowledged` flag, and its optional observer |
-| `DroppedPublication` | `mqtt`, `mqtt/browser`, `mqtt/portable` | A stored publication that the client [gave up](reconnect.md#dropped-publications), with its payload and options unless the broker had it |
-| `PublicationTag` | `mqtt`, `mqtt/browser`, `mqtt/portable` | The `tag` option that [names a message](publishing.md#name-a-message) in later reports |
-| `createReconnectingClient`, `ReconnectOptions`, `ReconnectEvent`, `ReconnectingClient`, `Reconnectable`, `SubscriptionIntent`, `SubscriptionRestore` | `mqtt`, `mqtt/browser`, `mqtt/portable` | A client that opens a new session after each failure. See [reconnecting](reconnect.md). |
-| `SessionStatus`, `ReconnectStatus`, `ReconnectFailure` | `mqtt`, `mqtt/browser`, `mqtt/portable` | What `status()` of a session and of a reconnecting client returns. See [read the current state](reconnect.md#read-the-current-state). |
-| `watchPageLifecycle`, `PageLifecycleOptions`, `PageReturn` | `mqtt/browser` | Checks a reconnecting client each time the page comes back. See [page lifecycle](page-lifecycle.md). |
-| `ClientFactory` | `mqtt`, `mqtt/browser`, `mqtt/portable` | One cached connection attempt through `connect()` |
-| `ClientSession` | `mqtt`, `mqtt/browser`, `mqtt/portable` | Subscribe, unsubscribe, text and byte publish, ping and disconnect promises |
-| `BrowserSession` | `mqtt/browser` | Alias for `ClientSession` |
-| `PublishOptions`, `PublishProperties`, `SubscribeOptions` | `mqtt`, `mqtt/browser`, `mqtt/portable` | QoS, cancellation, retain and the MQTT 5 PUBLISH properties. See [publishing](publishing.md). |
-| `DisconnectOptions` | `mqtt`, `mqtt/browser`, `mqtt/portable` | QoS 1 and QoS 2 drain, drain timeout, and normal or Will disconnection reason |
-| `WillOptions` | `mqtt`, `mqtt/ws`, `mqtt/browser`, `mqtt/portable` | Will topic, string or byte payload, QoS 0, 1, or 2, retain, and Will properties |
-| `PublishResult` | `mqtt`, `mqtt/ws`, `mqtt/browser`, `mqtt/portable` | The broker's answer to a successful QoS 1 or QoS 2 publication. |
-| `ConnectionInfo`, `SubscribeResult`, `UnsubscribeResult` | `mqtt`, `mqtt/ws`, `mqtt/browser`, `mqtt/portable` | Negotiated connection snapshot and successful subscription outcomes |
-| `openOutbox`, `Outbox`, `OutboxOptions`, `OutboxStats` | `mqtt/outbox` | Open a [Node outbox](outbox.md) and inspect its storage and reporting state. |
-| `OutboxAddOptions`, `OutboxReceipt`, `OutboxEntry`, `OutboxResult`, `OutboxSettledError` | `mqtt/outbox` | Record a QoS 1 publication or an [ordered retained update](outbox.md#publish-retained-state), look it up by ID and handle a terminal decision. |
-| `openSessionFile`, `SessionFile`, `SessionFileOptions`, `SessionFileHandler` | `mqtt/session-file` | A [session file](session-file.md) for Node that holds QoS 1 and QoS 2 exchanges across restarts, and the handlers of its subscriptions. |
-| `SessionOptions`, `SessionState`, `createSessionState` | `mqtt`, `mqtt/browser`, `mqtt/portable` | Clean Start, Session Expiry Interval and the state, held in memory, that keeps unfinished QoS 1 and QoS 2 exchanges for the next connection. A file from `openSessionFile` is also a `SessionState`. See [resuming the session](reconnect.md#resuming-the-session). |
-| `ByteClientOptions`, `ByteTransport`, `ByteInbound`, `ByteWriter`, `OpenContext` | `mqtt`, `mqtt/portable` | Session options and the [custom transport contract](#custom-transport-contract) |
-| `ReadonlyBytes` | `mqtt`, `mqtt/portable`, `mqtt/codec` | The parameter of `ByteInbound.bytes` and of `PacketDecoder.push`: a `Uint8Array` that the receiver only reads. Every `Uint8Array` is assignable to it. |
-| `MqttError`, `isMqttError`, `MqttErrorCode`, `MqttErrorDetails` | `mqtt`, `mqtt/browser`, `mqtt/portable` | Errors created by the client carry a stable `code`, a `fatal` flag and an optional MQTT `reasonCode`. See [error codes](errors.md). |
-| `ProtocolInputError`, `ProtocolInputCode` | `mqtt/portable` | Decoder rejection. An `MqttError` with code `ERR_MQTT_PROTOCOL` and `reasonCode` 0x81, 0x82, 0x94 or 0x9B |
+| `createTcpClient`, `TcpClientOptions`, `TcpTlsOptions` | `durable-mqtt` | Connect to a host and port over TCP with optional [TLS settings](tcp-tls.md). |
+| `createWebSocketClient` | `durable-mqtt/ws` | Connect over a Node WebSocket with the optional `ws` peer. |
+| `createBrowserClient` | `durable-mqtt/browser` | Connect over a browser WebSocket. |
+| `createTransportClient` | `durable-mqtt`, `durable-mqtt/portable` | Connect over a custom byte transport. The Node entry delivers `Buffer` payloads and the portable entry delivers `Uint8Array` payloads. |
+| `MessageHandler`, `ReceivedMessage` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable`, `durable-mqtt/ws` | The type of `onMessage`, in the client options and for one subscription, and the message it receives. |
+| `MessageProperties` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | MQTT 5 properties of a received message. |
+| `UserProperty` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/codec` | One name and value pair in the order sent. |
+| `PublishMessage`, `ReceivedPacket` | `durable-mqtt/portable` | A QoS 0 message and the union of packets a session can receive. |
+| `parallel`, `DeliveryOptions`, `DeliveryPolicy` | `durable-mqtt/delivery` | Run [several handlers at once](qos1-receive.md#parallel-delivery) with ordered acknowledgments. |
+| `batch`, `BatchHandler`, `BatchOptions` | `durable-mqtt/delivery` | Hand [several messages to one handler call](qos1-receive.md#batches), for example for one transaction. |
+| `createRequester`, `Requester`, `RequesterOptions`, `RequestOptions` | `durable-mqtt/request` | [Send a request](request-response.md#send-a-request) and wait for its answer. |
+| `respond`, `ReplyClient`, `RequestHandler`, `Reply`, `RespondOptions` | `durable-mqtt/request` | [Answer requests](request-response.md#answer-a-request) in a message handler. |
+| `RequestProperties` | `durable-mqtt/request` | The PUBLISH properties that a request and a reply can set. |
+| `enhancedAuthentication`, `Authentication`, `AuthenticationProvider` | `durable-mqtt/auth` | Create a reusable [authentication provider](authentication.md). |
+| `AuthenticationStart`, `AuthenticationExchange`, `AuthenticationInput`, `AuthenticationReply` | `durable-mqtt/auth` | One exchange and the inputs and replies of its callbacks. |
+| `scram`, `ScramOptions` | `durable-mqtt/scram` | Log in with [SCRAM-SHA-256 or SCRAM-SHA-512](authentication.md#log-in-with-scram). |
+| `ReauthenticateOptions` | `durable-mqtt/auth` | Cancellation and timeout for `session.reauthenticate()`. |
+| `AuthPacket` | `durable-mqtt/codec` | An AUTH packet in either direction, including the required Authentication Method. |
+| `BrokerPacket`, `ClientPacket` | `durable-mqtt/portable`, `durable-mqtt/codec` | Packets sent by the broker and by the client, respectively. |
+| `PacketDecoder`, `encodePacket`, `WirePacket`, `WillMessage` | `durable-mqtt/codec` | Incremental decoding, packet encoding, the packet union and the Will carried by CONNECT. |
+| `WebSocketClientOptions` | `durable-mqtt/ws` | Pass the URL, optional `tls` and `agent`, session options and local write budget here. |
+| `NodeMessage` | `durable-mqtt` | A received message of any QoS with a mutable Buffer payload, short for `ReceivedMessage<Buffer>` |
+| `BrowserClientOptions` | `durable-mqtt/browser` | URL, session options, cancellation and independent byte and packet budgets |
+| `BrowserMessage` | `durable-mqtt/browser` | A received message of any QoS with a mutable Uint8Array payload, short for `ReceivedMessage` |
+| `QosOneMessage`, `QosTwoMessage` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | A received message type with `qos` 1 or 2, a `messageId` and a `dup` flag |
+| `ClientDiagnostic`, `DiagnosticObserver` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | Optional packet command, connection state and refusal metadata |
+| `SessionEnd`, `SessionEndObserver`, `UncertainPublication` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | First logical retirement, the QoS 1 and QoS 2 publications in flight at that point with their `qos`, `tag`, optional [`outboxId`](outbox.md#connect-the-sender) and `acknowledged` flag, and its optional observer |
+| `DroppedPublication` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | A stored publication that the client [gave up](reconnect.md#dropped-publications), with its payload and options unless the broker had it |
+| `PublicationTag` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | The `tag` option that [names a message](publishing.md#name-a-message) in later reports |
+| `createReconnectingClient`, `ReconnectOptions`, `ReconnectEvent`, `ReconnectingClient`, `Reconnectable`, `SubscriptionIntent`, `SubscriptionRestore` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | A client that opens a new session after each failure. See [reconnecting](reconnect.md). |
+| `SessionStatus`, `ReconnectStatus`, `ReconnectFailure` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | What `status()` of a session and of a reconnecting client returns. See [read the current state](reconnect.md#read-the-current-state). |
+| `watchPageLifecycle`, `PageLifecycleOptions`, `PageReturn` | `durable-mqtt/browser` | Checks a reconnecting client each time the page comes back. See [page lifecycle](page-lifecycle.md). |
+| `ClientFactory` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | One cached connection attempt through `connect()` |
+| `ClientSession` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | Subscribe, unsubscribe, text and byte publish, ping and disconnect promises |
+| `BrowserSession` | `durable-mqtt/browser` | Alias for `ClientSession` |
+| `PublishOptions`, `PublishProperties`, `SubscribeOptions` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | QoS, cancellation, retain and the MQTT 5 PUBLISH properties. See [publishing](publishing.md). |
+| `DisconnectOptions` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | QoS 1 and QoS 2 drain, drain timeout, and normal or Will disconnection reason |
+| `WillOptions` | `durable-mqtt`, `durable-mqtt/ws`, `durable-mqtt/browser`, `durable-mqtt/portable` | Will topic, string or byte payload, QoS 0, 1, or 2, retain, and Will properties |
+| `PublishResult` | `durable-mqtt`, `durable-mqtt/ws`, `durable-mqtt/browser`, `durable-mqtt/portable` | The broker's answer to a successful QoS 1 or QoS 2 publication. |
+| `ConnectionInfo`, `SubscribeResult`, `UnsubscribeResult` | `durable-mqtt`, `durable-mqtt/ws`, `durable-mqtt/browser`, `durable-mqtt/portable` | Negotiated connection snapshot and successful subscription outcomes |
+| `openOutbox`, `Outbox`, `OutboxOptions`, `OutboxStats` | `durable-mqtt/outbox` | Open a [Node outbox](outbox.md) and inspect its storage and reporting state. |
+| `OutboxAddOptions`, `OutboxReceipt`, `OutboxEntry`, `OutboxResult`, `OutboxSettledError` | `durable-mqtt/outbox` | Record a QoS 1 publication or an [ordered retained update](outbox.md#publish-retained-state), look it up by ID and handle a terminal decision. |
+| `openSessionFile`, `SessionFile`, `SessionFileOptions`, `SessionFileHandler` | `durable-mqtt/session-file` | A [session file](session-file.md) for Node that holds QoS 1 and QoS 2 exchanges across restarts, and the handlers of its subscriptions. |
+| `SessionOptions`, `SessionState`, `createSessionState` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | Clean Start, Session Expiry Interval and the state, held in memory, that keeps unfinished QoS 1 and QoS 2 exchanges for the next connection. A file from `openSessionFile` is also a `SessionState`. See [resuming the session](reconnect.md#resuming-the-session). |
+| `ByteClientOptions`, `ByteTransport`, `ByteInbound`, `ByteWriter`, `OpenContext` | `durable-mqtt`, `durable-mqtt/portable` | Session options and the [custom transport contract](#custom-transport-contract) |
+| `ReadonlyBytes` | `durable-mqtt`, `durable-mqtt/portable`, `durable-mqtt/codec` | The parameter of `ByteInbound.bytes` and of `PacketDecoder.push`: a `Uint8Array` that the receiver only reads. Every `Uint8Array` is assignable to it. |
+| `MqttError`, `isMqttError`, `MqttErrorCode`, `MqttErrorDetails` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | Errors created by the client carry a stable `code`, a `fatal` flag and an optional MQTT `reasonCode`. See [error codes](errors.md). |
+| `ProtocolInputError`, `ProtocolInputCode` | `durable-mqtt/portable` | Decoder rejection. An `MqttError` with code `ERR_MQTT_PROTOCOL` and `reasonCode` 0x81, 0x82, 0x94 or 0x9B |
 
 Check `isMqttError(error, 'ERR_MQTT_RECEIVE_LIMIT')` for a packet or WebSocket message over the receive limit. Only the packet case carries reason code `0x95`. Errors that come from [outside the client](errors.md#errors-from-outside-the-client) can have a different type.
 
@@ -137,7 +137,7 @@ Node and browser factories share a session interface. Repeated `connect()` calls
 
 `ClientFactory.sessionState` and `ClientSession.sessionState` expose the supplied state or the one the client creates for a positive effective Session Expiry Interval. `ReconnectingClient.sessionState` exposes the last accepted state. Check `sessionState !== undefined` on all three. The property can exist before there is any state, even with TypeScript’s `exactOptionalPropertyTypes`. `SessionState.clientId` is the Client Identifier, including one the broker assigned, or `undefined` when the state holds no session. [Keep the state for a manual resume](reconnect.md#keep-the-state-for-a-manual-resume)
 
-The connection options accept `username` and `password`. Pass an `authentication` provider from [mqtt/auth](authentication.md) for enhanced authentication. If JavaScript sets `authenticationMethod` or `authenticationData` to any value other than `undefined`, `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before opening the transport.
+The connection options accept `username` and `password`. Pass an `authentication` provider from [durable-mqtt/auth](authentication.md) for enhanced authentication. If JavaScript sets `authenticationMethod` or `authenticationData` to any value other than `undefined`, `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before opening the transport.
 
 Each acknowledgment in `ReconnectEvent` has its own `kind`. For example, `Extract<ReconnectEvent, { kind: 'puback' }>` selects the QoS 1 acknowledgment. Use `'pubrec'` or `'pubcomp'` for either step of QoS 2.
 
@@ -201,7 +201,7 @@ The old map kept the order of values under one key but lost the order between ke
 
 ## Custom transport contract
 
-Call `createTransportClient(transport, options).connect()`. Import it from `mqtt` for Buffer messages or from `mqtt/portable` for Uint8Array messages and a browser bundle. Both entries export the transport types. The factory caches one connection attempt. Create a new factory to retry.
+Call `createTransportClient(transport, options).connect()`. Import it from `durable-mqtt` for Buffer messages or from `durable-mqtt/portable` for Uint8Array messages and a browser bundle. Both entries export the transport types. The factory caches one connection attempt. Create a new factory to retry.
 
 - `ByteTransport.open(inbound, context)` opens one connection. Install readers before returning its writer. If `context.signal` aborts during the open, release the connection and reject. The signal also aborts when `connectTimeoutMs` passed. `context.timeoutMs` is the operation timeout, for a graceful close that waits for the peer. `context.maxPacketBytes` is the validated MQTT packet limit, which an adapter can use to size its own receive limit.
 - Pass received bytes to `inbound.bytes(chunk)` at any chunk boundary. Pass a peer end to `inbound.end()` and a transport error to `inbound.fail(error)`. The core copies the bytes it keeps and owns framing, decoding, and MQTT validation.
@@ -221,11 +221,11 @@ See [Using a custom transport](recipes/using-custom-transports.md) for a Node `D
 | `openMqttWebSocket` from `mqtt/websocket` | Use `createBrowserClient` for a session on a native WebSocket. For raw frames, open a native `WebSocket` with the `mqtt` subprotocol and set `binaryType` to `arraybuffer`. |
 | `WebSocketOptions` from `mqtt/websocket` | Remove the import. No function accepted this type any more, and the entry `mqtt/websocket` is gone. |
 
-`mqtt/portable` still exports the packet types and `ProtocolInputError` for code that works with the codec directly.
+`durable-mqtt/portable` still exports the packet types and `ProtocolInputError` for code that works with the codec directly.
 
 ## Packed verification
 
-Build and pack the package. Install the tarball and the pinned Node types into a clean ESM consumer. Run `test/packed/tcp-only-check.mjs` there before anything else, because it needs a consumer without `ws`. Then install `ws` at the version in `devDependencies` because the Node fixtures import `mqtt/ws`.
+Build and pack the package. Install the tarball and the pinned Node types into a clean ESM consumer. Run `test/packed/tcp-only-check.mjs` there before anything else, because it needs a consumer without `ws`. Then install `ws` at the version in `devDependencies` because the Node fixtures import `durable-mqtt/ws`.
 
 For a single browser check, copy `consumer.ts`, `tsconfig.json` and `browser.mjs` from `test/packed` into the consumer. For [repeated checks](packed-batch-network.md#reproduction), copy those files into a fresh subdirectory each time. The launcher leaves a link to `mqtt-packet` in the directory you pass to it.
 

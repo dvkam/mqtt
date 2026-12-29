@@ -1,5 +1,5 @@
-import { encodePacket, PacketDecoder } from 'mqtt/codec';
-import type { ByteInbound, ByteTransport, ReadonlyBytes } from 'mqtt/portable';
+import { encodePacket, PacketDecoder } from 'durable-mqtt/codec';
+import type { ByteInbound, ByteTransport, ReadonlyBytes } from 'durable-mqtt/portable';
 
 /** Whether an MQTT topic filter matches a topic name. A filter that starts with a wildcard matches no `$` topic. */
 export function matches(filter: string, topic: string): boolean {

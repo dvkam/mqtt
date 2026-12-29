@@ -35,8 +35,8 @@ ws=$(docker port "$broker" 8083/tcp)
 export MQTT_TEST_PORT="${tcp##*:}"
 MQTT_READY_URL="ws://$ws/mqtt" timeout 10 node --input-type=module <<'JS'
 import assert from 'node:assert/strict';
-import { createTcpClient } from 'mqtt';
-import { createWebSocketClient } from 'mqtt/ws';
+import { createTcpClient } from 'durable-mqtt';
+import { createWebSocketClient } from 'durable-mqtt/ws';
 
 const tcp = { host: '127.0.0.1', port: Number(process.env.MQTT_TEST_PORT) };
 const ws = { url: process.env.MQTT_READY_URL };

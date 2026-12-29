@@ -70,7 +70,7 @@ writeFileSync(badRequest, requestText.replace('celsius: 21 ', "celsius: 'warm' "
 const observer = join(directory, 'observer.mjs');
 writeFileSync(
   observer,
-  `import { createTcpClient } from 'mqtt';
+  `import { createTcpClient } from 'durable-mqtt';
 const session = await createTcpClient({
   host: '127.0.0.1',
   port: ${String(port)},

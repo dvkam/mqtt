@@ -8,8 +8,8 @@ Start the [local broker](../running-the-sample.md). Save this as `service.mjs` i
 
 ```js
 import { DatabaseSync } from 'node:sqlite';
-import { createReconnectingClient, createTcpClient, isMqttError } from 'mqtt';
-import { openSessionFile } from 'mqtt/session-file';
+import { createReconnectingClient, createTcpClient, isMqttError } from 'durable-mqtt';
+import { openSessionFile } from 'durable-mqtt/session-file';
 
 const status = 'plant/7/status';
 const store = new DatabaseSync('./plant-7.db');
@@ -177,7 +177,7 @@ The loop sends one message at a time, so its rate is at most one message for eac
 Save this as `request.mjs` and run `node request.mjs` while the service runs.
 
 ```js
-import { createTcpClient } from 'mqtt';
+import { createTcpClient } from 'durable-mqtt';
 
 const id = crypto.randomUUID();
 const replies = `operator/${id}/reply`;

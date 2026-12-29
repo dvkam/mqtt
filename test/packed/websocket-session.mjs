@@ -1,6 +1,6 @@
-import { createBrowserClient } from 'mqtt/browser';
+import { createBrowserClient } from 'durable-mqtt/browser';
 import { openNativeWebSocket } from './native-websocket.mjs';
-import { encodePacket, PacketDecoder } from 'mqtt/codec';
+import { encodePacket, PacketDecoder } from 'durable-mqtt/codec';
 import { checkWills } from './will-scenario.mjs';
 
 /** @param {string} url */

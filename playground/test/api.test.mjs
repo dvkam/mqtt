@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { test } from 'node:test';
 import { setImmediate as macrotask } from 'node:timers/promises';
-import { PacketDecoder } from 'mqtt/codec';
+import { PacketDecoder } from 'durable-mqtt/codec';
 import { WebSocketServer } from 'ws';
 import { createPlayground } from '../src/api.ts';
 
