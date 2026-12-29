@@ -51,10 +51,12 @@ On TCP, [the wire check](../test/bench/wire-bytes.ts) sends six publications per
 
 ### EMQX 6.1.1 limitations
 
-Two extra checks found broker behavior that the passing cases above avoid.
+Extra checks found broker behavior that the passing cases above avoid.
 
 - On WebSocket, a subscriber disconnected with an active QoS 2 subscription. Another client published a retained message while the subscriber was away. On resume, EMQX sent the queued PUBLISH with header byte `0x35` in six runs. The original SUBSCRIBE had options byte `0x02`, so [MQTT-3.3.1-12](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html#_Toc3901104) requires RETAIN clear for this delivery. Mosquitto cleared it. The CI check uses separate messages for the offline queue and the new subscription.
 - [The Mosquitto fault check](../test/packed/qos2.mjs) drops a PUBREC. On resume the client resends the PUBLISH with DUP and the same Packet Identifier as [MQTT-4.4.0-1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html#_Toc3901238) requires. Mosquitto acknowledges it and the exchange completes. [EMQX keeps the identifier](https://github.com/emqx/emqx/blob/6.1.1/apps/emqx/src/emqx_session_mem.erl#L372-L386) and replies with PUBREC `0x91`, Packet Identifier in use. The client must stop the exchange. A separate TCP probe then sent a new PUBLISH with DUP clear and that identifier. EMQX returned `0x91` again, although [MQTT-4.3.3-9](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html#_Toc3901237) requires the broker to treat it as a new message after the refusal.
+- These identifiers add up on a link that breaks often. EMQX counts each QoS 2 message whose PUBREL it has not received. With 100 of them, the default `max_awaiting_rel`, it answers the next QoS 2 PUBLISH with DISCONNECT `0x93`, and the publish rejects with `ERR_MQTT_BROKER_DISCONNECT`. `await_rel_timeout` removes old ones after 300 seconds by default, but [EMQX does not start that timer again](https://github.com/emqx/emqx/blob/6.1.1/apps/emqx/src/emqx_channel.erl#L1616-L1619) when a session resumes. In a probe with a timeout of 2 seconds, a resumed session that held 100 of them was closed again 4.6 seconds later. A new session or a higher `max_awaiting_rel` avoids it. [The connection loss test](measurements.md#connection-loss) got there after six seconds with several broken connections a second. It did not happen with `max_awaiting_rel` set to `infinity`.
+- EMQX can deliver a QoS 2 message twice when a subscriber reconnects. [What we traced](qos2.md#a-message-that-emqx-delivers-twice)
 
 ### Image choice
 

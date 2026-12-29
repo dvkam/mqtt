@@ -126,6 +126,34 @@ MQTT_TEST_WS_URL=ws://127.0.0.1:18881/mqtt node test/bench/packed-browser-echo.t
 
 For Node, copy the [runner](../test/bench/packed-websocket-burst.ts) and `test/experiments/latencies.ts` to `bench` and `experiments` directories next to the installed package. The [Chromium script](../test/bench/packed-browser-echo.ts) reports the bursts after the echoes of each QoS.
 
+### Connection loss
+
+[The connection loss test](../test/bench/connection-loss.ts) runs two resumed sessions behind a relay. The publisher sends at QoS 1 and QoS 2, and the relay cuts connections at random, also in the middle of a packet. The test fails when an acknowledged message is missing or arrives with another QoS, when a message overtakes another one of its QoS or when a publish never settles. It counts QoS 2 messages that arrive twice and does not fail for them, because [Mosquitto](qos2.md#a-message-that-mosquitto-delivers-twice) and [EMQX](qos2.md#a-message-that-emqx-delivers-twice) can repeat them.
+
+The broker must keep an unlimited queue for a disconnected client, because a full queue drops messages. [The configuration](../test/bench/connection-loss.conf) sets that for Mosquitto. Start the pinned image from the checkout root and leave it running.
+
+```sh
+MQTT_BROKER_DIR="$PWD/test/bench" bash test/packed/mosquitto-container.sh -c "$PWD/test/bench/connection-loss.conf"
+```
+
+[Install the tarball](../README.md#try-the-preview) in an ESM project. Copy `test/bench/connection-loss.ts` to its `bench` directory and `test/experiments/random.ts` to its `experiments` directory, then run both seeds there.
+
+```sh
+MQTT_TEST_SEED=1 node bench/connection-loss.ts
+MQTT_TEST_SEED=2 node bench/connection-loss.ts
+```
+
+`MQTT_TEST_PORT` names another port than 18882. For EMQX, start the container with `EMQX_MQTT__MAX_MQUEUE_LEN=infinity`.
+
+Two seeds of 20 seconds each, on 29 December 2026 under Node 26.13.0:
+
+| Broker | Broken connections | Acknowledged at QoS 1 and QoS 2 | Missing | Out of order | QoS 2 messages that arrived twice |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mosquitto 2.0.22 | 302 and 262 | 107,199 and 110,921 | 0 | 0 | 0 |
+| EMQX 6.1.1 | 142 and 157 | 26,156 and 31,206 | 0 | 0 | 2 and 0 |
+
+The table gives no throughput comparison, because EMQX closed many connections itself. [EMQX 6.1.1 limitations](packed-broker.md#emqx-611-limitations)
+
 ### Inbound receive window
 
 On 28 December 2026, one client received messages of 64 bytes through a proxy that adds 20 ms to each round trip, for five values of `receiveMaximum`. The default is 16. The runs used Node 26.13.0 and the pinned Mosquitto 2.0.22 fixture on a laptop with an i7-7500U, which has two cores. MQTT.js 5.18.1 ran the same workload with the same Receive Maximum. Each cell shows two runs in messages per second.
