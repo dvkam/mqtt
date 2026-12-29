@@ -14,7 +14,7 @@ The promise settles as the table shows.
 | --- | --- | --- |
 | PUBREC with a reason below 0x80 | Stays pending | Writes PUBREL on the next microtask, without waiting for any other write. The PUBRELs therefore go out in the order the PUBRECs arrive (MQTT-4.6.0-4), also while an earlier PUBLISH write is still pending. |
 | PUBREC with a reason of 0x80 or above | Rejects with `ERR_MQTT_REFUSED`, `fatal: false` and the `reasonCode` | Writes no PUBREL, and frees the quota slot and the Packet Identifier |
-| PUBCOMP with reason 0 or 0x92, after the client wrote its PUBREL | Resolves | Frees the quota slot and the Packet Identifier |
+| PUBCOMP with reason 0 or 0x92, after the client wrote its PUBREL | Resolves with the [PUBREC result](publishing.md#the-brokers-answer) | Frees the quota slot and the Packet Identifier |
 
 A PUBREC below 0x80 means the broker took ownership of the message. A broker may still wait for the PUBREL before it sends the message to subscribers, and Mosquitto does. The promise therefore resolves at PUBCOMP, when the broker has released the message and the exchange is over.
 

@@ -9,7 +9,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-type Limits = Readonly<Pick<ByteClientOptions, 'timeoutMs' | 'maxBufferedBytes' | 'reservedControlBytes' | 'sessionState'>>;
+type Limits = Readonly<
+  Pick<ByteClientOptions, 'timeoutMs' | 'maxBufferedBytes' | 'reservedControlBytes' | 'sessionState' | 'maxPendingPublishes'>
+>;
 
 async function publisher(script: Readonly<ExchangeScript> = {}, options: Limits = {}) {
   const peer = exchangeBroker(script);
@@ -57,8 +59,45 @@ test('a QoS 2 publish writes PUBLISH, answers PUBREC with PUBREL and resolves on
   await expect(stateOf(publishing)).resolves.toBe('pending');
   expect(connection.frames.slice(1)).toEqual([[0x62, 2, 0, 1]]);
   connection.deliverBytes([0x70, 2, 0, 1]);
-  await expect(publishing).resolves.toBeUndefined();
+  await expect(publishing).resolves.toEqual({ reasonCode: 0 });
   expect(connection.frames).toHaveLength(2);
+  await session.disconnect();
+});
+
+test.each([1, 2] as const)('reports no matching subscribers and the broker properties at QoS %i', async (qos) => {
+  const { session, connection } = await publisher();
+  const publishing = session.publish('a', 'hi', { qos });
+  await settle();
+  const answer = {
+    reasonCode: 0x10,
+    reasonString: 'no match',
+    userProperties: [
+      ['source', 'a'],
+      ['source', 'b'],
+    ],
+  } as const;
+  connection.deliver({ cmd: qos === 1 ? 'puback' : 'pubrec', messageId: 1, ...answer });
+  await settle();
+  if (qos === 2) {
+    connection.deliver(pubrec(1));
+    connection.deliver({ cmd: 'pubcomp', messageId: 1, reasonCode: 0x92, reasonString: 'complete' });
+  }
+  await expect(publishing).resolves.toStrictEqual(answer);
+  await session.disconnect();
+});
+
+test('a publication that waited for space returns its own acknowledgment', async () => {
+  const { session, connection } = await publisher({}, { maxPendingPublishes: 1 });
+  const first = session.publish('a', 'one', qosOne);
+  const next = session.publish('a', 'two', { qos: 2, wait: true });
+  await settle();
+  connection.deliver({ cmd: 'puback', messageId: 1, reasonCode: 0, reasonString: 'accepted' });
+  await expect(first).resolves.toStrictEqual({ reasonCode: 0, reasonString: 'accepted' });
+  await settle();
+  connection.deliver(pubrec(2, 0x10));
+  await settle();
+  connection.deliver(pubcomp(2));
+  await expect(next).resolves.toStrictEqual({ reasonCode: 0x10 });
   await session.disconnect();
 });
 
@@ -105,7 +144,7 @@ test('a PUBREC with a reason of 0x80 or above rejects the publish, sends no PUBR
   connection.deliver(pubrec(2));
   await settle();
   connection.deliver(pubcomp(2));
-  await expect(next).resolves.toBeUndefined();
+  await expect(next).resolves.toEqual({ reasonCode: 0 });
   expect(sent()).toEqual(['publish a qos 2 id 1', 'publish b qos 2 id 2', 'pubrel 2']);
   await session.disconnect();
 });
@@ -149,7 +188,7 @@ test('a duplicate PUBREC and a duplicate PUBCOMP change nothing', async () => {
   expect(sent()).toEqual(['publish a qos 2 id 1', 'pubrel 1']);
   connection.deliver(pubcomp(1));
   connection.deliver(pubcomp(1));
-  await expect(publishing).resolves.toBeUndefined();
+  await expect(publishing).resolves.toEqual({ reasonCode: 0 });
   await session.ping();
   expect(sent()).toEqual(['publish a qos 2 id 1', 'pubrel 1', 'pingreq']);
   await session.disconnect();
@@ -176,7 +215,7 @@ test('a PUBCOMP before PUBREC and a PUBCOMP for an unknown Packet Identifier lea
   connection.deliver(pubrec(1));
   await settle();
   connection.deliver(pubcomp(1));
-  await expect(publishing).resolves.toBeUndefined();
+  await expect(publishing).resolves.toEqual({ reasonCode: 0 });
   expect(sent()).toEqual(['publish a qos 2 id 1', 'pubrel 1']);
   await session.disconnect();
 });
@@ -192,7 +231,7 @@ test('a PUBCOMP that arrives before the client wrote its PUBREL is ignored', asy
   expect(sent()).toEqual(['publish a qos 2 id 1', 'pubrel 1']);
   expect(sessionState.inFlight).toEqual([{ topic: 'a', messageId: 1, qos: 2, acknowledged: true }]);
   connection.deliver(pubcomp(1));
-  await expect(publishing).resolves.toBeUndefined();
+  await expect(publishing).resolves.toEqual({ reasonCode: 0 });
   expect(sessionState.inFlight).toEqual([]);
   await session.disconnect();
 });
@@ -223,7 +262,7 @@ test('a PUBCOMP with reason 0x92 ends the exchange and resolves the publish', as
   connection.deliver(pubrec(1));
   await settle();
   connection.deliverBytes([0x70, 3, 0, 1, 0x92]);
-  await expect(publishing).resolves.toBeUndefined();
+  await expect(publishing).resolves.toEqual({ reasonCode: 0 });
   await session.disconnect();
 });
 
@@ -264,11 +303,11 @@ test.each([
   ]);
   connection.deliver(pubcomp(1));
   connection.deliver(pubcomp(2));
-  await expect(second).resolves.toBeUndefined();
+  await expect(second).resolves.toEqual({ reasonCode: 0 });
   // The first exchange keeps its slot until its PUBLISH write settles.
   await expect(stateOf(first)).resolves.toBe('pending');
   releaseWrites();
-  await expect(first).resolves.toBeUndefined();
+  await expect(first).resolves.toEqual({ reasonCode: 0 });
   await session.disconnect();
 });
 
@@ -340,7 +379,7 @@ test('disconnect() drains a QoS 2 exchange through PUBREL and PUBCOMP before DIS
   await settle();
   expect(sent()).toEqual(['publish a qos 2 id 1', 'pubrel 1']);
   connection.deliver(pubcomp(1));
-  await expect(publishing).resolves.toBeUndefined();
+  await expect(publishing).resolves.toEqual({ reasonCode: 0 });
   await closing;
   expect(sent()).toEqual(['publish a qos 2 id 1', 'pubrel 1', 'disconnect']);
 });
@@ -407,7 +446,7 @@ test('a session end reports each written publication with its QoS and whether th
     session.publish('released', '1', qosTwo),
     session.publish('unanswered', '2', qosTwo),
     session.publish('once', '3', qosOne),
-  ].map(async (publishing: Readonly<Promise<void>>) => publishing.catch((error: unknown) => error));
+  ].map(async (publishing: Readonly<Promise<unknown>>) => publishing.catch((error: unknown) => error));
   await settle();
   connection.deliver(pubrec(1));
   await settle();

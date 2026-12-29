@@ -133,6 +133,8 @@ Both print:
 order 7 at QoS 1
 ```
 
+MQTT.js `publishAsync()` returns a packet or `undefined`. Here `publish()` returns `undefined` at QoS 0 or a [`PublishResult`](publishing.md#the-brokers-answer) at QoS 1 and 2. Read `reasonCode` directly on the result.
+
 `subscribe()` takes one filter. It rejects with `ERR_MQTT_REFUSED` when the broker refuses that filter. The broker sends up to 16 QoS 1 and QoS 2 messages before it waits for an acknowledgment. MQTT.js names no limit in CONNECT unless you set one, and MQTT 5 then allows 65,535. Raise `receiveMaximum` for a fast stream over a connection with delay when the [memory it can take](qos1-receive.md#choosing-a-receive-maximum) is acceptable.
 
 ## Reconnect

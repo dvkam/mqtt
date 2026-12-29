@@ -411,7 +411,7 @@ test('a PUBACK on the connection of an ended session does not reach the next ses
   await vi.advanceTimersByTimeAsync(0);
   expect(settled).not.toHaveBeenCalled();
   peer.connections[1]?.deliver({ cmd: 'puback', messageId: 1, reasonCode: 0 });
-  await expect(pending).resolves.toBeUndefined();
+  await expect(pending).resolves.toEqual({ reasonCode: 0 });
   await client.disconnect();
 });
 

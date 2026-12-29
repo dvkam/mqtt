@@ -43,6 +43,7 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `PublishOptions`, `PublishProperties`, `SubscribeOptions` | `mqtt`, `mqtt/browser`, `mqtt/portable` | QoS, cancellation, retain and the MQTT 5 PUBLISH properties. See [publishing](publishing.md). |
 | `DisconnectOptions` | `mqtt`, `mqtt/browser`, `mqtt/portable` | QoS 1 and QoS 2 drain, drain timeout, and normal or Will disconnection reason |
 | `WillOptions` | `mqtt`, `mqtt/ws`, `mqtt/browser`, `mqtt/portable` | Will topic, string or byte payload, QoS 0, 1, or 2, retain, and Will properties |
+| `PublishResult` | `mqtt`, `mqtt/ws`, `mqtt/browser`, `mqtt/portable` | The broker's answer to a successful QoS 1 or QoS 2 publication. |
 | `ConnectionInfo`, `SubscribeResult`, `UnsubscribeResult` | `mqtt`, `mqtt/ws`, `mqtt/browser`, `mqtt/portable` | Negotiated connection snapshot and successful subscription outcomes |
 | `SessionOptions`, `SessionState`, `createSessionState` | `mqtt`, `mqtt/browser`, `mqtt/portable` | Clean Start, Session Expiry Interval, `adoptBrokerSession` and the state, held in memory, that keeps unfinished QoS 1 and QoS 2 exchanges for the next connection. Only `createSessionState` makes a `SessionState`. See [resuming the session](reconnect.md#resuming-the-session). |
 | `WebSocketOptions` | `mqtt/websocket` | Type for native WebSocket timeout and cancellation options |
@@ -72,6 +73,8 @@ The connection options accept `username` and `password`. The client does not sup
 Each acknowledgment in `ReconnectEvent` has its own `kind`. For example, `Extract<ReconnectEvent, { kind: 'puback' }>` selects the QoS 1 acknowledgment. Use `'pubrec'` or `'pubcomp'` for either step of QoS 2.
 
 ## Broker acknowledgment results
+
+`publish()` returns `Promise<void>` for QoS 0, including an omitted QoS, and `Promise<PublishResult>` for QoS 1 or 2. A QoS that could be either returns `Promise<void | PublishResult>`. Check the result for `undefined` before reading it. A callback that must return `Promise<void>` can await the publication and discard the result. See [the broker's answer](publishing.md#the-brokers-answer).
 
 `session.connection` is the frozen snapshot of the successful CONNACK. It contains the assigned client identifier when CONNECT requested an empty one. A missing Receive Maximum defaults to 65,535, Maximum QoS defaults to 2, and Topic Alias Maximum defaults to 0. `keepAlive` is the Keep Alive in effect: the Server Keep Alive when the broker sent one, or else the `keepAlive` of CONNECT. `serverKeepAlive` is only what the broker sent, 0 when absent. The broker capability flags default to true when absent. `sessionPresent` is the CONNACK flag, true only after `cleanStart: false`. `sessionExpiryInterval` is the broker's CONNACK value, or else the value CONNECT sent, or else 0. Maximum Packet Size, Response Information, Server Reference, and User Properties remain optional. The client rejects a PUBLISH, SUBSCRIBE or UNSUBSCRIBE larger than Maximum Packet Size with `ERR_MQTT_CAPACITY` before it writes the packet. [Outgoing admission](outgoing-admission.md#maximum-packet-size) The object's User Property tuples and array are also frozen. These are broker capabilities. The preview still has its own supported operations. [Codec profile](codec.md#supported-profile)
 

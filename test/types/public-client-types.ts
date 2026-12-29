@@ -6,6 +6,7 @@ import type {
   ClientSession,
   MessageProperties,
   PublishProperties,
+  PublishResult,
   NodeMessage,
   NodeQosOneMessage,
   SessionEnd,
@@ -274,3 +275,14 @@ export type CollectReturnsLength = RequireTrue<
 export type HandlerNeedsNoReceiver = RequireTrue<
   ThisParameterType<NonNullable<TcpClientOptions['onMessage']>> extends void ? true : false
 >;
+
+export function publishResults(session: Readonly<ClientSession>, qos: 0 | 1 | 2) {
+  const plain: Promise<void> = session.publish('topic', 'text');
+  const zero: Promise<void> = session.publish('topic', 'text', { qos: 0, wait: true });
+  const one: Promise<PublishResult> = session.publish('topic', 'text', { qos: 1 });
+  const two: Promise<PublishResult> = session.publish('topic', 'text', { qos: 2 });
+  const dynamic: Promise<void | PublishResult> = session.publish('topic', 'text', { qos });
+  // @ts-expect-error The selected QoS can be zero.
+  const uncertain: Promise<PublishResult> = session.publish('topic', 'text', { qos });
+  return { plain, zero, one, two, dynamic, uncertain };
+}

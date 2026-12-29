@@ -894,8 +894,12 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
       );
       const failures = new Map<string, number>();
       let sent = copies;
+      let unmatched = 0;
       for (const outcome of outcomes) {
-        if (outcome.status === 'fulfilled') continue;
+        if (outcome.status === 'fulfilled') {
+          if (outcome.value?.reasonCode === 0x10) unmatched++;
+          continue;
+        }
         const described = describeError(outcome.reason);
         failures.set(described, (failures.get(described) ?? 0) + 1);
         sent--;
@@ -903,7 +907,12 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
       const part = (count: number): string => (copies === 1 ? '' : ` (${String(count)} of ${String(copies)} copies)`);
       if (sent > 0) {
         const answer = ['', ': PUBACK', ': PUBCOMP'][level] ?? '';
-        appendLog('results', `published ${currentTopic} at QoS ${String(level)}${answer}${part(sent)}`, 'ok');
+        const summary = `published ${currentTopic} at QoS ${String(level)}${answer}`;
+        if (sent > unmatched) appendLog('results', summary + part(sent - unmatched), 'ok');
+        if (unmatched > 0) {
+          const code = level === 2 ? 'PUBREC 0x10' : '0x10';
+          appendLog('results', `${summary} (${code}, No matching subscribers)${part(unmatched)}`, 'ok');
+        }
       }
       for (const [described, count] of failures)
         appendLog('results', `publish ${currentTopic} failed${part(count)}: ${described}`, 'error');

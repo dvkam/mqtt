@@ -128,14 +128,15 @@ export async function checkTcpDeclarations(signal: Readonly<AbortSignal>) {
   });
   const connected = await tcp.connect();
   await connected.subscribe('consumer/qos1', { qos: 1 });
-  await connected.publish('consumer/qos1', 'hello', { qos: 1, signal });
+  const reply: import('mqtt').PublishResult = await connected.publish('consumer/qos1', 'hello', { qos: 1, signal });
+  const successful: 0 | 16 = reply.reasonCode;
   await connected.publish('consumer/qos2', 'hello', { qos: 2, signal });
   // @ts-expect-error MQTT has no QoS 3.
   await connected.publish('consumer/qos3', 'hello', { qos: 3 });
   const granted: 0 | 1 | 2 = (await connected.subscribe('consumer/qos2', { qos: 2 })).grantedQos;
   await connected.ping();
   await connected.disconnect();
-  return granted;
+  return { granted, successful };
 }
 
 export async function checkWebSocketDeclarations(signal: Readonly<AbortSignal>) {

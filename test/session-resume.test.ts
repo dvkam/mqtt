@@ -278,7 +278,7 @@ test('a resumed session sends the stored publications again with DUP and their i
   const fresh = second.publish('d', 'd', { qos: 1 });
   await second.subscribe('x');
   expect(peer.subscribed(1)).toEqual([4]);
-  await expect(fresh).resolves.toBeUndefined();
+  await expect(fresh).resolves.toEqual({ reasonCode: 0 });
   // With Receive Maximum 1, each resend waits for the PUBACK of the one before, and the new publication waits for all.
   expect(peer.sent(1)).toEqual([
     ['a', 1, true],
