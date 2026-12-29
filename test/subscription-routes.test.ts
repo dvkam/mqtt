@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest';
 import { portablePlatform } from '../src/portablePlatform.js';
 import type { MessageHandler, ReceivedMessage } from '../src/session.js';
-import { filterIdentifier } from '../src/sessionFile.js';
+import { filterIdentifier, StoredRoutes } from '../src/storedRoutes.js';
 import { deliverTo, matchesTopic, routeTarget, SubscriptionRoutes, type RouteTarget } from '../src/subscriptionRoutes.js';
 
 // MQTT 5 section 4.7. The examples of the specification come first.
@@ -241,9 +241,9 @@ describe('the routes of a session', () => {
   });
 
   test('a restored session finds its handlers by the same identifiers in any order', () => {
-    const before = new SubscriptionRoutes(filterIdentifier);
+    const before = new StoredRoutes();
     const [wide, narrow] = ['a/#', 'a/+'].map((filter) => before.subscribe(filter, target(filter), true)?.identifier ?? 0);
-    const after = new SubscriptionRoutes(filterIdentifier);
+    const after = new StoredRoutes();
     after.adopt([
       ['a/+', target('narrow')],
       ['a/#', target('wide')],
@@ -253,7 +253,7 @@ describe('the routes of a session', () => {
   });
 
   test('a message without an identifier in a restored session goes to the client, or by topic when that has no handler', () => {
-    const routes = new SubscriptionRoutes(filterIdentifier);
+    const routes = new StoredRoutes();
     routes.adopt([['a', target('restored')]]);
     expect(routes.match({ topic: 'a' }, true, true)).toBeUndefined();
     expect(routes.match({ topic: 'a' }, true, false)).toMatchObject([{ handler: 'restored' }]);
@@ -273,7 +273,7 @@ describe('the routes of a session', () => {
   });
 
   test('only the first client of an adopted session fills in handlers, and it keeps those that exist', () => {
-    const routes = new SubscriptionRoutes();
+    const routes = new StoredRoutes();
     routes.complete([['a', target('without a session')]]);
     expect(routes.empty).toBe(true);
     routes.adopt([['a', target('given')]]);
@@ -302,8 +302,14 @@ describe('the routes of a session', () => {
     expect(routes.match({ topic: 'a' }, true, true)).toBeUndefined();
   });
 
+  class SharedIdentifier extends SubscriptionRoutes {
+    protected override chooseIdentifier(): number {
+      return 7;
+    }
+  }
+
   test('filters that share an identifier are told apart by the topic, also when one of them ends', () => {
-    const routes = new SubscriptionRoutes(() => 7);
+    const routes = new SharedIdentifier();
     routes.subscribe('a/+', target('first'), true)?.settle(true);
     routes.subscribe('b', target('second'), true)?.settle(true);
     routes.subscribe('#', target('both'), true)?.settle(true);

@@ -19,7 +19,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, test, vi } from 'vitest';
 import { MqttError } from '../src/mqttError.js';
-import { filterIdentifier, openSessionStore, type SessionFileStore } from '../src/sessionFile.js';
+import { openSessionStore, type SessionFileStore } from '../src/sessionFile.js';
+import { filterIdentifier } from '../src/storedRoutes.js';
 import { connectionInfo } from './experiments/durable-session.js';
 import { testSessionStore, type SessionStore } from './session-store-conformance.js';
 

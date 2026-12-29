@@ -13,7 +13,8 @@ import {
   type SessionLease,
 } from './sessionState.js';
 import type { MessageHandler } from './session.js';
-import { maxIdentifier, routeTarget, SubscriptionRoutes, type FilterTarget, type SessionRoutes } from './subscriptionRoutes.js';
+import { StoredRoutes, type FilterTarget } from './storedRoutes.js';
+import { routeTarget } from './subscriptionRoutes.js';
 import type { Batch, Change, Reply, Snapshot } from './sessionFileWorker.js';
 import type { ReadonlyDeep } from './util/bytes.js';
 import { validateMqttString, validateTopic, validateTopicName } from './util/validateTopic.js';
@@ -86,16 +87,6 @@ function captureHandlers({ handlers = [] }: Readonly<SessionFileOptions>): reado
   return [...targets];
 }
 
-/**
- * The Subscription Identifier of a filter, the FNV-1a hash of its UTF-8 bytes. A restarted process gets the same one
- * without a record of it. When two filters share one, the client compares the topic of a message with both.
- */
-export function filterIdentifier(filter: string): number {
-  let value = 0x811c9dc5;
-  for (const byte of Buffer.from(filter)) value = Math.imul(value ^ byte, 0x01000193);
-  return ((value >>> 0) % maxIdentifier) + 1;
-}
-
 export interface SessionFileStore {
   readonly binding: SessionBinding & { readonly state: SessionFile };
   readonly created: boolean;
@@ -113,7 +104,7 @@ const maximumPacketSize = 268435460;
 
 function restore(
   path: string,
-  routes: SessionRoutes,
+  routes: Pick<StoredRoutes, keyof StoredRoutes>,
   handlers: readonly FilterTarget[],
   { client, qos, pending, exchanges, delivered }: ReadonlyDeep<Snapshot>,
   events: Readonly<SessionEvents>,
@@ -332,7 +323,7 @@ export async function openSessionStore(path: string, given: Readonly<SessionFile
   if (typeof path !== 'string' || path === '' || path.includes('\0'))
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Expected a non-empty MQTT session file path without NUL');
   const handlers = captureHandlers(given);
-  const routes = new SubscriptionRoutes(filterIdentifier);
+  const routes = new StoredRoutes();
   const options = { workerData: resolve(path), execArgv: workerArguments() };
   let worker: Worker;
   try {

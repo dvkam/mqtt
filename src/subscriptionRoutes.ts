@@ -44,9 +44,6 @@ export interface RouteTarget {
   readonly deliver: Deliver;
 }
 
-/** A filter and the handler of its subscription. */
-export type FilterTarget = readonly [filter: string, target: RouteTarget];
-
 /** Whether the bytes of `message` already have the type that `toBytes` makes, as in every message of the same platform. */
 function hasBytes<Bytes extends Uint8Array>(
   message: ReadonlyDeep<ReceivedMessage>,
@@ -138,27 +135,16 @@ export interface RouteChange {
  * command than the last accepted one for the filter changes nothing.
  */
 export class SubscriptionRoutes {
-  private readonly filters = new Map<string, FilterState>();
-  /** The filters of each identifier. Only `identify` can give two filters the same one. */
+  protected readonly filters = new Map<string, FilterState>();
+  /** The filters of each identifier. Only `chooseIdentifier` of a subclass can give two filters the same one. */
   private readonly identified = new Map<number, FilterState[]>();
-  private readonly identify: ((filter: string) => number) | undefined;
   private commands = 0;
   private lastIdentifier = 0;
   /**
    * Whether the session can hold a subscription without an identifier. A PUBLISH without one then belongs to that one, and
    * not to a handler whose subscription always had an identifier.
    */
-  private unidentified = false;
-  /** Whether an earlier process made the subscriptions and no client of this one named the handlers of its filters. */
-  private incomplete = false;
-
-  /**
-   * A session that outlives the process needs the identifier of a filter again after a restart, so its store supplies
-   * `identify`. Other sessions count from 1, which keeps the identifier in each PUBLISH short.
-   */
-  constructor(identify?: (filter: string) => number) {
-    this.identify = identify;
-  }
+  protected unidentified = false;
 
   get empty(): boolean {
     return this.filters.size === 0;
@@ -221,41 +207,9 @@ export class SubscriptionRoutes {
     this.filters.clear();
     this.identified.clear();
     this.unidentified = false;
-    this.incomplete = false;
   }
 
-  /** The client continues a broker session whose subscriptions an earlier process made, and `handlers` belong to them. */
-  adopt(handlers: readonly FilterTarget[]): void {
-    this.clear();
-    this.unidentified = true;
-    this.incomplete = true;
-    for (const [filter, target] of handlers) this.restore(filter, target);
-  }
-
-  /**
-   * A client that resumed the adopted session names the handlers of its filters. Only the first one that has any fills the
-   * gaps. After that this process knows the subscriptions, and a new filter needs an accepted SUBSCRIBE.
-   */
-  complete(handlers: readonly FilterTarget[]): void {
-    if (!this.incomplete || handlers.length === 0) return;
-    this.incomplete = false;
-    const known = new Set(this.filters.keys());
-    for (const [filter, target] of handlers) if (!known.has(filter)) this.restore(filter, target);
-  }
-
-  /** Whether `complete` can still add the handler of a subscription that an earlier process made. */
-  get completable(): boolean {
-    return this.incomplete;
-  }
-
-  private restore(filter: string, target: Readonly<RouteTarget>): void {
-    const state = this.filter(filter);
-    state.ambiguous = true;
-    this.name(filter, state);
-    state.route = { ...target, identified: true };
-  }
-
-  private filter(filter: string): FilterState {
+  protected filter(filter: string): FilterState {
     let state = this.filters.get(filter);
     if (state === undefined) {
       state = {
@@ -274,9 +228,9 @@ export class SubscriptionRoutes {
   }
 
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `name` gives `state` its identifier. The rule accepts only a read-only type, and that would be false for this parameter.
-  private name(filter: string, state: FilterState): void {
+  protected name(filter: string, state: FilterState): void {
     if (state.identifier !== 0) return;
-    const identifier = this.identify?.(filter) ?? this.nextIdentifier();
+    const identifier = this.chooseIdentifier(filter);
     state.identifier = identifier;
     const others = this.identified.get(identifier);
     if (others === undefined) this.identified.set(identifier, [state]);
@@ -327,7 +281,8 @@ export class SubscriptionRoutes {
     else this.identified.set(state.identifier, others);
   }
 
-  private nextIdentifier(): number {
+  /** Count from 1, which keeps the identifier in each PUBLISH short. */
+  protected chooseIdentifier(_filter: string): number {
     do this.lastIdentifier = this.lastIdentifier === maxIdentifier ? 1 : this.lastIdentifier + 1;
     while (this.identified.has(this.lastIdentifier));
     return this.lastIdentifier;
