@@ -167,15 +167,15 @@ const createBrowser: Create = (options) => {
   };
 };
 const payload = 'x'.repeat(80);
-// 300 of the 400 bytes are for publications, so three fit. The clients do not send early to make room, because a
-// packet that this send triggers would overtake the one that needs the room.
-const admitted = 3;
-const clients: readonly (readonly [string, Create])[] = [
-  ['the Node client', createNode],
-  ['the browser client', createBrowser],
+// 300 of the 400 bytes are for publications, so three can wait. ws has handed the first one to the system by then, while
+// a browser still counts it. The clients do not send early to make room, because a packet that this send triggers would
+// overtake the one that needs the room.
+const clients: readonly (readonly [string, Create, number])[] = [
+  ['the Node client', createNode, 4],
+  ['the browser client', createBrowser, 3],
 ];
 
-describe.each(clients)('%s', (_name, create) => {
+describe.each(clients)('%s', (_name, create, admitted) => {
   test('joins the publications of one turn and sends DISCONNECT after them', async () => {
     const peer = await broker();
     try {
@@ -220,7 +220,7 @@ describe.each(clients)('%s', (_name, create) => {
       expect(outcomes).toEqual(outcomes.map((_outcome, index) => (index < admitted ? 'sent' : 'WebSocket write budget exceeded')));
       await session.disconnect();
       await expect.poll(() => peer.messages.flat().at(-1)).toBe('disconnect');
-      expect(peer.messages.map((packets: readonly string[]) => packets.length)).toEqual([1, 1, 2, 1]);
+      expect(peer.messages.map((packets: readonly string[]) => packets.length)).toEqual([1, 1, admitted - 1, 1]);
     } finally {
       peer.server.close();
     }
