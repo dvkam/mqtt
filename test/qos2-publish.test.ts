@@ -406,6 +406,24 @@ test.each(['PUBACK', 'PUBREC', 'PUBCOMP'] as const)(
   },
 );
 
+test('a PUBREC for a PUBLISH that the write budget refused does not end the session at the deadline of its PUBREL', async () => {
+  vi.useFakeTimers();
+  let buffered = 0;
+  const { session, connection, sent } = await publisher(
+    { buffered: () => buffered },
+    { maxBufferedBytes: 96, reservedControlBytes: 24, timeoutMs: 50 },
+  );
+  buffered = 72;
+  const publishing = session.publish('a', '1', qosTwo).catch((error: unknown) => error);
+  connection.deliver(pubrec(1));
+  await expect(publishing).resolves.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+  buffered = 0;
+  await vi.advanceTimersByTimeAsync(200);
+  await session.publish('b', 'still connected');
+  await session.disconnect();
+  expect(sent().at(-1)).toBe('disconnect');
+});
+
 test('a drain deadline rejects a QoS 2 publication without PUBCOMP, and nothing follows DISCONNECT', async () => {
   vi.useFakeTimers();
   const { session, connection, sent } = await publisher({}, { timeoutMs: 1000 });
