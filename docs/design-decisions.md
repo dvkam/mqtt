@@ -111,6 +111,8 @@ The parts of the contract, with the reason for each:
 | `exports` names the entries and nothing else | A path inside `dist` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`, so files can move without breaking an application. No deep import is public. MQTT.js and u8-mqtt export their build directories. |
 | `browser` before `types` and `import` in the root entry | Conditions match in order. A bundler for browsers gets a module that throws and names `durable-mqtt/browser`, instead of an error about `node:net`. Node's documentation recommends `types` first. Here `browser` comes before it, so that TypeScript with the `browser` condition reads the declarations of that module and not those of the Node entry. |
 | `types` before `import` in every entry | TypeScript uses the first condition that matches. |
+| `workerd` first in the root entry | Wrangler selects `workerd`, `worker` and `browser`, so a Cloudflare Worker would get the module that throws. [The decision](#cloudflare-workers-get-a-tcp-client-of-their-own) explains the module it gets instead. |
+| `workerd: null` in `ws`, `outbox` and `session-file` | These entries cannot work in a Worker. Wrangler names the import when it builds, and not when a request arrives. |
 | `sideEffects` lists `browserRoot.js` only | A bundler may drop every other module that an application does not use. Without this entry it could drop the module whose only purpose is to throw. |
 | `engines` with `^24.24.0 \|\| ^26.13.0` | CI runs the tests on both minimums. An odd release or a later major version is not tested, so the range leaves it out. |
 | `packageManager` with `pnpm@12.31.0` | Every checkout and CI job installs with the same version. It does not affect an application that installs the package. |
@@ -138,6 +140,23 @@ Which parts of the reach of MQTT.js does 1.0 have to match?
 | Other transports | Through the byte transport | [A packed program](../test/packed/custom-transport.mjs) runs a session over an application's own stream. |
 
 What follows: CI runs [the packed programs](../test/packed/runtimes.sh) in one version of Bun and one of Deno. The table in [Supported platforms](support.md) says what is promised.
+
+## Cloudflare Workers get a TCP client of their own
+
+Written on 29 December 2026. The owner asked for Cloudflare Workers in 1.0. The author of this file chose the options below. The owner can still change them.
+
+The Workers runtime implements `node:net` and `node:tls`, so the Node client runs there. Its `node:tls` ignores a certificate authority, a client certificate, a server name and a minimum version. The connection opens anyway, and the application does not learn that its setting had no effect.
+
+| Option | Trade-off |
+| --- | --- |
+| Map the condition `workerd` to the Node entry | No new code. An application that pins its own certificate authority would connect to any host with a public certificate and never notice. |
+| Map it to a module that checks `tls` and then calls the Node client (chosen) | `createTcpClient` keeps its name and every option except the settings of `tls`. It accepts `tls: {}` and throws for each setting that Workers ignore. Node and browser bundles do not contain the module. |
+| Write a transport over the `connect()` function of Cloudflare | It would need a second implementation of flow control and closing, and gives the same TLS settings as `node:tls`. |
+| Offer only the WebSocket client | Many brokers have no WebSocket listener. |
+
+Other clients: Wrangler selects the browser build of MQTT.js 5.18.1. In the same runtime that build sent and received over a WebSocket, and could not connect to an `mqtt://` address.
+
+What follows: [a packed check](../test/packed/cloudflare.ts) runs the program of [the guide](recipes/cloudflare-workers.md) in the Workers runtime. A new setting that Workers start to honor can be accepted later without breaking an application.
 
 ## Wait for capacity on the publish call
 
