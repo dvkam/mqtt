@@ -18,6 +18,7 @@ const page = 'docs/recipes/reliable-service.md';
 const directory = mkdtempSync(join(resolve(consumer), 'reliable-service-'));
 
 const sockets = new Set<Socket>();
+let refuseSubscription = false;
 const proxy = createServer().listen(0, '127.0.0.1');
 async function forward(): Promise<void> {
   for await (const event of on(proxy, 'connection', { close: ['close'] })) {
@@ -25,7 +26,17 @@ async function forward(): Promise<void> {
     assert.ok(near instanceof Socket);
     const far = connect(port, '127.0.0.1');
     sockets.add(near);
-    near.pipe(far).pipe(near);
+    near.pipe(far);
+    const relay = async (): Promise<void> => {
+      for await (const chunk of far) {
+        assert.ok(Buffer.isBuffer(chunk));
+        // The broker sends SUBACK alone, because the service subscribes after CONNACK. Its last byte is the reason code.
+        if (refuseSubscription && chunk[0] === 0x90) chunk[chunk.length - 1] = 0x87;
+        near.write(chunk);
+      }
+    };
+    // A cut connection ends the loop with an error, and the close listener below ends both sockets.
+    relay().catch(() => {});
     for (const socket of [near, far]) {
       socket.on('error', () => {});
       socket.on('close', () => {
@@ -108,6 +119,7 @@ function start(file: string) {
     },
   };
 }
+const inTime = () => ({ signal: AbortSignal.timeout(15_000) });
 async function checkRequest(): Promise<void> {
   assert.equal(await start(request).next('Answer'), 'Answer {"ok":true,"target":21}');
 }
@@ -129,7 +141,7 @@ try {
   await seen.next('status online');
   await checkRequest();
 
-  const killed = once(first.child, 'exit');
+  const killed = once(first.child, 'exit', inTime());
   first.child.kill('SIGKILL');
   await killed;
   await seen.next('status offline');
@@ -142,19 +154,25 @@ try {
   await seen.next('temperature {"id":');
   await checkRequest();
 
-  const exited = once(second.child, 'exit');
+  const exited = once(second.child, 'exit', inTime());
   second.child.kill('SIGTERM');
   await seen.next('status offline');
   assert.deepEqual(await exited, [0, null]);
   assert.equal(store.prepare('SELECT body FROM refused').get()?.['body'], 'refused');
   store.close();
 
+  // No reading is waiting, so the service has to stop from its wait for the next one.
+  refuseSubscription = true;
+  const refused = start(service);
+  assert.deepEqual(await once(refused.child, 'exit', inTime()), [1, null]);
+  refuseSubscription = false;
+
   const third = start(service);
   await third.next('Connected');
   proxy.close();
   for (const socket of sockets) socket.destroy();
   await third.next('Retrying after');
-  const stopped = once(third.child, 'exit');
+  const stopped = once(third.child, 'exit', inTime());
   third.child.kill('SIGTERM');
   assert.deepEqual(await stopped, [0, null]);
   console.log(
