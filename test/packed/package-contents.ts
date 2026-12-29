@@ -21,6 +21,7 @@ assert.ok(typeof entries === 'object' && entries !== null);
 const modules = {
   '.': 'index',
   './portable': 'portableClient',
+  './auth': 'auth',
   './codec': 'codec',
   './browser': 'browser',
   './ws': 'ws',
@@ -74,7 +75,9 @@ for (const file of files) {
     },
   }).visit(parsed.program);
 }
-console.log('The packed client has six ESM entries and contains only the expected files.');
+console.log(
+  'The packed client has all ' + String(Object.keys(modules).length) + ' ESM entries and contains only the expected files.',
+);
 
 async function bundle(name: string, source: string, node = false) {
   const entry = resolve(root, name + '.mjs');
@@ -108,7 +111,7 @@ assert.ok(typeof loaded === 'object' && loaded !== null && 'createTcpClient' in 
 assert.equal(typeof loaded.createTcpClient, 'function');
 assert.deepEqual(Object.keys(loaded), ['createTcpClient']);
 
-const unused = await bundle('unused', 'import "mqtt/browser"; export const marker = 1;');
+const unused = await bundle('unused', 'import "mqtt/browser"; import "mqtt/auth"; export const marker = 1;');
 assert.deepEqual(
   unused.modules.filter((id) => id.includes('/node_modules/mqtt/')),
   [],

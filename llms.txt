@@ -51,15 +51,15 @@ There is no `connect()` export. Create a factory with `createTcpClient` from `mq
 - [Browser MQTT client preview](docs/browser-client.md): options and limits in a browser
 - [Page lifecycle in the browser](docs/page-lifecycle.md): hidden, frozen and restored pages
 - [Using a custom transport](docs/recipes/using-custom-transports.md): a complete adapter for a Node stream
-- [Byte transport and transport core](docs/byte-transport.md): the contract of a custom transport
-- [Portable MQTT 5 codec preview](docs/codec.md): encoding and decoding packets without a client
+- [Byte transport and transport core](docs/byte-transport.md) describes the custom transport contract in `mqtt/portable`.
+- [Portable MQTT 5 codec preview](docs/codec.md) describes encoding and decoding packets with `mqtt/codec`.
 
 ## Design
 
 - [Design decisions](docs/design-decisions.md): choices about the public API with the options weighed
 - [Dependency audit](docs/dependency-audit.md): what reaches an application, how CI installs the tools and which updates need more tests
 - [Transport and session ownership](docs/transport-ownership.md): which module owns each resource
-- [Enhanced authentication and renewal](docs/authentication.md) explains how to answer challenges, verify the broker and refresh credentials.
+- [Enhanced authentication and renewal](docs/authentication.md) explains how to use `mqtt/auth` to answer challenges, verify the broker and refresh credentials.
 - [Authentication and assigned identity agreement](docs/connack-agreement.md): checks on CONNACK
 - [Property decoding](docs/property-decoding.md): how packets are checked while they are read
 - [The session state and its store](docs/session-store.md): what a store has to do, for contributors
