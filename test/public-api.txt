@@ -13,6 +13,8 @@ mqtt/browser types = ./dist/browser.d.ts
 mqtt/browser import = ./dist/browser.js
 mqtt/ws types = ./dist/ws.d.ts
 mqtt/ws import = ./dist/ws.js
+mqtt/outbox types = ./dist/outbox.d.ts
+mqtt/outbox import = ./dist/outbox.js
 mqtt/session-file types = ./dist/sessionFileEntry.d.ts
 mqtt/session-file import = ./dist/sessionFileEntry.js
 
@@ -140,6 +142,15 @@ mqtt/delivery DeliveryOptions
 mqtt/delivery DeliveryPolicy
 mqtt/delivery batch
 mqtt/delivery parallel
+mqtt/outbox Outbox
+mqtt/outbox OutboxAddOptions
+mqtt/outbox OutboxEntry
+mqtt/outbox OutboxOptions
+mqtt/outbox OutboxReceipt
+mqtt/outbox OutboxResult
+mqtt/outbox OutboxSettledError
+mqtt/outbox OutboxStats
+mqtt/outbox openOutbox
 mqtt/portable BrokerPacket
 mqtt/portable ByteClientOptions
 mqtt/portable ByteInbound
@@ -543,6 +554,79 @@ export interface NativeWriteLimits {
 ## nodeMessage.d.ts
 import type { ReceivedMessage } from './session.js';
 export type NodeMessage = ReceivedMessage<Buffer>;
+
+## outbox.d.ts
+import { type PublishProperties } from './publication.js';
+import { type SessionFile } from './sessionFile.js';
+import { type SessionFileOptions } from './sessionFile.js';
+import { MqttError } from './mqttError.js';
+import type { ReadonlyBytes } from './util/bytes.js';
+export interface OutboxOptions extends SessionFileOptions {
+    onResults: (this: void, results: readonly OutboxResult[]) => void | Promise<void>;
+    maxInFlight?: number;
+    maxItems?: number;
+    maxBytes?: number;
+    maxEntryBytes?: number;
+    maxPendingAdds?: number;
+    maxPendingBytes?: number;
+}
+export interface OutboxAddOptions extends Omit<PublishProperties, 'correlationData'> {
+    correlationData?: ReadonlyBytes;
+    id?: string;
+}
+export interface OutboxReceipt {
+    readonly id: string;
+    readonly addedAt: number;
+    readonly expiresAt?: number;
+}
+export type OutboxResult = OutboxReceipt & {
+    readonly finishedAt: number;
+    readonly priorDeliveryPossible: boolean;
+} & ({
+    readonly kind: 'accepted';
+    readonly reasonCode: 0 | 16;
+} | {
+    readonly kind: 'refused';
+    readonly reasonCode: number;
+} | {
+    readonly kind: 'expired';
+} | {
+    readonly kind: 'unsendable';
+    readonly reason: 'maximum-qos' | 'retain-unavailable' | 'packet-size' | 'local-limit';
+});
+export type OutboxEntry = (OutboxReceipt & {
+    readonly kind: 'queued';
+}) | (OutboxReceipt & {
+    readonly kind: 'linked';
+    readonly messageId: number;
+}) | OutboxResult;
+export declare class OutboxSettledError extends MqttError {
+    readonly code: 'ERR_MQTT_INVALID_ARGUMENT';
+    readonly fatal: false;
+    readonly result: OutboxResult;
+    private constructor();
+}
+export interface OutboxStats {
+    readonly queued: number;
+    readonly linked: number;
+    readonly results: number;
+    readonly bytes: number;
+    readonly pendingAdds: number;
+    readonly pendingBytes: number;
+    readonly oldestAddedAt?: number;
+    readonly sender: 'detached' | 'connecting' | 'ready' | 'waiting' | 'failed';
+    readonly reporting?: {
+        readonly ids: readonly string[];
+        readonly failures: number;
+        readonly retryAt?: number;
+    };
+}
+export interface Outbox extends SessionFile {
+    add(topic: string, payload: string | ReadonlyBytes, options?: Readonly<OutboxAddOptions>): Promise<OutboxReceipt>;
+    lookup(id: string): Promise<OutboxEntry | undefined>;
+    stats(): OutboxStats;
+}
+export declare function openOutbox(path: string, options: Readonly<OutboxOptions>): Promise<Outbox>;
 
 ## pageLifecycle.d.ts
 import type { ReconnectingClient } from './reconnect.js';

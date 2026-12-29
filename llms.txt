@@ -33,6 +33,7 @@ There is no `connect()` export. Create a factory with `createTcpClient` from `mq
 - [QoS 2 publishing and delivery](docs/qos2.md): both directions
 - [Handlers for one subscription](docs/subscription-handlers.md): a handler for each topic filter
 - [Bounded concurrent subscriptions](docs/concurrent-subscriptions.md): subscription options, limits and results
+- [Store QoS 1 publications offline on Node](docs/outbox.md) with `openOutbox` from `mqtt/outbox`.
 - [Resume a session after a process restart](docs/session-file.md) with `openSessionFile` from `mqtt/session-file`
 - [Reconnecting](docs/reconnect.md): retries, restored subscriptions and resuming the MQTT session
 - [Will messages](docs/will-message.md): a message the broker sends when the connection is lost

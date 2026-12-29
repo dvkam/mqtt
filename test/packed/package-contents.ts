@@ -26,6 +26,7 @@ const modules = {
   './codec': 'codec',
   './browser': 'browser',
   './ws': 'ws',
+  './outbox': 'outbox',
   './session-file': 'sessionFileEntry',
 };
 assert.deepEqual(Object.keys(entries).sort(), Object.keys(modules).sort());
@@ -107,6 +108,7 @@ async function bundle(name: string, source: string, node = false) {
 const tcp = await bundle('tcp', 'export { createTcpClient } from "mqtt";', true);
 assert.ok(tcp.modules.some((id) => id.endsWith('/dist/tcpClient.js')));
 assert.ok(!tcp.modules.some((id) => id.endsWith('/dist/client.js') || id.endsWith('/dist/delivery.js')));
+assert.ok(!tcp.modules.some((id) => /\/dist\/(?:outbox|sessionFile)/u.test(id)));
 const loaded: unknown = await import(tcp.url);
 assert.ok(typeof loaded === 'object' && loaded !== null && 'createTcpClient' in loaded);
 assert.equal(typeof loaded.createTcpClient, 'function');

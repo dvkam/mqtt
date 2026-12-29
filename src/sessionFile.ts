@@ -1,3 +1,4 @@
+import type { BoxDriver } from './outboxProtocol.js';
 import { resolve } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { MqttError } from './mqttError.js';
@@ -342,11 +343,20 @@ function workerArguments(): string[] {
 }
 
 export async function openSessionStore(path: string, given: Readonly<SessionFileOptions> = {}): Promise<SessionFileStore> {
+  return openFile(path, given, {});
+}
+
+export async function openFile<Methods extends object>(
+  path: string,
+  given: Readonly<SessionFileOptions>,
+  methods: Methods,
+  driver?: BoxDriver,
+): Promise<SessionFileStore & { readonly state: SessionFile & Methods }> {
   if (typeof path !== 'string' || path === '' || path.includes('\0'))
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Expected a non-empty MQTT session file path without NUL');
   const handlers = captureHandlers(given);
   const routes = new StoredRoutes();
-  const options = { workerData: resolve(path), execArgv: workerArguments() };
+  const options = { workerData: driver ? { outbox: resolve(path) } : resolve(path), execArgv: workerArguments() };
   let worker: Worker;
   try {
     worker = import.meta.url.endsWith('.ts')
@@ -376,6 +386,7 @@ export async function openSessionStore(path: string, given: Readonly<SessionFile
   const fail = (error: Readonly<Error>): void => {
     if (failure) return;
     failure = error;
+    driver?.fail(error);
     lostDelivery = newDelivery || savingDelivery;
     ready?.reject(error);
     running?.reject(error);
@@ -409,13 +420,14 @@ export async function openSessionStore(path: string, given: Readonly<SessionFile
       running = undefined;
       start();
     } else if ('error' in reply) fail(fileError(path, reply.error, reply.busy));
+    else if ('outbox' in reply) driver?.reply(reply);
     else ready?.resolve(reply);
   });
   worker.on('error', (error) => {
     fail(fileError(path, error));
   });
   worker.on('exit', (code) => {
-    if (!closing || running || waiting) fail(fileError(path, 'Unexpected worker exit ' + String(code)));
+    if (!closing || running || waiting || driver?.busy() === true) fail(fileError(path, 'Unexpected worker exit ' + String(code)));
     exited.resolve();
   });
   const shutdown = async (): Promise<void> => {
@@ -456,6 +468,7 @@ export async function openSessionStore(path: string, given: Readonly<SessionFile
   const journal: Journal = {
     unavailable(clientId) {
       if (closed) return closedFile();
+      if (driver) return invalid('MQTT outbox dispatch is unavailable in this storage preview');
       if (failure) return failure instanceof MqttError ? failure : fileError(path, failure);
       if (first !== null && first !== clientId)
         return new MqttError(
@@ -523,10 +536,12 @@ export async function openSessionStore(path: string, given: Readonly<SessionFile
     if (closed) return closed;
     if (observer || inUse())
       return Promise.reject(new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Disconnect before closing MQTT session file ' + path));
+    driver?.close();
     closed = finish();
     return closed;
   };
   const state = Object.freeze({
+    ...methods,
     ...memory.state,
     get clientId() {
       return memory.state.clientId;
@@ -543,6 +558,7 @@ export async function openSessionStore(path: string, given: Readonly<SessionFile
     attach(events, subscriptions: readonly SessionFileSubscription[]) {
       // A reset by this client would still reach the disk and delete what the next process has to continue.
       if (closed) throw closedFile();
+      if (driver) throw invalid('MQTT outbox dispatch is unavailable in this storage preview');
       if (observer || inUse()) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT session file already has a client: ' + path);
       const targets: FilterTarget[] = [];
       for (const { topic, onMessage } of subscriptions) {
@@ -569,7 +585,18 @@ export async function openSessionStore(path: string, given: Readonly<SessionFile
       routes.complete(offered);
     },
   });
+  if (driver && snapshot.box) {
+    driver.open(snapshot.box, (take) => {
+      try {
+        const { outbox, buffers } = take();
+        worker.postMessage({ outbox }, buffers);
+      } catch (error) {
+        fail(fileError(path, error));
+      }
+    });
+  }
   return {
+    state,
     binding,
     created: state.created,
     firstConnectPending: state.firstConnectPending,

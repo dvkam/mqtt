@@ -27,6 +27,8 @@ const plain: Readonly<Record<string, readonly string[]>> = {
   'browserRoot.ts': ['Import "mqtt/browser" in browser code'],
   // The caller's signal made AbortSignal.any throw something other than an Error. The error does not keep that value.
   'outboundQosOne.ts': ['Unable to observe publish cancellation'],
+  // The worker reports damaged rows to sessionFile.ts, which wraps them with ERR_MQTT_SESSION_STORE.
+  'outboxStore.ts': ['Invalid MQTT outbox data'],
   // A wrong allocator or a call after the end is a mistake in src/. The last one holds the value that a callback threw.
   'packetFramer.ts': [
     'MQTT decoder has ended',
