@@ -782,7 +782,7 @@ import { type NativeWriteLimits } from './nativeWriteBudget.js';
 import { type PortableOptions } from './portable.js';
 import { type WillOptions } from './will.js';
 import { type SessionState } from './sessionState.js';
-export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array> extends Omit<PortableOptions<Bytes>, 'will' | 'password' | 'cleanStart' | 'sessionExpiryInterval' | 'session' | 'onSessionState' | 'adoptBrokerSession' | 'maximumPacketSize' | 'toBytes'>, SessionOptions, NativeWriteLimits {
+export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array> extends Omit<PortableOptions<Bytes>, 'will' | 'password' | 'cleanStart' | 'sessionExpiryInterval' | 'session' | 'onSessionState' | 'maximumPacketSize' | 'toBytes'>, SessionOptions, NativeWriteLimits {
     password?: string | Uint8Array;
     signal?: AbortSignal;
     maxPacketBytes?: number;
@@ -794,7 +794,6 @@ export interface SessionOptions {
     cleanStart?: boolean;
     sessionExpiryInterval?: number;
     sessionState?: SessionState;
-    adoptBrokerSession?: boolean;
 }
 
 ## util/bytes.d.ts

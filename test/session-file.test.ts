@@ -67,7 +67,7 @@ test('another opener cannot take over a session file, even between commits', asy
   await expect(open(path)).rejects.toMatchObject({ code: 'ERR_MQTT_SESSION_IN_USE' });
   const lease = first.binding.claim('client');
   if (lease instanceof MqttError) throw lease;
-  lease.resume(connectionInfo(), false);
+  lease.resume(connectionInfo());
   await lease.release();
   await expect(open(path)).rejects.toMatchObject({ code: 'ERR_MQTT_SESSION_IN_USE' });
   await first.shutdown();
@@ -96,7 +96,7 @@ test('the file keeps owned bytes, duplicate properties, canonical topics and sta
   const first = await open(path);
   const lease = first.binding.claim('client');
   if (lease instanceof MqttError) throw lease;
-  lease.resume(connectionInfo(), false);
+  lease.resume(connectionInfo());
   const payload = Buffer.from([1, 2]);
   const correlationData = Buffer.from([3, 4]);
   lease.record(
@@ -128,7 +128,7 @@ test('the file keeps owned bytes, duplicate properties, canonical topics and sta
   const second = await open(path);
   const next = second.binding.claim('client');
   if (next instanceof MqttError) throw next;
-  expect(next.resume(connectionInfo({ sessionPresent: true }), false)).toMatchObject([
+  expect(next.resume(connectionInfo({ sessionPresent: true }))).toMatchObject([
     [
       65535,
       {
@@ -278,14 +278,14 @@ test('a lost first CONNACK leaves the attempted Client Identifier without assumi
   expect(second.binding.claim('other')).toBeInstanceOf(MqttError);
   const lost = second.binding.claim('client');
   if (lost instanceof MqttError) throw lost;
-  expect(lost.resume(connectionInfo({ sessionPresent: true }), false)).toMatchObject({ code: 'ERR_MQTT_SESSION_MISSING' });
+  expect(lost.resume(connectionInfo({ sessionPresent: true }))).toMatchObject({ code: 'ERR_MQTT_SESSION_MISSING' });
   await lost.release();
   await second.shutdown();
   const third = await open(path);
   expect(third.firstConnectPending).toBe('client');
   const fresh = third.binding.claim('client');
   if (fresh instanceof MqttError) throw fresh;
-  fresh.resume(connectionInfo(), false);
+  fresh.resume(connectionInfo());
   await fresh.release();
   await third.shutdown();
   const recovered = await open(path);
@@ -320,7 +320,7 @@ test('a publication survives process death after the worker acknowledges its com
   const first = await open(path);
   const old = first.binding.claim('client');
   if (old instanceof MqttError) throw old;
-  old.resume(connectionInfo({ sessionPresent: true }), false);
+  old.resume(connectionInfo({ sessionPresent: true }));
   await first.shutdown();
   const next = await open(path);
   old.forget(7);
@@ -398,7 +398,7 @@ test('a step for the wrong phase cannot remove or reorder a stored exchange', as
   const first = await open(path);
   const lease = first.binding.claim('client');
   if (lease instanceof MqttError) throw lease;
-  lease.resume(connectionInfo(), false);
+  lease.resume(connectionInfo());
   for (const id of [1, 2, 3, 4, 5]) {
     lease.record(
       { topic: 't', payload: Uint8Array.of(id), payloadBytes: 1, propertyBytes: 1, properties: undefined, retain: false, qos: 2 },
@@ -459,7 +459,7 @@ test('a restart preserves PUBLISH and PUBREL order across Packet Identifier wrap
   const first = await open(path);
   const lease = first.binding.claim('client');
   if (lease instanceof MqttError) throw lease;
-  lease.resume(connectionInfo(), false);
+  lease.resume(connectionInfo());
   for (const id of [65534, 65535, 1, 2, 3, 4])
     lease.record(
       { topic: 't', payload: Uint8Array.of(id), payloadBytes: 1, propertyBytes: 1, properties: undefined, retain: false, qos: 2 },
@@ -477,7 +477,7 @@ test('a restart preserves PUBLISH and PUBREL order across Packet Identifier wrap
   await reopened.beginFirstConnect('client');
   const next = reopened.binding.claim('client');
   if (next instanceof MqttError) throw next;
-  expect(next.resume(connectionInfo({ sessionPresent: true }), false)).toHaveLength(5);
+  expect(next.resume(connectionInfo({ sessionPresent: true }))).toHaveLength(5);
   next.granted(2);
   await next.release();
   await reopened.shutdown();
@@ -503,7 +503,7 @@ test('an unanswered Clean Start survives a refusal and a restart until the broke
   const first = await open(path);
   const lost = first.binding.claim('client');
   if (lost instanceof MqttError) throw lost;
-  lost.resume(connectionInfo(), false);
+  lost.resume(connectionInfo());
   lost.setCleanStartPending(true);
   await lost.release();
   await first.shutdown();
@@ -521,7 +521,7 @@ test('an unanswered Clean Start survives a refusal and a restart until the broke
   const fresh = third.binding.claim('client', true);
   if (fresh instanceof MqttError) throw fresh;
   fresh.setCleanStartPending(true);
-  expect(fresh.resume(connectionInfo(), false)).toEqual([]);
+  expect(fresh.resume(connectionInfo())).toEqual([]);
   await fresh.release();
   await third.shutdown();
   expect((await open(path)).binding.requiresCleanStart()).toBe(false);

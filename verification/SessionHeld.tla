@@ -1,21 +1,21 @@
 ------------------------------ MODULE SessionHeld ------------------------------
-\* Rule: A session state continues a broker session only when it holds that session, or when the caller set
-\* adoptBrokerSession. An unanswered Clean Start prevents a resume. The state keeps its exchanges until the broker
-\* answers Session Present false for the Client Identifier or a reconnecting client resets the state.
+\* Rule: A session state continues a broker session only when it holds that session. An unanswered Clean Start
+\* prevents a resume. The state keeps its exchanges until the broker answers Session Present false for the Client
+\* Identifier or a reconnecting client resets the state.
 \* Source: src/sessionState.ts (bindSessionState, claim, resume, drop, owner, requiresCleanStart, release)
-\* Source: src/transportCore.ts (captureSessionOptions, writeConnect, adoptBrokerSession)
+\* Source: src/transportCore.ts (captureSessionOptions, writeConnect)
 \* Source: src/portable.ts (receiveConnack)
 \* Source: src/sessionFile.ts (beforeConnect, release)
 \* Tests: test/session-resume.test.ts, test/session-store.test.ts, test/session-file.test.ts
 \* Mapping: Connect is one connection. Its c is the accepted Client Identifier, including an assigned one.
 \* A supplied state checks the owner in claim before the transport opens. With a positive effective interval and
 \* no supplied state, receiveConnack claims a new state with owner "none" for a Clean Start under c.
-\* The broker answers Session Present true when Clean Start is false and
-\* it keeps a session of the Client Identifier. resume sets owner on Session Present false. On Session Present true it
-\* returns the ERR_MQTT_SESSION_MISSING error for a state without owner unless adopt is set, and it continues
-\* otherwise. Reset is drop, which resetSession of a reconnecting client calls. Expire is the broker discarding a
-\* session. The source has no variable for held. It names the Client Identifier whose broker session the stored
-\* exchanges belong to. receiveConnack checks the result before acceptance, which ConnackAgreement covers.
+\* The broker answers Session Present true when Clean Start is false and it keeps a session of the Client
+\* Identifier. resume sets owner on Session Present false. On Session Present true it returns the
+\* ERR_MQTT_SESSION_MISSING error for a state without owner, and it continues otherwise. Reset is drop, which
+\* resetSession of a reconnecting client calls. Expire is the broker discarding a session. The source has no
+\* variable for held. It names the Client Identifier whose broker session the stored exchanges belong to.
+\* receiveConnack checks the result before acceptance, which ConnackAgreement covers.
 \* Unanswered is a Clean Start that reached the writer while the state held a session. The broker may have replaced
 \* that session. Only the model knows whether it did (stale). blocked is requiresCleanStart after release. A local
 \* failure before the write or a refused CONNACK leaves the state unchanged, even after an earlier lost reply.
@@ -44,7 +44,7 @@ Unanswered(c, accepted) ==
   /\ stale' = (stale \/ accepted)
   /\ blocked' = (Fault # "unanswered")
   /\ UNCHANGED <<owner, held, unheld, refusedHeld, lost, replayed>>
-Connect(c, clean, adopt) ==
+Connect(c, clean) ==
   /\ clean \/ ~blocked
   /\ blocked' = FALSE /\ stale' = FALSE
   /\ replayed' = (replayed \/ (stale /\ broker[c] /\ ~clean))
@@ -56,10 +56,10 @@ Connect(c, clean, adopt) ==
              /\ held' = c
              /\ owner' = IF Fault = "establish" THEN owner ELSE c
              /\ UNCHANGED <<unheld, refusedHeld>>
-        ELSE IF owner = "none" /\ ~adopt /\ Fault # "guard"
+        ELSE IF owner = "none" /\ Fault # "guard"
         THEN /\ refusedHeld' = (refusedHeld \/ held = c)
              /\ UNCHANGED <<owner, held, broker, unheld, lost>>
-        ELSE /\ unheld' = (unheld \/ (held # c /\ ~adopt))
+        ELSE /\ unheld' = (unheld \/ held # c)
              /\ held' = c
              /\ owner' = c
              /\ UNCHANGED <<broker, refusedHeld, lost>>
@@ -71,7 +71,7 @@ Reset == /\ held' = "none"
 Expire(c) == /\ broker[c]
              /\ broker' = [broker EXCEPT ![c] = FALSE]
              /\ UNCHANGED <<owner, held, unheld, refusedHeld, lost, blocked, stale, replayed>>
-Next == \/ \E c \in Clients, clean, adopt \in BOOLEAN: Connect(c, clean, adopt)
+Next == \/ \E c \in Clients, clean \in BOOLEAN: Connect(c, clean)
         \/ \E c \in Clients, accepted \in BOOLEAN: Unanswered(c, accepted)
         \/ Reset
         \/ \E c \in Clients: Expire(c)

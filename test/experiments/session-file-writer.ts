@@ -64,7 +64,7 @@ try {
     const lease = store.binding.claim('client');
     if (lease instanceof MqttError) throw lease;
     if (!timeout) await store.beginFirstConnect('client');
-    lease.resume(connectionInfo(), false);
+    lease.resume(connectionInfo());
     const first = lease.commit?.();
     if (timeout) {
       await Atomics.waitAsync(barrier, 0, 0, 5000).value;

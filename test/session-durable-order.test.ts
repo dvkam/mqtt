@@ -122,18 +122,17 @@ test('a new session is durable before connect() resolves and before the client a
   await closing;
 });
 
-test('an adopted session commits before answering a coalesced PUBREL', async () => {
+test('a new session commits before answering a coalesced PUBREL', async () => {
   const store = durableSession({ mode: 'hand' });
   const { peer, connecting } = connect(
     store,
     {
-      connack: () => ({ sessionPresent: true }),
       answer: ({ cmd }) => (cmd === 'connect' ? [{ cmd: 'pubrel', messageId: 7, reasonCode: 0 }] : undefined),
     },
-    { cleanStart: false, adoptBrokerSession: true, onMessage() {} },
+    { cleanStart: false, onMessage() {} },
   );
   await settle();
-  expect(store.changes()).toEqual(['session adopted']);
+  expect(store.changes()).toEqual(['session started']);
   expect(store.durable()).toEqual([]);
   expect(peer.sent(0)).toEqual([]);
   expect(connecting.settled).toBe(false);
@@ -170,7 +169,7 @@ test.each([1, 2] as const)('the record of a QoS %i publication is durable before
   await settle();
   expect(store.changes()).toEqual(['session started', 'record 1', 'record 2']);
   expect(store.durable()).toEqual(['session started']);
-  // The split of a journal: a publication is in the store, or it never reached the wire.
+  // A publication is in the store, or it never reached the wire.
   expect(sent()).toEqual([]);
   expect(restarted(store).inFlight).toEqual([]);
   expect(first.settled || second.settled).toBe(false);

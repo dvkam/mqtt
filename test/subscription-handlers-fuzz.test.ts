@@ -6,7 +6,7 @@ import type { ReceivedMessage } from '../src/session.js';
 import { matchesTopic } from '../src/subscriptionRoutes.js';
 import type { ReadonlyBytes, ReadonlyDeep } from '../src/util/bytes.js';
 import { settle } from './experiments/exchange-broker.js';
-import { random } from './experiments/journal-segments.js';
+import { random } from './experiments/random.js';
 
 // A seeded random walk of a session that subscribes, replaces handlers, unsubscribes and receives. The broker reads each
 // command and the client reads each packet at a random later step, in order. The checks use only what the application

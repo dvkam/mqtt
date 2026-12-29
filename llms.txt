@@ -59,7 +59,7 @@ There is no `connect()` export. Create a factory with `createTcpClient` from `mq
 - [Transport and session ownership](docs/transport-ownership.md): which module owns each resource
 - [Authentication and assigned identity agreement](docs/connack-agreement.md): checks on CONNACK
 - [Property decoding](docs/property-decoding.md): how packets are checked while they are read
-- [Session journal](docs/journal.md) for the store contract and the earlier journal design
+- [The session state and its store](docs/session-store.md): what a store has to do, for contributors
 - [Type policy](docs/type-policy.md): compiler-backed rules for this repository
 - [Test fixture layout](docs/test-fixture-layout.md): where test code lives
 - [Base decision and extraction check](docs/base-decision.md): why this repository continues an existing fork

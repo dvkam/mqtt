@@ -164,17 +164,15 @@ const client = (
 
 test('CONNECT carries Clean Start false and the Session Expiry Interval, and CONNACK may lower the interval', async () => {
   const peer = broker({
-    connack: (index) => (index === 1 ? { sessionPresent: true } : index === 2 ? { sessionExpiryInterval: 30 } : {}),
+    connack: (index) => (index === 2 ? { sessionExpiryInterval: 30 } : {}),
   });
   const first = await client(peer.transport, {
     cleanStart: false,
     sessionExpiryInterval: 600,
     sessionState: createSessionState(),
-    adoptBrokerSession: true,
-    onMessage() {},
   }).connect();
   expect(peer.connect(0)).toMatchObject({ cleanStart: false, sessionExpiryInterval: 600 });
-  expect(first.connection).toMatchObject({ sessionPresent: true, sessionExpiryInterval: 600 });
+  expect(first.connection).toMatchObject({ sessionPresent: false, sessionExpiryInterval: 600 });
   await first.disconnect();
   const second = await client(peer.transport, { sessionExpiryInterval: 600 }).connect();
   expect(peer.connect(1)).toMatchObject({ cleanStart: true, sessionExpiryInterval: 600 });
@@ -232,7 +230,6 @@ test.each([
     'MQTT sessionState must come from createSessionState() or openSessionFile()',
   ],
   ['Clean Start false without a sessionState', { cleanStart: false }, 'MQTT cleanStart false needs a sessionState'],
-  ['an adoptBrokerSession that is not a boolean', { adoptBrokerSession: 1 }, 'MQTT adoptBrokerSession must be a boolean'],
 ])('rejects %s before the transport opens', async (_name, invalid: Readonly<Record<string, unknown>>, message) => {
   const peer = broker();
   // The test passes values the types exclude, as a JavaScript caller could.
@@ -341,8 +338,7 @@ test('MQTT-3.2.2-4: Session Present true for a session state that holds no sessi
       code: 'ERR_MQTT_SESSION_MISSING',
       fatal: true,
       reasonCode: 0,
-      message:
-        'MQTT broker resumed a session that the session state does not hold. Set adoptBrokerSession to continue it, or cleanStart: true to replace it',
+      message: 'MQTT broker resumed a session that the session state does not hold. Connect with cleanStart: true to replace it',
     });
     // After DISCONNECT with reason 0 the broker keeps its session for the Session Expiry Interval of this CONNECT.
     expect(peer.commands(index)).toEqual(['connect', 'disconnect']);
@@ -371,27 +367,6 @@ test('a session state holds a session from its first CONNACK on, also when it st
   await second.disconnect();
 });
 
-test('adoptBrokerSession continues a session that the broker kept and the session state does not hold', async () => {
-  const peer = broker({ connack: () => ({ sessionPresent: true }) });
-  const sessionState = createSessionState();
-  const options = { cleanStart: false, sessionExpiryInterval: 600, sessionState, onMessage() {} };
-  const first = await client(peer.transport, { ...options, adoptBrokerSession: true }).connect();
-  expect(first.connection.sessionPresent).toBe(true);
-  expect(peer.commands(0)).toEqual(['connect']);
-  await first.publish('a', 'a', { qos: 1 });
-  await first.disconnect();
-  // The state holds the session from then on, so a later connection needs no option.
-  const second = await client(peer.transport, options).connect();
-  expect(second.connection.sessionPresent).toBe(true);
-  await second.disconnect();
-  // The option changes nothing for a state that holds a session, and nothing after Clean Start true.
-  const third = await client(peer.transport, { ...options, adoptBrokerSession: true }).connect();
-  await third.disconnect();
-  await expect(
-    client(peer.transport, { sessionState: createSessionState(), adoptBrokerSession: true }).connect(),
-  ).rejects.toMatchObject({ message: 'Unexpected MQTT Session Present' });
-});
-
 test('MQTT-3.1.3-2: a session state belongs to the Client Identifier of its session', async () => {
   const peer = broker({ connack: (index) => (index === 1 ? { reasonCode: 0x87 } : {}) });
   const sessionState = createSessionState();
@@ -402,7 +377,7 @@ test('MQTT-3.1.3-2: a session state belongs to the Client Identifier of its sess
   await expect(as('one').connect()).rejects.toMatchObject({ code: 'ERR_MQTT_REFUSED' });
   const second = await as('two').connect();
   await second.disconnect();
-  for (const options of [{}, { cleanStart: false }, { cleanStart: false, adoptBrokerSession: true }])
+  for (const options of [{}, { cleanStart: false }])
     await expect(as('one', options).connect()).rejects.toMatchObject({
       code: 'ERR_MQTT_INVALID_ARGUMENT',
       fatal: false,
@@ -436,7 +411,7 @@ test.each([
       code: 'ERR_MQTT_INVALID_ARGUMENT',
       fatal: false,
       message:
-        'MQTT cleanStart: false with a sessionState that holds no session needs a sessionExpiryInterval above 0 or adoptBrokerSession. Use cleanStart: true otherwise',
+        'MQTT cleanStart: false with a sessionState that holds no session needs a sessionExpiryInterval above 0. Use cleanStart: true otherwise',
     });
     expect(peer.connections).toHaveLength(0);
     // An empty Client Identifier is the first thing to report.
@@ -444,16 +419,9 @@ test.each([
       createTransportClient(peer.transport, { clientId: '', cleanStart: false, sessionState, ...expiry }).connect(),
     ).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT', message: 'MQTT sessionState needs a clientId' });
     expect(peer.connections).toHaveLength(0);
-    // A caller that adopts the broker's session may end it with the connection.
-    const adopting = await client(peer.transport, {
-      cleanStart: false,
-      adoptBrokerSession: true,
-      onMessage() {},
-      sessionState,
-      ...expiry,
-    }).connect();
-    await adopting.disconnect();
-    // So may a caller whose state holds the session.
+    // A caller whose state holds the session may end it with the connection.
+    const starting = await client(peer.transport, { sessionState, ...expiry }).connect();
+    await starting.disconnect();
     const holding = await client(peer.transport, {
       cleanStart: false,
       sessionState,
@@ -1150,8 +1118,7 @@ test('the reconnecting client stops when it asked to continue a session and the 
   const { client: reconnecting, events } = supervise(peer.transport, {}, { cleanStart: false, sessionExpiryInterval: 600 });
   await expect(reconnecting.session()).rejects.toMatchObject({
     code: 'ERR_MQTT_SESSION_MISSING',
-    message:
-      'MQTT broker resumed a session that the session state does not hold. Set adoptBrokerSession to continue it, or cleanStart: true to replace it',
+    message: 'MQTT broker resumed a session that the session state does not hold. Connect with cleanStart: true to replace it',
   });
   await vi.advanceTimersByTimeAsync(60_000);
   // The application asked for Clean Start false, so the client never sends Clean Start true, which would make the broker
@@ -1208,22 +1175,6 @@ test('an error with the code ERR_MQTT_SESSION_MISSING from a handler stops the c
     { kind: 'connected', resumed: false },
     { kind: 'stopped', reason: 'fatal', error: { code: 'ERR_MQTT_SESSION_MISSING' } },
   ]);
-});
-
-test('the reconnecting client continues a session of an earlier process when adoptBrokerSession is set', async () => {
-  const peer = broker({ connack: () => ({ sessionPresent: true }) });
-  const { client: reconnecting, events } = supervise(
-    peer.transport,
-    {},
-    { cleanStart: false, sessionExpiryInterval: 600, adoptBrokerSession: true, onMessage() {} },
-  );
-  const session = await reconnecting.session();
-  expect(session.connection.sessionPresent).toBe(true);
-  expect(peer.connect(0)).toMatchObject({ cleanStart: false });
-  // The client has not seen a SUBACK of that session, so it makes its subscriptions.
-  expect(peer.commands(0)).toEqual(['connect', 'subscribe']);
-  expect(events).toMatchObject([{ kind: 'connected', resumed: true, attempt: 1 }]);
-  await reconnecting.disconnect();
 });
 
 test('without resume, the reconnecting client stops when the broker resumed a session that the state does not hold', async () => {
@@ -1294,9 +1245,6 @@ test.each([true, false])('a lost CONNACK after Clean Start prevents replay with 
     message: 'Unconfirmed MQTT Clean Start. Retry with cleanStart: true',
   };
   await expect(resume()).rejects.toMatchObject(blocked);
-  await expect(
-    client(peer.transport, { ...options, cleanStart: false, adoptBrokerSession: true, onMessage() {} }).connect(),
-  ).rejects.toMatchObject(blocked);
   expect(peer.connections).toHaveLength(2);
   // A refusal says nothing about the previous CONNECT.
   await expect(client(peer.transport, options).connect()).rejects.toMatchObject({ code: 'ERR_MQTT_REFUSED' });
@@ -1376,9 +1324,9 @@ test.each([false, true])('the reconnecting client retries a lost Clean Start wit
   await reconnecting.disconnect();
 });
 
-test('a lost first Clean Start leaves a new state free to refuse or adopt a session', async () => {
+test('a lost first Clean Start leaves a new state free to refuse the session or to replace it', async () => {
   const peer = exchangeBroker({
-    connack: (index) => ({ sessionPresent: index > 1 }),
+    connack: (index) => ({ sessionPresent: index === 2 }),
     answer(packet, index) {
       if (index === 1 && packet.cmd === 'connect') peer.connection(0).end();
       return undefined;
@@ -1390,14 +1338,9 @@ test('a lost first Clean Start leaves a new state free to refuse or adopt a sess
     code: 'ERR_MQTT_SESSION_MISSING',
   });
   expect(peer.sent(1)).toEqual(['disconnect']);
-  const adopted = await client(peer.transport, {
-    ...options,
-    cleanStart: false,
-    adoptBrokerSession: true,
-    onMessage() {},
-  }).connect();
-  expect(adopted.connection.sessionPresent).toBe(true);
-  await adopted.disconnect();
+  const replaced = await client(peer.transport, options).connect();
+  expect(replaced.connection.sessionPresent).toBe(false);
+  await replaced.disconnect();
 });
 
 test('a successful Clean Start with an invalid Authentication Method prevents a resume', async () => {

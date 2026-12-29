@@ -4,7 +4,7 @@
  * and the outcome of a handler changes only the entry that still has its token. A handler can settle after its
  * connection ended, and a later connection of the session then waits for its outcome before it answers the publication.
  *
- * The two phases stay apart for a journal that survives a process restart (#14). It stores a Packet Identifier at
+ * The two phases stay apart for a session file, which survives a process restart. It stores a Packet Identifier at
  * `delivered` and not at `begin`, because a process that stops inside the handler has not delivered the message, and the
  * broker must send it again.
  */

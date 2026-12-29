@@ -17,7 +17,6 @@ const source = new URL('../src/', import.meta.url);
 // These files throw plain errors on purpose. docs/errors.md describes the contract of the codec.
 const exempt = new Map([
   ['wireCodec.ts', 'The codec is a separate contract, and the client wraps the errors it passes on.'],
-  ['journalFormat.ts', 'No entry point exports the journal yet.'],
   ['will.ts', 'captureWill in src/transportCore.ts wraps every one of them with ERR_MQTT_INVALID_ARGUMENT.'],
 ]);
 
