@@ -53,7 +53,7 @@ const entries = [
     source:
       'import {createBrowserClient} from "durable-mqtt/browser"; import {batch, parallel} from "durable-mqtt/delivery"; export const open = (url, clientId, store) => createBrowserClient({url, clientId, onMessage: batch({maxItems: 16}, store), delivery: parallel(16)}).connect();',
     module: 'batch.js',
-    minifiedLimit: 112_000,
+    minifiedLimit: 112_150,
     gzipLimit: 31_500,
   },
   {

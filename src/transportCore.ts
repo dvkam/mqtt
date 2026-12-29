@@ -290,6 +290,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   // Between the open resolving and `writer` being set, neither branch reaches the transport. The session's `listen` then
   // reports the recorded failure at once, and the core closes the writer when `connectPortable` rejects.
   const teardown = (reason: Readonly<Error>) => {
+    sessionOptions.session?.ending?.();
     if (!writer) {
       opening.abort(reason);
       return;
