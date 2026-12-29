@@ -48,6 +48,8 @@ export type DroppedPublication = Omit<UncertainPublication, 'acknowledged' | 'qo
 
 /**
  * Why a session ended. `uncertain` lists the QoS 1 and QoS 2 publications in flight, and is absent when there were none.
+ * When a handler ends the session, `error` holds the Error it threw. A non-fatal `MqttError` becomes a fatal copy
+ * whose `cause` is the original. A plain Error wraps any other thrown value as its `cause`.
  */
 export type SessionEnd =
   | Readonly<{ kind: 'disconnect' }>

@@ -1,17 +1,19 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { ByteTransport } from '../src/byteTransport.js';
+import { batch, parallel } from '../src/delivery.js';
+import { respond } from '../src/request.js';
 import { MqttError } from '../src/mqttError.js';
 import { createTransportClient } from '../src/portableClient.js';
 import { createReconnectingClient, type ReconnectEvent, type ReconnectOptions, type SubscriptionIntent } from '../src/reconnect.js';
 import type { ByteClientOptions } from '../src/transportCore.js';
-import type { ClientFactory } from '../src/session.js';
+import type { ClientFactory, SessionEnd } from '../src/session.js';
 import { broker } from './experiments/scripted-broker.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
 
 /** A newly opened session holds one timer, for its Keep Alive. */
 const sessionTimers = 1;
 
-type FactoryOptions = Partial<Omit<ByteClientOptions, 'clientId' | 'onSessionEnd'>>;
+type FactoryOptions = Partial<Omit<ByteClientOptions, 'clientId'>>;
 
 function reconnecting(
   transport: Readonly<ByteTransport>,
@@ -188,7 +190,11 @@ test.each([
 ])('stops after a CONNACK that says %s', async (_name, reasonCode, reason, opens) => {
   const peer = broker({ connack: () => reasonCode });
   const { client, events } = reconnecting(peer.transport);
-  await expect(client.session()).rejects.toMatchObject({ code: 'ERR_MQTT_REFUSED', reasonCode });
+  await expect(client.session()).rejects.toMatchObject({
+    code: 'ERR_MQTT_REFUSED',
+    reasonCode,
+    message: 'MQTT connection refused with reason code ' + String(reasonCode),
+  });
   await vi.advanceTimersByTimeAsync(60_000);
   expect(peer.connections).toHaveLength(opens);
   expect(events).toMatchObject([{ kind: 'stopped', reason }]);
@@ -271,6 +277,40 @@ test('an aborted signal stops reconnecting and rejects with its reason', async (
   expect(peer.connections).toHaveLength(1);
   expect(events.at(-1)).toEqual({ kind: 'stopped', reason: 'aborted', error: reason });
   expect(vi.getTimerCount()).toBe(0);
+});
+
+test('a timeout during subscription restoration keeps the backoff and consumes an attempt', async () => {
+  const peer = broker({ suback: () => undefined });
+  const { client, events } = reconnecting(
+    peer.transport,
+    { subscriptions: [{ topic: 'a' }], initialDelayMs: 10, maxDelayMs: 20, maxAttempts: 3 },
+    { timeoutMs: 30 },
+  );
+  const pending = client.session().catch((error: unknown) => error);
+  await vi.advanceTimersByTimeAsync(120);
+  expect(events).toMatchObject([
+    { kind: 'retrying', attempt: 2, delayMs: 5 },
+    { kind: 'retrying', attempt: 3, delayMs: 10 },
+    { kind: 'stopped', reason: 'exhausted' },
+  ]);
+  expect(await pending).toMatchObject({ code: 'ERR_MQTT_TIMEOUT' });
+  expect(peer.connections).toHaveLength(3);
+});
+
+test('the stable interval starts at connected even after a slow SUBACK', async () => {
+  const peer = broker({ suback: () => undefined });
+  const { client, events } = reconnecting(
+    peer.transport,
+    { subscriptions: [{ topic: 'a' }], stableAfterMs: 20, maxAttempts: 1 },
+    { timeoutMs: 100 },
+  );
+  await client.currentSession();
+  await vi.advanceTimersByTimeAsync(30);
+  peer.connections[0]?.deliver({ cmd: 'suback', messageId: 1, granted: [0] });
+  await client.session();
+  peer.connections[0]?.end();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(events).toMatchObject([{ kind: 'connected' }, { kind: 'stopped', reason: 'exhausted' }]);
 });
 
 test('a session that stays up for stableAfterMs resets the attempt count', async () => {
@@ -611,23 +651,124 @@ test('retries after the write budget refused a control packet', async () => {
 
 const publication = { cmd: 'publish', topic: 'a', payload: new Uint8Array(), retain: false } as const;
 
-test('stops after a handler rethrew ERR_MQTT_CAPACITY', async () => {
+test('retries after a handler rethrew a nonfatal capacity error and keeps the cause', async () => {
   const peer = broker();
   const rethrown = new MqttError('ERR_MQTT_CAPACITY', 'full');
-  const handlers = {
-    onMessage() {
-      throw rethrown;
+  const { client, events } = reconnecting(
+    peer.transport,
+    {},
+    {
+      onMessage() {
+        throw rethrown;
+      },
     },
-  };
-  const { client, events } = reconnecting(peer.transport, {}, handlers);
+  );
   await client.session();
   peer.connections[0]?.deliver({ ...publication, qos: 1, messageId: 1 });
+  await vi.advanceTimersByTimeAsync(500);
+  expect(events).toMatchObject([
+    { kind: 'connected' },
+    { kind: 'retrying', error: { code: 'ERR_MQTT_CAPACITY', fatal: true, cause: rethrown } },
+    { kind: 'connected', attempt: 2 },
+  ]);
+  await client.disconnect();
+});
+
+test.each([0, 1, 2] as const)('a QoS %i subscription handler throwing a RangeError retries until exhausted', async (qos) => {
+  const peer = broker();
+  const error = new RangeError('Invalid time value');
+  Object.freeze(error);
+  const { client, events } = reconnecting(
+    peer.transport,
+    {
+      subscriptions: [
+        {
+          topic: 'a',
+          qos,
+          onMessage() {
+            throw error;
+          },
+        },
+      ],
+      maxAttempts: 2,
+    },
+    { delivery: parallel(2) },
+  );
+  for (const index of [0, 1]) {
+    await client.session();
+    peer.connections[index]?.deliver(qos === 0 ? { ...publication, qos } : { ...publication, qos, messageId: 1 });
+    await vi.advanceTimersByTimeAsync(500);
+  }
+  expect(events).toMatchObject([
+    { kind: 'connected' },
+    { kind: 'retrying', error, delayMs: 500 },
+    { kind: 'connected', previous: { kind: 'error', error } },
+    { kind: 'stopped', reason: 'exhausted', error },
+  ]);
+});
+
+test('a handler failure beside CONNACK cannot pass for a refused login', async () => {
+  const error = new MqttError('ERR_MQTT_REFUSED', 'login elsewhere', { reasonCode: 0x87 });
+  const peer = broker({ afterConnack: (attempt) => (attempt === 1 ? [{ ...publication, qos: 0 }] : []) });
+  const observer = vi.fn<(event: SessionEnd) => void>();
+  const { client, events } = reconnecting(
+    peer.transport,
+    {},
+    {
+      onMessage() {
+        throw error;
+      },
+      onSessionEnd: observer,
+    },
+  );
+  await vi.advanceTimersByTimeAsync(500);
+  expect(events).toMatchObject([{ kind: 'retrying', attempt: 2 }, { kind: 'connected' }]);
+  const first = events[0];
+  expect(first?.kind === 'retrying' && first.error).toBe(error);
+  const end = observer.mock.calls[0]?.[0];
+  expect(end?.kind === 'error' && end.error).toBe(error);
+  await client.disconnect();
+});
+
+test.each(['batch', 'respond'] as const)('a rejected %s handler retries for ERR_MQTT_NO_RESPONSE', async (kind) => {
+  const peer = broker();
+  const error = new MqttError('ERR_MQTT_NO_RESPONSE', 'deadline', { fatal: false });
+  const reject = async (): Promise<never> => Promise.reject(error);
+  const { client, events } = reconnecting(
+    peer.transport,
+    {},
+    {
+      delivery: parallel(2),
+      onMessage:
+        kind === 'batch' ? batch({ maxItems: 1 }, reject) : respond(() => client, reject, { allow: () => true, onReplyError() {} }),
+    },
+  );
+  await client.session();
+  peer.connections[0]?.deliver({ ...publication, qos: 1, messageId: 1, responseTopic: 'reply' });
   await vi.advanceTimersByTimeAsync(0);
-  expect(events[1]).toMatchObject({
-    kind: 'stopped',
-    reason: 'fatal',
-    error: { code: 'ERR_MQTT_CAPACITY', fatal: true, cause: rethrown },
-  });
+  expect(events[1]).toMatchObject({ kind: 'retrying', error: { code: 'ERR_MQTT_NO_RESPONSE', cause: error } });
+  await client.disconnect();
+});
+
+test('a handler rethrowing the fatal error of its own session cannot turn a protocol failure into a retry', async () => {
+  const peer = broker({ puback: false });
+  const { client, events } = reconnecting(
+    peer.transport,
+    {},
+    {
+      async onMessage() {
+        await (await client.currentSession()).publish('forward', 'value', { qos: 1 });
+      },
+    },
+  );
+  await client.session();
+  const connection = peer.connections[0];
+  connection?.deliver({ ...publication, qos: 1, messageId: 1 });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(connection?.packets.at(-1)?.cmd).toBe('publish');
+  connection?.deliver({ cmd: 'connack', reasonCode: 0, sessionPresent: false });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(events[1]).toMatchObject({ kind: 'stopped', reason: 'fatal', error: { code: 'ERR_MQTT_PROTOCOL' } });
 });
 
 test.each([0, 1] as const)('retries after a QoS %i handler threw a value that is not an Error', async (qos) => {

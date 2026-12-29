@@ -213,7 +213,7 @@ try {
 
 When the outbox fills, the receive handler waits. The source broker gets PUBACK or PUBREC only after durable admission or recognition of an earlier result. Receive Maximum 1 holds back the next QoS 1 or 2 message. If the process dies before admission, the source broker must resume the session to deliver the message again. A lost destination PUBACK can cause another delivery. Use the event ID to deduplicate effects there too.
 
-The wait runs inside the handler. A [handler timeout](qos1-receive.md) ends the source session and cannot cancel the work. To limit the admission wait, pass a signal to `add` with a shorter deadline. Let the rejection leave the handler so the source gets no acknowledgment. Watch for a [stopped client](reconnect.md#retries). An unhandled `ERR_MQTT_CAPACITY` stops automatic retries, for example when a packet is too large. A real gateway needs a policy for invalid input and a retention period for completed IDs.
+The wait runs inside the handler. A [handler timeout](qos1-receive.md) ends the source session and cannot cancel the work. To limit the admission wait, pass a signal to `add` with a shorter deadline. Let the rejection leave the handler so the source gets no acknowledgment. A [reconnecting client](reconnect.md#retries) retries even for `ERR_MQTT_CAPACITY`. If a packet is too large to ever fit, save it elsewhere before letting the handler fulfill, or each delivery can end another connection. A real gateway needs a policy for invalid input and a retention period for completed IDs.
 
 ## Check recovery against a broker
 

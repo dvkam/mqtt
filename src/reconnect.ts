@@ -1,4 +1,5 @@
 import { RetryableOpeningError } from './authBinding.js';
+import { handlerFailures } from './deliveryBinding.js';
 import { notifyObserver } from './diagnostics.js';
 import { checkConnectionSignal } from './util/signal.js';
 import { validateTopic } from './util/validateTopic.js';
@@ -179,7 +180,10 @@ export type ReconnectEvent<Bytes extends Uint8Array = Uint8Array> =
       attempt: number;
       /** The wait before the next attempt, in milliseconds. */
       delayMs: number;
-      /** The error that ended the attempt or the session. */
+      /**
+       * The error that ended the attempt or the session. For a handler failure this is the same error that
+       * `onSessionEnd` receives. A non-fatal `MqttError` becomes a fatal copy whose `cause` is the original.
+       */
       error: Readonly<Error>;
     }>
   | Readonly<{
@@ -235,8 +239,8 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
    */
   readonly maxAttempts?: number;
   /**
-   * A session that stays up this long, in milliseconds, is stable and resets the attempt count when it ends. A finite
-   * number of 0 or more. Defaults to `maxDelayMs`.
+   * A session that lasts this many milliseconds after its `connected` event resets the attempt count when it ends.
+   * A finite number of 0 or more. Defaults to `maxDelayMs`.
    */
   readonly stableAfterMs?: number;
   /**
@@ -675,13 +679,13 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
   }
 
   /** `unsent` says that the attempt ended before it had a factory, so its error says nothing about the broker. */
-  const ended = (event: SessionEnd, unsent: boolean): void => {
+  const ended = (event: SessionEnd, unsent: boolean, fromHandler: boolean): void => {
     if (stopped()) {
       current = undefined;
       return;
     }
     const opened = current !== undefined;
-    if (opened && performance.now() - connectedAt >= stableAfterMs) attempt = 0;
+    if (state === 'connected' && performance.now() - connectedAt >= stableAfterMs) attempt = 0;
     current = undefined;
     release();
     if (state === 'connected') previous = event;
@@ -692,7 +696,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     if (userSignal?.aborted === true) return;
     const { error } = event;
     failure = describeFailure(unsent ? 'create' : opened ? 'session' : 'connect', error);
-    const reason = unsent ? undefined : stopReason(error, failure);
+    const reason = unsent || fromHandler ? undefined : stopReason(error, failure);
     if (reason !== undefined) {
       stop(reason, error);
       return;
@@ -758,8 +762,10 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       // section 3.1.4), so it started no session and the client still knows what it knew. Once connect() resolved, the
       // broker accepted the CONNECT, and an error that then looks like a refused CONNACK comes from the application.
       // An attempt without a factory sent no CONNECT either.
-      if (unsent || (!thisAttempt.accepted && event.kind === 'error' && refusedConnack(event.error))) subscribed = known;
-      ended(event, unsent);
+      const fromHandler = handlerFailures.has(event);
+      if (unsent || (!thisAttempt.accepted && !fromHandler && event.kind === 'error' && refusedConnack(event.error)))
+        subscribed = known;
+      ended(event, unsent, fromHandler);
     };
     const superseded = (): boolean => thisAttempt.ended || stopped();
     const controller = new AbortController();
@@ -821,7 +827,6 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       current = session;
       accepted.resolve(session);
       sessionState = session.sessionState;
-      connectedAt = performance.now();
       const resumed = session.connection.sessionPresent;
       if (shared !== undefined) cleanStart = false;
       let holds = resumed && known;
@@ -838,6 +843,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       // Recorded with the connected event, so the application has received every outcome that the client relies on.
       subscribed = holds;
       state = 'connected';
+      connectedAt = performance.now();
       failure = undefined;
       generation++;
       taken = true;

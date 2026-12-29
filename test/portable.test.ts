@@ -77,7 +77,7 @@ test('a matching refused CONNACK owns the result before a synchronous trailing c
     await Promise.resolve();
   };
   await expect(connectPortable(broker.transport, { clientId: 'refused-before-close' })).rejects.toMatchObject({
-    message: 'MQTT acknowledgment refused',
+    message: 'MQTT connection refused with reason code 135',
     code: 'ERR_MQTT_REFUSED',
     reasonCode: 135,
   });

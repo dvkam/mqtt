@@ -7,6 +7,8 @@ Each release lists what an application notices: new features, changed behavior a
 Nothing is on npm yet. The first release will contain the following.
 
 - The package is called [`durable-mqtt`](docs/design-decisions.md#the-package-is-called-durable-mqtt). If you installed a preview tarball, remove `mqtt` and change each import, for example from `mqtt/browser` to `durable-mqtt/browser`.
+- A [reconnecting client](docs/reconnect.md#retries) now retries when a message handler throws or rejects, including with a `RangeError` or an `MqttError`. The interval that resets the attempt count starts at `connected`. A broker that never answers SUBSCRIBE can no longer keep the client retrying past `maxAttempts`.
+- A refused login now includes the numeric CONNACK reason code in the error message.
 - Pass `delivery: parallel(4)` from [`durable-mqtt/delivery`](docs/qos1-receive.md#parallel-delivery) to run up to four QoS 1 and QoS 2 deliveries together. Effects can finish in any order. PUBACK and PUBREC still leave in arrival order. The default stays at one delivery at a time.
 - Wrap a handler in [`batch({ maxItems: 64 }, handler)`](docs/qos1-receive.md#batches) from `durable-mqtt/delivery` to get several messages in one call, for example for one database transaction. The client acknowledges them after the call succeeded.
 - [Wait for space](docs/outbox.md#wait-for-space) with `box.add(topic, payload, { wait: true, signal })`. Use `await box.drain({ signal })` to wait for collection of earlier additions.

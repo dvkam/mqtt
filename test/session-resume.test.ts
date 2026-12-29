@@ -1129,7 +1129,7 @@ test('the reconnecting client stops when it asked to continue a session and the 
   expect(events).toMatchObject([{ kind: 'stopped', reason: 'fatal', error: { code: 'ERR_MQTT_SESSION_MISSING' } }]);
 });
 
-test('an error with the code ERR_MQTT_SESSION_MISSING from a handler stops the client and leaves its session alone', async () => {
+test('an error with the code ERR_MQTT_SESSION_MISSING from a handler retries without discarding the session', async () => {
   // Another client of the application met a broker session that its state does not hold.
   const other = broker({ connack: () => ({ sessionPresent: true }) });
   const foreign: unknown = await client(other.transport, {
@@ -1142,7 +1142,7 @@ test('an error with the code ERR_MQTT_SESSION_MISSING from a handler stops the c
   if (!(foreign instanceof Error)) throw new Error('The other client connected');
   expect(foreign).toMatchObject({ code: 'ERR_MQTT_SESSION_MISSING' });
 
-  const peer = broker({ puback: () => false });
+  const peer = broker({ puback: (attempt) => attempt > 1, connack: (attempt) => ({ sessionPresent: attempt > 1 }) });
   const { client: reconnecting, events } = supervise(
     peer.transport,
     {},
@@ -1167,14 +1167,17 @@ test('an error with the code ERR_MQTT_SESSION_MISSING from a handler stops the c
     dup: false,
   });
   await expect(stored).rejects.toBe(foreign);
-  await vi.advanceTimersByTimeAsync(60_000);
-  // The session of this client had connected, so the error says nothing about it. A second attempt with Clean Start true
-  // would discard that session and the stored publication.
-  expect(peer.connections).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(500);
+  // Starting clean for the error of the other client would discard this session and its stored publication.
+  expect(peer.connect(1)).toMatchObject({ cleanStart: false });
+  expect(peer.commands(1)).toContain('publish');
   expect(events).toMatchObject([
     { kind: 'connected', resumed: false },
-    { kind: 'stopped', reason: 'fatal', error: { code: 'ERR_MQTT_SESSION_MISSING' } },
+    { kind: 'retrying', error: foreign },
+    { kind: 'connected', resumed: true },
+    { kind: 'puback', topic: 'stored', reasonCode: 0 },
   ]);
+  await reconnecting.disconnect();
 });
 
 test('without resume, the reconnecting client stops when the broker resumed a session that the state does not hold', async () => {

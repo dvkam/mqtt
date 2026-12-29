@@ -158,7 +158,11 @@ test('an empty requested ID preserves a refusal instead of requiring assignment'
   const peer = decodedPeer();
   const opening = connectPortable(peer.transport, { clientId: '' }).catch((reason: unknown) => reason);
   peer.receive()?.({ cmd: 'connack', reasonCode: 0x85, sessionPresent: false });
-  expect(await opening).toMatchObject({ message: 'MQTT acknowledgment refused', code: 'ERR_MQTT_REFUSED', reasonCode: 0x85 });
+  expect(await opening).toMatchObject({
+    message: 'MQTT connection refused with reason code 133',
+    code: 'ERR_MQTT_REFUSED',
+    reasonCode: 0x85,
+  });
 });
 
 test('exposes the validated assigned identifier and a frozen broker capability snapshot', async () => {
@@ -212,7 +216,7 @@ test('a refusal does not read unused success capabilities', async () => {
     },
   });
   await expect(opening).rejects.toMatchObject({
-    message: 'MQTT acknowledgment refused',
+    message: 'MQTT connection refused with reason code 135',
     code: 'ERR_MQTT_REFUSED',
     reasonCode: 0x87,
   });
@@ -291,7 +295,11 @@ test('a refused empty-ID CONNACK owns failure before later AUTH', async () => {
   const opening = connectPortable(peer.transport, { clientId: '' }).catch((reason: unknown) => reason);
   peer.receive()?.({ cmd: 'connack', reasonCode: 0x85, sessionPresent: false });
   peer.rejectAuth();
-  expect(await opening).toMatchObject({ message: 'MQTT acknowledgment refused', code: 'ERR_MQTT_REFUSED', reasonCode: 0x85 });
+  expect(await opening).toMatchObject({
+    message: 'MQTT connection refused with reason code 133',
+    code: 'ERR_MQTT_REFUSED',
+    reasonCode: 0x85,
+  });
   expect(peer.sent).toEqual(['connect']);
 });
 

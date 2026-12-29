@@ -242,6 +242,8 @@ Set `onSessionEnd` on a TCP, Node WebSocket, browser or custom transport client 
 - `{ kind: 'disconnect' }` means the local MQTT DISCONNECT write completed and won the retirement race. An application queue can drain its admitted messages. The native socket may still be closing, so await `disconnect()` for that result.
 - `{ kind: 'error', error }` carries the original Error used to retire protocol work. A broker DISCONNECT, transport close, cancellation and protocol failure can all produce this outcome. Treat the error as application data. Use `onDiagnostic` for redacted command and state metadata. After a broker DISCONNECT the client sends no DISCONNECT in reply and force-closes the transport.
 
+When a message handler ends the session, `onSessionEnd` receives the Error the handler threw or rejected with. A non-fatal `MqttError` becomes a fatal copy whose `cause` is the original. A plain Error wraps any other thrown value as its `cause`. A [reconnecting client](reconnect.md#retries) reports the same error in its `retrying` event.
+
 The callback is queued once. Its return value never delays socket closure or protocol settlement, and thrown or rejected callbacks leave the first outcome intact. Application cancellation of a message consumer is separate from cancellation of its session.
 
 `TcpTlsOptions` names the native TLS settings accepted by `TcpClientOptions.tls` and `WebSocketClientOptions.tls`. See the [TCP TLS guide](tcp-tls.md).

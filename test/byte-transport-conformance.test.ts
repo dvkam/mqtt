@@ -392,7 +392,7 @@ describe('the core over a transport it closes', () => {
     const { peer } = memoryPeer(refusing);
     const controller = new AbortController();
     await expect(nodeClient(peer.transport, { clientId: 'refused', signal: controller.signal }).connect()).rejects.toMatchObject({
-      message: 'MQTT acknowledgment refused',
+      message: 'MQTT connection refused with reason code 135',
       code: 'ERR_MQTT_REFUSED',
       reasonCode: 0x87,
     });
@@ -404,7 +404,7 @@ describe('the core over a transport it closes', () => {
     const { peer, writer } = memoryPeer(refusing);
     writer.close = async () => Promise.reject(new Error('close rejected'));
     await expect(nodeClient(peer.transport, { clientId: 'refused' }).connect()).rejects.toMatchObject({
-      message: 'MQTT acknowledgment refused',
+      message: 'MQTT connection refused with reason code 135',
       code: 'ERR_MQTT_REFUSED',
       reasonCode: 0x87,
     });

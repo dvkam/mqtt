@@ -129,7 +129,7 @@ test.each([false, true])('an earlier terminal CONNACK keeps ownership, refusal=%
   peer.receive()?.({ cmd: 'connack', sessionPresent: false, reasonCode: 0 });
   expect(await opening).toMatchObject({
     ...(refusal ? { code: 'ERR_MQTT_REFUSED', reasonCode: 0x87 } : { code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x82 }),
-    message: refusal ? 'MQTT acknowledgment refused' : 'Unexpected MQTT Session Present',
+    message: refusal ? 'MQTT connection refused with reason code 135' : 'Unexpected MQTT Session Present',
   });
 });
 
