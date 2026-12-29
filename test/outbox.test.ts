@@ -419,6 +419,7 @@ test('one commit can make more than two pages available and each fulfillment col
 
 test('retry preserves every member of a rejected page even if the callback changed its copy and added another result', async () => {
   const pages: string[][] = [];
+  let rejectedAt = 0;
   await using box = await openOutbox(await location(), {
     async onResults(results) {
       pages.push(results.map((result) => result.id));
@@ -427,13 +428,19 @@ test('retry preserves every member of a rejected page even if the callback chang
         assert.ok(first);
         Object.assign(first, { id: 'changed' });
         await box.add('q', 'v', { id: 'later', messageExpiryInterval: 0 });
+        rejectedAt = Date.now();
         throw new Error('Try again');
       }
     },
   });
   await Promise.all(['a', 'b'].map(async (id) => box.add('q', 'v', { id, messageExpiryInterval: 0 })));
   await expect.poll(() => box.stats().reporting?.failures).toBe(1);
-  expect(box.stats()).toMatchObject({ results: 3, reporting: { ids: ['a', 'b'] } });
+  const { results, reporting } = box.stats();
+  expect({ results, ids: reporting?.ids }).toEqual({ results: 3, ids: ['a', 'b'] });
+  // The first retry waits 1 second. The poll below allows more, so it would not notice a longer delay.
+  const delay = (reporting?.retryAt ?? 0) - rejectedAt;
+  expect(delay).toBeGreaterThanOrEqual(1000);
+  expect(delay).toBeLessThan(2000);
   await expect.poll(() => box.stats().results).toBe(0);
   expect(pages).toEqual([['a', 'b'], ['a', 'b'], ['later']]);
 });
