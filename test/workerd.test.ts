@@ -14,12 +14,18 @@ test('the Workers entry replaces only createTcpClient', () => {
 });
 
 const inherited: unknown = Object.create({ minVersion: 'TLSv1.3' });
+class Settings {
+  get ca(): string {
+    return 'mine';
+  }
+}
 test.each([
   ['ca', { ca: 'mine' }],
   ['cert', { cert: 'mine', key: 'mine' }],
   ['servername', { servername: 'other.example' }],
   ['rejectUnauthorized', { rejectUnauthorized: false }],
   ['minVersion', inherited],
+  ['ca', new Settings()],
 ])('a TLS setting that Workers ignore is an error: %s', (name, tls) => {
   expect(() => {
     Reflect.apply(createTcpClient, undefined, [{ host: 'broker.example', clientId: 'workerd', tls }]);
@@ -29,6 +35,12 @@ test.each([
       message: `Cloudflare Workers do not support the TLS option ${name}. Use tls: {}`,
     }),
   );
+});
+
+test.each([null, false, 'yes'])('a value for tls that is not an object is an error: %s', (tls) => {
+  expect(() => {
+    Reflect.apply(createTcpClient, undefined, [{ host: 'broker.example', clientId: 'workerd', tls }]);
+  }).toThrow(expect.objectContaining({ code: 'ERR_MQTT_INVALID_ARGUMENT', message: 'tls must be an object' }));
 });
 
 test.each([
