@@ -29,6 +29,7 @@ The promise fulfills once the socket took the bytes of the PUBLISH, and it rejec
 A loop that awaits one publish at a time therefore gives each message its own write. The client can combine small publications that you send in the same turn, so send many messages in groups. The default limit is 32 pending publications.
 
 ```ts
+const readings = Array.from({ length: 1_000 }, (_, index) => `${index}`);
 for (let start = 0; start < readings.length; start += 32) {
   const group = readings.slice(start, start + 32);
   await Promise.all(group.map((reading) => session.publish('sensor/7/reading', reading)));
