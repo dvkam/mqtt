@@ -4,7 +4,8 @@ import type { ReadonlyBytes } from './util/bytes.js';
 /**
  * Joins the packets of one synchronous burst, because each write to a socket costs far more than a small packet. MQTT 5
  * allows several packets in one WebSocket message [MQTT-6.0.0-2]. The first packet leaves at once, so a single one never
- * waits. The rest leave when the caller's turn ends.
+ * waits. The rest leave when the caller's turn ends. After a turn with several packets the client expects another one, so
+ * the first packet of the next turn waits with the rest.
  *
  * A socket from a custom agent can run application code inside `send`, and that code can publish. Every function
  * therefore updates the state before it sends, so such a packet follows the ones written before it.
@@ -13,7 +14,9 @@ export function joinWrites<Chunk extends ReadonlyBytes>(
   send: (chunk: Chunk) => Promise<void>,
   join: (chunks: readonly ReadonlyBytes[], size: number) => Chunk,
 ) {
-  let burst = false;
+  // The packets of this turn, and of the last turn that wrote any.
+  let written = 0;
+  let writtenBefore = 0;
   let chunks: Chunk[] = [];
   let size = 0;
   let sent: Promise<void> | undefined;
@@ -34,7 +37,8 @@ export function joinWrites<Chunk extends ReadonlyBytes>(
     release()?.();
   };
   const endBurst = () => {
-    burst = false;
+    writtenBefore = written;
+    written = 0;
     flush();
   };
   return {
@@ -43,10 +47,9 @@ export function joinWrites<Chunk extends ReadonlyBytes>(
     waitingBytes: () => size,
     // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function that returns the promise of `send` allocates a second one, about 49 bytes and 40 ns for every packet (test/bench/promise-forwarding.ts, recorded in docs/measurements.md).
     write(this: void, chunk: Chunk): Promise<void> {
-      if (!burst) {
-        burst = true;
+      if (written++ === 0) {
         queueMicrotask(endBurst);
-        return send(chunk);
+        if (writtenBefore < 2) return send(chunk);
       }
       const full = size + chunk.length > joinedBytes ? release() : undefined;
       chunks.push(chunk);

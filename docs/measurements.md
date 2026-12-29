@@ -523,6 +523,16 @@ The packed client before and after the change ran on an i7-7500U with Node 26.13
 
 Small messages gain the most. V8 keeps an array of up to 64 bytes in its own heap, and Node needs memory outside of it for each buffer that it writes. This run did not measure that step on its own. The ranges for single messages overlap.
 
+Later that day the client started to hold back the first packet of a turn as well when the turn before it had several. The same method compared `d30f968` with that change, with 64 bytes at QoS 1 and medians of three runs.
+
+| Burst | Instructions per publish before | After |
+| ---: | ---: | ---: |
+| 1 | 71,255 (71,097 to 72,495) | 71,383 (70,595 to 71,486) |
+| 4 | 37,082 (36,188 to 37,089) | 27,736 (27,698 to 27,998) |
+| 32 | 15,937 (15,689 to 15,967) | 14,796 (14,565 to 15,068) |
+
+A second workload, measured on `6eb995e`, published bursts of 32 to Mosquitto 2.0.22 and waited until every message came back. One write fewer for each burst hardly shows there. At QoS 1 a message took 91,823 instructions (90,885 to 92,600) instead of 93,583 (92,440 to 94,230). At QoS 0 the ranges overlap, with 46,562 after and 46,305 before.
+
 ### The first QoS 1 publish in a fresh browser
 
 On 29 December 2026 the client separated reading the PUBLISH options from validating a nonempty property section. The encoder and the client still check the type of byte views at their boundaries. The size calculation and the copy use the checked view. The copy still checks its length again, since a getter can resize a buffer.

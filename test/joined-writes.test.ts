@@ -37,12 +37,33 @@ describe('joinWrites', () => {
     expect(writes.waitingBytes()).toBe(0);
   });
 
-  test('sends the first packet of the next turn at once again', async () => {
+  test('joins the whole turn after a turn with several packets, until a turn has only one', async () => {
     const { messages, writes } = recorder();
-    await Promise.all([writes.write(Uint8Array.of(1)), writes.write(Uint8Array.of(2))]);
-    const next = writes.write(Uint8Array.of(3));
+    const turn = async (...bytes: readonly number[]): Promise<number> => {
+      const settled = bytes.map(async (byte) => writes.write(Uint8Array.of(byte)));
+      const sentAtOnce = messages.length;
+      await Promise.all(settled);
+      return sentAtOnce;
+    };
+    expect(await turn(1, 2)).toBe(1);
+    expect(messages).toEqual([[1], [2]]);
+    expect(await turn(3, 4, 5)).toBe(2);
+    expect(messages.slice(2)).toEqual([[3, 4, 5]]);
+    // The client waits for the rest of this turn too, but there is none.
+    expect(await turn(6)).toBe(3);
+    expect(await turn(7)).toBe(5);
+    expect(messages.slice(3)).toEqual([[6], [7]]);
+  });
+
+  test('a flush takes the first packet of a turn that waits for the rest', async () => {
+    const { messages, writes } = recorder();
+    await Promise.all([1, 2].map(async (byte) => writes.write(Uint8Array.of(byte))));
+    const waiting = writes.write(Uint8Array.of(3));
+    expect(writes.waitingBytes()).toBe(1);
+    writes.flush();
     expect(messages).toEqual([[1], [2], [3]]);
-    await next;
+    expect(writes.waitingBytes()).toBe(0);
+    await waiting;
   });
 
   test('a flush in the middle of a turn keeps the order and joins what follows', async () => {
@@ -116,7 +137,7 @@ describe('joinWrites', () => {
     delete state.failure;
     // The next message settles its own packets, not those of the message before it.
     await Promise.all([4, 5].map(async (byte) => writes.write(Uint8Array.of(byte))));
-    expect(messages).toEqual([[1], [4], [5]]);
+    expect(messages).toEqual([[1], [4, 5]]);
   });
 });
 
