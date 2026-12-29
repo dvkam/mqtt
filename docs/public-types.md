@@ -12,17 +12,22 @@ The check compares declaration text. It records references to external types suc
 
 ## What a minor release can add
 
-From 1.0 on, a minor release does not break code that follows the rules in this section. It can add the following without a major release:
+From 1.0 on, a minor release keeps the documented uses of the API working. It can still add the following:
 
-- a member of a union that the client gives to your code: a code in `MqttErrorCode`, a `kind` of `ClientDiagnostic`, `ReconnectEvent` or `SessionEnd`, a `reason` of the `stopped` event, and a packet in `BrokerPacket`, `ClientPacket` or `WirePacket`
-- an optional option of a client, a publication, a subscription or `disconnect()`
-- a field of an error, an event, a result, a received message or `session.connection`
-- a method of a session or a client
-- an export or an entry point
+- A member of a union that the client gives to your code. That is a code in `MqttErrorCode`, a `kind` of `ClientDiagnostic`, `ReconnectEvent` or `SessionEnd`, a `reason` of the `stopped` event, or a packet in `BrokerPacket`, `ClientPacket`, `ReceivedPacket` or `WirePacket`.
+- An optional option of a client, a publication, a subscription or `disconnect()`. An option can also accept a value that the client rejects today.
+- A field or a method of an object that the client creates, such as an error, an event, a result, a session or `session.connection`.
+- An export or an entry point.
 
-Enhanced authentication is one example. It would add an option, the AUTH packet and probably error codes.
+Enhanced authentication is one example. It would add the AUTH packet, and the client would accept options that it rejects today.
 
-So handle the members you know and ignore the others. A `switch` over `kind`, `code` or `cmd` needs a `default` branch that does not throw:
+Code that follows these rules keeps compiling and running:
+
+- Expect members of a union that you do not know. A `switch` over a `kind` needs a `default` branch, and an observer can do nothing there. An unknown error code still means that the call failed, so handle it like any other failure.
+- Do not require that a union is complete, for example with an assignment to `never` or with a `Record<MqttErrorCode, string>`. Use `Partial<Record<MqttErrorCode, string>>` for a table of messages.
+- Pass only documented options. The client reserves every other name, so keep your own fields in an object of your own.
+- Use the types of results, sessions and events to read what the client gives you. A test double that builds a whole object of such a type can need a new field after an update.
+- Export by name if your module passes on exports of this package. With `export *` from two packages, a new name here can collide with a name there.
 
 ```ts
 import { createReconnectingClient, createTcpClient } from 'mqtt';
@@ -48,9 +53,12 @@ export const client = createReconnectingClient(
 );
 ```
 
-A check that every member is handled, such as an assignment to `never` in the `default` branch, stops compiling when a minor release adds a member. A class or a test double that implements `ClientSession` can also need the new method. Use `Pick<ClientSession, 'publish'>` for the part you need.
+Only a major release can do one of these:
 
-Only a major release removes or renames an export, a field or a member of a union, makes an optional option required, asks a custom `ByteTransport` for another member, or changes a default or the error code of a failure.
+- remove or rename an export, an option, a field or a member of a union
+- make an optional option required
+- require another member of an object that your code supplies, such as a `ByteTransport`, a `ByteWriter`, or the client that a factory for `createReconnectingClient` returns
+- change a documented default, or the error code of a failure that has one today
 
 ## Public exports
 
