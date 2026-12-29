@@ -133,6 +133,7 @@ test('the answer to a message without a handler waits for the handler of an earl
   expect(connection.frames).toEqual([]);
   finish();
   await settle();
+  await settle();
   // MQTT-4.6.0-2 and MQTT-4.6.0-3.
   expect(connection.frames).toEqual([
     [0x40, 2, 0, 1],

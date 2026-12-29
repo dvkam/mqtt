@@ -1,9 +1,10 @@
 --------------------------- MODULE PacketDiagnostics --------------------------
 \* Rule: A packet diagnostic is reported only after the send or receive call returned.
 \* Source: src/diagnostics.ts (packetSender, packetReceiver, reportPacket)
+\* Source: src/portable.ts (submitAcknowledgments)
 \* Tests: test/portable.test.ts
-\* Mapping: Dispatch is transport.send or the receive callback. Report is reportPacket on the line after that call,
-\* which a throw skips.
+\* Mapping: Dispatch is transport.send, acknowledgments.write or the receive callback. Report is reportPacket after that call,
+\* once for each PUBACK, which a throw skips.
 \* Not modeled: The send promise settling, observer failures, which DiagnosticRetirement covers, and connection
 \* diagnostics.
 CONSTANT Fault

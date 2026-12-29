@@ -7,16 +7,19 @@ import { NativeDrain } from './nativeDrain.js';
 import { PacketInput } from './packetInput.js';
 import {
   allowsNativeWrite,
+  joinedBytes,
   recordNativeBudgetFailure,
   resolveNativeWriteLimits,
   writeBudgetExceeded,
   type NativeWriteLimits,
+  type WriteTraffic,
 } from './nativeWriteBudget.js';
 import {
   connectPortable,
   hasHandler,
   resolveKeepAlive,
   resolveReceiveMaximum,
+  unhandledReason,
   type PacketTransport,
   type PortableOptions,
 } from './portable.js';
@@ -119,6 +122,36 @@ function checkAuthentication(options: object): void {
 function checkConnectString(value: unknown, name: 'clientId' | 'username'): void {
   if (typeof value !== 'string' || !validateMqttString(value))
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', `MQTT ${name} must be a string of at most 65,535 UTF-8 bytes without U+0000`);
+}
+
+/** The size of a DISCONNECT with a reason code. */
+const disconnectBytes = 3;
+
+/** The size of the PUBACKs for the first `count` entries. */
+function acknowledgmentBytes(entries: readonly number[], count: number): number {
+  let length = count * 4;
+  for (let index = 0; index < count; index++) if ((entries[index] ?? 0) < 0) length += 1;
+  return length;
+}
+
+/** A PUBACK without a reason code reports success (MQTT 5 section 3.4.2.1). A negative entry refuses its message. */
+function encodeAcknowledgments(entries: readonly number[], length: number): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(length);
+  let offset = 0;
+  for (const entry of entries) {
+    const messageId = Math.abs(entry);
+    bytes[offset] = 0x40;
+    bytes[offset + 1] = 2;
+    bytes[offset + 2] = messageId >> 8;
+    bytes[offset + 3] = messageId;
+    if (entry < 0) {
+      bytes[offset + 1] = 3;
+      bytes[offset + 4] = unhandledReason;
+      offset += 1;
+    }
+    offset += 4;
+  }
+  return bytes;
 }
 
 function captureSessionOptions(
@@ -359,6 +392,13 @@ async function connectOverBytes<Bytes extends Uint8Array>(
         throw new MqttError('ERR_MQTT_CAPACITY', name + ' invalid buffered byte count');
       return allowsNativeWrite(writeLimits, buffered, size, 'publication');
     }, opened.onDrain?.bind(opened));
+    const fits = (length: number, traffic: WriteTraffic, spareBytes = 0): boolean => {
+      const wireBytes = length + (opened.frameOverhead?.(length) ?? 0) + spareBytes;
+      const allowed = allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, traffic);
+      if (allowed || opened[flushNativeWrites] === undefined) return allowed;
+      opened[flushNativeWrites]();
+      return allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, traffic);
+    };
     const allocate = platform.publicationFrames?.();
     let onSubscribeWrite: ((messageId: number) => void) | undefined;
     const packets = {
@@ -367,6 +407,32 @@ async function connectOverBytes<Bytes extends Uint8Array>(
         onSubscribeWrite = onWrite;
       },
       supportsSharedSubscriptions,
+      acknowledgments: {
+        room(entries, closing) {
+          let count = entries.length;
+          try {
+            const spare = disconnectBytes + (opened.frameOverhead?.(disconnectBytes) ?? 0);
+            for (; count > 0; count >>= 1) {
+              const length = acknowledgmentBytes(entries, count);
+              if (length <= joinedBytes && fits(length, 'control', spare)) break;
+            }
+            if (count === 0) {
+              const single = fits(acknowledgmentBytes(entries, 1), 'control');
+              if (closing()) return 0;
+              if (!single) throw writeBudgetExceeded(name, 'control');
+              count = 1;
+            }
+          } catch (reason) {
+            if (closing()) return 0;
+            throw reason;
+          }
+          // Reading the counter of a custom transport can end the connection.
+          return forcedClose === undefined ? count : 0;
+        },
+        async write(entries) {
+          await opened.write(encodeAcknowledgments(entries, acknowledgmentBytes(entries, entries.length)));
+        },
+      },
       // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every packet. docs/measurements.md#fewer-objects-per-publish records the cost.
       send(this: void, packet: ReadonlyDeep<ClientPacket>, wait?: boolean): Promise<void> {
         try {
@@ -433,23 +499,14 @@ async function connectOverBytes<Bytes extends Uint8Array>(
             if (maximum === 0) return;
             const aliases = new OutboundTopicAliases(maximum, connection.maximumPacketSize);
             const send = packets.send;
-            const fits = (length: number): boolean => {
-              const wireBytes = length + (opened.frameOverhead?.(length) ?? 0);
-              let allowed = allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, 'publication');
-              if (!allowed && opened[flushNativeWrites] !== undefined) {
-                opened[flushNativeWrites]();
-                allowed = allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, 'publication');
-              }
-              return allowed;
-            };
             packets.send = async (packet, wait) => {
               if (packet.cmd !== 'publish') return send(packet);
               try {
                 let bytes = aliases.encode(packet);
-                if (!fits(bytes.length) || nativeDrain.busy) {
+                if (!fits(bytes.length, 'publication') || nativeDrain.busy) {
                   const fallback = aliases.fallbackAfterRefusal(packet);
                   if (fallback !== undefined) bytes = fallback;
-                  if (nativeDrain.busy || fallback === undefined || !fits(bytes.length)) {
+                  if (nativeDrain.busy || fallback === undefined || !fits(bytes.length, 'publication')) {
                     if (wait !== true) throw recordNativeBudgetFailure(packet, writeBudgetExceeded(name, 'publication'));
                     const delayed = bytes;
                     await nativeDrain.defer(delayed.length, packet, async () => opened.write(delayed));

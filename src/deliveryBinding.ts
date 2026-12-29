@@ -1,4 +1,5 @@
 import type { AcknowledgedMessage } from './portable.js';
+import type { Acknowledgments } from './acknowledgments.js';
 import type { Operations } from './operations.js';
 import { MqttError } from './mqttError.js';
 import type { SessionEnd } from './session.js';
@@ -19,14 +20,18 @@ export interface DeliveryOptions {
 }
 
 export type WriteReply = () => Promise<void>;
-/** A delivery abandoned during disconnect has no reply on this connection. */
-export type Ready = (write?: WriteReply, durable?: boolean) => void;
+/**
+ * The PUBREC write of a QoS 2 delivery, or the entry for the PUBACK of a QoS 1 delivery. A delivery abandoned during
+ * disconnect has no reply on this connection.
+ */
+export type Ready = (reply?: WriteReply | number, durable?: boolean) => void;
 
 export interface DeliveryHost<Bytes extends Uint8Array> {
   readonly operations: { readonly run: Operations['run'] };
   readonly deliver: (packet: AcknowledgedMessage<Bytes>, ready: Ready) => void;
   readonly commitStep: (owner: 'inbound-publish') => Promise<void>;
   readonly failInbound: (reason: unknown) => void;
+  readonly acknowledgments: Pick<Acknowledgments, 'add' | 'written'>;
   readonly answer: (packet: Readonly<{ cmd: 'pubrec'; messageId: number; reasonCode: 0 }>) => Promise<void>;
 }
 
