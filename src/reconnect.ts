@@ -1,4 +1,5 @@
 import { notifyObserver } from './diagnostics.js';
+import type { WillOptions } from './will.js';
 import { checkConnectionSignal } from './util/signal.js';
 import { validateTopic } from './util/validateTopic.js';
 import { MqttError, transportFailure, type MqttErrorCode } from './mqttError.js';
@@ -47,6 +48,16 @@ export interface Reconnectable {
    */
   signal?: AbortSignal;
 }
+
+/**
+ * Options whose literals TypeScript would widen without a type here, such as `qos: 1` to `number`. An inline `will` or
+ * `tls` then compiles as it does in a call of the factory.
+ */
+interface InlineOptions {
+  will?: Readonly<WillOptions>;
+  tls?: { readonly minVersion?: TlsVersion; readonly maxVersion?: TlsVersion };
+}
+type TlsVersion = 'TLSv1' | 'TLSv1.1' | 'TLSv1.2' | 'TLSv1.3';
 
 /**
  * A subscription the reconnecting client makes after a CONNACK, in the order given, unless it knows that the session
@@ -363,7 +374,7 @@ type AttemptOptions<Options> = {
  * only the factory options can supply that state. Throws `ERR_MQTT_INVALID_ARGUMENT` at once when an option in `reconnect` is
  * invalid, or when `resume` is set and `options` has no `sessionExpiryInterval` from 1 to 4,294,967,295.
  */
-export function createReconnectingClient<Options extends Reconnectable, Bytes extends Uint8Array = Uint8Array>(
+export function createReconnectingClient<Options extends Reconnectable & InlineOptions, Bytes extends Uint8Array = Uint8Array>(
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The factory owns a fresh copy on every attempt. Read-only options would force a factory that sets `clientId` to copy the options again. See `AttemptClientIdIsWritable` in `test/types/mutable-contracts.ts`.
   create: (options: AttemptOptions<Options>) => ClientFactory<Bytes>,
   options: Options,
