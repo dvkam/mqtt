@@ -37,7 +37,6 @@ export class PacketInput<Bytes extends Uint8Array> {
     this.packetLimitAnnounced = maxPacketBytes !== undefined;
     const aliases = topicAliasMaximum === 0 ? undefined : createInboundTopicResolver(topicAliasMaximum);
     this.clearTopicAliases = aliases?.clear;
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The receiver of `packet` becomes its owner and delivers it to the application, which may write its fields (`PacketTopicIsWritable` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
     const receive: FramerFactoryOptions['onPacket'] = (packet) => {
       if (packet.cmd === 'publish') validateInboundTopic(packet.topic, packet.topicAlias !== undefined);
       this.registration?.received(packet);
@@ -51,7 +50,6 @@ export class PacketInput<Bytes extends Uint8Array> {
   private receiveWithTopicAliases(
     resolveTopic: ReturnType<typeof createInboundTopicResolver>['resolve'],
   ): FramerFactoryOptions['onPacket'] {
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The decoded packet needs a writable topic for alias resolution and the receiver owns its bytes. A read-only parameter would require copying the bytes before delivery.
     return (packet) => {
       const registration = this.registration;
       if (packet.cmd === 'publish') {

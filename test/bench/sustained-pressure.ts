@@ -280,7 +280,6 @@ async function relay(): Promise<void> {
     bytesPerSecond = message.bytesPerSecond ?? bytesPerSecond;
     if (message.cut === true) for (const client of clients) client.destroy();
   });
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The relay writes to `client`, pauses it and ends it, so the read-only type that the rule accepts would be false.
   const server = createServer({ noDelay: true }, (client) => {
     const broker = connect({ host: '127.0.0.1', port: brokerPort, noDelay: true });
     clients.add(client);

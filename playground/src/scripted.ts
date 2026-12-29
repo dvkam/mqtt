@@ -57,7 +57,6 @@ export function scriptedBroker(): ScriptedBroker {
   const transport: ByteTransport = {
     name: 'Scripted broker',
     supportsSharedSubscriptions: false,
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Developer experience: ByteInbound.end closes the session input in src/transportCore.ts. A read-only parameter would be false. The adapter would have to wrap the callbacks instead of using the public ByteTransport.open signature.
     async open(inbound: ByteInbound) {
       let closed = false;
       let clientId = '';

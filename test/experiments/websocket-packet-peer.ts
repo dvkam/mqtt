@@ -16,7 +16,6 @@ export async function startWebSocketPacketPeer(mode: string, pingReply?: readonl
   const publications: ReadonlyDeep<IPublishPacket>[] = [];
   const connects: ReadonlyDeep<IConnectPacket>[] = [];
   const disconnectReasons: number[] = [];
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler calls `close`, `send` and `terminate` on `socket`, which is how this scripted peer answers, stalls or cuts off the client under test. The rule accepts only a read-only type, and that would be false for this parameter.
   server.on('connection', (socket) => {
     socket.on('error', () => {});
     const decoder = parser({ protocolVersion: 5 });

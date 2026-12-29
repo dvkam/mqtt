@@ -23,7 +23,6 @@ async function runScenario(scenario) {
   /** @type {number[]} */
   const commands = [];
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This code calls `end` and `write` on `socket`, which is how it answers or ends the connection it scripts. The rule accepts only a read-only type, and that would be false for this parameter.
   const server = createServer((socket) => {
     connection = socket;
     let buffered = Buffer.alloc(0);

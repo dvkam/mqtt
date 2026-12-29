@@ -65,7 +65,6 @@ async function listen(server: Readonly<Pick<tls.Server, 'listen' | 'address'>>):
 async function tcpBroker(options: BrokerOptions = {}) {
   const handshakes: ReturnType<typeof describeHandshake>[] = [];
   const server = tls.createServer({ ...identity, ca: authority, ...options });
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler calls `write` on `socket`, which is how this scripted peer answers the client under test. The rule accepts only a read-only type, and that would be false for this parameter.
   server.on('secureConnection', (socket) => {
     handshakes.push(describeHandshake(socket));
     socket.on('error', () => {});
@@ -97,7 +96,6 @@ async function webSocketBroker(options: BrokerOptions = {}) {
   server.on('secureConnection', (socket: Peer) => {
     handshakes.push(describeHandshake(socket));
   });
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler calls `send` on `socket`, which is how this scripted peer answers the client under test. The rule accepts only a read-only type, and that would be false for this parameter.
   new WebSocketServer({ server }).on('connection', (socket) => {
     socket.once('message', () => {
       socket.send(connack);

@@ -30,7 +30,6 @@ type Peer = {
   received: string[];
   opens: () => number;
   /** Send a broker packet one byte per chunk. */
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. Each implementation of `send` hands `packet` to `generate` of mqtt-packet, which declares the writable `Packet`. `ReadonlyDeep<Packet>` is not assignable to it (TS2345), so the fixture would have to copy the packet first.
   send(packet: Packet): void;
   /** The broker finishes sending. */
   end(): void;
@@ -45,7 +44,6 @@ type Peer = {
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. A script calls `send` on `peer`, which writes the broker's reply to the transport under test. The rule accepts only a read-only type, and that would be false for this parameter.
 type Script = (packet: ReadonlyDeep<Packet>, peer: Peer) => void;
 
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The script calls `send` on `peer`, which writes the broker's reply to the transport under test. The rule accepts only a read-only type, and that would be false for this parameter.
 const broker: Script = (packet: ReadonlyDeep<Packet>, peer) => {
   if (packet.cmd === 'connect') peer.send({ cmd: 'connack', reasonCode: 0, sessionPresent: false });
   if (packet.cmd === 'subscribe') peer.send({ cmd: 'suback', messageId: packet.messageId, granted: [0] });
@@ -88,7 +86,6 @@ function memoryPeer(script: Script = broker) {
     },
     received: [],
     opens: () => opens,
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` is handed to `generate` of mqtt-packet, which declares the writable `Packet`. `ReadonlyDeep<Packet>` is not assignable to it (TS2345), so the fixture would have to copy the packet first.
     send(packet) {
       // Deliver after the write that caused the reply has returned, as a socket would.
       const bytes = generate(packet, codec);
@@ -170,7 +167,6 @@ function duplexPeer(script: Script = broker) {
     },
     received: [],
     opens: () => opens,
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` is handed to `generate` of mqtt-packet, which declares the writable `Packet`. `ReadonlyDeep<Packet>` is not assignable to it (TS2345), so the fixture would have to copy the packet first.
     send(packet) {
       for (const byte of generate(packet, codec)) server.write(Buffer.of(byte));
     },
@@ -388,7 +384,6 @@ describe('the core over a transport that controls its write budget', () => {
 });
 
 describe('the core over a transport it closes', () => {
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The script calls `send` on `peer`, which writes the broker's reply to the transport under test. The rule accepts only a read-only type, and that would be false for this parameter.
   const refusing: Script = (packet: ReadonlyDeep<Packet>, peer) => {
     if (packet.cmd === 'connect') peer.send({ cmd: 'connack', reasonCode: 0x87, sessionPresent: false });
   };
@@ -632,7 +627,6 @@ test('the packet limit getter can abort without opening, sending CONNECT, or del
 
 test('captures Will bytes and user properties before opening the transport', async () => {
   const packets: ReadonlyDeep<Packet>[] = [];
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The script hands `target` to `broker`, which calls `send` on it to write the broker's reply to the transport under test. The rule accepts only a read-only type, and that would be false for this parameter.
   const { peer } = memoryPeer((packet, target) => {
     packets.push(packet);
     broker(packet, target);
@@ -670,7 +664,6 @@ test.each([
   [0x9a, 'MQTT broker does not support a retained Will'],
   [0x9b, 'MQTT broker does not support the requested Will QoS'],
 ] as const)('keeps Will refusal %s as the opening error', async (code, message) => {
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The script calls `send` on `target`, which writes the broker's reply to the transport under test. The rule accepts only a read-only type, and that would be false for this parameter.
   const { peer } = memoryPeer((packet: ReadonlyDeep<Packet>, target) => {
     if (packet.cmd === 'connect') target.send({ cmd: 'connack', reasonCode: code, sessionPresent: false });
   });
@@ -786,7 +779,6 @@ describe('the core while it opens a transport', () => {
 
   test('rejects with the first failure the transport delivered before its open rejected', async () => {
     const failure = new Error('handshake broke');
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This fixture calls `end` and `fail` on `inbound`, which ends the session's input, as the transport it scripts would. The rule accepts only a read-only type, and that would be false for this parameter.
     const { transport } = scriptedTransport(async (inbound: ByteInbound) => {
       inbound.fail(failure);
       inbound.end(new Error('closed after the failure'));
@@ -800,7 +792,6 @@ describe('the core while it opens a transport', () => {
   test('closes a writer that arrives after the transport already ended', async () => {
     const close = vi.fn<(force: boolean) => Promise<void>>(async () => {});
     const write = vi.fn<(chunk: ReadonlyBytes) => Promise<void>>(async () => {});
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This fixture calls `end` on `inbound`, which ends the session's input, as the transport it scripts would. The rule accepts only a read-only type, and that would be false for this parameter.
     const { transport } = scriptedTransport(async (inbound: ByteInbound) => {
       inbound.end(new Error('ended while opening'));
       return Promise.resolve({ bufferedBytes: 0, write, close });

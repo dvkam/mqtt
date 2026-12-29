@@ -56,7 +56,6 @@ export type FramerOptions = Readonly<{
   maxPacketBytes?: number;
   /** Defaults to `new Uint8Array(size)`. The Node decoder passes an unpooled Node allocation. */
   allocate?: PacketAllocator;
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The receiver of `onPacket` becomes the owner of the packet and delivers it to the application, which may write its fields (`PacketTopicIsWritable` in test/types/mutable-contracts.ts). A read-only parameter type in this declaration would state the opposite contract.
   onPacket: (packet: FramedPacket) => void;
 }>;
 

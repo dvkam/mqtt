@@ -67,7 +67,6 @@ test('metric setup failure leaves native write ownership available for another r
 
 test('native observation measures a known corked write and restores its hook', async () => {
   let peer: Socket | undefined;
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This code calls `resume` on `socket`, which is how it answers or ends the connection it scripts. The rule accepts only a read-only type, and that would be false for this parameter.
   const server = createServer((socket) => {
     peer = socket;
     socket.resume();

@@ -169,7 +169,6 @@ function peer() {
   return {
     transport,
     packets,
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The fixture hands `packet` to the session's packet listener, which becomes its owner and delivers it to the application, where the fields are writable (`PacketTopicIsWritable` in test/types/mutable-contracts.ts). The rule accepts only a read-only type, and that would be false for this parameter.
     receive: (packet: ReceivedPacket) => {
       receive(packet);
     },

@@ -47,7 +47,6 @@ async function runSession(
     keepAlive: 0,
     signal: controller.signal,
     timeoutMs,
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The queue takes ownership of the message and its payload, which is a writable byte view. A read-only parameter type would be false.
     onMessage(packet) {
       const payload: unknown = packet.payload;
       if (packet.topic === 'load/midpoint') midpoint.finish();
@@ -227,7 +226,6 @@ async function runBatchNetwork(url: string, mode: 'iterator' | 'batch-16') {
       keepAlive: 0,
       signal: controller.signal,
       timeoutMs: 1000,
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The queue takes ownership of the message and its payload, which is a writable byte view. A read-only parameter type would be false.
       onMessage(packet) {
         const payload: unknown = packet.payload;
         if (packet.topic === 'load/midpoint') midpoint.finish();

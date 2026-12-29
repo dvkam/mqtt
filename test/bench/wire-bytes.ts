@@ -179,7 +179,6 @@ function scan(input: readonly Readonly<Uint8Array<Readonly<ArrayBufferLike>>>[])
 async function run(label: string, shape: readonly Shape[]) {
   const clientBytes: Readonly<Uint8Array<Readonly<ArrayBufferLike>>>[] = [];
   const brokerBytes: Readonly<Uint8Array<Readonly<ArrayBufferLike>>>[] = [];
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The proxy calls pipe and destroy on the native socket, which cannot be done through a truthful read-only parameter. A contributor would have to wrap each socket's pipe and destroy methods to pass the rule.
   const proxy = createServer({ allowHalfOpen: true }, (socket) => {
     const broker = createConnection({ host, port, allowHalfOpen: true });
     socket.setNoDelay(true);

@@ -72,11 +72,9 @@ export interface PacketTransport<Bytes extends Uint8Array = Uint8Array> {
   /** Whether this adapter can encode shared filters. Broker capabilities are separate. */
   readonly supportsSharedSubscriptions?: boolean;
   /** Write `packet`. The built-in adapters record a write-budget refusal against this same object. */
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. A custom transport receives `packet` as its own and may write its fields and replace its payload (`packetTransport` in test/types/mutable-contracts.ts). A read-only parameter type in this public declaration would be false.
   send(packet: ClientPacket, wait?: boolean): Promise<void>;
   readonly nativeDrain?: Pick<NativeDrain, 'ready' | 'watch' | 'stop'>;
   listen(
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The receiver of `packet` becomes its owner and delivers it to the application, which may write its fields (`PacketTopicIsWritable` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
     onPacket: (packet: ReceivedPacket<Bytes>) => void,
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. A transport's close listener receives `error` as its own and may write its message (`PacketErrorMessageIsWritable` in test/types/mutable-contracts.ts). A read-only parameter type in this public declaration would be false.
     onClose: (error: Error) => void,
@@ -341,7 +339,6 @@ class PortableClient<Bytes extends Uint8Array> {
     this.routes = options.session?.routes ?? new SubscriptionRoutes();
     this.unlisten = transport.listen(
       packetReceiver(
-        // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The receiver of `packet` becomes its owner and delivers it to the application, which may write its fields (`PacketTopicIsWritable` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
         (packet: ReceivedPacket<Bytes>) => {
           if (this.failure) return;
           if (packet.cmd === 'connack') {
@@ -455,7 +452,6 @@ class PortableClient<Bytes extends Uint8Array> {
     }
   }
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This method hands `packet` to the application's handler, which owns the message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
   private routeQosZero(packet: PublishMessage<Bytes>): void {
     const routes = this.routes.empty ? undefined : this.routes.match(packet, this.subscriptionIdentifiers);
     const handler = this.onMessage;
@@ -784,7 +780,6 @@ class PortableClient<Bytes extends Uint8Array> {
   }
 
   /** Take a QoS 1 or QoS 2 PUBLISH within the Receive Maximum. The name is from its first use. */
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This method hands `packet` to the application's handler, which owns the message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
   private receiveQosOne(packet: AcknowledgedMessage<Bytes>): void {
     if (this.inboundExchanges.size > 0) {
       // A session cannot change within a connection, so a QoS 2 PUBLISH with the identifier of an open exchange of this
@@ -817,14 +812,12 @@ class PortableClient<Bytes extends Uint8Array> {
     else this.inboundQueue.push(packet);
   }
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This method hands `packet` to the application's handler, which owns the message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
   private deliver(packet: AcknowledgedMessage<Bytes>): void {
     this.inboundUnsettled += 1;
     if (packet.qos === 1) void this.deliverQosOne(packet);
     else void this.deliverQosTwo(packet);
   }
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This method hands `packet` to the application's handler, which owns the message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
   private async deliverQosOne(packet: QosOneMessage<PublishMessage<Bytes>>): Promise<void> {
     const { messageId } = packet;
     const routes = this.inboundRoutes.size === 0 ? undefined : this.takeRoutes(packet);
@@ -857,7 +850,6 @@ class PortableClient<Bytes extends Uint8Array> {
    * PUBREC follows. When it still runs, the PUBLISH waits for it, as a duplicate on that connection would. PUBREC follows
    * when the handler fulfills, and this connection calls the handler only when that one failed.
    */
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This method hands `packet` to the application's handler, which owns the message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
   private async deliverQosTwo(packet: QosTwoMessage<PublishMessage<Bytes>>): Promise<void> {
     const { messageId } = packet;
     const inbound = (this.inbound ??= inboundQosTwo());
@@ -901,7 +893,6 @@ class PortableClient<Bytes extends Uint8Array> {
   }
 
   /** Call the handler for a QoS 2 message and record the outcome, also after the connection ended. */
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This method hands `packet` to the application's handler, which owns the message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
   private async handleQosTwo(packet: QosTwoMessage<PublishMessage<Bytes>>, inbound: InboundQosTwo): Promise<void> {
     const { messageId } = packet;
     const routes = this.inboundRoutes.size === 0 ? undefined : this.takeRoutes(packet);
@@ -1122,7 +1113,6 @@ class PortableClient<Bytes extends Uint8Array> {
 
   // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every publish. docs/measurements.md#fewer-objects-per-publish records the cost.
   private startPublish(
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `publication` carries the caller's payload, which the PUBLISH packet references without a copy and hands to `PacketTransport.send` as writable (`packetTransport` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
     publication: OutgoingPublication,
     release: () => void,
     qos: 0 | 1 | 2,
@@ -1137,12 +1127,7 @@ class PortableClient<Bytes extends Uint8Array> {
   /** Write each QoS 1 or QoS 2 PUBLISH with the DUP flag `dup` and wait for its PUBACK or PUBREC. */
   private transmitter(dup: boolean) {
     // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and a suspended call for every QoS 1 and QoS 2 publish. docs/measurements.md#fewer-objects-per-publish records the cost.
-    return (
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `publication` carries the caller's payload, which the PUBLISH packet references without a copy and hands to `PacketTransport.send` as writable (`packetTransport` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
-      publication: OutgoingPublication,
-      messageId: number,
-      acknowledgment: Readonly<Promise<number>>,
-    ): Promise<number> => {
+    return (publication: OutgoingPublication, messageId: number, acknowledgment: Readonly<Promise<number>>): Promise<number> => {
       const answered = () => acknowledgment;
       // A session that ends rejects the caller and `acknowledgment` first. This promise then still waits for the native
       // write, which releases its bytes later.
@@ -1167,12 +1152,7 @@ class PortableClient<Bytes extends Uint8Array> {
     // and its commit then returns undefined. Each wait therefore follows the one before, so the PUBLISH packets keep the
     // order of their records, which is the order a resumed session sends them again in (MQTT-4.6.0-1).
     let turn: Promise<void> | undefined;
-    return async (
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `publication` carries the caller's payload, which `transmit` puts into the PUBLISH packet without a copy and hands to `PacketTransport.send` as writable (`packetTransport` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
-      publication,
-      messageId,
-      acknowledgment,
-    ) => {
+    return async (publication, messageId, acknowledgment) => {
       // The session can end during the first wait. The queue then rejects this promise, and `transmit` never observes it.
       acknowledgment.catch(ignore);
       // An abort settles the publish during the wait, and the caller may then reuse the payload and Correlation Data.
@@ -1252,7 +1232,6 @@ class PortableClient<Bytes extends Uint8Array> {
       subscription: undefined,
     };
     this.durableTurns = turns;
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` goes to `PacketTransport.send`, and the transport receives it as its own with writable fields and a writable payload (`packetTransport` in test/types/mutable-contracts.ts replaces the payload). A read-only parameter type would be false.
     return async (packet, waitForDrain) => {
       const delivery = packet.cmd === 'pubrec' || packet.cmd === 'pubcomp';
       if (delivery || packet.cmd === 'subscribe' || packet.cmd === 'unsubscribe' || packet.cmd === 'publish') {
@@ -1361,7 +1340,6 @@ class PortableClient<Bytes extends Uint8Array> {
    * Write a resend once the write of the resend before it settled, so a transport whose write settles when its buffer
    * took the bytes meets each resend with that buffer drained. The last written resend ends the resend phase.
    */
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` goes to `PacketTransport.send`, and the transport receives it as its own with writable fields and a writable payload (`packetTransport` in test/types/mutable-contracts.ts replaces the payload). A read-only parameter type would be false.
   private async resend(packet: ClientPacket): Promise<void> {
     const write = async () => {
       // Only a PUBCOMP that arrives from here on answers this PUBREL.
@@ -1435,7 +1413,7 @@ class PortableClient<Bytes extends Uint8Array> {
     if (phase.unwritten === 0) this.endResendPhase();
   }
 
-  // oxlint-disable-next-line typescript/promise-function-async, typescript/prefer-readonly-parameter-types -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every QoS 1 and QoS 2 publish. docs/measurements.md#fewer-objects-per-publish records the cost. `packet` goes to `PacketTransport.send`, and the transport receives it as its own with writable fields and a writable payload (`packetTransport` in test/types/mutable-contracts.ts replaces the payload). A read-only parameter type would be false.
+  // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every QoS 1 and QoS 2 publish. docs/measurements.md#fewer-objects-per-publish records the cost.
   private sendIdentified(packet: ClientPacket, fallback: string, wait?: boolean): Promise<void> {
     let sent: Promise<void>;
     try {
@@ -1659,7 +1637,6 @@ class PortableClient<Bytes extends Uint8Array> {
   }
 
   private async exchange(
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` goes to `PacketTransport.send`, and the transport receives it as its own with writable fields and a writable payload (`packetTransport` in test/types/mutable-contracts.ts replaces the payload). A read-only parameter type would be false.
     packet: ClientPacket,
     matches: (ack: Acknowledgment) => boolean,
     background = false,
@@ -1753,7 +1730,6 @@ class PortableClient<Bytes extends Uint8Array> {
 }
 
 // Each PUBLISH with properties has every property key, set or undefined, so the encoder sees one object shape for them.
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `publication` carries the caller's payload, which the PUBLISH packet references without a copy and hands to `PacketTransport.send` as writable (`packetTransport` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
 function publishPacket(publication: OutgoingPublication, messageId?: number, dup = false): ClientPacket {
   const { topic, payload, retain, properties: p } = publication;
   if (messageId === undefined) {
@@ -1837,7 +1813,6 @@ function closingError(): MqttError {
 }
 
 export async function connectPortable<Bytes extends Uint8Array = Uint8Array>(
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The client calls `send`, `listen` and `close` on `transport`, which write to and end the connection. A read-only parameter type would be false.
   transport: PacketTransport<Bytes>,
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The client calls the methods of `options.session`, which change the stored session. A read-only parameter type would be false.
   options: PortableOptions<Bytes>,

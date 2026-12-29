@@ -36,11 +36,7 @@ function topicFilter(filter: string): string {
 }
 
 /** Hands a message to one handler. `last` says that no other handler gets it, so the handler can own the bytes as they are. */
-export type Deliver = (
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler receives the bytes of `message` as its own writable payload (the handlers in test/types/public-client-types.ts fill it). A read-only parameter type would be false for bytes that are handed on as writable.
-  message: ReceivedMessage,
-  last: boolean,
-) => void | Promise<void>;
+export type Deliver = (message: ReceivedMessage, last: boolean) => void | Promise<void>;
 
 /** A subscription handler. `handler` identifies it when the application subscribes to the filter again. */
 export interface RouteTarget {
@@ -64,7 +60,6 @@ export function routeTarget<Bytes extends Uint8Array>(
 ): RouteTarget {
   return {
     handler: onMessage,
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler receives the payload of `message` as its own writable bytes. A read-only parameter type would be false for bytes that are handed on as writable.
     deliver(message, last): void | Promise<void> {
       // The last handler can own the message itself.
       if (last && hasBytes(message, toBytes)) return onMessage(message);
@@ -252,7 +247,6 @@ export type SessionRoutes = Pick<SubscriptionRoutes, keyof SubscriptionRoutes>;
  * rejects with the first failure. The broker sends the message again only after that, so no second call starts while a
  * handler still runs.
  */
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handlers receive the bytes of `message` as their own writable payload (the handlers in test/types/public-client-types.ts fill it). A read-only parameter type would be false for bytes that are handed on as writable.
 export function deliverTo(routes: readonly Readonly<Route>[], message: ReceivedMessage): void | Promise<void> {
   const [only] = routes;
   if (only !== undefined && routes.length === 1) return only.deliver(message, true);

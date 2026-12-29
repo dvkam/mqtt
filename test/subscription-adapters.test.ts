@@ -61,7 +61,6 @@ test.each([
       throw new Error('The peer has no subscription to answer yet');
     };
     if (kind === 'tcp') {
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler writes its replies to `socket` and adds it to `peers`, whose sockets the peer destroys when it closes. The rule accepts only a read-only type, and that would be false for this parameter.
       tcp.on('connection', (socket) => {
         peers.add(socket);
         const decoder = parser({ protocolVersion: 5 });
@@ -84,7 +83,6 @@ test.each([
     }
     const server = kind === 'tcp' ? undefined : new WebSocketServer({ host: '127.0.0.1', port: 0 });
     if (server) {
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler calls `send` on `socket`, which is how this scripted peer answers, stalls or cuts off the client under test. The rule accepts only a read-only type, and that would be false for this parameter.
       server.on('connection', (socket) => {
         const decoder = parser({ protocolVersion: 5 });
         socket.on('message', (bytes: ReadonlyDeep<RawData>) => {

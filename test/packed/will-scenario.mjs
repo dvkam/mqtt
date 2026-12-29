@@ -9,7 +9,6 @@ export async function checkWills(/** @type {(options: WillClientOptions) => impo
   let arrived;
   const observer = await create({
     clientId: 'packed-will-observer',
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` is the message the client delivers, whose payload is a writable byte view, so `Readonly<...>` of its type still fails the rule. The deep read-only type is internal and this file imports only the published package, so the accepted type would be a hand-written copy of the message type with a read-only payload.
     onMessage(packet) {
       messages.push({ topic: packet.topic, payload: decoded.decode(packet.payload) });
       arrived?.();

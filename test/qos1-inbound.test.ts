@@ -139,7 +139,6 @@ test('keeps inbound ownership separate and waits for application success before 
   const delivered: (number | undefined)[] = [];
   const qosZero: string[] = [];
   const broker = await peer({
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This function writes to `message` (Cannot assign to 'messageId' because it is a read-only property), and the rule accepts no parameter that is written, so the code would have to copy the value first. `QosOneMessage` is declared in `src/session.ts`.
     async onMessage(message) {
       if (message.qos === 0) {
         qosZero.push(message.topic);

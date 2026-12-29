@@ -91,7 +91,6 @@ function parse(bytes: readonly number[]): ReadonlyDeep<Packet>[] {
 
 test.each(sessionPackets)(
   'mqtt-packet reads the portable encoding of %s as the same packet',
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `legacy` is handed to `generate` of mqtt-packet, which declares the writable `Packet`. `ReadonlyDeep<Packet>` is not assignable to it (TS2345), so the fixture would have to copy the packet first.
   (_name, packet: ReadonlyDeep<ClientPacket>, legacy) => {
     const portable = parse(Array.from(encodePacket(packet, { sharedSubscriptions: true })));
     const reference = parse(Array.from(generate(legacy, { protocolVersion: 5 })));
@@ -143,7 +142,6 @@ test('encodes a shared filter only when the caller allows shared subscriptions',
 
 test('TCP client writes the portable encoding for a connect, subscribe, publish and disconnect exchange', async () => {
   const written: number[] = [];
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler calls `write` on `socket`, which is how this scripted peer answers, stalls or cuts off the client under test. The rule accepts only a read-only type, and that would be false for this parameter.
   const server = createServer((socket) => {
     const decoder = parser({ protocolVersion: 5 });
     socket.on('data', (chunk: string | Readonly<Buffer<Readonly<ArrayBufferLike>>>) => {

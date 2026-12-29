@@ -38,7 +38,6 @@ const forwarded = [];
 let compactClientPublishes = 0;
 // Closes the connection that the proxy accepted last.
 let closeConnection = () => {};
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Developer experience: createServer in node:net hands its connection listener a native net.Socket, and the proxy calls its write and destroy methods. No readonly type of a socket satisfies the rule, so removing this would mean a wrapper object around each socket that hides what the proxy does.
 const proxy = createServer((client) => {
   const upstream = connect(brokerPort, host);
   const close = () => {

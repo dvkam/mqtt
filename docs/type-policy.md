@@ -8,6 +8,17 @@ Run `pnpm test:types` or `pnpm lint:declarations` before `pnpm lint` locally. Th
 
 Syntax validity remains the compiler's responsibility. The policy is not a separate JSDoc validity checker.
 
+## Read-only parameters
+
+`typescript/prefer-readonly-parameter-types` asks for a read-only type on every parameter. [The configuration](../oxlint.config.mjs) skips two groups, because a read-only type would be false or would only repeat what the code already says.
+
+- A callback parameter without a type of its own takes the type of the function that calls it. The rule checks that type where it is declared.
+- The listed types stand for something that the function writes, ends or hands on as writable. They are sockets, streams and transports, the packets, and the message types whose bytes belong to the application.
+
+The rule no longer reports a parameter of a listed type that the function only reads. Write `Readonly<…>` there where it helps the reader. Every other parameter still needs a read-only type or an exception with a reason. `test/types/mutable-contracts.ts` and `test/types/public-client-types.ts` check that the public types stay writable.
+
+Add a type to the list only when a read-only version would be false in most functions that take it.
+
 ## Coverage and remaining work
 
 The policy and Oxlint both cover every maintained source, including `test/types/attributes.d.ts`. No file has a syntax exception.

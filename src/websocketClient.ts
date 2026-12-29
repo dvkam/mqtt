@@ -50,7 +50,6 @@ export function createWebSocketClient(options: Readonly<WebSocketClientOptions>)
   return createByteClient(
     {
       name: 'WebSocket',
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The opener hands `inbound` to `openSocket`, which calls `end` and `fail` on it to end the session's input. The rule accepts only a read-only type, and that would be false for this parameter.
       async open(inbound: ByteInbound, context: ReadonlyDeep<OpenContext>) {
         return openSocket(options, inbound, context);
       },
@@ -72,7 +71,6 @@ function frameOverhead(length: number): number {
 async function openSocket(
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `WebSocketClientOptions` holds the caller's `agent` and its `ca`, `cert` and `key` buffers. `ReadonlyDeep<WebSocketClientOptions>` turns the agent into a read-only structure and the buffers into `ReadonlyBytes`, which the `ws` constructor in `openSocket` rejects (TS2322), so the adapter would have to copy each of them before it connects.
   options: Options,
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This function calls `end` and `fail` on `inbound`, which end the session's input. The rule accepts only a read-only type, and that would be false for this parameter.
   inbound: ByteInbound,
   context: ReadonlyDeep<OpenContext>,
 ): Promise<ByteWriter> {
@@ -112,7 +110,6 @@ async function openSocket(
   };
   if (settings.ALPNProtocols !== undefined) {
     // ws normally queues the HTTP/1.1 upgrade before the server selects a protocol.
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The ws finishRequest callback must end or destroy the request (test/tls-options.test.ts checks both outcomes). A read-only parameter would hide those writes, and without the callback callers would need a custom agent to check ALPN before the upgrade.
     settings.finishRequest = (request) => {
       request.once('socket', (stream: unknown) => {
         const upgrade = () => {

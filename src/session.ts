@@ -64,9 +64,7 @@ export type ReceivedMessage<Bytes extends Uint8Array = Uint8Array> =
  * `void | Promise<void>` would refuse it.
  */
 export type MessageHandler<Bytes extends Uint8Array = Uint8Array> =
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The application's handler receives `message` as its own message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type in this declaration would be false.
   | ((this: void, message: ReceivedMessage<Bytes>) => void)
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The application's handler receives `message` as its own message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type in this declaration would be false.
   | ((this: void, message: ReceivedMessage<Bytes>) => Promise<void>);
 
 /** Subscribe options. */
