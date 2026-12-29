@@ -43,6 +43,8 @@ const client = createReconnectingClient(
 );
 ```
 
+TypeScript keeps the exact values of an inline `will` and `tls`, such as `qos: 1`, so that they compile as in a call of the factory. If your own factory function changes these values or compares them with others, annotate its parameter in the same way.
+
 The client passes the options to the factory on every attempt. It replaces `onSessionEnd` and `signal` with its own. It calls the `onSessionEnd` you set after it has handled each session end. Each attempt receives `AbortSignal.any` of the `signal` you set and the client's own signal. An invalid value in the reconnect options makes `createReconnectingClient` itself throw `ERR_MQTT_INVALID_ARGUMENT`.
 
 A custom factory must accept the values that the client supplies on each attempt. For example, take an ordinary `AbortSignal` even if your original signal has extra fields. With `resume`, the client can also replace `clientId`, `cleanStart` and `sessionState`. A factory that requires `cleanStart: true` cannot resume a session.
