@@ -6,6 +6,7 @@ The last column says what CI checks. Other versions may work, but nobody checks 
 | --- | --- | --- |
 | Protocol | MQTT 5 | Both brokers below and scripted peers. MQTT 3.1.1 is not supported. |
 | Node | 24.24.0 or later in the 24.x line, 26.13.0 or later in the 26.x line | The test suite on both minimums, on Ubuntu. Windows and the installed package run on 26.13.0. |
+| [Electron](recipes/electron.md) | Not promised | [The Linux check](../test/packed/electron.ts) runs the main process and preload from an ASAR archive with Electron 45.8.2. |
 | Bun | Not promised | Bun 1.5.0 runs [the packed programs](../test/packed/runtimes.sh) on Ubuntu for each pull request. |
 | Deno | Not promised | Deno 2.9.10 runs the same programs. The Deno team [ends its development](#bun-and-deno) of the runtime in October 2027. |
 | Cloudflare Workers | Not promised | [One test](recipes/cloudflare-workers.md#what-ci-checks) bundles the package with Wrangler 4.177.0 and runs it in the local Workers runtime. |

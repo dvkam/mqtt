@@ -51,6 +51,7 @@ There is no `connect()` export. Create a factory with `createTcpClient` from `du
 
 - [MQTT over TCP with TLS](docs/tcp-tls.md): private authorities, client certificates, server names and ALPN
 - [TCP packet admission](docs/tcp-packet-input.md): the incoming packet limit over TCP
+- [Keep an MQTT connection in an Electron application](docs/recipes/electron.md): the client and credentials in the main process, and bytes from a page
 - [Node WebSocket packet input](docs/websocket-packet-input.md): message and packet limits over WebSocket
 - [WebSocket comparison](docs/websocket-comparison.md): TLS and proxy checks in Node and browsers
 - [Browser MQTT client preview](docs/browser-client.md): options and limits in a browser
