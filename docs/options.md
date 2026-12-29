@@ -6,6 +6,8 @@ The column "Playground" says whether the [playground](../playground/README.md) u
 
 ## Client factories
 
+The `authenticationMethod` and `authenticationData` fields of the [codec](codec.md#supported-profile) belong to packets. The [client options](connack-agreement.md) still reject them.
+
 `createTcpClient`, `createWebSocketClient`, `createBrowserClient` and `createTransportClient` take these options. The last column names the clients when not all of them have the option.
 
 | Option | Default | Playground | Meaning | Only in |

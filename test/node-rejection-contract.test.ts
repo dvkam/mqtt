@@ -125,7 +125,7 @@ const changes = [
     name: 'an AUTH with an unparsable property',
     bytes: [0xf0, 3, 0x18, 1, 0],
     before: 'Error Cannot parse property code type',
-    after: 'packet auth',
+    after: 'ProtocolInputError 0x81 Invalid MQTT AUTH property identifier',
   },
   {
     name: 'a SUBACK with a reserved reason code',
@@ -185,7 +185,7 @@ const changes = [
     name: 'an AUTH without a reason code',
     bytes: [0xf0, 0x0],
     before: 'Error Invalid auth reason code',
-    after: 'packet auth',
+    after: 'ProtocolInputError 0x82 Missing MQTT Authentication Method',
   },
   {
     name: 'a PUBACK with a truncated packet identifier',

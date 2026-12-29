@@ -48,6 +48,7 @@ const kinds = {
   unsuback: 1024,
   disconnect: 2048,
   will: 4096,
+  auth: 8192,
 } as const;
 export type PropertyKind = keyof typeof kinds;
 
@@ -55,7 +56,7 @@ export type PropertyKind = keyof typeof kinds;
 const withPayload =
   kinds.connect | kinds.publish | kinds.subscribe | kinds.suback | kinds.unsubscribe | kinds.unsuback | kinds.will;
 const acknowledgments = kinds.puback | kinds.pubrec | kinds.pubrel | kinds.pubcomp | kinds.suback | kinds.unsuback;
-const everyKind = withPayload | acknowledgments | kinds.connack | kinds.disconnect;
+const everyKind = withPayload | acknowledgments | kinds.connack | kinds.disconnect | kinds.auth;
 
 /** The packets MQTT 5 section 2.2.2.2 assigns each property identifier to, within this codec's profile. */
 const assignedKinds: Readonly<Record<number, number>> = {
@@ -68,12 +69,12 @@ const assignedKinds: Readonly<Record<number, number>> = {
   0x11: kinds.connect | kinds.connack,
   0x12: kinds.connack,
   0x13: kinds.connack,
-  0x15: kinds.connack,
-  0x16: kinds.connack,
+  0x15: kinds.connect | kinds.connack | kinds.auth,
+  0x16: kinds.connect | kinds.connack | kinds.auth,
   0x18: kinds.will,
   0x1a: kinds.connack,
   0x1c: kinds.connack | kinds.disconnect,
-  0x1f: kinds.connack | kinds.disconnect | acknowledgments,
+  0x1f: kinds.connack | kinds.disconnect | kinds.auth | acknowledgments,
   0x21: kinds.connect | kinds.connack,
   0x22: kinds.connack,
   0x23: kinds.publish,

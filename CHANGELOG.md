@@ -8,6 +8,7 @@ Nothing is on npm yet. The first release will contain the following.
 
 - On Node, pass a [session file](docs/session-file.md) from `openSessionFile` in `mqtt/session-file` as `sessionState` to resume after a process restart. A file defaults to Clean Start false. Opening can fail with `ERR_MQTT_SESSION_IN_USE` or `ERR_MQTT_SESSION_STORE`. A failed commit ends the connection.
 - The option `adoptBrokerSession` is gone. A client continues a session only with the state of that session. Pass a session file to continue it in a new process, or connect with `cleanStart: true` to replace it.
+- The [codec](docs/codec.md) reads and writes AUTH and the authentication properties of CONNECT and CONNACK. Packet switches may need an `auth` case. Client sessions still reject unsolicited authentication.
 - MQTT 5 over TCP, TLS and WebSocket in Node, over WebSocket in browsers, and over a custom byte transport.
 - `publish()` now returns a `PublishResult` at QoS 1 and 2. Code that needs `Promise<void>` can await the call and discard the result. QoS 0 still returns no value.
 - A connection attempt may now take 30 seconds. Set `connectTimeoutMs` to change that. `timeoutMs` no longer covers it.

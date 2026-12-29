@@ -133,7 +133,16 @@ export function scriptedBroker(): ScriptedBroker {
           if (closed) throw new Error('The scripted connection is closed.');
           for (const packet of decoder.push(bytes)) {
             switch (packet.cmd) {
+              case 'auth':
+                send(encodePacket({ cmd: 'disconnect', reasonCode: 0x82 }));
+                queueMicrotask(current);
+                return Promise.resolve();
               case 'connect':
+                if (packet.authenticationMethod !== undefined) {
+                  send(encodePacket({ cmd: 'connack', sessionPresent: false, reasonCode: 0x8c }));
+                  queueMicrotask(current);
+                  return Promise.resolve();
+                }
                 clientId = packet.clientId === '' ? 'scripted-client' : packet.clientId;
                 receiveMaximum = packet.receiveMaximum ?? 65_535;
                 if (packet.will !== undefined) {

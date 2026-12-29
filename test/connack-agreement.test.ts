@@ -418,7 +418,7 @@ const vectors = [
   { label: 'changed identity', clientId: 'named', bytes: connack(assignment('changed')) },
   { label: 'unsolicited method', clientId: 'named', bytes: connack([0x15, 0, 1, 0x78]) },
   { label: 'orphan data', clientId: 'named', bytes: connack([0x16, 0, 0]) },
-  { label: 'AUTH before success', clientId: 'named', bytes: [0xf0, 0, ...connack([])] },
+  { label: 'AUTH before success', clientId: 'named', bytes: [0xf0, 6, 0x18, 4, 0x15, 0, 1, 97, ...connack([])] },
 ] as const;
 
 test.each(
@@ -503,7 +503,7 @@ test.each(adapters)('%s retains an empty-ID refusal', async (adapter) => {
 });
 
 test.each(adapters)('%s retires active AUTH before ping and publication suffixes', async (adapter) => {
-  const bytes = [0xf0, 0, 0xd0, 0, 0x30, 5, 0, 1, 0x61, 0, 0x78];
+  const bytes = [0xf0, 6, 0x18, 4, 0x15, 0, 1, 97, 0xd0, 0, 0x30, 5, 0, 1, 0x61, 0, 0x78];
   const peer =
     adapter === 'tcp' ? await startTcpPacketPeer('fixed-ping', bytes) : await startWebSocketPacketPeer('fixed-ping', bytes);
   const controller = new AbortController();

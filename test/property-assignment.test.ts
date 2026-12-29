@@ -15,14 +15,14 @@ const kinds = [
   'unsubscribe',
   'unsuback',
   'disconnect',
+  'auth',
 ] as const;
 type Kind = (typeof kinds)[number];
 
 const acknowledgments: readonly Kind[] = ['puback', 'pubrec', 'pubrel', 'pubcomp', 'suback', 'unsuback'];
 
-// MQTT 5 table 2-4 (section 2.2.2.2), restricted to this client's profile: no Will, no AUTH, no enhanced
-// authentication exchange, no Subscription Identifier in SUBSCRIBE, and no CONNECT property other than Receive Maximum
-// and Session Expiry Interval. Each row is an identifier, one valid encoded value and the packets that may carry it.
+// Each row gives an identifier from MQTT 5 table 2-4, one valid encoded value and the packets that may carry it.
+// The Will property section is tested separately.
 // This table is written from the specification, not derived from the source.
 const properties: readonly Readonly<{ identifier: number; value: readonly number[]; packets: readonly Kind[] }>[] = [
   { identifier: 0x01, value: [1], packets: ['publish'] },
@@ -34,11 +34,11 @@ const properties: readonly Readonly<{ identifier: number; value: readonly number
   { identifier: 0x11, value: [0, 0, 0, 1], packets: ['connect', 'connack'] },
   { identifier: 0x12, value: [0, 1, 0x61], packets: ['connack'] },
   { identifier: 0x13, value: [0, 1], packets: ['connack'] },
-  { identifier: 0x15, value: [0, 1, 0x61], packets: ['connack'] },
-  { identifier: 0x16, value: [0, 1, 1], packets: ['connack'] },
+  { identifier: 0x15, value: [0, 1, 0x61], packets: ['connect', 'connack', 'auth'] },
+  { identifier: 0x16, value: [0, 1, 1], packets: ['connect', 'connack', 'auth'] },
   { identifier: 0x1a, value: [0, 1, 0x61], packets: ['connack'] },
   { identifier: 0x1c, value: [0, 1, 0x61], packets: ['connack', 'disconnect'] },
-  { identifier: 0x1f, value: [0, 1, 0x61], packets: ['connack', 'disconnect', ...acknowledgments] },
+  { identifier: 0x1f, value: [0, 1, 0x61], packets: ['connack', 'disconnect', 'auth', ...acknowledgments] },
   { identifier: 0x21, value: [0, 1], packets: ['connect', 'connack'] },
   { identifier: 0x22, value: [0, 1], packets: ['connack'] },
   { identifier: 0x23, value: [0, 1], packets: ['publish'] },
@@ -61,8 +61,11 @@ const properties: readonly Readonly<{ identifier: number; value: readonly number
 
 /** A minimal valid packet of `kind` whose property section holds `section`. */
 function packet(kind: Kind, section: readonly number[]): number[] {
-  const block = [section.length, ...section];
+  const needsMethod = (kind === 'auth' && section[0] !== 0x15) || (kind === 'connect' && section[0] === 0x16);
+  const fields = needsMethod ? [0x15, 0, 1, 0x61, ...section] : section;
+  const block = [fields.length, ...fields];
   const bodies: Readonly<Record<Kind, readonly [header: number, body: readonly number[]]>> = {
+    auth: [0xf0, [0x18, ...block]],
     connect: [0x10, [0, 4, 0x4d, 0x51, 0x54, 0x54, 5, 2, 0, 0, ...block, 0, 1, 0x61]],
     connack: [0x20, [0, 0, ...block]],
     publish: [0x30, [0, 1, 0x61, ...block]],
@@ -99,7 +102,7 @@ function outcome(kind: Kind, bytes: readonly number[]): string {
   }
 }
 
-test('every packet decodes with an empty property section', () => {
+test('every packet decodes with only required properties', () => {
   expect(kinds.map((kind) => outcome(kind, packet(kind, [])))).toEqual(kinds.map(() => 'decoded'));
 });
 
@@ -115,5 +118,5 @@ test('each property identifier is accepted only in the packets MQTT 5 assigns it
     }
   }
   expect(wrong).toEqual([]);
-  expect(pairs).toBe(31 * 12);
+  expect(pairs).toBe(31 * 13);
 });

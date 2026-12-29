@@ -16,8 +16,9 @@ Open a native WebSocket with the `mqtt` subprotocol and set `binaryType` to `arr
 
 | Packet               | Supported fields                                                                                                                                |
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| CONNECT              | MQTT 5, client identifier, Clean Start, Keep Alive, Receive Maximum, Maximum Packet Size, Session Expiry Interval, username, binary password, User Properties, and a QoS 0, 1, or 2 Will with its own property section |
+| CONNECT              | MQTT 5, client identifier, Clean Start, Keep Alive, Receive Maximum, Maximum Packet Size, Session Expiry Interval, Authentication Method and Authentication Data, username, binary password, User Properties, and a QoS 0, 1, or 2 Will with its own property section |
 | CONNACK              | Session Present, reason code and every CONNACK property in MQTT 5 section 3.2.2.3                                                              |
+| AUTH | Reason code, Authentication Method, binary Authentication Data, Reason String and ordered User Properties |
 | PUBLISH              | QoS 0, 1 or 2, nonempty topic name, binary payload, retain, Payload Format Indicator, Message Expiry Interval, Content Type, Response Topic, Correlation Data, Subscription Identifiers, User Properties. QoS 1 and QoS 2 also carry a nonzero packet identifier and DUP. |
 | PUBACK and PUBREC    | Nonzero packet identifier, reason code, Reason String and ordered User Properties                                                               |
 | PUBREL and PUBCOMP   | Nonzero packet identifier, reason code 0 or 0x92, Reason String and ordered User Properties                                                     |
@@ -36,7 +37,25 @@ User Properties are ordered key/value tuples. Duplicate keys and empty keys or v
 
 A malformed property section reports the same error from `PacketDecoder` and from the Node clients. The messages name the packet, for example `Invalid MQTT PUBLISH property UTF-8` and `Duplicate MQTT CONNACK property`. An ill-formed string no longer surfaces as a `TypeError` from `TextDecoder`, and a zero Receive Maximum, Maximum Packet Size or Subscription Identifier is `Invalid zero MQTT property value`, not a `RangeError`. [Property decoding](property-decoding.md) lists every message.
 
-The encoder checks packet fields against this profile. Shared subscriptions, AUTH and additional CONNECT properties require profile expansion. Will properties have their own length, identifier and cardinality checks. The decoder accepts each property only in the packet type or Will section that MQTT 5 assigns it to. It rejects a repeated property other than User Property and Subscription Identifier. The browser client rejects a CONNACK that carries Authentication Method or Authentication Data. Received messages carry every PUBLISH property. The session reads Receive Maximum, Maximum QoS, Assigned Client Identifier and the authentication properties from CONNACK. [Public client types](public-types.md#received-message-fields) · [Will messages](will-message.md)
+The encoder checks packet fields against this profile. Pass `{ sharedSubscriptions: true }` to the encoder to allow shared filters. Will properties have their own length, identifier and cardinality checks. The decoder accepts each property only in the packet type or Will section that MQTT 5 assigns it to. It rejects a repeated property other than User Property and Subscription Identifier. The browser client rejects a CONNACK that carries Authentication Method or Authentication Data. Received messages carry every PUBLISH property. The session reads Receive Maximum, Maximum QoS, Assigned Client Identifier and the authentication properties from CONNACK. [Public client types](public-types.md#received-message-fields) · [Will messages](will-message.md)
+
+The [AUTH packet](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html) has no payload. An example of a challenge reply follows.
+
+```ts
+import { encodePacket, type ClientPacket } from 'mqtt/codec';
+
+const reply: ClientPacket = {
+  cmd: 'auth',
+  reasonCode: 0x18,
+  authenticationMethod: 'example',
+  authenticationData: Uint8Array.of(0, 255),
+};
+const bytes = encodePacket(reply);
+```
+
+`AuthPacket` covers both directions. The client can initiate re-authentication with 0x19, either side can continue with 0x18 and only the broker can return success with 0. Check the direction, the exchange phase, the peer's packet limit and the agreed method when using the standalone codec. The [client](connack-agreement.md) still rejects unsolicited authentication.
+
+CONNECT requires `authenticationMethod` when `authenticationData` is present. Every AUTH requires the method. MQTT 5 section 3.15.2.1 gives `f0 00` an implicit success code, but this form omits the method required by sections 3.15.2.2.2 and 4.12. The decoder rejects it with reason 0x82. Empty binary data and absent data remain distinct. The decoder gives the caller a writable view into its own copy of the frame.
 
 Pass `qos: 1` or `qos: 2` and a `messageId` on a QoS 1 or QoS 2 PUBLISH. QoS 0 packets may omit `qos` and decode to their existing shape. PUBACK decodes the omitted reason as success and accepts explicit reasons with or without the zero Property Length field. Its encoder emits the shortest form for the supplied reason and properties. PUBREC, PUBREL and PUBCOMP follow the same rules, and PUBREL has the fixed-header flags 0010.
 

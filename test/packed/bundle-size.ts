@@ -37,16 +37,16 @@ const entries = [
     source:
       'import {createBrowserClient} from "mqtt/browser"; export const open = (url, clientId) => createBrowserClient({url, clientId}).connect();',
     module: 'browserClient.js',
-    minifiedLimit: 103_650,
-    gzipLimit: 29_000,
+    minifiedLimit: 104_250,
+    gzipLimit: 29_150,
   },
   {
     name: 'Reconnecting browser',
     source:
       'import {createBrowserClient, createReconnectingClient} from "mqtt/browser"; export const open = (url, clientId) => createReconnectingClient(createBrowserClient, {url, clientId});',
     module: 'reconnect.js',
-    minifiedLimit: 109_350,
-    gzipLimit: 30_850,
+    minifiedLimit: 109_950,
+    gzipLimit: 31_000,
   },
   {
     name: 'Codec',
@@ -60,8 +60,8 @@ const entries = [
     source: 'export {createTcpClient} from "mqtt";',
     module: 'tcpClient.js',
     node: true,
-    minifiedLimit: 102_900,
-    gzipLimit: 28_850,
+    minifiedLimit: 103_500,
+    gzipLimit: 29_000,
   },
 ];
 

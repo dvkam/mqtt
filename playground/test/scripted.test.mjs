@@ -14,7 +14,7 @@ const text = new TextDecoder();
 function harness() {
   const broker = scriptedBroker();
   /** Opens a connection, sends CONNECT and returns the writer with the packets the broker sends. */
-  const connect = async (withWill = false, receiveMaximum = 65_535) => {
+  const connect = async (withWill = false, receiveMaximum = 65_535, offerMethod = false) => {
     const decoder = new PacketDecoder();
     /** @type {import('mqtt/codec').WirePacket[]} */
     const received = [];
@@ -29,7 +29,15 @@ function harness() {
       context,
     );
     const will = { topic: 'status', payload: new TextEncoder().encode('offline'), retain: true };
-    await writer.write(encodePacket({ cmd: 'connect', clientId: 'test', receiveMaximum, ...(withWill ? { will } : {}) }));
+    await writer.write(
+      encodePacket({
+        cmd: 'connect',
+        clientId: 'test',
+        receiveMaximum,
+        authenticationMethod: offerMethod ? 'example' : undefined,
+        ...(withWill ? { will } : {}),
+      }),
+    );
     return { writer, received };
   };
   /** The retained messages that a new connection receives for the filter `#`. */
@@ -232,4 +240,15 @@ await test('a closed scripted writer rejects further packets and drops queued de
   await pending;
   assert.equal(received.length, 1, 'only CONNACK reached the client');
   await assert.rejects(writer.write(ping), /closed/u);
+});
+
+await test('the scripted broker refuses unsupported methods and closes on unsolicited AUTH', async () => {
+  const { connect } = harness();
+  const refused = await connect(false, 10, true);
+  assert.deepEqual(refused.received, [{ cmd: 'connack', sessionPresent: false, reasonCode: 0x8c }]);
+  await assert.rejects(refused.writer.write(encodePacket({ cmd: 'pingreq' })), /closed/u);
+  const { writer, received } = await connect();
+  await writer.write(encodePacket({ cmd: 'auth', reasonCode: 0x19, authenticationMethod: 'example' }));
+  assert.deepEqual(received.at(-1), { cmd: 'disconnect', reasonCode: 0x82 });
+  await assert.rejects(writer.write(encodePacket({ cmd: 'pingreq' })), /closed/u);
 });
