@@ -2,6 +2,7 @@ import { RetryableOpeningError } from './authBinding.js';
 import { handlerFailures } from './deliveryBinding.js';
 import { notifyObserver } from './diagnostics.js';
 import { checkConnectionSignal } from './util/signal.js';
+import { ownOptions } from './util/ownOptions.js';
 import { validateTopic } from './util/validateTopic.js';
 import { MqttError, transportFailure, type MqttErrorCode } from './mqttError.js';
 import { resolveConnectTimeout } from './timeout.js';
@@ -808,7 +809,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       await userEnd?.(event);
     };
     let stored: readonly UncertainPublication[] = [];
-    const replaced: Options & Attempt = { ...options, onSessionEnd, signal };
+    const replaced: Options & Attempt = { ...ownOptions(options), onSessionEnd, signal };
     let attemptOptions: AttemptOptions<Options> = replaced;
     // A getter in the options can stop the client. Its stopped event is out, so a reset could no longer report anything.
     if (stopped()) return;

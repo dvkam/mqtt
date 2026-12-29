@@ -84,7 +84,7 @@ const client = createReconnectingClient(
 
 Calling `disconnect()` cancels the next attempt and reports `stopped` with reason `disconnect`. Use [`maxAttempts`](#retries) to limit all failures together, including network outages and failures to fetch credentials. A broker DISCONNECT with reason 0x87 still stops the client, as does a failed check of the broker's proof.
 
-In a browser, return `createBrowserClient({ ...options, url: await signUrl(options.signal) })` in the same way. Pass on all the other options, because the client sets some of them for each attempt.
+In a browser, return `createBrowserClient({ ...options, url: await signUrl(options.signal) })` in the same way. Pass on all the other options, because the client sets some of them for each attempt. If your options are an instance of a class, `create` gets its getters and methods as ordinary properties, so `{ ...options }` keeps them.
 
 The `signal` aborts when the client stops during the attempt and when the promise takes longer than `createTimeoutMs`, 30 seconds by default. Hand it to `fetch` or your token library so that the request ends too. A result that arrives later is ignored and opens no connection.
 

@@ -3,7 +3,7 @@ import { createServer, Socket } from 'node:net';
 import tls from 'node:tls';
 import { setImmediate } from 'node:timers/promises';
 import { expect, test, vi } from 'vitest';
-import { createTcpClient } from '../src/index.js';
+import { createReconnectingClient, createTcpClient } from '../src/index.js';
 
 test('TLS opening sends no MQTT CONNECT before authentication and preserves abort identity', async () => {
   const server = createServer();
@@ -99,6 +99,43 @@ test('TLS handshake timeout closes the socket and removes cancellation ownership
         resolve();
       });
     });
+  }
+});
+
+test('a reconnecting client uses TLS when a class supplies the setting', async () => {
+  const server = createServer();
+  const { promise: firstByte, resolve } = Promise.withResolvers<number | undefined>();
+  server.on('connection', (socket) => {
+    socket.on('error', () => {});
+    socket.once('data', (chunk: string | Readonly<Buffer<Readonly<ArrayBufferLike>>>) => {
+      resolve(Buffer.from(chunk)[0]);
+      socket.destroy();
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  if (address === null || typeof address === 'string') throw new Error('Expected TCP server address');
+  class Config {
+    readonly host = '127.0.0.1';
+    readonly port: number;
+    readonly clientId = 'class';
+
+    constructor(port: number) {
+      this.port = port;
+    }
+
+    get tls(): Record<string, never> {
+      return {};
+    }
+  }
+  const client = createReconnectingClient(createTcpClient, new Config(address.port));
+  try {
+    // 0x16 starts a TLS handshake. A CONNECT in plain text would start with 0x10.
+    expect(await firstByte).toBe(0x16);
+  } finally {
+    await client.disconnect();
+    server.close();
   }
 });
 
