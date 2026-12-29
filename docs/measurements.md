@@ -244,6 +244,33 @@ A second change on the same day covers QoS 1 and QoS 2. The operations that wait
 
 The packed benches sampled 6,582 bytes per QoS 1 publish before and 5,200 after, and 12,754 and 11,202 at QoS 2. [Pending operations](../src/operations.ts), [QoS 1 and QoS 2 queue](../src/outboundQosOne.ts)
 
+On 29 December 2026 the QoS 1 and QoS 2 exchanges lost the promise that belonged to their deadline. A session that ends already rejects each exchange itself. Six alternating pairs of `packed-qos0.ts` and `packed-qos1-qos2.ts` on the same laptop gave these medians. The last column is the median of the paired throughput ratios.
+
+| Publish | Sampled bytes before | Sampled bytes after | Throughput after against before |
+| --- | ---: | ---: | ---: |
+| QoS 0 | 1,717 | 1,757 | 0.999 |
+| QoS 1 | 5,253 | 4,490 | 1.055 |
+| QoS 2 | 11,200 | 9,750 | 1.031 |
+
+The QoS 0 path did not change. A trial without any deadline for QoS 1 reached 1.257, which is the most that this part could still save.
+
+The table splits the sampled bytes before that change by the function that allocated them, including the promises it created. It lists the largest groups.
+
+| Publish | Allocated by | Bytes |
+| --- | --- | ---: |
+| QoS 0 | Write deadline and its promise, `QosZeroWrites.run` | 767 |
+| QoS 0 | Encoded packet, `encodePacket` | 306 |
+| QoS 0 | Copy of the caller's options, `capturePublication` | 249 |
+| QoS 0 | Place in the publish limits, `reserve` | 118 |
+| QoS 1 | Queue, exchange and their promises, `enqueue` | 1,469 |
+| QoS 1 | Operation deadline and its promise, `Operations.run` | 1,180 |
+| QoS 1 | Incoming PUBACK bytes, `packetFramer.push` | 516 |
+| QoS 1 | Encoded packet, `encodePacket` | 286 |
+| QoS 2 | Exchange with its PUBREC and PUBCOMP, anonymous functions in `portable.ts` and `dispatch` | 3,668 |
+| QoS 2 | Operation deadlines and their promises, `Operations.run` | 1,495 |
+| QoS 2 | Writes of PUBLISH and PUBREL, `sendIdentified` | 1,056 |
+| QoS 2 | Incoming PUBREC and PUBCOMP bytes, `packetFramer.push` | 1,027 |
+
 ### Forwarded and async promises
 
 `promise-function-async` asks for an `async` function wherever a function returns a promise, and `require-await` asks an `async` function to wait for something or to return a promise. [The benchmark](../test/bench/promise-forwarding.ts) measures what each form costs for a call that returns a promise it was given, which is what the QoS 0 publish path and a transport writer do. It has no client and no I/O. Three runs under Node 26.13.0 on Linux x64, 4,000,000 calls per timing and 100,000 calls per allocation reading:
