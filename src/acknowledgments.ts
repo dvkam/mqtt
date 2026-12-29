@@ -7,11 +7,15 @@ export interface AcknowledgmentHost {
   /** Whether a handler runs that can still add an acknowledgment to this write. */
   readonly busy: () => boolean;
   /**
-   * Write a PUBACK for each entry in order, in one piece. An entry is a Packet Identifier, negative for a message without
-   * a handler. Returns undefined, and writes nothing, when the entries do not fit together. One entry always gives a
-   * promise, which rejects when it does not fit.
+   * How many of the first entries the next write can carry. 0 while the connection closes and the write budget has no
+   * room. Otherwise at least 1, and the write of an entry that does not fit fails.
    */
-  readonly write: (entries: readonly number[]) => Promise<void> | undefined;
+  readonly room: (entries: readonly number[]) => number;
+  /**
+   * Write a PUBACK for each entry in order, in one piece. An entry is a Packet Identifier, negative for a message without
+   * a handler.
+   */
+  readonly write: (entries: readonly number[]) => Promise<void>;
   /** The write that `pause` asked to wait for has settled. */
   readonly resume: () => void;
   readonly fail: (reason: unknown) => void;
@@ -26,14 +30,23 @@ export interface Acknowledgments {
    * Undefined if none waits.
    */
   written(): Promise<void> | undefined;
-  /** Start no more writes. Returns the entries that no write has taken, for the last write of a connection. */
-  end(): readonly number[];
+  /** The connection ends. No write starts after this call, except in `last`. */
+  end(): void;
+  /**
+   * Submit the acknowledgments that no write has taken, in the caller's turn, because a DISCONNECT or the end of the
+   * transport follows. `write` leaves out those without room, and the broker sends their messages again. The connection
+   * ends after these writes, so their failure changes nothing.
+   */
+  last(write: AcknowledgmentHost['write']): void;
 }
 
 /**
  * Joins the PUBACKs of the messages that arrived together, because one socket write for each costs more than the rest of
  * the delivery. MQTT-4.6.0-2 fixes their order and no rule limits how many leave together. One write is pending at a
  * time. The others wait here and keep their place in the Receive Maximum, which bounds how many there can be.
+ *
+ * `room` reads the counter of a custom transport, which can deliver a message or end the connection. An entry therefore
+ * stays in the list until its write starts, and `ended` is read again after `room`.
  *
  * The first write starts on a microtask, because a transport can deliver a packet from inside its own write call and
  * the packet input does not take bytes while it handles one.
@@ -54,12 +67,17 @@ export function joinAcknowledgments(host: Readonly<AcknowledgmentHost>): Acknowl
     for (const resume of resumed) resume();
   }
 
-  function end(): readonly number[] {
-    const rest = entries;
-    entries = [];
+  function end(): void {
     ended = true;
     wake();
-    return rest;
+  }
+
+  /** Remove the first entries for the write that starts next. */
+  function take(count: number): readonly number[] {
+    if (count < entries.length) return entries.splice(0, count);
+    const taken = entries;
+    entries = [];
+    return taken;
   }
 
   function flush(): void {
@@ -73,15 +91,10 @@ export function joinAcknowledgments(host: Readonly<AcknowledgmentHost>): Acknowl
       wake();
       return;
     }
-    const group = entries;
-    entries = [];
-    let written = host.write(group);
-    // A write budget with too little room for all of them gets the first half, and the others keep their place.
-    for (let count = group.length >> 1; written === undefined; count >>= 1) {
-      entries = group.slice(count);
-      written = host.write(group.slice(0, count));
-    }
-    written.then(settled, failed);
+    const count = ended ? 0 : host.room(entries);
+    // Without room `last` decides, once the connection ends.
+    if (count === 0) active = false;
+    else if (!ended) host.write(take(count)).then(settled, failed);
   }
 
   function settled(): void {
@@ -93,6 +106,7 @@ export function joinAcknowledgments(host: Readonly<AcknowledgmentHost>): Acknowl
   }
 
   function failed(reason: unknown): void {
+    entries = [];
     end();
     host.fail(reason);
   }
@@ -113,11 +127,21 @@ export function joinAcknowledgments(host: Readonly<AcknowledgmentHost>): Acknowl
       return paused;
     },
     written(): Promise<void> | undefined {
-      if (!active || ended) return undefined;
+      if (ended || (!active && entries.length === 0)) return undefined;
       return new Promise((resolve) => {
         waiting.push(resolve);
       });
     },
     end,
+    last(write) {
+      while (entries.length > 0) {
+        const count = host.room(entries);
+        if (count === 0) break;
+        write(take(count)).catch(ignore);
+      }
+      entries = [];
+    },
   };
 }
+
+function ignore(): void {}

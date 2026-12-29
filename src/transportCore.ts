@@ -123,6 +123,16 @@ function checkConnectString(value: unknown, name: 'clientId' | 'username'): void
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', `MQTT ${name} must be a string of at most 65,535 UTF-8 bytes without U+0000`);
 }
 
+/** The size of a DISCONNECT with a reason code. */
+const disconnectBytes = 3;
+
+/** The size of the PUBACKs for the first `count` entries. */
+function acknowledgmentBytes(entries: readonly number[], count: number): number {
+  let length = count * 4;
+  for (let index = 0; index < count; index++) if ((entries[index] ?? 0) < 0) length += 1;
+  return length;
+}
+
 /** A PUBACK without a reason code reports success (MQTT 5 section 3.4.2.1). A negative entry refuses its message. */
 function encodeAcknowledgments(entries: readonly number[], length: number): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(length);
@@ -396,13 +406,23 @@ async function connectOverBytes<Bytes extends Uint8Array>(
         onSubscribeWrite = onWrite;
       },
       supportsSharedSubscriptions,
-      acknowledge(entries, spareBytes): Promise<void> | undefined {
-        let length = entries.length * 4;
-        for (const entry of entries) if (entry < 0) length += 1;
-        const spare = spareBytes === 0 ? 0 : spareBytes + (opened.frameOverhead?.(spareBytes) ?? 0);
-        if (forcedClose !== undefined || !fits(length + spare, 'control')) return undefined;
-        // A custom transport written in JavaScript can return something other than a promise.
-        return Promise.resolve(opened.write(encodeAcknowledgments(entries, length)));
+      acknowledgments: {
+        room(entries) {
+          try {
+            const spare = disconnectBytes + (opened.frameOverhead?.(disconnectBytes) ?? 0);
+            let count = entries.length;
+            while (count > 0 && !fits(acknowledgmentBytes(entries, count) + spare, 'control')) count >>= 1;
+            return forcedClose === undefined ? count : 0;
+          } catch {
+            // The write then fails with the error of the transport.
+            return 0;
+          }
+        },
+        async write(entries) {
+          const length = acknowledgmentBytes(entries, entries.length);
+          if (!fits(length, 'control')) throw writeBudgetExceeded(name, 'control');
+          await opened.write(encodeAcknowledgments(entries, length));
+        },
       },
       // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every packet. docs/measurements.md#fewer-objects-per-publish records the cost.
       send(this: void, packet: ReadonlyDeep<ClientPacket>, wait?: boolean): Promise<void> {

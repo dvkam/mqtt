@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { joinAcknowledgments } from '../src/acknowledgments.js';
+import type { ByteWriter } from '../src/byteTransport.js';
 import { parallel } from '../src/delivery.js';
 import { encodePacket } from '../src/codec.js';
 import { createTransportClient, type ByteClientOptions, type ClientDiagnostic, type SessionEnd } from '../src/portableClient.js';
@@ -251,14 +252,15 @@ test('no acknowledgment follows DISCONNECT when a group was written in parts', a
   expect(sent().at(-1)).toBe('disconnect');
 });
 
-test('the last write takes only what fits in front of DISCONNECT', async () => {
+test.each([10, 11])('the last write leaves room for DISCONNECT after %i messages', async (count) => {
+  let closing: Promise<void> | undefined;
   let buffered = 0;
   const { connection, session, sent } = await receiver(
     {
       ...narrow,
       receiveMaximum: 12,
       onMessage({ messageId }) {
-        if (messageId === 11) void session.disconnect();
+        if (messageId === count) closing = session.disconnect();
       },
     },
     {
@@ -269,12 +271,108 @@ test('the last write takes only what fits in front of DISCONNECT', async () => {
       },
     },
   );
-  connection.deliverBytes(chunk(Array.from({ length: 11 }, (_, index) => index + 1)));
+  connection.deliverBytes(chunk(Array.from({ length: count }, (_, index) => index + 1)));
   await settle();
-  // Eleven PUBACKs take 44 bytes, and the budget of 40 keeps room for DISCONNECT. The broker sends the last ones again.
-  expect(connection.frames[0]).toEqual(puback(1, 2, 3, 4, 5));
-  expect(sent()).toHaveLength(10);
-  expect(sent().at(-1)).toBe('disconnect');
+  // Ten PUBACKs take the whole budget of 40 bytes. The broker sends the messages without one again.
+  await closing;
+  expect(sent()).toEqual([...Array.from({ length: 9 }, (_, index) => `puback ${String(index + 1)}`), 'disconnect']);
+});
+
+test('the acknowledgments of the last write leave the Receive Maximum', async () => {
+  const { connection, session, releaseWrites } = await receiver(narrow, {
+    hold: (packet) => holdFirst(packet) || packet.cmd === 'disconnect',
+  });
+  connection.deliverBytes(chunk([1]));
+  await settle();
+  connection.deliverBytes(chunk([2, 3]));
+  await settle();
+  const closing = session.disconnect();
+  await settle();
+  expect(session.status().receiving.receiveMaximumUsed).toBe(0);
+  releaseWrites();
+  await closing;
+});
+
+test('a message that arrives while the client reads the write budget keeps its acknowledgment', async () => {
+  let buffered = 0;
+  let deliver: (() => void) | undefined;
+  const { connection, session, sent } = await receiver(narrow, {
+    buffered() {
+      const next = deliver;
+      deliver = undefined;
+      next?.();
+      return buffered;
+    },
+  });
+  buffered = 33;
+  deliver = () => {
+    connection.deliverBytes(chunk([4]));
+  };
+  connection.deliverBytes(chunk([1, 2, 3]));
+  await settle();
+  expect(sent()).toEqual(['puback 1', 'puback 2', 'puback 3', 'puback 4']);
+  expect(session.status().receiving.receiveMaximumUsed).toBe(0);
+});
+
+test.each(['while the client reads the write budget', 'after the first part of a group'])(
+  'an abort %s ends the session once',
+  async (moment) => {
+    const controller = new AbortController();
+    const reads = moment.startsWith('while');
+    let buffered = 0;
+    let armed = false;
+    const { connection, ends } = await receiver(
+      {
+        ...narrow,
+        signal: controller.signal,
+        onDiagnostic(event) {
+          if (!reads && event.kind === 'packet' && event.command === 'puback') controller.abort(new Error('stopped'));
+        },
+      },
+      {
+        buffered() {
+          if (armed && reads) controller.abort(new Error('stopped'));
+          return buffered;
+        },
+      },
+    );
+    buffered = 33;
+    armed = true;
+    connection.deliverBytes(chunk([1, 2, 3]));
+    await settle();
+    expect(ends).toMatchObject([{ kind: 'error', error: { message: 'stopped' } }]);
+    expect(connection.closes).toEqual([true]);
+    expect(connection.frames).toEqual(reads ? [] : [puback(1)]);
+  },
+);
+
+test('a transport that throws from the last write is still closed', async () => {
+  const peer = exchangeBroker();
+  const write = vi.fn<ByteWriter['write']>();
+  await createTransportClient(
+    {
+      name: 'Throwing broker',
+      async open(inbound, context) {
+        const writer = await peer.transport.open(inbound, context);
+        write.mockImplementation(writer.write.bind(writer));
+        return { bufferedBytes: 0, write, close: writer.close.bind(writer) };
+      },
+    },
+    {
+      clientId: 'reader',
+      keepAlive: 0,
+      onMessage({ messageId }) {
+        if (messageId === 2) throw new Error('handler failed');
+      },
+    },
+  ).connect();
+  write.mockImplementation(() => {
+    throw new Error('write failed');
+  });
+  peer.connection(0).deliverBytes(chunk([1, 2]));
+  await settle();
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(peer.connection(0).closes).toEqual([true]);
 });
 
 test('no acknowledgment passes a refusal that does not fit', async () => {
@@ -378,9 +476,10 @@ test('a failed write lets the packets that wait for it go on, and nothing follow
   let writes = 0;
   const acknowledgments = joinAcknowledgments({
     busy: () => false,
-    write(): Promise<void> | undefined {
+    room: (entries) => entries.length,
+    async write() {
       writes += 1;
-      return Promise.reject(failure);
+      await Promise.reject(failure);
     },
     resume: () => {},
     fail(reason) {

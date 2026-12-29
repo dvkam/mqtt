@@ -6,22 +6,22 @@
 \* the write carries the first of them, and the others keep their place in the count. The session writes PUBACK only after
 \* the handler succeeded, even during a drain, and never after DISCONNECT. Before a session ends it writes the PUBACKs that
 \* still wait and fit. A handler failure during a graceful close does not retire the session.
-\* Source: src/portable.ts (receiveQosOne, deliver, deliverQosOne, settleQosOne, startInbound, writeAcknowledgments)
-\* Source: src/portable.ts (writeLastAcknowledgments, end, abort, fail)
-\* Source: src/acknowledgments.ts (add, flush, end, settled)
-\* Source: src/transportCore.ts (acknowledge)
+\* Source: src/portable.ts (receiveQosOne, deliver, deliverQosOne, settleQosOne, startInbound, submitAcknowledgments)
+\* Source: src/portable.ts (end, abort, fail)
+\* Source: src/acknowledgments.ts (add, flush, end, last, settled)
+\* Source: src/transportCore.ts (acknowledgments)
 \* Tests: test/acknowledgments.test.ts, test/qos1-inbound.test.ts, test/qos2-inbound.test.ts, test/receive-maximum.test.ts
 \* Mapping: Accept is receiveConnack accepting the CONNACK. Activate is open setting activation to active. Receive is
 \* receiveQosOne. Start is deliver, called from startInbound. HandlerSuccess is onMessage settling and add keeping the
 \* entry in handled. AckStart is flush taking entries out of the count and writing them. AckSettled is settled. narrow
 \* says that the write budget can lack room, and a write then carries any number of the first entries. Drain is disconnect.
-\* Stop is writeLastAcknowledgments before the DISCONNECT write. Fail is abort doing the same before it closes the
-\* transport. Both submit their writes in one step. HandlerFailure is the catch in deliverQosOne or settleQosOne.
+\* Stop is last before the DISCONNECT write. Fail is abort calling last before it closes the transport. Both submit their
+\* writes in one step, because last runs in one turn and takes no new entries. HandlerFailure is the catch in deliverQosOne or settleQosOne.
 \* Publications are numbered in arrival order. limit is the Receive Maximum, and TLC checks each value from 1 to 3.
 \* Not modeled: ParallelDelivery covers concurrent handlers. A publication that no handler takes, which gets its PUBACK
 \* with an error code in the same order. Also Packet Identifier and DUP validation, redelivery after a reconnect, the
 \* handler deadline, the microtask that starts a write, the pause after slow handlers and a write that fails, which ends
-\* the session without another PUBACK. The client starts a publication in the same turn that frees its place in the line, and here Start is a step of its own.
+\* the session without another PUBACK, and a custom transport that delivers or closes from inside a call. Tests cover those. The client starts a publication in the same turn that frees its place in the line, and here Start is a step of its own.
 EXTENDS Naturals, Sequences
 CONSTANT Fault
 VARIABLE state

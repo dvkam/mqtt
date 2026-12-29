@@ -87,11 +87,15 @@ export interface PacketTransport<Bytes extends Uint8Array = Uint8Array> {
   /** Write `packet`. The built-in adapters record a write-budget refusal against this same object. */
   send(packet: ClientPacket, wait?: boolean): Promise<void>;
   /**
-   * Write a PUBACK for each entry in one piece. An entry is a Packet Identifier, negative for a refusal. Returns undefined,
-   * and writes nothing, when the write budget has no room for all of them or the transport is closing by force. The
-   * budget keeps `spareBytes` free for a packet that follows. Without this method each PUBACK goes through `send`.
+   * Writes several PUBACKs in one piece. An entry is a Packet Identifier, negative for a refusal. Without this field each
+   * PUBACK goes through `send`.
    */
-  acknowledge?(entries: readonly number[], spareBytes: number): Promise<void> | undefined;
+  readonly acknowledgments?: {
+    /** How many of the first entries fit into the write budget in front of a DISCONNECT. 0 after a forced close. */
+    room(entries: readonly number[]): number;
+    /** Rejects without a write when the entries do not fit. */
+    write(entries: readonly number[]): Promise<void>;
+  };
   readonly nativeDrain?: Pick<NativeDrain, 'ready' | 'watch' | 'stop'>;
   /**
    * Call `onWrite` when the write of a SUBSCRIBE starts, after the write budget admitted it. The broker cannot have a
@@ -178,13 +182,6 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
  * 3.4.2.1, and the same for PUBREC in section 3.5.2.1).
  */
 export const unhandledReason = 0x83;
-
-/** The size of a DISCONNECT with a reason code. Acknowledgments in front of it must leave it room in the write budget. */
-const disconnectBytes = 3;
-
-function acknowledgment([entry = 0]: readonly number[]): ClientPacket {
-  return { cmd: 'puback', messageId: Math.abs(entry), reasonCode: entry > 0 ? 0 : unhandledReason };
-}
 
 /**
  * Where a QoS 2 publication of this connection is. `received` waits for its PUBREC, `acknowledged` for its PUBREL and
@@ -311,7 +308,12 @@ class PortableClient<Bytes extends Uint8Array> {
   private readonly delivery?: DeliveryOrder<Bytes>;
   readonly acknowledgments = joinAcknowledgments({
     busy: () => this.inboundUnsettled > 0,
-    write: (entries): Promise<void> | undefined => this.writeAcknowledgments(entries),
+    room: (entries) => {
+      const count = this.transport.acknowledgments?.room(entries) ?? 1;
+      // The write of an entry that does not fit fails and ends the session. A session that closes writes DISCONNECT instead.
+      return count === 0 && this.closing === undefined && this.failure === undefined ? 1 : count;
+    },
+    write: async (entries) => this.operations.run(async () => this.submitAcknowledgments(entries), 'inbound-publish'),
     resume: () => {
       this.advanceInbound();
     },
@@ -997,53 +999,20 @@ class PortableClient<Bytes extends Uint8Array> {
     this.inboundUnsettled -= 1;
   }
 
-  /**
-   * Submit the acknowledgments that no write has taken, in the caller's turn, because a DISCONNECT or the end of the
-   * transport follows. Those that would leave no room for it in the write budget stay unsent, and the broker sends their messages again.
-   * The connection ends after these writes, so their failure changes nothing.
-   */
-  private writeLastAcknowledgments(entries: readonly number[]): void {
-    let start = 0;
-    let count = entries.length;
-    while (count > 0 && start < entries.length) {
-      const written = this.submitAcknowledgments(entries.slice(start, start + count), disconnectBytes);
-      if (written === undefined) count >>= 1;
-      else {
-        written.catch(ignore);
-        start += count;
-      }
-    }
-  }
-
-  private writeAcknowledgments(entries: readonly number[]): Promise<void> | undefined {
-    const outcome = { refused: false };
+  /** Hand the acknowledgments to the transport in one write. A transport can throw, and the last write must not. */
+  private async submitAcknowledgments(entries: readonly number[]): Promise<void> {
+    const { onDiagnostic: observer } = this;
+    const { acknowledgments } = this.transport;
     // They leave the Receive Maximum before the write, because the broker can send the next message in answer to it.
     this.inboundOutstanding -= entries.length;
-    const written = this.operations.run(async () => {
-      const sent = this.submitAcknowledgments(entries, 0);
-      if (sent !== undefined) await sent;
-      // `send` rejects with the error of the write budget, which ends the session.
-      else if (entries.length === 1) await this.sendPacket(acknowledgment(entries));
-      else outcome.refused = true;
-    }, 'inbound-publish');
-    if (!outcome.refused) return written;
-    this.inboundOutstanding += entries.length;
-    return undefined;
-  }
-
-  /** Hand the acknowledgments to the transport in one write. Returns undefined when it did not take them. */
-  private submitAcknowledgments(entries: readonly number[], spareBytes: number): Promise<void> | undefined {
-    const { transport, onDiagnostic: observer } = this;
-    let sent: Promise<void> | undefined;
-    if (transport.acknowledge !== undefined) {
-      sent = transport.acknowledge(entries, spareBytes);
-      if (sent !== undefined && observer !== undefined)
-        for (let left = entries.length; left > 0; left--) reportPacket(observer, 'outbound', 'puback');
-    } else if (entries.length === 1) sent = this.sendPacket(acknowledgment(entries));
-    return sent === undefined ? undefined : this.acknowledged(sent, entries);
-  }
-
-  private async acknowledged(sent: Readonly<Promise<void>>, entries: readonly number[]): Promise<void> {
+    let sent: Promise<void>;
+    if (acknowledgments === undefined) {
+      const [entry = 0] = entries;
+      sent = this.sendPacket({ cmd: 'puback', messageId: Math.abs(entry), reasonCode: entry > 0 ? 0 : unhandledReason });
+    } else {
+      sent = acknowledgments.write(entries);
+      if (observer !== undefined) for (let left = entries.length; left > 0; left--) reportPacket(observer, 'outbound', 'puback');
+    }
     await sent;
     this.wrote = true;
     for (const entry of entries) if (entry < 0) this.reportUnhandled({ kind: 'refused', qos: 1 });
@@ -1825,9 +1794,9 @@ class PortableClient<Bytes extends Uint8Array> {
 
   async abort(error: Readonly<Error>, disconnectReason?: number, origin?: 'handler'): Promise<void> {
     // The handlers of these messages succeeded, so the broker should not send them again after a resume.
-    const handled = this.acknowledgments.end();
+    this.acknowledgments.end();
     this.forcedClose ??= Promise.resolve().then(async () => {
-      this.writeLastAcknowledgments(handled);
+      this.acknowledgments.last(this.submitAcknowledgments.bind(this));
       if (disconnectReason !== undefined) await this.reportProtocolError(disconnectReason);
       await this.transport.close(true);
     });
@@ -1882,7 +1851,8 @@ class PortableClient<Bytes extends Uint8Array> {
       }
       this.drainingPublications = false;
       this.stopKeepAlive();
-      this.writeLastAcknowledgments(this.acknowledgments.end());
+      this.acknowledgments.end();
+      this.acknowledgments.last(this.submitAcknowledgments.bind(this));
       // MQTT-3.14.4-1: no packet may follow DISCONNECT.
       this.endWrites(closingError());
       await this.operations.run(async () =>
