@@ -124,12 +124,12 @@ A crash after the callback's effect and before the deletion commits can repeat e
 
 The [gateway test](../test/packed/outbox-gateway.ts) runs a producer, a receiving application and a supervisor against the installed package on Mosquitto and EMQX. It withholds PUBACKs, interrupts both applications after their own database commits and recovers with and without the original broker session. A fresh subscriber checks the retained values before and after the interruption. The test compares receipts, outcomes and consumer effects by application ID. Duplicate deliveries and repeated result callbacks count separately.
 
-The packed service and EMQX tests exercise session recovery on running brokers. To restart a disposable Mosquitto container as well, run these commands from the repository root with Docker available. Set `consumer` to a clean directory containing the installed tarball. The [restart fixture](../test/packed/outbox-restart.ts) first preserves the broker database, then starts another broker with an empty directory.
+The packed service and EMQX tests exercise session recovery on running brokers. The `packed-consumer` job also runs the [restart fixture](../test/packed/outbox-restart.ts) with a disposable Mosquitto container. It first preserves the broker database, then starts another broker with an empty directory. To reproduce the check from the repository root with Docker available, set `consumer` to a clean directory containing the installed tarball and run these commands.
 
 ```sh
 bash test/packed/mosquitto-container.sh --pull
 cp test/packed/outbox-gateway.ts "$consumer/"
-node test/packed/outbox-restart.ts "$consumer/outbox-gateway.ts"
+timeout 120 node test/packed/outbox-restart.ts "$consumer/outbox-gateway.ts"
 ```
 
 ## Bound the backlog
