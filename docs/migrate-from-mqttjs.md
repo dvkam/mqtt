@@ -38,6 +38,7 @@ MQTT.js gives you one client object that hides the connection. It queues your ca
 | A QoS 2 message without a listener | Acknowledged with success | Acknowledged with success, with a `dropped` event for `onDiagnostic` |
 | Acknowledgment of a QoS 1 message | Sent after the `message` listeners returned | Sent after the promise of your handler fulfilled |
 | A handler that throws at QoS 1 or QoS 2 | The exception leaves the client | The session ends without the acknowledgment |
+| The promise of a QoS 0 publish | Settles when the packet is in the client's buffer | [Settles when the socket took the bytes](publishing.md#when-a-qos-0-publish-settles). Send groups instead of awaiting each message in a loop |
 | Many publishes at once | No limit | 32 pending publications by default. More reject with `ERR_MQTT_CAPACITY` unless you pass `wait: true` |
 | Payload in a browser | `Buffer` | `Uint8Array`, so decode text with `TextDecoder` |
 

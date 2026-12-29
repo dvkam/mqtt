@@ -27,6 +27,7 @@ Keep workload, environment, tool versions, individual observations, summary and 
 | Property decoding | [Three runs before and after](property-decoding.md#measurements) | Node decode throughput for packets with and without properties; no allocation or browser measurement |
 | Parallel delivery | [Slow handlers and control packets](#parallel-delivery) | QoS 1 deliveries with one or four handlers, and the QoS 0 mixed traffic probe |
 | Bursts over TCP and TLS | [One write for the packets of one turn](#one-write-for-the-packets-of-one-turn) | Instructions for each publish at two payload sizes |
+| Awaited publishes | [Each publish or groups of 32](#awaited-qos-0-publishes) | Instructions and CPU time for each publish, with MQTT.js |
 | Reading and writing over TCP | [One read buffer and one promise for each write](#one-read-buffer-and-one-promise-for-each-write) | Instructions for each message and memory for each connection |
 | Joined acknowledgments | [QoS 1 messages that arrive in bursts](#joined-acknowledgments) | Rate, CPU time and instructions for each received message, with MQTT.js |
 | Inbound receive window | [Receive Maximum over a 20 ms link](#inbound-receive-window) | QoS 1 and QoS 2 delivery rate for five values, with MQTT.js at the same values |
@@ -532,6 +533,23 @@ Later that day the client started to hold back the first packet of a turn as wel
 | 32 | 15,937 (15,689 to 15,967) | 14,796 (14,565 to 15,068) |
 
 A second workload, measured on `6eb995e`, published bursts of 32 to Mosquitto 2.0.22 and waited until every message came back. One write fewer for each burst hardly shows there. At QoS 1 a message took 91,823 instructions (90,885 to 92,600) instead of 93,583 (92,440 to 94,230). At QoS 0 the ranges overlap, with 46,562 after and 46,305 before.
+
+### Awaited QoS 0 publishes
+
+The promise of a QoS 0 publish [settles once the socket took the bytes](publishing.md#when-a-qos-0-publish-settles). MQTT.js 5.18.1 calls its callback when the packet is in the buffer of its stream, unless that buffer is full. The table compares both when a loop awaits each publish and when it awaits groups of 32. The method is the one of the section above, with medians of three runs, a payload of 64 bytes and `6eb995e`.
+
+| Awaited | QoS | Client | Instructions per publish | Of these in the kernel | CPU time |
+| --- | ---: | --- | ---: | ---: | ---: |
+| Each publish | 0 | durable-mqtt | 39,891 (39,835 to 40,210) | 17,449 | 17.8 µs |
+| Each publish | 0 | MQTT.js | 34,842 (34,756 to 35,328) | 804 | 4.3 µs |
+| Groups of 32 | 0 | durable-mqtt | 9,946 (9,845 to 10,018) | 1,131 | 3.7 µs |
+| Groups of 32 | 0 | MQTT.js | 27,837 (26,594 to 28,009) | 587 | 4.0 µs |
+| Each publish | 1 | durable-mqtt | 71,666 (70,943 to 71,969) | 33,882 | 45.8 µs |
+| Each publish | 1 | MQTT.js | 128,932 (125,847 to 129,999) | 35,257 | 63.7 µs |
+| Groups of 32 | 1 | durable-mqtt | 16,720 (16,006 to 16,793) | 1,989 | 8.3 µs |
+| Groups of 32 | 1 | MQTT.js | 70,002 (69,264 to 70,692) | 2,381 | 13.9 µs |
+
+The first two rows measure different promises. MQTT.js puts many awaited publications into one write, and its promise does not report a write that fails afterwards.
 
 ### The first QoS 1 publish in a fresh browser
 

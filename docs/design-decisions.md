@@ -11,6 +11,18 @@ Two terms used below:
 - The inbound rules are what the client does with each packet the broker sends: which packet types it accepts, how it shapes QoS 0 and QoS 1 messages, how it handles AUTH, and how it closes. At 351f172 the Node clients apply them in `src/nodePacketListener.ts` and `src/nodePacketInput.ts`, and the browser client has its own in `src/browserClient.ts` and `src/browserTransport.ts`.
 - A packet-level seam is a public hook for a custom transport that sends and receives decoded MQTT packets instead of bytes.
 
+## A QoS 0 publish settles after its write
+
+On 29 December 2026 the agents kept the moment at which the promise of a QoS 0 publish settles. Status: the owner has not confirmed it yet. A loop that awaits each publish needed [more CPU time than with MQTT.js](measurements.md#awaited-qos-0-publishes), because each message needs its own system call.
+
+| Option | Consequence |
+| --- | --- |
+| Settle once the socket took the bytes (chosen). | A write that fails rejects its publish. A loop that awaits each message pays for one write each time. |
+| Settle once the packet is in the client's buffer. | A loop shares writes. The promise does not report a write that fails later. A service that forwards a QoS 1 message at QoS 0 can acknowledge it while the forwarded copy is only in memory. A loop can also run without returning to the event loop, which delays received messages and timers. |
+| Add an option for the earlier promise. | Both are possible, with one more setting to explain. It can come after 1.0 without a breaking change. |
+
+[MQTT 5 section 4.3.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html) defines no acknowledgment for QoS 0 and does not say when a client reports success. The delivery callbacks of Paho C, Paho Java and HiveMQ follow the write. MQTT.js and Opifex settle earlier. The [publishing guide](publishing.md#when-a-qos-0-publish-settles) shows how to send groups.
+
 ## One write for the acknowledgments of a burst
 
 On 29 December 2026 the agents changed when a client writes the PUBACK of a received message. The owner had asked for a client that uses much less CPU time. A profile of a burst of QoS 1 messages showed one system call for each PUBACK, and each handler waited for the PUBACK write of the message before it.
