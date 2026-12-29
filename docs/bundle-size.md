@@ -15,14 +15,19 @@ Two installations of the tarball from [edad390](https://github.com/dvkam/mqtt/co
 
 Each browser application exports a function that opens an MQTT 5 connection over the browser's WebSocket with a URL and a client identifier. Only the second includes automatic reconnection. The codec and Node applications re-export the listed functions and class. Node supplies `node:net` and `node:tls` at runtime. The sizes cover one JavaScript file per application and exclude source maps and HTTP headers.
 
-On 29 December 2026 the package had request and response, batches, parallel delivery, SCRAM and the outbox as well. Applications that import none of them grew too, because the session core has the hooks for them.
+The following sizes include the changes to [the first connection](measurements.md#client-creation-through-the-first-message-in-a-fresh-browser) after `579bf53`. The client rejects CONNECT, SUBSCRIBE, UNSUBSCRIBE and PINGREQ from the broker on the first byte. Only the public codec needs to decode those commands. The limits round each application up to the next 50 minified bytes and 25 gzip bytes.
 
 | Application | Minified bytes | Gzip bytes |
 | --- | ---: | ---: |
-| Browser | 109,564 | 30,752 |
-| Reconnecting browser | 117,974 | 33,455 |
-| Codec | 27,135 | 7,833 |
-| Node TCP | 108,812 | 30,720 |
+| Browser | 112,453 | 31,755 |
+| Browser with parallel delivery | 114,029 | 32,219 |
+| Browser with batches | 115,403 | 32,634 |
+| Browser with requests | 123,667 | 35,425 |
+| Browser with SCRAM | 119,997 | 34,484 |
+| Browser with authentication | 116,882 | 33,163 |
+| Reconnecting browser | 120,867 | 34,490 |
+| Codec | 27,076 | 7,894 |
+| Node TCP | 112,465 | 32,047 |
 
 For comparison, MQTT.js 5.18.1 took **337,514 minified bytes and 99,959 gzip bytes** in a separate browser build with the same settings. Vite resolved its default import to the published `dist/mqtt.esm.js`, which includes automatic reconnection. CI skips this comparison. The application used the following code.
 

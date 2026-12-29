@@ -9,6 +9,7 @@ const vectors: [WirePacket, number[]][] = [
   [{ cmd: 'publish', topic: 'a', payload: Uint8Array.of(255, 0) }, [0x30, 6, 0, 1, 97, 0, 255, 0]],
   [{ cmd: 'subscribe', messageId: 1, topics: ['a'] }, [0x82, 7, 0, 1, 0, 0, 1, 97, 0]],
   [{ cmd: 'suback', messageId: 1, granted: [0] }, [0x90, 4, 0, 1, 0, 0]],
+  [{ cmd: 'unsubscribe', messageId: 1, topics: ['a'] }, [0xa2, 6, 0, 1, 0, 0, 1, 97]],
   [{ cmd: 'pingreq' }, [0xc0, 0]],
   [{ cmd: 'pingresp' }, [0xd0, 0]],
   [{ cmd: 'disconnect' }, [0xe0, 0]],

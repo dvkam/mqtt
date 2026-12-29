@@ -551,6 +551,24 @@ The table gives median main thread instructions including kernel work. The last 
 
 Separate Chromium traces recorded 53 V8 compilation events during the first publish on both builds. A run with u8-mqtt 0.6.7 recorded seven and used 1,378,342 median renderer instructions over 20 runs. The difference in work remains large. Instruction counts alone do not predict elapsed time to the first PUBACK.
 
+### Client creation through the first message in a fresh browser
+
+The client rejects CONNECT, SUBSCRIBE, UNSUBSCRIBE and PINGREQ from the broker on the first byte. Keeping their decoders in the public codec lets a browser client omit them. The client also skips the Will, password and session validators when the corresponding options are absent. Against `579bf53`, the packed Browser application fell from 113,671 to 112,453 minified bytes and from 32,153 to 31,755 gzip bytes. The standalone Codec application still decodes both directions. It grew from 26,957 to 27,076 minified bytes and from 7,829 to 7,894 gzip bytes.
+
+On the same i7-7500U, each trial started a new headless Chromium 161.0.8219.4 process without DevTools or CPU throttling. Each round rotated or reversed the order of the two builds and an identical copy of `579bf53`. After module evaluation, a local HTTP response released the page to create a client and connect over a loopback WebSocket. The peer advertised Receive Maximum 20 and Topic Alias Maximum 10. The client supplied a client identifier, Receive Maximum 32 and a message handler.
+
+Each row starts at that same gate. The first ends when the connection promise resolves. The publisher awaits a PUBACK with reason code 16 for a 64-byte QoS 1 publish. The subscriber instead awaits SUBACK and checks the first 64-byte QoS 1 delivery in its handler. Linux `perf stat` counted user and kernel instructions on the renderer main thread through the HTTP request reporting completion. The counts include the control requests. The scripts are outside the repository.
+
+These are medians over nine rounds. The last column gives the median and range of the branch count divided by the main count from the same round.
+
+| Endpoint | Main | Copy | Branch | Paired ratio |
+| --- | ---: | ---: | ---: | ---: |
+| CONNACK | 20,063,881 | 20,038,376 | 19,104,447 | 0.953 (0.946 to 0.962) |
+| First PUBACK | 24,241,769 | 24,221,876 | 23,353,417 | 0.965 (0.958 to 0.967) |
+| First delivery | 26,152,147 | 26,155,868 | 25,268,223 | 0.966 (0.958 to 0.972) |
+
+The branch used fewer instructions than both controls in every round. A separate trial on `d30f968` that deferred every decoder except CONNACK saved work through a short PUBACK, which the framer reads directly. The saving disappeared on the first delivery. Starting the WebSocket one microtask later also looked cheaper with DevTools attached. Without DevTools it took 20.00 million instructions through CONNACK against 20.03 million for the original order. The client still starts opening the socket synchronously.
+
 ### Forwarded and async promises
 
 `promise-function-async` asks for an `async` function wherever a function returns a promise, and `require-await` asks an `async` function to wait for something or to return a promise. [The benchmark](../test/bench/promise-forwarding.ts) measures what each form costs for a call that returns a promise it was given, which is what the QoS 0 publish path and a transport writer do. It has no client and no I/O. Three runs under Node 26.13.0 on Linux x64, 4,000,000 calls per timing and 100,000 calls per allocation reading:

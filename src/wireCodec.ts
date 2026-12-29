@@ -909,25 +909,13 @@ function decodeFrame(frame: Uint8Array): WirePacket {
   const header = frame[0];
   // A byte view yields undefined only past its end, so this is the bounds check.
   if (header === undefined) throw new ProtocolInputError('Truncated MQTT field', 0x81);
-  return decodeBody(header, frame, 1, true);
-}
-
-/**
- * Decode one packet from its fixed-header byte and the bytes that follow it, starting at the Remaining Length.
- * The caller owns the fixed-header checks, the direction check and the Topic Alias policy.
- */
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The decoder returns views of these bytes as the payload, password, Will payload, Correlation Data and Authentication Data that the application owns and may write, so a read-only type would be false, and a true one needs a copy of every such field. test/bench/payload-view.ts measures about 15 ns and 128 bytes more for a 16-byte field and more than 1 microsecond for a 256-byte field (docs/measurements.md).
-export function decodeFramedPacket(header: number, lengthAndBody: Uint8Array): FramedPacket {
-  return decodeBody(header, lengthAndBody, 0, false);
-}
-
-/** Decode the packet whose Remaining Length starts at `start`. */
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The decoder returns views of these bytes as the payload, password, Will payload, Correlation Data and Authentication Data that the application owns and may write, so a read-only type would be false, and a true one needs a copy of every such field. test/bench/payload-view.ts measures about 15 ns and 128 bytes more for a 16-byte field and more than 1 microsecond for a 256-byte field (docs/measurements.md).
-function decodeBody(header: number, bytes: Uint8Array, start: number, checkInboundTopic: boolean): FramedPacket {
-  const reader = new Reader(bytes);
-  reader.offset = start;
+  // The client framer rejects these four commands on the first byte. Keep their decoders in the public codec so a
+  // client bundle can omit them.
+  if (header !== 0x10 && header !== 0x82 && header !== 0xa2 && header !== 0xc0) return decodeBody(header, frame, 1, true);
+  const reader = new Reader(frame);
+  reader.offset = 1;
   reader.variable();
-  let packet: FramedPacket;
+  let packet: WirePacket;
   switch (header) {
     case 0x10: {
       if (reader.string() !== 'MQTT' || reader.byte() !== 5) throw new Error('Unsupported MQTT version');
@@ -963,6 +951,55 @@ function decodeBody(header: number, bytes: Uint8Array, start: number, checkInbou
       if (flags & 64) packet.password = reader.take(reader.uint16());
       break;
     }
+    case 0x82:
+    case 0xa2: {
+      const cmd = header === 0x82 ? 'subscribe' : 'unsubscribe';
+      const messageId = packetIdentifier(reader.uint16());
+      const props = reader.properties(cmd);
+      const topics = [];
+      let shared: number | undefined;
+      while (reader.remaining > 0) {
+        const name = reader.string();
+        topic(name, true);
+        if (cmd === 'subscribe') {
+          const options = reader.byte();
+          if (shared !== undefined && options !== shared) throw new Error('Unsupported subscription options');
+          shared = options;
+        }
+        topics.push(name);
+      }
+      if (topics.length === 0) throw new Error('Empty ' + cmd.toUpperCase());
+      packet =
+        cmd === 'subscribe'
+          ? { cmd, messageId, topics, ...subscriptionFields(shared ?? 0), ...props }
+          : { cmd, messageId, topics, ...props };
+      break;
+    }
+    case 0xc0:
+      packet = { cmd: 'pingreq' };
+      break;
+  }
+  reader.end();
+  return packet;
+}
+
+/**
+ * Decode one packet from its fixed-header byte and the bytes that follow it, starting at the Remaining Length.
+ * The caller owns the fixed-header checks, the direction check and the Topic Alias policy.
+ */
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The decoder returns views of these bytes as the payload, password, Will payload, Correlation Data and Authentication Data that the application owns and may write, so a read-only type would be false, and a true one needs a copy of every such field. test/bench/payload-view.ts measures about 15 ns and 128 bytes more for a 16-byte field and more than 1 microsecond for a 256-byte field (docs/measurements.md).
+export function decodeFramedPacket(header: number, lengthAndBody: Uint8Array): FramedPacket {
+  return decodeBody(header, lengthAndBody, 0, false);
+}
+
+/** Decode the packet whose Remaining Length starts at `start`. */
+// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The decoder returns views of these bytes as the payload, password, Will payload, Correlation Data and Authentication Data that the application owns and may write, so a read-only type would be false, and a true one needs a copy of every such field. test/bench/payload-view.ts measures about 15 ns and 128 bytes more for a 16-byte field and more than 1 microsecond for a 256-byte field (docs/measurements.md).
+function decodeBody(header: number, bytes: Uint8Array, start: number, checkInboundTopic: boolean): FramedPacket {
+  const reader = new Reader(bytes);
+  reader.offset = start;
+  reader.variable();
+  let packet: FramedPacket;
+  switch (header) {
     case 0x20: {
       const flags = reader.byte();
       const reasonCode = reader.byte();
@@ -1002,30 +1039,6 @@ function decodeBody(header: number, bytes: Uint8Array, start: number, checkInbou
         messageId === undefined ? fields : { ...fields, qos: (header & 4) === 0 ? 1 : 2, messageId, dup: (header & 8) !== 0 };
       break;
     }
-    case 0x82:
-    case 0xa2: {
-      const cmd = header === 0x82 ? 'subscribe' : 'unsubscribe';
-      const messageId = packetIdentifier(reader.uint16());
-      const props = reader.properties(cmd);
-      const topics = [];
-      let shared: number | undefined;
-      while (reader.remaining > 0) {
-        const name = reader.string();
-        topic(name, true);
-        if (cmd === 'subscribe') {
-          const options = reader.byte();
-          if (shared !== undefined && options !== shared) throw new Error('Unsupported subscription options');
-          shared = options;
-        }
-        topics.push(name);
-      }
-      if (topics.length === 0) throw new Error('Empty ' + cmd.toUpperCase());
-      packet =
-        cmd === 'subscribe'
-          ? { cmd, messageId, topics, ...subscriptionFields(shared ?? 0), ...props }
-          : { cmd, messageId, topics, ...props };
-      break;
-    }
     case 0x90:
     case 0xb0: {
       const cmd = header === 0x90 ? 'suback' : 'unsuback';
@@ -1038,9 +1051,6 @@ function decodeBody(header: number, bytes: Uint8Array, start: number, checkInbou
       packet = { cmd, messageId, granted, ...props };
       break;
     }
-    case 0xc0:
-      packet = { cmd: 'pingreq' };
-      break;
     case 0xd0:
       packet = { cmd: 'pingresp' };
       break;

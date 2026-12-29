@@ -154,20 +154,30 @@ function encodeAcknowledgments(entries: readonly number[], length: number): Uint
   return bytes;
 }
 
-function captureSessionOptions(
-  options: Readonly<SessionOptions>,
-  clientId: string,
-  handlesMessages: boolean,
-): Readonly<{
+type CapturedSession = Readonly<{
   cleanStart: boolean;
   sessionExpiryInterval: number | undefined;
   session: SessionLease | undefined;
-}> {
+}>;
+
+function captureSessionOptions(options: Readonly<SessionOptions>, clientId: string, handlesMessages: boolean): CapturedSession {
   const {
     cleanStart: requested,
     sessionExpiryInterval,
     sessionState,
   }: Readonly<Partial<Record<keyof SessionOptions, unknown>>> = options;
+  if (requested === undefined && sessionState === undefined && sessionExpiryInterval === undefined)
+    return { cleanStart: true, sessionExpiryInterval, session: undefined };
+  return validateSessionOptions(requested, sessionState, sessionExpiryInterval, clientId, handlesMessages);
+}
+
+function validateSessionOptions(
+  requested: unknown,
+  sessionState: unknown,
+  sessionExpiryInterval: unknown,
+  clientId: string,
+  handlesMessages: boolean,
+): CapturedSession {
   const binding = sessionBinding(sessionState);
   const cleanStart = requested === undefined ? binding?.file === undefined : requested;
   if (typeof cleanStart !== 'boolean') throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT cleanStart must be a boolean');
@@ -274,7 +284,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   let username: string | undefined;
   let keepAlive: number;
   let receiveMaximum: number;
-  let sessionOptions: ReturnType<typeof captureSessionOptions>;
+  let sessionOptions: CapturedSession;
   let aliasMaximum: number;
   let createDelivery: ReturnType<typeof deliveryProvider>;
   let createAuthentication: ReturnType<typeof authenticationProvider>;
@@ -287,7 +297,8 @@ async function connectOverBytes<Bytes extends Uint8Array>(
     checkConnectString(clientId, 'clientId');
     ({ username } = options);
     if (username !== undefined) checkConnectString(username, 'username');
-    password = supportsPassword ? capturePassword(options.password) : undefined;
+    const suppliedPassword = supportsPassword ? options.password : undefined;
+    if (suppliedPassword !== undefined) password = capturePassword(suppliedPassword);
     will = captureWill(options.will);
     aliasMaximum = resolveOutboundTopicAliasMaximum(options.outboundTopicAliasMaximum);
     sessionOptions = captureSessionOptions(options, clientId, hasHandler(onMessage));

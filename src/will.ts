@@ -56,7 +56,10 @@ type RuntimeWill = Readonly<Partial<Record<keyof WillOptions, unknown>>>;
 /** Read each user-owned field once before validating and copying the values used on the wire. */
 export function captureWill(options: ReadonlyDeep<WillOptions> | undefined, textPayload = true): WillMessage | undefined {
   if (options === undefined) return undefined;
-  const input: RuntimeWill = options;
+  return validateWill(options, textPayload);
+}
+
+function validateWill(input: RuntimeWill, textPayload: boolean): WillMessage {
   const {
     topic,
     payload,
