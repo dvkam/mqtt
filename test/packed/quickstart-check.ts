@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { cpSync, writeFileSync } from 'node:fs';
+import { execFileSync, spawn } from 'node:child_process';
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { build } from 'vite';
@@ -53,6 +54,47 @@ if (!process.argv.includes('--browser-only')) {
     assert.equal(stdout.trim(), output);
     console.log(example + ' passed');
   }
+  await checkOutbox();
+}
+
+// The README says that a run sends the readings an earlier process left in the file.
+async function checkOutbox(): Promise<void> {
+  // The program keeps meter-7.db in its working directory. The consumer can have one of its own.
+  const directory = mkdtempSync(resolve(root, 'outbox-'));
+  const example = resolve(directory, 'outbox.mjs');
+  writeFileSync(example, readExample('README.md', '## Keep messages when the process stops', 'js'));
+  const start = (env: Readonly<NodeJS.ProcessEnv>) =>
+    spawn(process.execPath, [example], { cwd: directory, env, stdio: ['ignore', 'pipe', 'inherit'], timeout: 10_000 });
+
+  // Nothing listens on port 1, so this process saves readings and sends none.
+  const offline = start({ ...process.env, MQTT_HOST: '127.0.0.1', MQTT_PORT: '1' });
+  const killed = once(offline, 'exit');
+  const saved: string[] = [];
+  for await (const line of createInterface({ input: offline.stdout })) {
+    const id = /^([\da-f-]{36}) saved$/u.exec(line)?.[1];
+    assert.ok(id !== undefined, 'Unexpected line without a broker: ' + line);
+    if (saved.push(id) === 2) offline.kill('SIGKILL');
+  }
+  assert.deepEqual(await killed, [null, 'SIGKILL']);
+
+  const online = start(process.env);
+  const stopped = once(online, 'exit');
+  const expectedIds = new Set(saved);
+  let own = false;
+  let stopping = false;
+  for await (const line of createInterface({ input: online.stdout })) {
+    const [, id = '', kind] = /^([\da-f-]{36}) (saved|accepted)$/u.exec(line) ?? [];
+    assert.ok(kind !== undefined, 'Unexpected line with a broker: ' + line);
+    if (kind === 'saved') continue;
+    if (!expectedIds.delete(id) && !saved.includes(id)) own = true;
+    if (stopping || !own || expectedIds.size > 0) continue;
+    stopping = true;
+    online.kill('SIGINT');
+  }
+  assert.deepEqual(await stopped, [0, null]);
+  assert.ok(stopping);
+  rmSync(directory, { recursive: true });
+  console.log(`outbox.mjs passed, ${saved.length} readings of the killed process and its own arrived`);
 }
 
 const result = await build({
