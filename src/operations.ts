@@ -72,6 +72,15 @@ export class Operations {
     );
   }
 
+  /** A publication may own both its completion and the deadline that ends with it. */
+  publicationDeadline(): () => void {
+    if (this.stopped) throw this.stopped;
+    const operation = this.begin('outbound-publish', undefined);
+    return () => {
+      this.end(operation);
+    };
+  }
+
   private begin(owner: DeadlineOwner, reject: Operation['reject']): Operation {
     const { last } = this;
     const expiry = performance.now() + this.timeoutMs;
