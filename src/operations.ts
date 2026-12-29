@@ -5,10 +5,10 @@ interface Operation {
   readonly owner: DeadlineOwner;
   /** When the operation times out. Infinity once its time passed and `expired` let it continue. */
   expiry: number;
-  readonly reject: (reason: unknown) => void;
+  /** Absent when the session settles the operation by itself. */
+  readonly reject: ((reason: unknown) => void) | undefined;
   previous: Operation | undefined;
   next: Operation | undefined;
-  settled: boolean;
 }
 
 interface IdleTimer {
@@ -36,30 +36,14 @@ export class Operations {
   run<Result>(start: () => Promise<Result>, owner: DeadlineOwner = 'operation'): Promise<Result> {
     if (this.stopped) return Promise.reject(this.stopped);
     const { promise, resolve, reject } = Promise.withResolvers<Result>();
-    const { last } = this;
-    const expiry = performance.now() + this.timeoutMs;
-    const operation: Operation = { owner, expiry, reject, previous: last, next: undefined, settled: false };
-    this.watch();
-    if (last === undefined) this.first = operation;
-    else last.next = operation;
-    this.last = operation;
-    const settle = (): void => {
-      if (operation.settled) return;
-      operation.settled = true;
-      const { previous, next } = operation;
-      if (previous === undefined) this.first = next;
-      else previous.next = next;
-      if (next === undefined) this.last = previous;
-      else next.previous = previous;
-      if (this.first === undefined) this.rest();
-    };
+    const operation = this.begin(owner, reject);
     const failed = (reason: unknown): void => {
-      settle();
+      this.end(operation);
       reject(reason);
     };
     try {
       start().then((result) => {
-        settle();
+        this.end(operation);
         resolve(result);
       }, failed);
     } catch (reason) {
@@ -68,15 +52,55 @@ export class Operations {
     return promise;
   }
 
+  /**
+   * Like `run`, for an operation whose own promise settles once the session has ended. Nothing here has to reject it, so
+   * it needs no second promise. `start` returns a rejected promise when it fails and does not throw.
+   */
+  // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every QoS 1 and QoS 2 message. docs/measurements.md#fewer-objects-per-publish records the cost.
+  time<Result>(start: () => Promise<Result>, owner: DeadlineOwner): Promise<Result> {
+    if (this.stopped) return Promise.reject(this.stopped);
+    const operation = this.begin(owner, undefined);
+    return start().then(
+      (result) => {
+        this.end(operation);
+        return result;
+      },
+      (reason: unknown) => {
+        this.end(operation);
+        throw reason;
+      },
+    );
+  }
+
+  private begin(owner: DeadlineOwner, reject: Operation['reject']): Operation {
+    const { last } = this;
+    const expiry = performance.now() + this.timeoutMs;
+    const operation: Operation = { owner, expiry, reject, previous: last, next: undefined };
+    this.watch();
+    if (last === undefined) this.first = operation;
+    else last.next = operation;
+    this.last = operation;
+    return operation;
+  }
+
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. This method writes `operation`. A closure over it would cost every QoS 1 and QoS 2 message another object.
+  private end(operation: Operation): void {
+    // `retire` dropped the list.
+    if (this.stopped) return;
+    const { previous, next } = operation;
+    if (previous === undefined) this.first = next;
+    else previous.next = next;
+    if (next === undefined) this.last = previous;
+    else next.previous = previous;
+    if (this.first === undefined) this.rest();
+  }
+
   retire(reason: Readonly<Error>): void {
     if (this.stopped) return;
     this.stopped = reason;
     clearTimeout(this.timer.handle);
     this.timer = {};
-    for (let operation = this.first; operation !== undefined; operation = operation.next) {
-      operation.settled = true;
-      operation.reject(reason);
-    }
+    for (let operation = this.first; operation !== undefined; operation = operation.next) operation.reject?.(reason);
     this.first = undefined;
     this.last = undefined;
   }

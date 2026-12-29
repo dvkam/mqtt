@@ -32,7 +32,7 @@ interface Exchange<Item> {
   readonly resent: boolean;
   /** Settle the acknowledgment the exchange waits for: PUBACK at QoS 1, and PUBREC and then PUBCOMP at QoS 2. */
   acknowledge: (code: number) => void;
-  rejectAck: (reason: Readonly<Error>) => void;
+  rejectAck: (reason: unknown) => void;
   /** The PUBACK reason code at QoS 1 and the PUBREC reason code at QoS 2. */
   acknowledgmentCode: number | undefined;
   details: Details | undefined;
@@ -483,6 +483,8 @@ export class OutboundQosOne<Item> {
         await exchange.releasing;
         this.report(exchange, code);
       } catch (reason) {
+        // A PUBREC can arrive although the PUBLISH was not written. The PUBREL it started then still waits for a PUBCOMP.
+        exchange.rejectAck(reason);
         publication.reject(reason);
       } finally {
         this.finish(exchange);

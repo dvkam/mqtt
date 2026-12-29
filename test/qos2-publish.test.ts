@@ -384,6 +384,46 @@ test('disconnect() drains a QoS 2 exchange through PUBREL and PUBCOMP before DIS
   expect(sent()).toEqual(['publish a qos 2 id 1', 'pubrel 1', 'disconnect']);
 });
 
+test.each(['PUBACK', 'PUBREC', 'PUBCOMP'] as const)(
+  'after disconnect() a publication that waits for its %s outlasts the operation deadline',
+  async (awaited) => {
+    vi.useFakeTimers();
+    const { session, connection, sent } = await publisher({}, { timeoutMs: 50 });
+    const publishing = session.publish('a', 'one', awaited === 'PUBACK' ? qosOne : qosTwo);
+    await settle();
+    if (awaited === 'PUBCOMP') connection.deliver(pubrec(1));
+    await settle();
+    const closing = session.disconnect({ drainTimeoutMs: 1000 });
+    await vi.advanceTimersByTimeAsync(200);
+    if (awaited === 'PUBACK') connection.deliver({ cmd: 'puback', messageId: 1, reasonCode: 0 });
+    else if (awaited === 'PUBREC') connection.deliver(pubrec(1));
+    await settle();
+    if (awaited !== 'PUBACK') connection.deliver(pubcomp(1));
+    await expect(publishing).resolves.toEqual({ reasonCode: 0 });
+    await closing;
+    expect(sent().at(-1)).toBe('disconnect');
+    expect(vi.getTimerCount()).toBe(0);
+  },
+);
+
+test('a PUBREC for a PUBLISH that the write budget refused does not end the session at the deadline of its PUBREL', async () => {
+  vi.useFakeTimers();
+  let buffered = 0;
+  const { session, connection, sent } = await publisher(
+    { buffered: () => buffered },
+    { maxBufferedBytes: 96, reservedControlBytes: 24, timeoutMs: 50 },
+  );
+  buffered = 72;
+  const publishing = session.publish('a', '1', qosTwo).catch((error: unknown) => error);
+  connection.deliver(pubrec(1));
+  await expect(publishing).resolves.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+  buffered = 0;
+  await vi.advanceTimersByTimeAsync(200);
+  await session.publish('b', 'still connected');
+  await session.disconnect();
+  expect(sent().at(-1)).toBe('disconnect');
+});
+
 test('a drain deadline rejects a QoS 2 publication without PUBCOMP, and nothing follows DISCONNECT', async () => {
   vi.useFakeTimers();
   const { session, connection, sent } = await publisher({}, { timeoutMs: 1000 });

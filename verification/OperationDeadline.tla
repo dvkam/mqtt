@@ -2,10 +2,10 @@
 \* Rule: One timer covers every pending operation. Each operation keeps its own deadline. The session retires at the
 \* first deadline that governs its operation. Once disconnect() started, a publication may pass its deadline, and the
 \* timer still covers the operations after it.
-\* Source: src/operations.ts (Operations, run, retire, watch, rest, arm, wake)
+\* Source: src/operations.ts (Operations, run, time, begin, end, retire, watch, rest, arm, wake)
 \* Source: src/portable.ts (operationExpired)
 \* Tests: test/operations.test.ts, test/operation-timeout.test.ts
-\* Mapping: Start is run. Finish is an operation settling, which leaves the timer as it is. Close is disconnect().
+\* Mapping: Start is run or time. Finish is end, which leaves the timer as it is. Close is disconnect().
 \* Tick is the clock, which cannot pass a due timer. Wake is wake, which marks the operations that may take longer and
 \* arms the timer for the earliest other one, or retires the session.
 \* Not modeled: Timer ref and unref, clock granularity, a clock that jumps past several deadlines, and the QoS 0 write

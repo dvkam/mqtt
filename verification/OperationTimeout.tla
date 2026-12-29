@@ -2,9 +2,10 @@
 \* Rule: An operation timeout retires the session in the timer callback, rejects every pending operation, requests
 \* one forced close, and stays the cause.
 \* Source: src/portable.ts (operationExpired, abort, fail, forcedClose)
-\* Source: src/operations.ts (Operations, run, wake, retire)
+\* Source: src/operations.ts (Operations, run, time, wake, retire)
 \* Tests: test/operation-timeout.test.ts
-\* Mapping: Expire is wake calling abort, whose fail records the failure and has retire reject every operation.
+\* Mapping: Expire is wake calling abort, whose fail records the failure and has retire reject every operation. The
+\* outbound QoS 1 and QoS 2 exchanges use time and reject through OutboundQosOne.retire in the same call.
 \* Admit is a publish, subscribe or ping after the timeout, which throws the failure. Cleanup is a later abort,
 \* which reuses forcedClose. LateFailure is a later fail, which the failure guard ignores.
 \* Not modeled: Clocks and the deadline owners that leave shutdown to disconnect(), which OperationDeadline covers, and
