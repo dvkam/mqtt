@@ -100,7 +100,9 @@ export class OutboundQosOne<Item> {
   // Whether queued publications wait for `releaseQueued`, because resends are not all written yet.
   private holding = false;
   private readonly active = new Map<number, Exchange<Item>>();
-  private readonly quota: number;
+  private quota: number;
+  private savedQuota?: number;
+
   private readonly identifiers: Pick<PacketIdentifiers, 'reserve'>;
   private readonly transmit: Transmit<Item>;
   private readonly dispatched: ((outgoing: Item, messageId: number) => void) | undefined;
@@ -202,7 +204,12 @@ export class OutboundQosOne<Item> {
    * (MQTT 5 section 4.9). Its exchange still takes a slot from the PUBLISH packets that follow until its PUBCOMP. Queued
    * publications stay queued, and so cancelable, until `releaseQueued`.
    */
-  resume(entries: readonly Resumed<Item>[], retransmit: Transmit<Item>): void {
+  resume(entries: readonly Resumed<Item>[], retransmit: Transmit<Item>, limit?: number): void {
+    // Limit the entire ordered replay while a smaller outbox window drains. A later direct publication cannot pass it.
+    if (limit !== undefined && limit < this.quota) {
+      this.savedQuota = this.quota;
+      this.quota = limit;
+    }
     this.retransmit = retransmit;
     this.holding = true;
     for (const [outgoing, identifier, phase, releaseBudget = ignore] of entries) {
@@ -215,6 +222,7 @@ export class OutboundQosOne<Item> {
 
   /** Dispatch the queued publications that `resume` held back. */
   releaseQueued(): void {
+    this.quota = this.savedQuota ?? this.quota;
     this.holding = false;
     this.drain();
   }

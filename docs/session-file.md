@@ -45,6 +45,8 @@ If you decide to discard the broker's session and its queued messages, make **on
 
 For [automatic reconnects](reconnect.md#resuming-the-session), pass the file in the factory options and set `resume: true` in the reconnect options. The client uses that file across attempts, and until it stops no other client can connect with it, also between two attempts. Your `create` function has to pass on the `sessionState` of the options it gets, because the file recognizes the client by it. After the first successful connection, later attempts send Clean Start false, including when you requested an initial reset. Call `await client.disconnect()` before leaving the scope of the file.
 
+Use an [outbox](outbox.md#connect-the-sender) if the file must also hold offline publications and retry them after loss of the broker session. The two file layouts use different openers.
+
 ## What survives
 
 The file keeps outstanding QoS 1 and QoS 2 publications, their order, tags, Packet Identifiers and acknowledgment phase. It records the identifiers of incoming QoS 2 deliveries that await PUBREL and the highest QoS the broker may deliver. Supply `onMessage` or the [subscription handlers](subscription-handlers.md#after-a-process-restart) again before connecting. Subscription callbacks, unresolved promises, QoS 0 messages and publications still in the local queue live only in the process.

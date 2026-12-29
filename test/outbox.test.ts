@@ -6,9 +6,14 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
-import { openOutbox, OutboxSettledError, type OutboxResult } from '../src/outbox.js';
+import { openOutbox, OutboxSettledError, type OutboxResult, type Outbox } from '../src/outbox.js';
 import { createTransportClient } from '../src/portableClient.js';
-import { exchangeBroker } from './experiments/exchange-broker.js';
+import { createReconnectingClient, type ReconnectEvent, type ReconnectingClient } from '../src/reconnect.js';
+import { respond } from '../src/request.js';
+import type { ByteClientOptions } from '../src/transportCore.js';
+import { encodePacket } from '../src/codec.js';
+import { setTimeout as delay } from 'node:timers/promises';
+import { acknowledge, exchangeBroker } from './experiments/exchange-broker.js';
 import { openSessionFile } from '../src/sessionFileEntry.js';
 
 const directories: string[] = [];
@@ -222,9 +227,9 @@ test('opening checks counters and reading a damaged template fails closed', asyn
   await expect(openOutbox(path, discard)).rejects.toMatchObject(corrupt);
 });
 
-function crash(path: string, cut: string): void {
+function crash(path: string, cut: string, dispatch = false): void {
   const loader = new URL('./experiments/session-file-loader.ts', import.meta.url);
-  const writer = new URL('./experiments/outbox-writer.ts', import.meta.url);
+  const writer = new URL(dispatch ? './experiments/outbox-dispatch-writer.ts' : './experiments/outbox-writer.ts', import.meta.url);
   const child = spawnSync(process.execPath, [fileURLToPath(writer), path], {
     encoding: 'utf8',
     timeout: 10_000,
@@ -389,20 +394,6 @@ test.each(['before-2', 'after-2'])('reopening after %s of an expiry reports exac
   await expect.poll(() => box.stats().results).toBe(0);
 });
 
-test('the offline preview cannot attach a sender or start a transport', async () => {
-  await using box = await openOutbox(await location(), discard);
-  const peer = exchangeBroker();
-  const client = createTransportClient(peer.transport, {
-    sessionState: box,
-    clientId: 'offline',
-    cleanStart: false,
-    sessionExpiryInterval: 60,
-  });
-  await expect(client.connect()).rejects.toThrow(/outbox dispatch/);
-  expect(peer.connections).toHaveLength(0);
-  expect(box.stats().sender).toBe('detached');
-});
-
 test('one commit can make more than two pages available and each fulfillment collects one complete page', async () => {
   const ids = Array.from({ length: 130 }, (_, i) => String(i));
   const pages: string[][] = [];
@@ -440,4 +431,699 @@ test('retry preserves every member of a rejected page even if the callback chang
   expect(box.stats()).toMatchObject({ results: 3, reporting: { ids: ['a', 'b'] } });
   await expect.poll(() => box.stats().results, { timeout: 4000 }).toBe(0);
   expect(pages).toEqual([['a', 'b'], ['a', 'b'], ['later']]);
+});
+const settings = { clientId: 'gateway', sessionExpiryInterval: 60 };
+
+test('a session sends committed offline work and reports the broker answer after a terminal commit', async () => {
+  const results: OutboxResult[] = [];
+  await using box = await openOutbox(await location(), {
+    onResults(page) {
+      results.push(...page);
+    },
+  });
+  const receipt = await box.add('readings/7', 'value', {
+    id: 'r7',
+    messageExpiryInterval: 60,
+    userProperties: [
+      ['x', '1'],
+      ['x', '2'],
+    ],
+  });
+  const peer = exchangeBroker({ answer: acknowledge, immediate: true });
+  const session = await createTransportClient(peer.transport, { ...settings, sessionState: box }).connect();
+  try {
+    await expect.poll(() => results).toMatchObject([{ ...receipt, kind: 'accepted', reasonCode: 0, priorDeliveryPossible: false }]);
+    expect(peer.sent(0)).toEqual(['publish readings/7 qos 1 id 1']);
+    await expect.poll(() => box.stats().results).toBe(0);
+    expect(box.stats()).toMatchObject({ queued: 0, linked: 0, sender: 'ready', bytes: 0 });
+    await expect(box.close()).rejects.toMatchObject(invalid);
+    await box.add('readings/8', 'next', { id: 'r8' });
+    await expect.poll(() => results.map((r) => r.id)).toEqual(['r7', 'r8']);
+  } finally {
+    await session.disconnect();
+  }
+  expect(box.stats().sender).toBe('detached');
+});
+
+test.each([true, false])(
+  'a restart restores the MQTT send order with smaller credit and Session Present %s',
+  async (sessionPresent) => {
+    const path = await location();
+    const first = await openOutbox(path, { ...discard, maxInFlight: 2 });
+    const peer = exchangeBroker();
+    await Promise.all(['a', 'b', 'c'].map(async (id) => first.add('t/' + id, id, { id })));
+    const start = await createTransportClient(peer.transport, { ...settings, sessionState: first }).connect();
+    try {
+      await expect.poll(() => peer.sent(0)).toEqual(['publish t/a qos 1 id 1', 'publish t/b qos 1 id 2']);
+      expect(first.stats()).toMatchObject({ queued: 1, linked: 2 });
+      expect(await first.lookup('a')).toMatchObject({ kind: 'linked', messageId: 1 });
+      expect(first.inFlight.map((item) => item.outboxId)).toEqual(['a', 'b']);
+    } finally {
+      await start.disconnect({ drain: false });
+      await first.close();
+    }
+    {
+      using db = new DatabaseSync(path);
+      expect(db.prepare('SELECT kind,packet,topic,boxSeq FROM outgoing ORDER BY sequence').all()).toEqual(
+        [1, 2].map((boxSeq) => ({ kind: 'box', packet: null, topic: null, boxSeq })),
+      );
+    }
+    const results: OutboxResult[] = [];
+    await using box = await openOutbox(path, {
+      maxInFlight: 1,
+      onResults(page) {
+        results.push(...page);
+      },
+    });
+    const after = exchangeBroker({ connack: () => ({ sessionPresent, receiveMaximum: 1 }) });
+    const current = await createTransportClient(after.transport, { ...settings, sessionState: box }).connect();
+    try {
+      const sent: string[] = [];
+      for (const [index, id] of ['a', 'b', 'c'].entries()) {
+        const messageId = sessionPresent && index === 2 ? 1 : index + 1;
+        sent.push('publish t/' + id + ' qos 1 id ' + String(messageId) + (sessionPresent && index < 2 ? ' dup' : ''));
+        await expect.poll(() => after.sent(0)).toEqual(sent);
+        after.connection(0).deliver({ cmd: 'puback', messageId, reasonCode: index === 0 ? 16 : index === 1 ? 151 : 0 });
+      }
+      await expect
+        .poll(() => results.map(({ kind, id, priorDeliveryPossible }) => [kind, id, priorDeliveryPossible]))
+        .toEqual([
+          ['accepted', 'a', true],
+          ['refused', 'b', true],
+          ['accepted', 'c', false],
+        ]);
+      expect(results).toMatchObject([{ reasonCode: 16 }, { reasonCode: 151 }, { reasonCode: 0 }]);
+      await expect.poll(() => box.stats().bytes).toBe(0);
+    } finally {
+      await current.disconnect({ drain: false });
+    }
+  },
+);
+
+test('a resumed outbox shares credit and acknowledgment reporting with direct QoS 1 and QoS 2', async () => {
+  const path = await location();
+  const first = await openOutbox(path, discard);
+  await first.add('saved', 'v', { id: 'key' });
+  const peer = exchangeBroker({
+    answer: (packet) => (packet.cmd === 'publish' && packet.qos === 2 ? acknowledge(packet) : undefined),
+  });
+  const session = await createTransportClient(peer.transport, { ...settings, sessionState: first }).connect();
+  try {
+    await expect.poll(() => peer.sent(0)).toEqual(['publish saved qos 1 id 1']);
+    void session.publish('direct', 'd', { qos: 1, tag: 'key' }).catch(() => {});
+    void session.publish('other', 'e', { qos: 2, tag: 'other' }).catch(() => {});
+    await expect
+      .poll(() => peer.sent(0))
+      .toEqual(['publish saved qos 1 id 1', 'publish direct qos 1 id 2', 'publish other qos 2 id 3', 'pubrel 3']);
+  } finally {
+    await session.disconnect({ drain: false });
+    await first.close();
+  }
+  await using box = await openOutbox(path, discard);
+  const after = exchangeBroker({ connack: () => ({ sessionPresent: true, receiveMaximum: 1 }), answer: acknowledge });
+  const events: ReconnectEvent[] = [];
+  const client = createReconnectingClient(
+    (options: FileOptions) => createTransportClient(after.transport, options),
+    { ...settings, sessionState: box },
+    {
+      resume: true,
+      onReconnect(event) {
+        events.push(event);
+      },
+    },
+  );
+  try {
+    await client.session();
+    await expect.poll(() => box.inFlight.length).toBe(0);
+    expect(after.sent(0)).toEqual(['pubrel 3', 'publish saved qos 1 id 1 dup', 'publish direct qos 1 id 2 dup']);
+    expect(events.filter(({ kind }) => kind === 'puback')).toEqual([
+      { kind: 'puback', messageId: 1, topic: 'saved', outboxId: 'key', reasonCode: 0 },
+      { kind: 'puback', messageId: 2, topic: 'direct', tag: 'key', reasonCode: 0 },
+    ]);
+    expect(events).toContainEqual({ kind: 'pubcomp', messageId: 3, topic: 'other', tag: 'other', reasonCode: 0 });
+  } finally {
+    await client.disconnect();
+  }
+});
+
+test('a smaller packet limit on resume cannot settle or replace a linked exchange', async () => {
+  const path = await location();
+  const first = await openOutbox(path, discard);
+  await first.add('saved', new Uint8Array(300), { id: 'key' });
+  const peer = exchangeBroker();
+  const session = await createTransportClient(peer.transport, { ...settings, sessionState: first }).connect();
+  await expect.poll(() => peer.sent(0)).toEqual(['publish saved qos 1 id 1']);
+  await session.disconnect({ drain: false });
+  await first.close();
+  {
+    await using box = await openOutbox(path, discard);
+    const after = exchangeBroker({ connack: () => ({ sessionPresent: true, maximumPacketSize: 100 }) });
+    await expect(createTransportClient(after.transport, { ...settings, sessionState: box }).connect()).rejects.toMatchObject({
+      code: 'ERR_MQTT_SESSION_CONFLICT',
+    });
+    expect(after.sent(0)).not.toContain('publish saved qos 1 id 1 dup');
+    expect(await box.lookup('key')).toMatchObject({ kind: 'linked', messageId: 1 });
+  }
+  {
+    using db = new DatabaseSync(path);
+    db.exec('UPDATE outgoing SET checksum=checksum+1');
+  }
+  await expect(openOutbox(path, discard)).rejects.toMatchObject(corrupt);
+});
+
+test.each([true, false])(
+  'the worker reports a permanent local or broker limit without making a link, QoS 1 available %s',
+  async (allowed) => {
+    const results: OutboxResult[] = [];
+    await using box = await openOutbox(await location(), {
+      onResults(page) {
+        results.push(...page);
+      },
+    });
+    await box.add('saved', new Uint8Array(300), { id: 'key' });
+    const peer = exchangeBroker({ connack: () => (allowed ? {} : { maximumQoS: 0 }) });
+    const session = await createTransportClient(peer.transport, {
+      ...settings,
+      sessionState: box,
+      maxPendingPublishBytes: 100,
+    }).connect();
+    try {
+      await expect.poll(() => results).toMatchObject([{ kind: 'unsendable', reason: allowed ? 'local-limit' : 'maximum-qos' }]);
+      expect(peer.sent(0)).toEqual([]);
+    } finally {
+      await session.disconnect();
+    }
+  },
+);
+
+test('a broker limit rejects only work that can never fit the connection', async () => {
+  const results: OutboxResult[] = [];
+  await using box = await openOutbox(await location(), {
+    onResults(page) {
+      results.push(...page);
+    },
+  });
+  await box.add('t', new Uint8Array(300), { id: 'large' });
+  await box.add('t', 'v', { id: 'small' });
+  const peer = exchangeBroker({ connack: () => ({ maximumPacketSize: 100 }), answer: acknowledge });
+  const session = await createTransportClient(peer.transport, { ...settings, sessionState: box }).connect();
+  try {
+    await expect
+      .poll(() => results)
+      .toMatchObject([
+        { id: 'large', kind: 'unsendable', reason: 'packet-size' },
+        { id: 'small', kind: 'accepted' },
+      ]);
+    expect(peer.sent(0)).toEqual(['publish t qos 1 id 1']);
+  } finally {
+    await session.disconnect({ drain: false });
+  }
+});
+
+type FileOptions = Readonly<Pick<ByteClientOptions, 'clientId' | 'sessionState' | 'sessionExpiryInterval' | 'cleanStart'>>;
+
+test('a reconnecting sender waits for subscription restoration and rejects a second lease', async () => {
+  await using box = await openOutbox(await location(), discard);
+  await box.add('reading', 'v', { id: 'a' });
+  const peer = exchangeBroker({ withholdSuback: () => true, answer: acknowledge });
+  const client = createReconnectingClient(
+    (options: FileOptions) => createTransportClient(peer.transport, options),
+    { ...settings, sessionState: box },
+    { resume: true, subscriptions: [{ topic: 'cmd' }] },
+  );
+  try {
+    await expect.poll(() => peer.sent(0)).toEqual(['subscribe']);
+    await expect(createTransportClient(peer.transport, { ...settings, sessionState: box }).connect()).rejects.toMatchObject(
+      invalid,
+    );
+    await expect(box.close()).rejects.toMatchObject(invalid);
+    expect(peer.connections).toHaveLength(1);
+    expect(box.stats().sender).toBe('connecting');
+    peer.connection(0).deliverBytes([...encodePacket({ cmd: 'suback', messageId: 1, granted: [0] })]);
+    await client.session();
+    await expect.poll(() => peer.sent(0)).toEqual(['subscribe', 'publish reading qos 1 id 2']);
+    await expect.poll(() => box.stats().bytes).toBe(0);
+  } finally {
+    await client.disconnect();
+  }
+});
+
+test.each(['currentSession', 'respond'])('%s can reply before SUBACK while the outbox waits', async (method) => {
+  const results: OutboxResult[] = [];
+  await using box = await openOutbox(await location(), {
+    onResults(page) {
+      results.push(...page);
+    },
+  });
+  await box.add('reading', 'v', { id: 'a' });
+  const peer = exchangeBroker({ withholdSuback: () => true, answer: acknowledge });
+  const client: ReconnectingClient = createReconnectingClient(
+    (options: FileOptions) => createTransportClient(peer.transport, options),
+    { ...settings, sessionState: box },
+    {
+      resume: true,
+      subscriptions: [
+        {
+          topic: 'cmd',
+          qos: 1,
+          onMessage:
+            method === 'respond'
+              ? respond(
+                  () => client,
+                  () => 'ok',
+                  {
+                    allow: (topic) => topic === 'reply',
+                    onReplyError(error) {
+                      throw error;
+                    },
+                  },
+                )
+              : async () => {
+                  const session = await client.currentSession();
+                  await session.publish('reply', 'ok', { qos: 1 });
+                },
+        },
+      ],
+    },
+  );
+  try {
+    await expect.poll(() => peer.sent(0)).toEqual(['subscribe']);
+    const wire = peer.connection(0);
+    const subscription = wire.packets.find((packet) => packet.cmd === 'subscribe');
+    assert(subscription?.subscriptionIdentifier !== undefined);
+    wire.deliverBytes([
+      ...encodePacket({
+        cmd: 'publish',
+        topic: 'cmd',
+        payload: Uint8Array.of(1),
+        messageId: 9,
+        qos: 1,
+        subscriptionIdentifiers: [subscription.subscriptionIdentifier],
+        responseTopic: 'reply',
+        correlationData: Uint8Array.of(7),
+      }),
+    ]);
+    const early = ['subscribe', 'publish reply qos 1 id 2', 'puback 9'];
+    await expect.poll(() => peer.sent(0)).toEqual(early);
+    const reply = wire.packets.find((packet) => packet.cmd === 'publish');
+    expect(reply?.correlationData).toEqual(method === 'respond' ? Uint8Array.of(7) : undefined);
+    expect(box.stats()).toMatchObject({ sender: 'connecting', queued: 1, linked: 0 });
+    expect(results).toEqual([]);
+    wire.deliverBytes([...encodePacket({ cmd: 'suback', messageId: 1, granted: [1] })]);
+    await client.session();
+    await expect.poll(() => results).toMatchObject([{ id: 'a', kind: 'accepted' }]);
+    expect(peer.sent(0)).toEqual([...early, 'publish reading qos 1 id 3']);
+  } finally {
+    await client.disconnect();
+  }
+});
+
+test('a factory that substitutes its own state never gets an outbox handoff', async () => {
+  await using box = await openOutbox(await location(), discard);
+  await box.add('t', 'v');
+  const peer = exchangeBroker({ answer: acknowledge });
+  const client = createReconnectingClient(
+    (_options: FileOptions) => createTransportClient(peer.transport, settings),
+    { ...settings, sessionState: box },
+    { resume: true },
+  );
+  try {
+    const session = await client.session();
+    await session.ping();
+    expect(peer.sent(0)).toEqual(['pingreq']);
+    expect(box.stats()).toMatchObject({ queued: 1, sender: 'waiting' });
+  } finally {
+    await client.disconnect();
+  }
+});
+
+test('an accepted ACK is durable even before the native write returns', async () => {
+  const results: OutboxResult[] = [];
+  await using box = await openOutbox(await location(), {
+    onResults(page) {
+      results.push(...page);
+    },
+  });
+  const peer = exchangeBroker({ immediate: true, answer: acknowledge, hold: ({ cmd }) => cmd === 'publish' });
+  const session = await createTransportClient(peer.transport, { ...settings, sessionState: box }).connect();
+  try {
+    await box.add('t', 'v', { id: 'a' });
+    await expect.poll(() => results).toMatchObject([{ id: 'a', kind: 'accepted' }]);
+    expect(box.inFlight).toHaveLength(0);
+    expect(session.status().publishing.pending).toBe(1);
+  } finally {
+    peer.releaseWrites();
+    await session.disconnect();
+  }
+});
+
+test('a reset keeps the device identity and drops only direct exchanges even when their tag matches an outbox ID', async () => {
+  const path = await location();
+  const first = await openOutbox(path, discard);
+  await first.add('t', 'v', { id: 'row' });
+  const peer = exchangeBroker();
+  const session = await createTransportClient(peer.transport, { ...settings, sessionState: first }).connect();
+  await expect.poll(() => peer.sent(0).length).toBe(1);
+  const direct = session.publish('d', 'direct', { qos: 1, tag: 'row' }).catch(() => {});
+  await expect.poll(() => peer.sent(0).length).toBe(2);
+  await session.disconnect({ drain: false });
+  await direct;
+  const events: ReconnectEvent[] = [];
+  const client = createReconnectingClient(
+    () => {
+      throw new Error('No transport');
+    },
+    { ...settings, sessionState: first },
+    {
+      resume: true,
+      onReconnect: (event) => {
+        events.push(event);
+      },
+    },
+  );
+  client.resetSession();
+  await expect(client.session()).rejects.toThrow('No transport');
+  await client.disconnect();
+  await first.close();
+  expect(events).toMatchObject([{ kind: 'stopped', dropped: [{ topic: 'd', tag: 'row' }] }]);
+  const results: OutboxResult[] = [];
+  await using box = await openOutbox(path, {
+    onResults(page) {
+      results.push(...page);
+    },
+  });
+  expect(box.clientId).toBeUndefined();
+  expect(await box.lookup('row')).toMatchObject({ kind: 'queued' });
+  const after = exchangeBroker({ answer: acknowledge });
+  await expect(
+    createTransportClient(after.transport, { ...settings, sessionState: box, clientId: 'other' }).connect(),
+  ).rejects.toMatchObject(invalid);
+  expect(after.connections).toHaveLength(0);
+  const current = await createTransportClient(after.transport, { ...settings, sessionState: box }).connect();
+  try {
+    await expect.poll(() => results).toMatchObject([{ kind: 'accepted', priorDeliveryPossible: true }]);
+  } finally {
+    await current.disconnect();
+  }
+});
+
+test.each([true, false])('a linked deadline only prevents a fresh attempt, Session Present %s', async (sessionPresent) => {
+  const path = await location();
+  const first = await openOutbox(path, discard);
+  const peer = exchangeBroker();
+  const session = await createTransportClient(peer.transport, { ...settings, sessionState: first }).connect();
+  const receipt = await first.add('t', 'v', { id: 'a', messageExpiryInterval: 2 });
+  await expect.poll(() => peer.sent(0)).toEqual(['publish t qos 1 id 1']);
+  await session.disconnect({ drain: false });
+  await first.close();
+  assert.ok(receipt.expiresAt !== undefined);
+  await delay(Math.max(0, receipt.expiresAt - Date.now() - 950));
+  const results: OutboxResult[] = [];
+  await using box = await openOutbox(path, {
+    onResults(page) {
+      results.push(...page);
+    },
+  });
+  expect(box.stats()).toMatchObject({ linked: 1, queued: 0 });
+  const after = exchangeBroker({ connack: () => ({ sessionPresent }), answer: acknowledge });
+  const current = await createTransportClient(after.transport, { ...settings, sessionState: box }).connect();
+  try {
+    await expect
+      .poll(() => results)
+      .toMatchObject([{ kind: sessionPresent ? 'accepted' : 'expired', priorDeliveryPossible: true }]);
+    expect(after.sent(0)).toEqual(sessionPresent ? ['publish t qos 1 id 1 dup'] : []);
+    const packets = after.connection(0).packets.filter((packet) => packet.cmd === 'publish');
+    expect(packets.map((packet) => packet.messageExpiryInterval)).toEqual(sessionPresent ? [1] : []);
+  } finally {
+    await current.disconnect({ drain: false });
+  }
+});
+
+test('waiting for native space preserves the deadline at submission and cannot let a later message pass', async () => {
+  let reads = 0;
+  let holding = false;
+  let drained: (() => void) | undefined;
+  const peer = exchangeBroker({
+    answer: acknowledge,
+    buffered: () => (holding && ++reads > 2 ? 256 : 0),
+    onDrain(wake) {
+      drained = wake;
+      return () => {
+        drained = undefined;
+      };
+    },
+  });
+  const results: OutboxResult[] = [];
+  await using box = await openOutbox(await location(), {
+    onResults(page) {
+      results.push(...page);
+    },
+  });
+  const session = await createTransportClient(peer.transport, { ...settings, sessionState: box, maxBufferedBytes: 256 }).connect();
+  try {
+    holding = true;
+    const [first] = await Promise.all([box.add('a', '1', { id: 'a', messageExpiryInterval: 2 }), box.add('b', '2', { id: 'b' })]);
+    assert.ok(first.expiresAt !== undefined);
+    await expect.poll(() => box.stats().linked).toBe(2);
+    await expect.poll(() => typeof drained).toBe('function');
+    expect(peer.sent(0)).toEqual([]);
+    await delay(Math.max(0, first.expiresAt - Date.now() - 950));
+    holding = false;
+    drained?.();
+    await expect
+      .poll(() => results)
+      .toMatchObject([
+        { id: 'a', kind: 'expired' },
+        { id: 'b', kind: 'accepted' },
+      ]);
+    expect(peer.sent(0)).toEqual(['publish b qos 1 id 2']);
+    await session.ping();
+  } finally {
+    holding = false;
+    drained?.();
+    await session.disconnect({ drain: false });
+  }
+});
+
+test('an immediate ACK is authoritative when the native write later fails', async () => {
+  const results: OutboxResult[] = [];
+  const path = await location();
+  const box = await openOutbox(path, {
+    onResults(page) {
+      results.push(...page);
+    },
+  });
+  const peer = exchangeBroker({
+    immediate: true,
+    answer: acknowledge,
+    fail: ({ cmd }) => (cmd === 'publish' ? new Error('lost write') : undefined),
+  });
+  const session = await createTransportClient(peer.transport, { ...settings, sessionState: box }).connect();
+  try {
+    await box.add('reading', 'value', { id: 'r' });
+    await expect.poll(() => results).toMatchObject([{ id: 'r', kind: 'accepted' }]);
+    await expect.poll(() => box.stats().bytes).toBe(0);
+  } finally {
+    await session.disconnect().catch(() => {});
+    await box.close();
+  }
+  await using reopened = await openOutbox(path, discard);
+  expect(reopened.inFlight).toHaveLength(0);
+  expect(reopened.stats().bytes).toBe(0);
+});
+
+test('an offline backlog uses both shared admission and broker credit without starving direct work', async () => {
+  const peer = exchangeBroker({ connack: () => ({ receiveMaximum: 2 }) });
+  await using box = await openOutbox(await location(), { ...discard, maxPendingAdds: 80 });
+  await Promise.all(Array.from({ length: 80 }, async (_, index) => box.add('readings/' + String(index), 'v')));
+  const session = await createTransportClient(peer.transport, {
+    ...settings,
+    sessionState: box,
+    maxPendingPublishes: 2,
+    maxWaitingPublishes: 1,
+  }).connect();
+  try {
+    await expect.poll(() => peer.sent(0).length).toBe(2);
+    await expect.poll(() => session.status().publishing.waiting).toBe(1);
+    expect(session.status().publishing.pending).toBe(2);
+    expect(box.stats()).toMatchObject({ queued: 78, linked: 2 });
+    await session.ping();
+    expect(peer.sent(0).at(-1)).toBe('pingreq');
+    peer.connection(0).deliver({ cmd: 'puback', messageId: 1, reasonCode: 0 });
+    await expect.poll(() => peer.sent(0).at(-1)).toBe('publish readings/2 qos 1 id 3');
+    expect(box.stats()).toMatchObject({ queued: 77, linked: 2 });
+  } finally {
+    await session.disconnect({ drain: false });
+  }
+});
+
+test.each([
+  ['before-5', 0, 0, ''],
+  ['after-5', 2, 0, ''],
+  ['between', 2, 0, 't/a'],
+  ['before-6', 2, 0, 't/at/b'],
+  ['after-6', 0, 2, 't/at/b'],
+  ['before-7', 0, 2, 't/at/b'],
+  ['after-7', 0, 2, 't/at/b'],
+  ['before-8', 0, 2, 't/at/b'],
+  ['after-8', 0, 0, 't/at/b'],
+] as const)('process death at %s preserves the complete link or result group', async (cut, linked, results, writes) => {
+  const path = await location();
+  crash(path, cut, true);
+  expect(await readFile(path + '.writes', 'utf8').catch(() => '')).toBe(writes);
+  const completed = ['after-8', 'before-8'].includes(cut);
+  expect(await readFile(path + '.effects', 'utf8').catch(() => '')).toBe(completed ? 'a,b' : '');
+  const observed: OutboxResult[] = [];
+  const box = await openOutbox(path, {
+    onResults(page) {
+      observed.push(...page);
+    },
+  });
+  const queued = cut === 'before-5' ? 2 : 0;
+  expect(box.stats()).toMatchObject({ queued, linked, results });
+  const peer = exchangeBroker({ connack: () => ({ sessionPresent: true }), answer: acknowledge });
+  const session = await createTransportClient(peer.transport, { ...settings, sessionState: box }).connect();
+  try {
+    await expect.poll(() => box.stats().bytes).toBe(0);
+    const replay = linked === 2 ? ' dup' : '';
+    expect(peer.sent(0)).toEqual(linked + queued ? ['publish t/a qos 1 id 1' + replay, 'publish t/b qos 1 id 2' + replay] : []);
+    expect(observed.map(({ id, priorDeliveryPossible }) => [id, priorDeliveryPossible])).toEqual(
+      cut === 'after-8'
+        ? []
+        : [
+            ['a', linked === 2],
+            ['b', linked === 2],
+          ],
+    );
+  } finally {
+    await session.disconnect({ drain: false });
+    await box.close();
+  }
+  await using next = await openOutbox(path, discard);
+  expect(next.stats().bytes).toBe(0);
+});
+
+test('the broker can answer an active resumed exchange while the preceding replay write is still pending', async () => {
+  const path = await location();
+  const first = await openOutbox(path, discard);
+  await Promise.all(['a', 'b'].map(async (id) => first.add('t/' + id, id, { id })));
+  const peer = exchangeBroker();
+  const session = await createTransportClient(peer.transport, { ...settings, sessionState: first }).connect();
+  await expect.poll(() => peer.sent(0).length).toBe(2);
+  await session.disconnect({ drain: false });
+  await first.close();
+  const results: OutboxResult[] = [];
+  await using box = await openOutbox(path, {
+    onResults(page) {
+      results.push(...page);
+    },
+  });
+  const after = exchangeBroker({
+    connack: () => ({ sessionPresent: true }),
+    hold: ({ topic }) => topic === 't/a',
+    answer: acknowledge,
+    immediate: true,
+  });
+  const resumed = await createTransportClient(after.transport, { ...settings, sessionState: box }).connect();
+  try {
+    await expect.poll(() => after.sent(0)).toEqual(['publish t/a qos 1 id 1 dup']);
+    after.connection(0).deliver({ cmd: 'puback', messageId: 2, reasonCode: 151 });
+    await expect
+      .poll(() => results)
+      .toMatchObject([
+        { id: 'a', kind: 'accepted' },
+        { id: 'b', kind: 'refused', reasonCode: 151 },
+      ]);
+    after.releaseWrites();
+    await box.add('t/c', 'c', { id: 'c' });
+    await expect.poll(() => box.stats().bytes).toBe(0);
+    expect(after.sent(0)).toEqual(['publish t/a qos 1 id 1 dup', 'publish t/c qos 1 id 1']);
+    await resumed.ping();
+  } finally {
+    after.releaseWrites();
+    await resumed.disconnect({ drain: false });
+  }
+});
+
+async function blockedWriter(box: Readonly<Outbox>, resumed: boolean) {
+  let reads = 0;
+  let holding = false;
+  let drained: (() => void) | undefined;
+  const peer = exchangeBroker({
+    connack: () => {
+      holding = true;
+      return { sessionPresent: resumed };
+    },
+    buffered: () => (holding && ++reads > (resumed ? 0 : 1) ? 256 : 0),
+    onDrain(wake) {
+      drained = wake;
+      return () => {
+        drained = undefined;
+      };
+    },
+  });
+  const ended = Promise.withResolvers<unknown>();
+  const session = await createTransportClient(peer.transport, {
+    ...settings,
+    sessionState: box,
+    maxBufferedBytes: 256,
+    onSessionEnd: (end) => {
+      ended.resolve(end);
+    },
+  }).connect();
+  function release() {
+    holding = false;
+    drained?.();
+  }
+  return {
+    session,
+    ended: ended.promise,
+    release,
+    async answer() {
+      await expect.poll(() => typeof drained).toBe('function');
+      expect(peer.sent(0)).toEqual([]);
+      peer.connection(0).deliver({ cmd: 'puback', messageId: 1, reasonCode: 0 });
+    },
+    sent: () => peer.sent(0),
+    async [Symbol.asyncDispose]() {
+      release();
+      await session.disconnect({ drain: false }).catch(() => {});
+    },
+  };
+}
+
+test('a PUBACK during native backpressure completes the original exchange and cancels its pending replay', async () => {
+  const results: OutboxResult[] = [];
+  await using box = await openOutbox(await location(), {
+    onResults(page) {
+      results.push(...page);
+    },
+  });
+  await box.add('value', 'first', { id: 'a' });
+  const first = exchangeBroker();
+  const current = await createTransportClient(first.transport, { ...settings, sessionState: box }).connect();
+  await expect.poll(() => first.sent(0).length).toBe(1);
+  await current.disconnect({ drain: false });
+  await using writer = await blockedWriter(box, true);
+  await writer.answer();
+  await expect.poll(() => results).toMatchObject([{ id: 'a', kind: 'accepted', priorDeliveryPossible: true }]);
+  writer.release();
+  await expect.poll(() => writer.session.status().publishing.activeExchanges).toBe(0);
+  expect(writer.sent()).toEqual([]);
+  await writer.session.ping();
+});
+
+test('a fresh link cannot be acknowledged during native backpressure before its first submission', async () => {
+  const results: OutboxResult[] = [];
+  await using box = await openOutbox(await location(), {
+    onResults(page) {
+      results.push(...page);
+    },
+  });
+  await box.add('value', 'first', { id: 'a' });
+  await using writer = await blockedWriter(box, false);
+  await writer.answer();
+  await expect(writer.ended).resolves.toMatchObject({ kind: 'error', error: { code: 'ERR_MQTT_PROTOCOL' } });
+  expect(results).toEqual([]);
+  expect(await box.lookup('a')).toMatchObject({ kind: 'linked' });
 });

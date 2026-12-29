@@ -1,4 +1,4 @@
-import type { BoxDriver } from './outboxProtocol.js';
+import type { BoxDriver, BoxSender, SenderJournal } from './outboxProtocol.js';
 import { resolve } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { MqttError } from './mqttError.js';
@@ -137,7 +137,7 @@ function restore(
   lease.setCleanStartPending(pending);
   // No SUBACK from the old process can lower its last unanswered request.
   lease.granted(qos, true);
-  for (const { id, topic, tag, packet } of exchanges) {
+  for (const { id, topic, tag, packet, link } of exchanges) {
     if (!validateTopicName(topic)) throw fileError(path, 'Invalid stored topic');
     if (packet === null) {
       lease.record(capturePublication(topic, '', { tag: tag ?? undefined }, true, 0, maximumPacketSize, 2), id);
@@ -158,7 +158,16 @@ function restore(
     )
       throw fileError(path, 'Invalid stored PUBLISH');
     const options = { ...publish, tag: tag ?? undefined };
-    lease.record(capturePublication(topic, publish.payload, options, true, maximumPacketSize, maximumPacketSize, publish.qos), id);
+    const publication = capturePublication(
+      topic,
+      publish.payload,
+      options,
+      true,
+      maximumPacketSize,
+      maximumPacketSize,
+      publish.qos,
+    );
+    lease.record(link ? { ...publication, outbox: link } : publication, id);
   }
   for (const id of delivered) lease.inbound.delivered(id, lease.inbound.begin(id));
   void lease.release();
@@ -190,8 +199,10 @@ function bind(
   state: Readonly<SessionFile>,
   beginFirstConnect: SessionFileStore['beginFirstConnect'],
   { attach, detach, attached, fallbackQos, resumed }: Readonly<Attachment>,
+  driver?: BoxDriver,
 ): { binding: SessionFileStore['binding']; inUse: () => boolean } {
   let current: SessionLease | undefined;
+  let sender: BoxSender | undefined;
   // Each reconnecting client gets a binding of its own, because the file has to tell its attempts from other clients.
   const bindingFor = (client: Readonly<SessionEvents> | undefined): SessionBinding => ({
     ...memory,
@@ -211,9 +222,14 @@ function bind(
       },
     },
     detach,
+    ready(actual) {
+      if (client && !attached(client) && actual === state) sender?.ready();
+    },
     fallbackQos,
     drop() {
       current = undefined;
+      sender?.release();
+      sender = undefined;
       reset();
       return memory.drop();
     },
@@ -224,10 +240,27 @@ function bind(
       const lease = unavailable(clientId) ?? memory.claim(clientId, cleanStart);
       if (lease instanceof MqttError) return lease;
       current = lease;
+      const forget: SenderJournal['forget'] = (id, reason, skipped) => {
+        if (current !== lease) return;
+        const publication = lease.recorded(id);
+        if (!publication) return;
+        const link = publication.outbox;
+        // A temporary refusal cannot remove just one link from a committed group. Keep the whole
+        // group for recovery if the ordered sender did not establish a terminal decision.
+        if (link && !reason) {
+          sender?.fail(new MqttError('ERR_MQTT_SESSION_CONFLICT', 'Unresolved outbox withdrawal'));
+          return;
+        }
+        lease.forget(id);
+        if (skipped !== true)
+          note(link && reason ? { kind: 'withdraw', id, sequence: link.sequence, reason } : { kind: 'remove', id });
+      };
+      sender = driver?.claim({ recorded: lease.recorded, forget, commit }, client !== undefined);
       const { inbound } = lease;
       let prepared = false;
       return {
         ...lease,
+        sender,
         state,
         commit,
         async beforeConnect() {
@@ -251,13 +284,20 @@ function bind(
         resume(connection) {
           const result = lease.resume(connection);
           if (result instanceof MqttError) return result;
-          if (connection.sessionPresent) resumed();
-          else note({ kind: 'clear' });
+          if (connection.sessionPresent) {
+            resumed();
+            for (const [id, publication] of result)
+              if (publication.outbox) note({ kind: 'resume', id, sequence: publication.outbox.sequence });
+          } else note({ kind: 'clear' });
           return result;
         },
         record(publication, id) {
           if (current !== lease) return;
           lease.record(publication, id);
+          if (publication.outbox) {
+            note({ kind: 'link', id, sequence: publication.outbox.sequence });
+            return;
+          }
           const { topic, tag, payload, qos = 1, retain, properties } = publication;
           // Only the encoder's new buffer may be transferred. The application and the resend map both keep their bytes.
           const packet = encodePacket({ cmd: 'publish', topic, payload, qos, retain, dup: false, messageId: id, ...properties });
@@ -270,14 +310,14 @@ function bind(
         },
         settle(id, code, resent) {
           if (current !== lease) return;
+          const link = lease.recorded(id)?.outbox;
+          if (link && sender?.acknowledge(id, resent) !== true) return;
           lease.settle(id, code, resent);
-          note({ kind: 'remove', id });
+          note(link ? { kind: 'settle', id, code, sequence: link.sequence } : { kind: 'remove', id });
+          // An ACK can arrive inside write(), before a native failure or a long idle period.
+          if (link) void commit()?.catch(() => {});
         },
-        forget(id) {
-          if (current !== lease) return;
-          lease.forget(id);
-          note({ kind: 'remove', id });
-        },
+        forget,
         completed(id, code, resent) {
           if (current !== lease) return;
           lease.completed(id, code, resent);
@@ -314,6 +354,8 @@ function bind(
         release(): Promise<void> | undefined {
           if (current === lease) {
             current = undefined;
+            sender?.release();
+            sender = undefined;
             // A timeout or local refusal before the write leaves any earlier unanswered Clean Start in effect.
             if (prepared) note({ kind: 'pending', pending: memory.requiresCleanStart() });
           }
@@ -414,7 +456,8 @@ export async function openFile<Methods extends object>(
     }
   };
   worker.on('message', (reply: ReadonlyDeep<Reply>) => {
-    if (reply === 'committed') {
+    if (reply === 'committed' || 'committed' in reply) {
+      if (reply !== 'committed') driver?.committed(reply);
       savingDelivery = false;
       running?.resolve();
       running = undefined;
@@ -465,10 +508,13 @@ export async function openFile<Methods extends object>(
   }
   pending = snapshot.pending;
   const closedFile = (): MqttError => new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT session file is closed: ' + path);
+  let preserved: string | undefined;
   const journal: Journal = {
     unavailable(clientId) {
       if (closed) return closedFile();
-      if (driver) return invalid('MQTT outbox dispatch is unavailable in this storage preview');
+      const owner = preserved ?? driver?.guard();
+      if (owner !== undefined && owner !== clientId)
+        return invalid('MQTT outbox has outstanding work for another Client Identifier');
       if (failure) return failure instanceof MqttError ? failure : fileError(path, failure);
       if (first !== null && first !== clientId)
         return new MqttError(
@@ -494,9 +540,16 @@ export async function openFile<Methods extends object>(
       }
     },
     reset() {
+      if (driver) preserved = memory.state.clientId ?? first ?? preserved;
       journal.note({ kind: 'clear' });
       savedReset = journal.commit();
-      savedReset?.catch(() => {});
+      const reset = savedReset;
+      void reset?.then(
+        () => {
+          if (savedReset === reset) preserved = undefined;
+        },
+        () => {},
+      );
     },
     commit(): Promise<void> | undefined {
       if (failure) return Promise.reject(failure);
@@ -554,37 +607,46 @@ export async function openFile<Methods extends object>(
     close,
     [Symbol.asyncDispose]: close,
   });
-  const { binding, inUse } = bind(memory, journal, state, beginFirstConnect, {
-    attach(events, subscriptions: readonly SessionFileSubscription[]) {
-      // A reset by this client would still reach the disk and delete what the next process has to continue.
-      if (closed) throw closedFile();
-      if (driver) throw invalid('MQTT outbox dispatch is unavailable in this storage preview');
-      if (observer || inUse()) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT session file already has a client: ' + path);
-      const targets: FilterTarget[] = [];
-      for (const { topic, onMessage } of subscriptions) {
-        if (!isHandler(onMessage)) continue;
-        const conflicts = ([filter, { handler }]: FilterTarget): boolean => filter === topic && handler !== onMessage;
-        if (handlers?.some(conflicts) === true || targets.some(conflicts))
-          throw invalid('MQTT session file got two different handlers for the subscription ' + topic);
-        targets.push([topic, routeTarget(onMessage, nodeBytes)]);
-      }
-      observer = events;
-      offered = targets;
+  const { binding, inUse } = bind(
+    memory,
+    journal,
+    state,
+    beginFirstConnect,
+    {
+      attach(events, subscriptions: readonly SessionFileSubscription[]) {
+        // A reset by this client would still reach the disk and delete what the next process has to continue.
+        if (closed) throw closedFile();
+        if (observer || inUse())
+          throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT session file already has a client: ' + path);
+        const targets: FilterTarget[] = [];
+        for (const { topic, onMessage } of subscriptions) {
+          if (!isHandler(onMessage)) continue;
+          const conflicts = ([filter, { handler }]: FilterTarget): boolean => filter === topic && handler !== onMessage;
+          if (handlers?.some(conflicts) === true || targets.some(conflicts))
+            throw invalid('MQTT session file got two different handlers for the subscription ' + topic);
+          targets.push([topic, routeTarget(onMessage, nodeBytes)]);
+        }
+        observer = events;
+        driver?.attached(true);
+        offered = targets;
+      },
+      detach() {
+        observer = undefined;
+        driver?.attached(false);
+        offered = [];
+      },
+      attached: (client) => observer !== undefined && observer !== client,
+      fallbackQos() {
+        // The file does not say which subscriptions had handlers. One name shows that the application knows them.
+        const known = memory.fallbackQos();
+        return snapshot.qos > known && routes.unnamed(offered) ? snapshot.qos : known;
+      },
+      resumed() {
+        routes.complete(offered);
+      },
     },
-    detach() {
-      observer = undefined;
-      offered = [];
-    },
-    attached: (client) => observer !== undefined && observer !== client,
-    fallbackQos() {
-      // The file does not say which subscriptions had handlers. One name shows that the application knows them.
-      const known = memory.fallbackQos();
-      return snapshot.qos > known && routes.unnamed(offered) ? snapshot.qos : known;
-    },
-    resumed() {
-      routes.complete(offered);
-    },
-  });
+    driver,
+  );
   if (driver && snapshot.box) {
     driver.open(snapshot.box, (take) => {
       try {

@@ -3,13 +3,17 @@
 \* A retained update waits for the previous terminal commit on its topic, even across a lost session.
 \* Source: src/sessionFileWorker.ts (open, commit)
 \* Source: src/outboundQosOne.ts (dispatch, resume)
-\* Tests: test/session-file.test.ts
+\* Source: src/outboxSender.ts (dispatch, wrap)
+\* Source: src/outboxStore.ts (change, clear, decide)
+\* Tests: test/outbox.test.ts, test/session-file.test.ts
 \* Mapping: Reserve stages a group in sequence order. Commit makes it durable. Submit hands one packet to
 \* the transport. Apply is the broker effect, separate from Ack and the settlement commit. Withdraw runs
 \* only before submission. Crash discards RAM. Recover chooses the broker's session independently of disk.
 \* Reconnect may have one send credit for two surviving links. A second crash can interrupt recovery.
+\* The implementation waits on temporary pressure. It never uses the optional nonterminal Withdraw.
+\* A fresh link can leave before submission only by a terminal decision. Session loss clears all links.
 \* Not modeled: SQLite internals, payloads, local admission or callback effects. OutboxStore checks local work.
-\* Clock time has two values. B has one second left initially. A is unlimited. Deleting B leaves no value.
+\* Clock time has two values. B has two seconds left initially. A is unlimited. Deleting B leaves no value.
 EXTENDS Naturals, Sequences, FiniteSets
 CONSTANTS Scenario, Fault
 VARIABLE s
@@ -40,7 +44,8 @@ d == s.disk
 Idle == s.tx = Blank
 Online == s.phase = "online" /\ Idle
 Expired(i) == i = B /\ s.elapsed
-Remaining(i) == IF i # B THEN 2 ELSE IF s.elapsed THEN 0 ELSE 1
+\* A mandatory resend uses the smallest positive interval. A fresh expired row is never submitted.
+WireLimit(i) == IF i = B /\ s.elapsed THEN 1 ELSE 2
 Stage(action, group) == [s EXCEPT !.tx = [action |-> action, group |-> group]]
 Reserve ==
     /\ Online /\ s.send = <<>> /\ d.ready # {} /\ Len(d.links) < s.limit
@@ -56,6 +61,10 @@ Withdraw == /\ Online /\ s.send # <<>> /\ Head(s.send) \in s.fresh
             /\ s' = Stage("withdraw",IF Fault = "withdraw" THEN <<Head(s.send)>> ELSE s.send)
 Ack == /\ Online /\ s.applied # <<>>
        /\ s' = Stage("settle",<<Head(s.applied)>>)
+\* A resumed active exchange can receive its original answer before a replay write. A fresh one cannot.
+PriorAck == /\ Online /\ s.send # <<>> /\ s.applied = <<>> /\ s.wire = <<>>
+            /\ Head(s.send) \notin s.fresh /\ Head(s.send) \in s.seen
+            /\ s' = Stage("prior",<<Head(s.send)>>)
 \* Reuse the lower free Packet Identifier. A direct publication may have the same tag as A.
 Allocate(group) ==
     LET spare == {1,2} \ {d.id[i] : i \in Members(d.links)}
@@ -66,7 +75,7 @@ Commit ==
     /\ LET action == s.tx.action
            group == s.tx.group
            rows == Members(group)
-           live == IF action \in {"expire","settle"} THEN d.live \ rows ELSE d.live
+           live == IF action \in {"expire","settle","prior"} THEN d.live \ rows ELSE d.live
            links == IF action = "link" THEN d.links \o group
                     ELSE SelectSeq(d.links, LAMBDA i: i \notin rows)
            ids == IF action = "link" THEN Allocate(group)
@@ -86,13 +95,13 @@ Submit ==
     /\ \E i \in Members(s.send):
          /\ i = Head(s.send) \/ Fault = "writers"
          /\ i \notin s.fresh \/ ~Expired(i)
-         /\ LET ttl == IF Fault = "clock" /\ i = B THEN 1 ELSE Remaining(i)
+         /\ LET ttl == IF Fault = "clock" /\ i = B THEN 2 ELSE WireLimit(i)
                 gap == Scenario = "ordinary" /\ i = B /\ A \in d.live /\ A \notin Members(d.links)
             IN s' = [s EXCEPT !.wire = Append(@,i), !.fresh = @ \ {i}, !.seen = @ \cup {i},
                      !.send = SelectSeq(@,LAMBDA j: i # j),
                      !.bad = CASE i # Head(s.send) -> "order"
                                [] gap /\ s.lease = 2 -> "gap"
-                               [] ttl > Remaining(i) -> "clock"
+                               [] ttl > WireLimit(i) -> "clock"
                                [] Earlier(i,d.live) # {} -> "guard"
                                [] OTHER -> @]
 \* History 1 and 2 require broker application of A then B. The broker value survives session loss.
@@ -119,7 +128,7 @@ Recover ==
        \/ \E n \in {1,2}: s' = [s EXCEPT !.phase = "online", !.limit = n, !.send = d.links]
 Repair == /\ s.phase = "repair"
           /\ s' = [s EXCEPT !.disk.ready = Index(d.live,d.links), !.phase = "online"]
-Next == Reserve \/ Commit \/ Withdraw \/ Submit \/ Apply \/ Ack \/ Expire \/ Tick \/ Crash \/ Reopen \/ Recover \/ Repair
+Next == Reserve \/ Commit \/ Withdraw \/ Submit \/ Apply \/ Ack \/ PriorAck \/ Expire \/ Tick \/ Crash \/ Reopen \/ Recover \/ Repair
 Spec == Init /\ [][Next]_vars
 \* Once the storage, broker and writer all keep making progress, a finite backlog must drain.
 \* A deadline can pass between the link commit and submission. Only an unsubmitted fresh suffix can return.

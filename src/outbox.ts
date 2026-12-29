@@ -1,3 +1,5 @@
+import { claimSender } from './outboxSender.js';
+import type { BoxSender } from './outboxProtocol.js';
 import { randomUUID } from 'node:crypto';
 import { capturePublication, type PublishProperties } from './publication.js';
 import { maxMqttPacketBytes, publishSize } from './publicationAdmission.js';
@@ -141,6 +143,9 @@ export async function openOutbox(path: string, options: Readonly<OutboxOptions>)
 
   let send: Parameters<BoxDriver['open']>[1] | undefined;
   let closed = false;
+  let attached = false;
+  let sender: BoxSender | undefined;
+  let state: OutboxStats['sender'] = 'detached';
   let failure: Readonly<Error> | undefined;
   let counts: BoxCounts = { queued: 0, linked: 0, results: 0, bytes: 0 };
   let pendingAdds = 0;
@@ -267,7 +272,7 @@ export async function openOutbox(path: string, options: Readonly<OutboxOptions>)
       bytes,
       pendingAdds,
       pendingBytes,
-      sender: failure ? 'failed' : 'detached',
+      sender: failure ? 'failed' : state,
       ...(oldestAddedAt === undefined ? {} : { oldestAddedAt }),
       ...(reporting ? { reporting: { ...reporting, ids: [...reporting.ids] } } : {}),
     };
@@ -344,6 +349,31 @@ export async function openOutbox(path: string, options: Readonly<OutboxOptions>)
     options,
     { add, lookup, stats },
     {
+      guard: () => counts.guard,
+      attached(reserved) {
+        attached = reserved;
+        if (!sender) state = attached ? 'waiting' : 'detached';
+      },
+      claim(journal, rejoining) {
+        state = 'connecting';
+        sender = claimSender(maxInFlight, rejoining, journal, {
+          counts: () => counts,
+          request,
+          detached() {
+            sender = undefined;
+            state = attached ? 'waiting' : 'detached';
+          },
+          state(status) {
+            state = status;
+          },
+        });
+        return sender;
+      },
+      committed(reply) {
+        counts = reply.committed;
+        sender?.committed(reply);
+        wake();
+      },
       open(initial, post) {
         counts = initial;
         send = post;
@@ -352,11 +382,13 @@ export async function openOutbox(path: string, options: Readonly<OutboxOptions>)
       reply(reply) {
         counts = reply.counts;
         const batch = submitted.shift();
+        if (batch?.some(({ command }) => command.kind === 'add' || command.kind === 'expire') === true) sender?.wake();
         for (const [index, response] of reply.outbox.entries()) batch?.[index]?.deferred.resolve(response);
         wake();
       },
       fail(error) {
         failure = error;
+        sender?.fail(error);
         stop();
         for (const batch of [...submitted, staged]) for (const item of batch) item.deferred.reject(error);
         submitted.length = 0;

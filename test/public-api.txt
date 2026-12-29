@@ -833,7 +833,9 @@ export type ReconnectEvent<Bytes extends Uint8Array = Uint8Array> = Readonly<{
     resumed: boolean;
     resent?: readonly UncertainPublication[];
     dropped?: readonly DroppedPublication[];
-}> | Acknowledgment<'puback'> | Acknowledgment<'pubrec'> | Acknowledgment<'pubcomp'> | Readonly<{
+}> | (Acknowledgment<'puback'> & {
+    readonly outboxId?: string;
+}) | Acknowledgment<'pubrec'> | Acknowledgment<'pubcomp'> | Readonly<{
     kind: 'retrying';
     attempt: number;
     delayMs: number;
@@ -938,8 +940,9 @@ export interface UncertainPublication {
     readonly qos: 1 | 2;
     readonly acknowledged: boolean;
     readonly tag?: string;
+    readonly outboxId?: string;
 }
-export type DroppedPublication = Omit<UncertainPublication, 'acknowledged' | 'qos'> & ({
+export type DroppedPublication = Omit<UncertainPublication, 'acknowledged' | 'qos' | 'outboxId'> & ({
     readonly acknowledged: false;
     readonly qos: 1 | 2;
     readonly payload: Uint8Array;

@@ -53,7 +53,7 @@ export interface SessionEvents {
   /** The broker answered a publication that the connection continued after it resumed the session. */
   readonly resent: (
     kind: 'puback' | 'pubrec' | 'pubcomp',
-    publication: Readonly<Pick<OutgoingPublication, 'topic' | 'tag'>>,
+    publication: Readonly<Pick<OutgoingPublication, 'topic' | 'tag' | 'outbox'>>,
     messageId: number,
     reasonCode: number,
   ) => void;
@@ -75,6 +75,7 @@ export type StoredExchange = readonly [messageId: number, publication: OutgoingP
  * it never wrote before `release`, so the last commit includes it.
  */
 export interface SessionLease {
+  readonly sender?: import('./outboxLease.js').BoxSender;
   /** A file records an attempt before the broker can see CONNECT. */
   readonly beforeConnect?: () => Promise<void>;
   readonly state: SessionState;
@@ -176,6 +177,8 @@ export interface SessionBinding {
    * session of a reconnecting client, or when the state holds the session of another Client Identifier.
    */
   readonly claim: (clientId: string, cleanStart?: boolean) => SessionLease | MqttError;
+  /** Only the client that finished restoring subscriptions can start fresh outbox work. */
+  readonly ready?: (state: Readonly<SessionState> | undefined) => void;
   /** A later manual resume must not report events to a stopped reconnecting client. */
   readonly detach?: () => void;
   /**
@@ -379,7 +382,12 @@ export function bindSessionState(
     const list: UncertainPublication[] = [];
     for (const [messageId, publication] of releases) list.push({ ...named(publication, messageId), qos: 2, acknowledged: true });
     for (const [messageId, publication] of publications)
-      list.push({ ...named(publication, messageId), qos: publication.qos ?? 1, acknowledged: false });
+      list.push({
+        ...named(publication, messageId),
+        qos: publication.qos ?? 1,
+        acknowledged: false,
+        ...(publication.outbox ? { outboxId: publication.outbox.id } : {}),
+      });
     return list;
   };
   // The caller clears the maps next, so the copies that `record` made can leave without another copy.
@@ -387,6 +395,7 @@ export function bindSessionState(
     const list: DroppedPublication[] = [];
     for (const [messageId, publication] of releases) list.push({ ...named(publication, messageId), qos: 2, acknowledged: true });
     for (const [messageId, publication] of publications) {
+      if (publication.outbox) continue;
       const { payload, retain, properties, tag, qos = 1 } = publication;
       const options: DroppedPublication['options'] = { qos };
       if (tag !== undefined) options.tag = tag;

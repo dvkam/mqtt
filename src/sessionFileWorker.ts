@@ -1,4 +1,4 @@
-import type { BoxBatch, BoxCounts, BoxReply } from './outboxProtocol.js';
+import type { BoxBatch, BoxChange, BoxCommit, BoxCounts, BoxLink, BoxReply } from './outboxProtocol.js';
 import { closeSync, existsSync, linkSync, mkdtempSync, openSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
@@ -9,6 +9,7 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { crc32 } from 'node:zlib';
 
 export type Change =
+  | BoxChange
   | { kind: 'clear' }
   | { kind: 'publish'; id: number; topic: string; tag: string | null; packet: ArrayBuffer }
   | { kind: 'release' | 'remove' | 'released' | 'delivered' | 'complete'; id: number };
@@ -28,11 +29,11 @@ export interface Snapshot {
   readonly first: string | null;
   readonly qos: 0 | 1 | 2;
   readonly pending: boolean;
-  readonly exchanges: readonly { id: number; topic: string; tag: string | null; packet: Uint8Array | null }[];
+  readonly exchanges: readonly { id: number; topic: string; tag: string | null; packet: Uint8Array | null; link?: BoxLink }[];
   readonly delivered: readonly number[];
 }
 
-export type Reply = BoxReply | Snapshot | 'committed' | { error: Error; busy: boolean };
+export type Reply = BoxCommit | BoxReply | Snapshot | 'committed' | { error: Error; busy: boolean };
 
 // "MQTT". Check both the owner and the layout before doing any work on an existing database.
 const application = 0x4d515454;
@@ -141,10 +142,16 @@ function open(path: string, created: boolean, send: (snapshot: ReadonlyDeep<Snap
       (pending !== 0 && pending !== 1)
     )
       throw new InvalidFile('Invalid MQTT session header');
+    let previous = client ?? first;
     const exchanges = db
-      .prepare('SELECT id,topic,tag,packet,checksum FROM outgoing ORDER BY sequence')
+      .prepare(
+        box
+          ? 'SELECT id,topic,tag,packet,checksum,CAST(boxSeq AS TEXT) AS stamp FROM outgoing ORDER BY sequence'
+          : 'SELECT id,topic,tag,packet,checksum FROM outgoing ORDER BY sequence',
+      )
       .all()
-      .map(({ id, topic, tag, packet, checksum: sum }: Row) => {
+      .map(({ id, topic, tag, packet, checksum: sum, stamp }: Row) => {
+        if (typeof stamp === 'string' && box && typeof id === 'number') return box.recover(stamp, id);
         if (
           typeof id !== 'number' ||
           typeof topic !== 'string' ||
@@ -179,10 +186,19 @@ function open(path: string, created: boolean, send: (snapshot: ReadonlyDeep<Snap
       },
       commit({ client: owner, first: attempt, qos: level, pending: clean, changes }: ReadonlyDeep<Batch>) {
         db.exec('BEGIN EXCLUSIVE');
+        const expired: string[] = [];
+        const linked: string[] = [];
         update.run(owner, attempt, level, Number(clean));
         for (const change of changes) {
           if (change.kind === 'clear') {
+            box?.clear(previous);
             db.exec('DELETE FROM outgoing; DELETE FROM delivered');
+            continue;
+          }
+          if ('sequence' in change) {
+            if (!box) throw new InvalidFile('Missing outbox link storage');
+            if (!box.change(change)) expired.push(change.sequence);
+            else if (change.kind === 'link') linked.push(change.sequence);
             continue;
           }
           const { id, kind } = change;
@@ -199,7 +215,11 @@ function open(path: string, created: boolean, send: (snapshot: ReadonlyDeep<Snap
               insert.run(id, topic, tag, null, checksum(id, topic, tag, null));
           }
         }
+        previous = owner ?? attempt;
+        box?.owner(owner);
+        const committed = box?.counts();
         db.exec('COMMIT');
+        return committed ? { committed, expired, linked } : 'committed';
       },
     };
   } catch (error) {
@@ -230,11 +250,15 @@ try {
     try {
       if ('outbox' in batch) {
         if (!store?.box) throw new InvalidFile('Missing outbox');
-        port.postMessage(store.box.apply(batch));
+        const reply = store.box.apply(batch);
+        const transfers: ArrayBuffer[] = [];
+        for (const result of reply.outbox)
+          if (result.kind === 'pick')
+            for (const item of result.entries) if (item.packet.buffer instanceof ArrayBuffer) transfers.push(item.packet.buffer);
+        port.postMessage(reply, transfers);
         return;
       }
-      store?.commit(batch);
-      port.postMessage('committed' satisfies Reply);
+      port.postMessage(store?.commit(batch) ?? 'committed');
     } catch (error) {
       failed(error);
     }

@@ -236,3 +236,7 @@ export async function saveReading(path: string, id: string, onResults: (results:
     throw error;
   }
 }
+
+export function resumedOutboxId(event: ReconnectEvent): string | undefined {
+  return event.kind === 'puback' ? event.outboxId : undefined;
+}

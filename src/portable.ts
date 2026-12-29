@@ -745,6 +745,7 @@ class PortableClient<Bytes extends Uint8Array> {
       this.session?.record,
     );
     this.outbound = outbound;
+    const sender = this.session?.sender;
     // A session that this CONNACK started is a change of the state. It is durable before any packet follows the CONNACK, so
     // a restarted process does not continue the session that the broker replaced.
     if (this.session?.commit !== undefined) await this.commitStep('operation');
@@ -757,7 +758,7 @@ class PortableClient<Bytes extends Uint8Array> {
         resends.push([publication, identifier, phase, this.publications.restore(publication)]);
       }
       this.resendPhase = { waiting: [], unwritten: resends.length };
-      outbound.resume(resends, this.transmitter(true));
+      outbound.resume(resends, this.transmitter(true), sender?.maxInFlight);
     }
     this.activation = 'active';
     if (keepAlive > 0) this.startKeepAlive(keepAlive * 1000, connectAt);
@@ -765,6 +766,9 @@ class PortableClient<Bytes extends Uint8Array> {
     this.startInbound();
     const interrupted = this.reportConnection('active');
     if (interrupted) throw interrupted;
+    sender?.activate(connection, this.publications, outbound, (error) => {
+      void this.abort(error).catch(ignore);
+    });
     return connection;
   }
 
@@ -1652,6 +1656,7 @@ class PortableClient<Bytes extends Uint8Array> {
     if (!this.drainingPublications) this.stopKeepAlive();
     const error = closingError();
     this.authentication?.retire(error);
+    this.session?.sender?.stop();
     this.publications.stop(error);
     this.dropResends(this.outbound?.stop(error) ?? 0);
     this.delivery?.close();
@@ -1915,11 +1920,18 @@ function isQosTwo({ qos }: Readonly<Pick<OutgoingPublication, 'qos'>>): boolean 
 }
 
 function uncertainPublication(
-  { topic, qos, tag }: Readonly<Pick<OutgoingPublication, 'topic' | 'qos' | 'tag'>>,
+  { topic, qos, tag, outbox }: Readonly<Pick<OutgoingPublication, 'topic' | 'qos' | 'tag' | 'outbox'>>,
   messageId: number,
   acknowledged: boolean,
 ): UncertainPublication {
-  return { topic, messageId, qos: qos ?? 1, acknowledged, ...(tag === undefined ? {} : { tag }) };
+  return {
+    topic,
+    messageId,
+    qos: qos ?? 1,
+    acknowledged,
+    ...(tag === undefined ? {} : { tag }),
+    ...(outbox ? { outboxId: outbox.id } : {}),
+  };
 }
 
 function sessionError(error: Readonly<Error>, uncertain: readonly UncertainPublication[] | undefined): SessionEnd {

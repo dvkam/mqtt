@@ -181,6 +181,8 @@ If an attempt reads Session Present false and ends before reporting `connected`,
 
 ### Dropped publications
 
+An [outbox](outbox.md#connect-the-sender) owns its queued and linked publications across session loss. They never enter `dropped`. Their other reports carry the local `outboxId`. Use the committed results in `onResults` to settle application work.
+
 `dropped` lists the publications that the client gave up, because the broker answered Session Present false or because you called `resetSession()`. The `stopped` event has the same field for publications that no `connected` event could report. An entry has one of two forms:
 
 | `acknowledged` | What is known | What the entry carries |

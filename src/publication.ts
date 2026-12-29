@@ -48,6 +48,8 @@ export interface PublicationProperties {
 export interface OutgoingPublication {
   readonly topic: string;
   readonly payload: Uint8Array;
+  /** Set only on work claimed by an outbox lease. Public publish options cannot create one. */
+  readonly outbox?: import('./outboxLease.js').BoxLink;
   readonly payloadBytes: number;
   readonly retain: boolean;
   /** Undefined when the caller set no property, so the PUBLISH packet carries no property keys. */
