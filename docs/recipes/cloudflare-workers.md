@@ -40,14 +40,103 @@ Set `compatibility_date` in your Wrangler configuration to 2026-08-04 or later. 
 
 | Part | In a Worker |
 | --- | --- |
-| `tls` | Only `tls: {}`. Workers check the certificate against public authorities and the host name. In our tests they ignored a `ca`, a client certificate, a server name and a minimum version without an error, so `createTcpClient` throws `ERR_MQTT_INVALID_ARGUMENT` for each of them. |
+| `tls` | Only `tls: {}`. Workers check the certificate against public authorities and the host name. In our tests they ignored a `ca`, a client certificate, a server name and a minimum version without an error, so `createTcpClient` throws `ERR_MQTT_INVALID_ARGUMENT` for each of them. [Workers VPC](#use-your-own-certificate-authority-beta) can check your own authority. |
 | `durable-mqtt/session-file`, `durable-mqtt/outbox` | Not available. They need a file and a Node worker thread. Wrangler reports the import when it builds. |
 | `durable-mqtt/ws` | Not available. Use `durable-mqtt/browser`. |
 | `durable-mqtt/browser` | Works, without `watchPageLifecycle`, because a Worker has no page. |
 | `durable-mqtt/scram` and the other entries | They use only functions that Workers have. The check below does not cover them. |
-| Where you can connect | Cloudflare [blocks](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/) its own addresses, private networks and port 25. |
+| Where you can connect | Cloudflare [blocks](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/) its own addresses, private networks and port 25. [Workers VPC](#use-your-own-certificate-authority-beta) reaches a private network. |
 
 TypeScript shows the options of Node for `tls`, unless `customConditions` in your `tsconfig.json` contains `workerd`. The check when the program runs does not depend on that.
+
+## Use your own certificate authority (beta)
+
+`createTcpClient` cannot use a private certificate authority in a Worker. Cloudflare offers another way through [Workers VPC](https://developers.cloudflare.com/workers-vpc/configuration/vpc-services/), which is in beta, so its commands and its API can still change. You store the authority at Cloudflare and attach it to a VPC Service. The Worker opens its socket through that service, and Cloudflare checks the broker's certificate. The service reaches the broker through a [Cloudflare Tunnel](https://developers.cloudflare.com/workers-vpc/configuration/tunnel/), so the broker needs no public address.
+
+Upload the authority, then create the service with the identifier that the upload prints. This needs Wrangler 4.164.0 or later.
+
+```sh
+npx wrangler cert upload certificate-authority --ca-cert ./ca.pem --name broker-ca
+npx wrangler vpc service create mqtt-broker --type tcp --tcp-port 8883 \
+  --hostname broker.internal.example --tunnel-id <TUNNEL_ID> \
+  --certificate-authority <CA_CERTIFICATE_ID> --cert-verification-mode verify_full
+```
+
+`verify_full` checks the chain and the host name. `verify_ca` skips the host name. If the broker asks for a client certificate, upload it with `wrangler cert upload mtls-certificate` and add `--client-certificate <CLIENT_CERTIFICATE_ID>`. Bind the service in your Wrangler configuration:
+
+```json
+{ "vpc_services": [{ "binding": "BROKER", "service_id": "<SERVICE_ID>" }] }
+```
+
+The binding returns a socket, so the client needs a [custom transport](using-custom-transports.md):
+
+```js
+import { createTransportClient } from 'durable-mqtt/portable';
+
+const vpcTransport = (service) => ({
+  name: 'Workers VPC',
+  async open(inbound, { signal, timeoutMs }) {
+    signal.throwIfAborted();
+    const aborted = new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    // The VPC Service decides the host and the port. Cloudflare ignores this address.
+    const socket = service.connect('broker.internal.example:8883', { secureTransport: 'on' });
+    // Closing waits for an attempt that is still connecting, so it needs a limit of its own.
+    const release = () => Promise.race([socket.close().catch(() => {}), scheduler.wait(timeoutMs)]);
+    try {
+      // This rejects when the broker's certificate fails the check.
+      await Promise.race([socket.opened, aborted]);
+      signal.throwIfAborted();
+    } catch (error) {
+      await release();
+      throw error;
+    }
+    const read = async () => {
+      for await (const chunk of socket.readable) inbound.bytes(chunk);
+    };
+    read().then(() => inbound.end(), inbound.fail);
+    const writer = socket.writable.getWriter();
+    let bufferedBytes = 0;
+    return {
+      get bufferedBytes() {
+        return bufferedBytes;
+      },
+      async write(bytes) {
+        bufferedBytes += bytes.length;
+        try {
+          await writer.write(bytes);
+        } finally {
+          bufferedBytes -= bytes.length;
+        }
+      },
+      async close(force) {
+        if (force) writer.abort().catch(() => {});
+        else await Promise.race([writer.close().catch(() => {}), scheduler.wait(timeoutMs)]);
+        await release();
+      },
+    };
+  },
+});
+
+export default {
+  async fetch(request, env) {
+    if (request.method !== 'POST') return new Response('Send a reading with POST', { status: 405 });
+    const session = await createTransportClient(vpcTransport(env.BROKER), {
+      clientId: `worker-${crypto.randomUUID()}`,
+      connectTimeoutMs: 5000,
+    }).connect();
+    try {
+      const { reasonCode } = await session.publish('readings', await request.text(), { qos: 1 });
+      return Response.json({ reasonCode });
+    } finally {
+      await session.disconnect();
+    }
+  },
+};
+```
+
+Keep `secureTransport: 'on'`. Without it the socket carries plain text.
 
 ## Receive messages
 
@@ -55,4 +144,4 @@ A Worker cannot stay connected without a request. A [Durable Object](https://dev
 
 ## What CI checks
 
-[The check](../../test/packed/cloudflare.ts) bundles the program above with Wrangler and runs it in workerd, the runtime of Workers, against Mosquitto over TLS. It also sends messages at all three QoS levels over TCP and a WebSocket, from a Worker and from a Durable Object. One session in a Durable Object serves two requests. The check also tries a certificate for another host. Nothing is deployed, so the limits and the network of Cloudflare are not part of it. Neither is the removal or the restart of a Durable Object.
+[The check](../../test/packed/cloudflare.ts) bundles the program above with Wrangler and runs it in workerd, the runtime of Workers, against Mosquitto over TLS. It also sends messages at all three QoS levels over TCP and a WebSocket, from a Worker and from a Durable Object. One session in a Durable Object serves two requests. The check also tries a certificate for another host. The program for Workers VPC runs in workerd too, through a binding with the same `connect()` that trusts only a private test authority. We have not run it against Workers VPC itself. Nothing is deployed, so the limits and the network of Cloudflare are not part of it. Neither is the removal or the restart of a Durable Object.

@@ -80,6 +80,12 @@ writeFileSync(
   join(root, 'guide.mjs'),
   readExample('docs/recipes/cloudflare-workers.md', '## Publish a reading for each request', 'js'),
 );
+const [tcp = 0, tls = 0, webSocket = 0, client = 0, guide = 0, vpc = 0, untrusted = 0] = await freePorts(7);
+// Workers VPC ignores the address. The bindings below connect to it, so it has to name the test broker.
+const address = 'broker.internal.example:8883';
+const vpcGuide = readExample('docs/recipes/cloudflare-workers.md', '## Use your own certificate authority (beta)', 'js');
+assert.ok(vpcGuide.includes(address));
+writeFileSync(join(root, 'vpc.mjs'), vpcGuide.replace(address, 'localhost:' + String(tls)));
 writeFileSync(join(root, 'wrangler.json'), JSON.stringify({ name: 'packed-check', compatibility_date: date }));
 
 // Wrangler has to name the entries that need a file or the ws package when it builds, not when a request arrives.
@@ -89,7 +95,7 @@ for (const entry of ['ws', 'outbox', 'session-file']) {
   assert.notEqual(status, 0, entry);
   assert.match(stdout + stderr, new RegExp('durable-mqtt/' + entry, 'u'));
 }
-for (const name of ['client.ts', 'guide.mjs']) {
+for (const name of ['client.ts', 'guide.mjs', 'vpc.mjs']) {
   const { status, stdout, stderr } = wrangler(name);
   assert.equal(status, 0, stdout + stderr);
 }
@@ -116,7 +122,6 @@ openssl(
   ...['-extfile', 'server.ext', '-out', 'server.pem'],
 );
 
-const [tcp = 0, tls = 0, webSocket = 0, client = 0, guide = 0] = await freePorts(5);
 writeFileSync(
   join(root, 'broker.conf'),
   `allow_anonymous true
@@ -151,11 +156,16 @@ const config :Workerd.Config = (
     durableObjectNamespaces = [(className = "Relay", uniqueKey = "relay")], durableObjectStorage = (inMemory = void)`,
     )},
     ${worker('guide', [string('MQTT_HOST', 'localhost'), string('MQTT_PORT', String(tls))])},
+    ${worker('vpc', ['(name = "BROKER", service = "internet")'])},
+    ${worker('vpc', ['(name = "BROKER", service = "public")']).replace('name = "vpc"', 'name = "untrusted"')},
+    (name = "public", network = (allow = ["127.0.0.1/32"], tlsOptions = (trustBrowserCas = true))),
     (name = "internet", network = (allow = ["127.0.0.1/32"], tlsOptions = (trustedCertificates = [embed "ca.pem"])))
   ],
   sockets = [
     (name = "client", address = "127.0.0.1:${client}", http = (), service = "client"),
-    (name = "guide", address = "127.0.0.1:${guide}", http = (), service = "guide")
+    (name = "guide", address = "127.0.0.1:${guide}", http = (), service = "guide"),
+    (name = "vpc", address = "127.0.0.1:${vpc}", http = (), service = "vpc"),
+    (name = "untrusted", address = "127.0.0.1:${untrusted}", http = (), service = "untrusted")
   ]
 );
 `,
@@ -173,7 +183,7 @@ try {
     }),
   );
   await Promise.race([
-    Promise.all([tcp, tls, webSocket, client, guide].map(listening)),
+    Promise.all([tcp, tls, webSocket, client, guide, vpc, untrusted].map(listening)),
     // This rejects too when a program cannot start.
     ...processes.map(async (child) => {
       await once(child, 'exit');
@@ -204,7 +214,10 @@ try {
   assert.notEqual(await ask(client, '/wrong-host'), 'connected');
   // Mosquitto answers 16, because nobody subscribes to the topic of the guide.
   assert.deepEqual(await ask(guide, '/', { body: '21.5' }), { reasonCode: 16 });
-  console.log(`Cloudflare Worker passed over TCP, TLS and WebSocket with Wrangler ${wranglerVersion}`);
+  assert.deepEqual(await ask(vpc, '/', { body: '21.5' }), { reasonCode: 16 });
+  // The same program with a binding that does not trust the test authority.
+  await assert.rejects(ask(untrusted, '/', { body: '21.5' }), /answered 500/u);
+  console.log(`Cloudflare Worker passed over TCP, TLS, WebSocket and a service binding with Wrangler ${wranglerVersion}`);
 } finally {
   for (const child of processes) child.kill();
 }
