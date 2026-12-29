@@ -108,7 +108,7 @@ async function run(variant: keyof typeof bundles, pair: number, profile?: 'cpu' 
         const bursts = await page.evaluate(
           async (options: Readonly<{ url: string; qos: 0 | 1; burst: number; rounds: number }>) =>
             (await import('/broker-echo.js')).measureBursts(options),
-          { url, qos, burst: 32, rounds: 600 },
+          { url, qos, burst: 32, rounds: 300 },
         );
         console.log(JSON.stringify({ ...metadata, ...bursts }));
       }

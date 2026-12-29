@@ -17,7 +17,7 @@ On 29 December 2026 the agents chose how the two WebSocket clients send a burst.
 
 | Option | Consequence |
 | --- | --- |
-| One WebSocket message for each packet. | The broker sees the simplest input. Each small publication pays for a whole message, which is most of its cost in a browser. |
+| One WebSocket message for each packet. | The broker sees the simplest input. Each small publication pays for a whole message. |
 | Send the first packet at once and join the rest of the turn (chosen). | A single publication leaves as early as before. A burst needs two messages, and the client copies the joined packets once. |
 | Join every packet of the turn. | One message instead of two for a burst. Every single publication waits for the end of the turn. |
 

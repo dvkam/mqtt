@@ -8,7 +8,7 @@ import type { SubscriptionLimits } from './subscriptionExchanges.js';
 import { createByteClient, type SessionOptions } from './transportCore.js';
 import { openMqttWebSocket } from './websocket.js';
 import { resolveWebSocketMessageLimit } from './websocketLimits.js';
-import { WebSocketWrites } from './websocketWrites.js';
+import { joinWrites } from './websocketWrites.js';
 import { MqttError } from './mqttError.js';
 import type { WillOptions } from './will.js';
 import type { ReadonlyDeep } from './util/bytes.js';
@@ -142,7 +142,7 @@ async function openBrowserSocket(
   };
   socket.addEventListener('close', nativeClosed);
 
-  const writes = new WebSocketWrites(
+  const writes = joinWrites(
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types, typescript/require-await -- Removing it would cost performance. `WebSocket.send` takes a writable view over an `ArrayBuffer` and rejects `ReadonlyBytes` (TS2345), so a read-only `bytes` would need a copy for every packet, and `WriterBytesAreWritable` in test/types/mutable-contracts.ts pins the writable type. The method is async without an await so that a closed socket rejects through the returned promise. Returning a promise from it costs about 49 bytes and 40 ns more for every packet (test/bench/promise-forwarding.ts, recorded in docs/measurements.md).
     async (bytes: Uint8Array<ArrayBuffer>) => {
       // send() on a closing socket drops the data without an error.
@@ -162,7 +162,7 @@ async function openBrowserSocket(
 
   return {
     get bufferedBytes() {
-      return socket.bufferedAmount + writes.waitingBytes;
+      return socket.bufferedAmount + writes.waitingBytes();
     },
     write: writes.write,
     async close(force) {

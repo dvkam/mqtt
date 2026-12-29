@@ -7,12 +7,12 @@ import { createBrowserClient } from '../src/browserClient.js';
 import type { ClientFactory } from '../src/session.js';
 import type { ReadonlyBytes, ReadonlyDeep } from '../src/util/bytes.js';
 import { createWebSocketClient } from '../src/ws.js';
-import { WebSocketWrites } from '../src/websocketWrites.js';
+import { joinWrites } from '../src/websocketWrites.js';
 
 function recorder() {
   const messages: number[][] = [];
   const state: { failure?: Error } = {};
-  const writes = new WebSocketWrites<ReadonlyBytes>(
+  const writes = joinWrites<ReadonlyBytes>(
     async (chunk) => {
       if (state.failure) return Promise.reject(state.failure);
       messages.push([...chunk]);
@@ -23,18 +23,18 @@ function recorder() {
   return { messages, state, writes };
 }
 
-describe('WebSocketWrites', () => {
+describe('joinWrites', () => {
   test('sends the first packet at once and the rest of the turn as one message in call order', async () => {
     const { messages, writes } = recorder();
     const settled = [1, 2, 3, 4].map(async (byte) => writes.write(Uint8Array.of(byte, byte)));
     expect(messages).toEqual([[1, 1]]);
-    expect(writes.waitingBytes).toBe(6);
+    expect(writes.waitingBytes()).toBe(6);
     await Promise.all(settled);
     expect(messages).toEqual([
       [1, 1],
       [2, 2, 3, 3, 4, 4],
     ]);
-    expect(writes.waitingBytes).toBe(0);
+    expect(writes.waitingBytes()).toBe(0);
   });
 
   test('sends the first packet of the next turn at once again', async () => {
@@ -50,7 +50,7 @@ describe('WebSocketWrites', () => {
     const settled = [1, 2].map(async (byte) => writes.write(Uint8Array.of(byte)));
     writes.flush();
     expect(messages).toEqual([[1], [2]]);
-    expect(writes.waitingBytes).toBe(0);
+    expect(writes.waitingBytes()).toBe(0);
     settled.push(...[3, 4].map(async (byte) => writes.write(Uint8Array.of(byte))));
     expect(messages).toHaveLength(2);
     await Promise.all(settled);
@@ -80,7 +80,7 @@ describe('WebSocketWrites', () => {
         calls.push(calls.length);
         settled.push(writes.write(new Uint8Array(size).fill(calls.length - 1)));
       };
-      const writes = new WebSocketWrites<ReadonlyBytes>(
+      const writes = joinWrites<ReadonlyBytes>(
         async (chunk) => {
           messages.push([...new Set(chunk)]);
           if (messages.length === sends) write(4);
@@ -96,7 +96,7 @@ describe('WebSocketWrites', () => {
       write(5);
       await Promise.all(settled);
       expect(messages.flat()).toEqual(calls);
-      expect(writes.waitingBytes).toBe(0);
+      expect(writes.waitingBytes()).toBe(0);
     }
   });
 

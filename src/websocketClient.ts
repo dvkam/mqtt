@@ -7,7 +7,7 @@ import type { ClientFactory } from './session.js';
 import { nodePlatform } from './nodePlatform.js';
 import { createByteClient, flushNativeWrites, type ByteClientOptions, type ByteWriterWithFlush } from './transportCore.js';
 import { resolveWebSocketMessageLimit } from './websocketLimits.js';
-import { WebSocketWrites } from './websocketWrites.js';
+import { joinWrites } from './websocketWrites.js';
 import { MqttError } from './mqttError.js';
 import type { ClientOptions, RawData } from 'ws';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
@@ -146,7 +146,7 @@ async function openSocket(
   });
 
   let drained: (() => void) | undefined;
-  const writes = new WebSocketWrites<ReadonlyBytes>(
+  const writes = joinWrites<ReadonlyBytes>(
     async (bytes) => {
       if (socket.readyState !== WebSocket.OPEN) throw new MqttError('ERR_MQTT_TRANSPORT', 'MQTT WebSocket closed');
       return new Promise((resolve, reject) => {
@@ -175,7 +175,7 @@ async function openSocket(
       };
     },
     get bufferedBytes() {
-      const waiting = writes.waitingBytes;
+      const waiting = writes.waitingBytes();
       return socket.bufferedAmount + (waiting === 0 ? 0 : waiting + frameOverhead(waiting));
     },
     frameOverhead,

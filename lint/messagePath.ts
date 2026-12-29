@@ -44,7 +44,7 @@ export const messagePath: Readonly<Record<string, readonly string[]>> = {
   'src/tcpClient.ts': ['write'],
   'src/websocketClient.ts': ['openSocket'],
   'src/browserClient.ts': ['openBrowserSocket'],
-  'src/websocketWrites.ts': ['write', 'submit'],
+  'src/websocketWrites.ts': ['write', 'release'],
   'src/packetInput.ts': ['push'],
   'src/packetFramer.ts': ['push'],
   'src/wireProperties.ts': ['readProperties'],
