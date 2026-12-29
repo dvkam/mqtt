@@ -2,6 +2,7 @@ import { RetryableOpeningError } from './authBinding.js';
 import { handlerFailures } from './deliveryBinding.js';
 import { notifyObserver } from './diagnostics.js';
 import { checkConnectionSignal } from './util/signal.js';
+import { ownOptions } from './util/ownOptions.js';
 import { validateTopic } from './util/validateTopic.js';
 import { MqttError, transportFailure, type MqttErrorCode } from './mqttError.js';
 import { resolveConnectTimeout } from './timeout.js';
@@ -807,8 +808,20 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       end(event);
       await userEnd?.(event);
     };
+    // The caller's code runs here. An error that left this function would end no attempt and settle no promise.
+    const failed = (error: unknown): void => {
+      failure = describeFailure('create', error);
+      stop('fatal', transportFailure(error, 'MQTT client factory failed'));
+    };
+    let own: Options;
+    try {
+      own = ownOptions(options);
+    } catch (error) {
+      failed(error);
+      return;
+    }
     let stored: readonly UncertainPublication[] = [];
-    const replaced: Options & Attempt = { ...options, onSessionEnd, signal };
+    const replaced: Options & Attempt = { ...own, onSessionEnd, signal };
     let attemptOptions: AttemptOptions<Options> = replaced;
     // A getter in the options can stop the client. Its stopped event is out, so a reset could no longer report anything.
     if (stopped()) return;
@@ -831,8 +844,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     try {
       created = create(attemptOptions);
     } catch (error) {
-      failure = describeFailure('create', error);
-      stop('fatal', transportFailure(error, 'MQTT client factory failed'));
+      failed(error);
       return;
     }
     void (async () => {

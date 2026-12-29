@@ -82,6 +82,111 @@ test('returns the same session promise until that session ends', async () => {
   await expect(following).rejects.toMatchObject({ code: 'ERR_MQTT_CLOSING' });
 });
 
+test('the options of a class keep its getters and methods in each attempt', async () => {
+  let connections = 0;
+  const received: string[] = [];
+  class Defaults {
+    get username(): string {
+      return 'gateway';
+    }
+
+    get password(): string {
+      return `token ${++connections}`;
+    }
+  }
+  class Config extends Defaults {
+    readonly clientId = 'class';
+
+    onMessage(message: Readonly<{ topic: string }>): void {
+      received.push(message.topic);
+    }
+  }
+  const peer = broker();
+  const seen: string[][] = [];
+  const client = createReconnectingClient(
+    // An application spreads the options again, for example to add a token.
+    (options: ReadonlyDeep<ByteClientOptions>) => {
+      seen.push(Object.keys(options).toSorted());
+      return createTransportClient(peer.transport, { ...options });
+    },
+    new Config(),
+    { random: () => 0, subscriptions: [{ topic: 'a', qos: 1 }] },
+  );
+  await client.session();
+  peer.connections[0]?.deliver({ cmd: 'publish', topic: 'a', payload: Uint8Array.of(1), qos: 0 });
+  peer.connections[0]?.end();
+  await vi.advanceTimersByTimeAsync(500);
+  await client.session();
+  expect(received).toEqual(['a']);
+  expect(seen).toEqual(
+    Array.from({ length: 2 }, () => ['clientId', 'onMessage', 'onSessionEnd', 'password', 'signal', 'username']),
+  );
+  expect(peer.connections.map(({ packets }) => packets[0])).toMatchObject([
+    { cmd: 'connect', username: 'gateway', password: new TextEncoder().encode('token 1') },
+    { cmd: 'connect', username: 'gateway', password: new TextEncoder().encode('token 2') },
+  ]);
+  await client.disconnect();
+});
+
+test.each([1, 2])('an option getter that throws in attempt %i stops the client', async (failing) => {
+  const locked = new Error('keyring locked');
+  let reads = 0;
+  const peer = broker();
+  const events: ReconnectEvent[] = [];
+  const client = createReconnectingClient(
+    (options: ReadonlyDeep<ByteClientOptions>) => createTransportClient(peer.transport, options),
+    {
+      clientId: 'getter',
+      get password(): string {
+        if (++reads === failing) throw locked;
+        return 'token';
+      },
+    },
+    {
+      random: () => 0,
+      onReconnect(event) {
+        events.push(event);
+      },
+    },
+  );
+  if (failing === 2) {
+    await client.session();
+    peer.connections[0]?.end();
+    await vi.advanceTimersByTimeAsync(0);
+  }
+  const caught = (error: unknown): unknown => error;
+  const waiting = [client.session().catch(caught), ...(failing === 1 ? [client.currentSession().catch(caught)] : [])];
+  await vi.advanceTimersByTimeAsync(500);
+  waiting.push(client.currentSession().catch(caught));
+  for (const outcome of await Promise.all(waiting)) expect(outcome).toBe(locked);
+  expect(events.at(-1)).toMatchObject({ kind: 'stopped', reason: 'fatal', error: locked });
+  expect(client.status()).toMatchObject({ state: 'stopped', failure: { stage: 'create' } });
+  expect(peer.connections).toHaveLength(failing - 1);
+});
+
+test('an option getter that disconnects and throws reports the disconnect', async () => {
+  const peer = broker();
+  const events: ReconnectEvent[] = [];
+  const client = createReconnectingClient(
+    (options: ReadonlyDeep<ByteClientOptions>) => createTransportClient(peer.transport, options),
+    {
+      clientId: 'getter',
+      get password(): string {
+        client.disconnect().catch(() => {});
+        throw new Error('signed out');
+      },
+    },
+    {
+      onReconnect(event) {
+        events.push(event);
+      },
+    },
+  );
+  await expect(client.session()).rejects.toMatchObject({ code: 'ERR_MQTT_CLOSING' });
+  expect(events).toMatchObject([{ kind: 'stopped', reason: 'disconnect' }]);
+  expect(peer.connections).toHaveLength(0);
+});
+
 test('currentSession belongs to one attempt', async () => {
   const peer = broker({ suback: () => undefined });
   const { client } = reconnecting(peer.transport, { subscriptions: [{ topic: 'lamp' }] });
