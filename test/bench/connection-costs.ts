@@ -115,8 +115,8 @@ const [, , mode, name] = process.argv;
 if (mode === undefined) {
   const source = fileURLToPath(import.meta.url);
   // Node strips the types of a .ts file when it starts, which takes longer than importing either client.
-  const script = source.replace(/\.ts$/u, '-run.mjs');
-  writeFileSync(script, stripTypeScriptTypes(readFileSync(source, 'utf8')));
+  const script = source.replace(/\.ts$/u, `-${process.pid}.mjs`);
+  writeFileSync(script, stripTypeScriptTypes(readFileSync(source, 'utf8')), { flag: 'wx' });
   try {
     for (const mode of modes) {
       for (let run = 0; run < runs[mode]; run++) {
