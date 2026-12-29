@@ -39,8 +39,10 @@ type Same<Left, Right> =
 export type BufferCollapses = RequireTrue<Same<ReadonlyDeep<Buffer>, ReadonlyBytes>>;
 export type OwnBufferViewCollapses = RequireTrue<Same<ReadonlyDeep<Uint8Array<ArrayBuffer>>, ReadonlyBytes>>;
 // A class with a private member loses it, so the view is not assignable back to the class.
-declare class Counter {
-  private readonly count: number;
-  increment(): void;
+class Counter {
+  private count = 0;
+  increment(): number {
+    return ++this.count;
+  }
 }
 export type PrivateMemberIsLost = RequireTrue<[ReadonlyDeep<Counter>] extends [Counter] ? false : true>;

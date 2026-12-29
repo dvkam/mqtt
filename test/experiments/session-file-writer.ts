@@ -117,15 +117,13 @@ try {
   }
 } catch (error) {
   if (process.env['CUT'] !== 'full') throw error;
-  if (
-    !(
-      error instanceof Error &&
-      'code' in error &&
-      error.code === 'ERR_MQTT_SESSION_STORE' &&
-      error.cause instanceof Error &&
-      error.cause.message.includes('full')
-    )
-  )
+  if (!(
+    error instanceof Error &&
+    'code' in error &&
+    error.code === 'ERR_MQTT_SESSION_STORE' &&
+    error.cause instanceof Error &&
+    error.cause.message.includes('full')
+  ))
     throw error;
   process.stdout.write('disk full');
 } finally {

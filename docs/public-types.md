@@ -64,7 +64,7 @@ Only a major release can do one of these:
 
 Use `import type` for types. Import `mqtt` on Node and `mqtt/browser` in a browser. The browser condition on the root entry throws an error that points to `mqtt/browser`.
 
-TypeScript 7.0.2 is the supported compiler floor for the preview. The repository builds with 7.1.0-beta. The packed CI job checks the installed Node and DOM-only browser consumers with both versions.
+TypeScript 7.0.2 is the supported compiler floor for the preview. The repository builds with 7.1.2. The packed CI job checks the installed Node and DOM-only browser consumers with both versions.
 
 | Export | Entry points | Contract |
 | --- | --- | --- |
@@ -214,7 +214,7 @@ Build and pack the package. Install the tarball and the pinned Node types into a
 
 For a single browser check, copy `consumer.ts`, `tsconfig.json` and `browser.mjs` from `test/packed` into the consumer. For [repeated checks](packed-batch-network.md#reproduction), copy those files into a fresh subdirectory each time. The launcher leaves a link to `mqtt-packet` in the directory you pass to it.
 
-The packed browser launcher copies the DOM-only fixture and uses the locked `typescript-stable` alias to check both projects. The normal build, Node packed step and browser launcher use the 7.1 beta compiler. The fixtures check contextual callbacks, mutable platform payloads, QoS discriminants and invalid publish options. The browser tsconfig uses an empty `types` list.
+The packed browser launcher copies the DOM-only fixture and uses the locked `typescript-stable` alias to check both projects. The normal build, Node packed step and browser launcher use the 7.1.2 compiler. The fixtures check contextual callbacks, mutable platform payloads, QoS discriminants and invalid publish options. The browser tsconfig uses an empty `types` list.
 
 Run Publint 0.3.25 and Are the Types Wrong 0.18.5 against the tarball. Use the latter's `esm-only` profile for the package's ESM and bundler resolution modes. The profile excludes Node 10 and CommonJS resolution modes.
 

@@ -6,6 +6,8 @@ On 28 December 2026 the [package](../package.json) had no required runtime depen
 
 The [ws 8.23.2](https://github.com/websockets/ws/releases/tag/8.23.2) and [8.23.4](https://github.com/websockets/ws/releases/tag/8.23.4) release notes report denial of service fixes. The old optional peer range accepted 8.23.0. The optional peer minimum and the development pin now match at 8.23.4, so CI tests the lowest allowed version. The other change updates `@types/node` from 26.6.10 to 26.6.12, the patch already in the codec fixture. No other package version changed in the lock.
 
+A later update on 29 December 2026 moved TypeScript and tsrs from the beta to the stable 7.1 releases. It also updated Oxlint, Oxfmt, Vite, Playwright and pnpm. TypeScript 7.1.2 emits the same JavaScript as the beta, byte for byte. Oxlint 1.100.0 reported eight new findings, and the pull request fixed them in the code. The package installs none of these tools.
+
 ## Development tools and the optional peer
 
 The installed versions match the exact pins on Linux x64. The next column gives the [npm registry](https://registry.npmjs.org/) `latest` tag and its publication date. To repeat a lookup, run `npm view ws dist-tags time` and `npm view ws@8.23.4 license engines dist.tarball dist.integrity` with the package and version in question. No direct pin had an npm deprecation notice. Sizes are bytes in the compressed registry tarball of the installed version, before its dependencies. I checked the downloads against the registry integrity values. Node ranges come from each manifest. A blank range means the package gives none.
@@ -16,15 +18,15 @@ The installed versions match the exact pins on Linux x64. The next column gives 
 | @types/node | 26.6.12 | 26.6.12, 2026-12-10 | MIT | | 480,435 | Upgrade. The Node sources and [consumer](../test/packed/consumer.ts) need Node declarations. A TypeScript application using the Node entries supplies its own. |
 | @types/ws | 8.18.2 | 8.18.2, 2026-09-29 | MIT | | 6,029 | Keep. The adapter uses `ClientOptions` and `RawData`. The public declarations do not import `ws`. |
 | mqtt-packet | 9.0.2 | 10.0.0, 2026-11-29 | MIT | | 31,293 | Keep. [Codec tests](../test/codec.test.ts) compare bytes and [QoS 1 tests](../test/qos1-publish.test.ts) generate broker packets. MQTT.js 5.18.1 declares `^9.0.2`. |
-| oxfmt | 0.80.0 | 0.85.0, 2026-12-28 | MIT | ^20.19 or >=22.12 | 2,472,706 | Keep. The format and format:check scripts run its CLI. |
-| oxlint | 1.95.0 | 1.100.0, 2026-12-28 | MIT | ^20.19 or >=22.12 | 386,940 | Keep. The lint scripts use the [project rules](../oxlint.config.mjs). |
-| tsrs | 7.1.0-beta.tsrs5 | 7.1.0, 2026-12-18 | Apache-2.0 | >=16.20 | 600,511 | Keep. Oxlint uses its type checker for the [type policy](type-policy.md). |
-| typescript | 7.1.0-beta | 7.1.2, 2026-12-17 | Apache-2.0 | >=16.20 | 576,463 | Keep. The build runs tsc. [API checks](../lint/publicApi.ts) and [lint](../lint/typePolicy.ts) import the compiler API. |
+| oxfmt | 0.85.0 | 0.85.0, 2026-12-28 | MIT | ^20.19 or >=22.12 | 2,480,466 | Upgrade. The format and format:check scripts run its CLI. |
+| oxlint | 1.100.0 | 1.100.0, 2026-12-28 | MIT | ^20.19 or >=22.12 | 386,676 | Upgrade. The lint scripts use the [project rules](../oxlint.config.mjs). |
+| tsrs | 7.1.0 | 7.1.0, 2026-12-18 | Apache-2.0 | >=16.20 | 634,330 | Upgrade. Oxlint uses its type checker for the [type policy](type-policy.md). |
+| typescript | 7.1.2 | 7.1.2, 2026-12-17 | Apache-2.0 | >=16.20 | 608,322 | Upgrade. The build runs tsc. [API checks](../lint/publicApi.ts) and [lint](../lint/typePolicy.ts) import the compiler API. |
 | typescript-stable | 7.0.2 | 7.1.2, 2026-12-17 | Apache-2.0 | >=16.20 | 365,612 | Keep. This alias of TypeScript checks the oldest supported compiler in [browser builds](../test/packed/browser-build.ts) and [examples](../test/packed/quickstart-check.ts). |
-| playwright | 1.65.1 | 1.66.1, 2026-12-17 | Apache-2.0 | >=20 | 909,830 | Keep. The packed browser tests, playground and codec comparison launch browsers. |
-| vite | 8.3.8 | 8.4.6, 2026-12-24 | MIT | ^20.19 or >=22.12 | 592,262 | Keep. It builds the playground and the [browser](../test/packed/bundle-size.ts) and [server](../test/packed/ssr-check.ts) examples. |
+| playwright | 1.66.1 | 1.66.1, 2026-12-17 | Apache-2.0 | >=20 | 922,881 | Upgrade. The packed browser tests, playground and codec comparison launch browsers. |
+| vite | 8.4.6 | 8.4.6, 2026-12-24 | MIT | ^20.19 or >=22.12 | 657,516 | Upgrade. It builds the playground and the [browser](../test/packed/bundle-size.ts) and [server](../test/packed/ssr-check.ts) examples. |
 | vitest | 5.1.2 | 5.1.2, 2026-11-25 | MIT | ^22.12 or ^24 or >=26 | 734,789 | Keep. The test script and the tests use it. |
-| pnpm | 12.23.0 | 12.31.0, 2026-12-25 | MIT | >=18 | 1,244,303 | Keep. The packageManager field selects it for contributors and CI. |
+| pnpm | 12.31.0 | 12.31.0, 2026-12-25 | MIT | >=18 | 1,317,389 | Upgrade. The packageManager field selects it for contributors and CI. |
 
 The [playground manifest](../playground/package.json) has no dependency entries. CI installs only this checkout's `mqtt@0.1.0` tarball with `--no-save`. The [page](../playground/src/api.ts) uses `mqtt/browser` and `mqtt/portable`. Its [scripted broker](../playground/src/scripted.ts) uses `mqtt/codec`. Keep that install so the [smoke test](../playground/test/smoke.mjs) exercises the package exports. Vite, Playwright and TypeScript come from the root. Nothing from the playground ships.
 
@@ -58,7 +60,7 @@ These are the main chains in the [pnpm lock](../pnpm-lock.yaml) and the codec lo
 - `@types/ws` uses `@types/node`, which uses `undici-types` 8.9.0. These are declarations. The codec fixture reaches the same versions of `@types/node` and `undici-types` through `@types/readable-stream` 4.0.25.
 - mqtt-packet uses `bl` 6.1.6, which uses `readable-stream` 4.8.0 and `buffer` 6.0.3. The stream brings in `events`, `process`, `abort-controller` 3.0.0 and `string_decoder`. The parser also uses `debug`. Neither install supplies the client's packet decoder.
 - Vitest uses the same Vite as the playground. Its tests rely on Chai for assertions. Vite uses Rolldown for bundling and Lightning CSS and PostCSS for styles. Playwright delegates browser control to `playwright-core`. CI downloads the browsers in a separate step.
-- The npm wrappers select platform binaries. On Linux x64 with glibc the two TypeScript binaries cost 10,175,135 and 9,669,334 compressed bytes for the beta and 7.0.2 respectively. The tsrs binary adds 15,788,639. The Oxlint and Oxfmt bindings add 6,851,815 and 4,139,181. Rolldown and Lightning CSS add 8,836,972 and 3,855,795. The lock also lists `@pnpm/exe.linux-x64` 12.23.0 at 27,574,642 bytes for the package manager. Adding the binaries for every platform would overstate one install.
+- The npm wrappers select platform binaries. On Linux x64 with glibc the two TypeScript binaries cost 11,185,715 and 9,669,334 compressed bytes for 7.1.2 and 7.0.2 respectively. The tsrs binary adds 17,582,408. The Oxlint and Oxfmt bindings add 7,276,541 and 4,312,128. Rolldown and Lightning CSS add 11,347,618 and 3,855,795. The lock also lists `@pnpm/exe.linux-x64` 12.31.0 at 29,416,560 bytes for the package manager. Adding the binaries for every platform would overstate one install.
 - ws declares the optional native peers `bufferutil` and `utf-8-validate`. Neither appeared in the clean install or the packed consumer with ws.
 
 These sizes exclude the binaries above. For two versions the root comes first and the codec fixture second.
@@ -97,9 +99,9 @@ All use `@actions/core`. Both artifact actions use `@actions/artifact`. Cache an
 
 The [workspace settings](../pnpm-workspace.yaml) save exact versions, enforce strict peers and require [1,440 minutes of release age](https://pnpm.io/settings/dependency-resolution#minimumreleaseage). There are no exceptions. Leave [dependency builds](https://pnpm.io/settings/build#allowbuilds) unapproved unless a change explains the script, its inputs and why the package needs it. The clean Linux install recorded an empty `allowBuilds` and no pending builds. None of the 71 installed root packages or 21 codec dependencies declared preinstall, install or postinstall scripts. CI installs the packed consumer and playground with npm's `--ignore-scripts`. The codec setup uses the same flag. Its explicit archive download is separate.
 
-The package manager itself is separate from those 71 packages. The [pnpm 12.23.0 manifest](https://registry.npmjs.org/pnpm/12.23.0) declares `node install.js` for both preinstall and postinstall. Contributors can use Corepack, as this audit did, and CI uses `pnpm/action-setup@v6`. Both read the `packageManager` pin before the frozen install.
+The package manager itself is separate from those 71 packages. The [pnpm 12.31.0 manifest](https://registry.npmjs.org/pnpm/12.31.0) declares `node install.js` for both preinstall and postinstall. Contributors can use Corepack, as this audit did, and CI uses `pnpm/action-setup@v6`. Both read the `packageManager` pin before the frozen install.
 
-I ran these checks with Node 26.13.0, pnpm 12.23.0 and npm 11.20.0 on Ubuntu. The frozen installs left the lockfiles unchanged.
+I ran the original checks with Node 26.13.0, pnpm 12.23.0 and npm 11.20.0 on Ubuntu. The frozen installs left the lockfiles unchanged.
 
 ```sh
 pnpm install --frozen-lockfile
@@ -123,6 +125,4 @@ Keep the browser's native WebSocket and ws in Node. In the [comparison](websocke
 
 ## Deferred updates
 
-- Oxfmt 0.85.0 and Oxlint 1.100.0 were less than a day old. After the wait, check formatting, the enabled rule list and type-aware failures. Test stable tsrs and TypeScript together with `pnpm test:types`, `pnpm lint` and the public API check before changing the compiler. Keep the independent 7.0.2 consumer check.
-- Before moving to Vite 8.4.6 or Playwright 1.66.1, run the four [bundle budgets](bundle-size.md), the server build, the three browser jobs and the playground. Before changing pnpm, compare the regenerated lock and frozen installs on Linux and Windows.
 - Keep the measured codec versions until a separate run compares all [fixed inputs](codec-comparison.md) on Node and Chromium. Moving to mqtt-packet 10 also needs the broker peers and the wire tests to agree on the bytes. Keep the recorded results for version 9.

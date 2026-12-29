@@ -8,23 +8,6 @@ const disable = /^\s*oxlint-disable(?=[\s-]|$)/u;
 const scopedReason =
   /^\s*oxlint-disable-next-line\s+[\w/-]+(?:\s*,\s*[\w/-]+)*\s+--\s+(?:(?:Performance|Developer experience):|Removing (?:it|this suppression) would cost (?:performance|developer experience)[.,])\s+\S/u;
 
-// The beta's enum export is untyped. Validate its values before using them.
-const kinds: unknown = SyntaxKind;
-if (
-  typeof kinds !== 'object' ||
-  kinds === null ||
-  !('AnyKeyword' in kinds) ||
-  typeof kinds.AnyKeyword !== 'number' ||
-  !('JSDocAllType' in kinds) ||
-  typeof kinds.JSDocAllType !== 'number' ||
-  !('JSDocNullableType' in kinds) ||
-  typeof kinds.JSDocNullableType !== 'number'
-)
-  throw new Error('The pinned TypeScript AST API does not expose the required syntax kinds');
-
-const anyKeyword = kinds.AnyKeyword;
-const wildcard = kinds.JSDocAllType;
-const nullable = kinds.JSDocNullableType;
 const requested = process.argv.slice(2);
 const filenames = (
   requested.length > 0
@@ -67,7 +50,7 @@ try {
         const node = pending.pop();
         if (!node || seen.has(node)) continue;
         seen.add(node);
-        const kind: unknown = node.kind;
+        const { kind } = node;
         const offset = node.getFullStart();
         if (!checkedOffsets.has(offset)) {
           checkedOffsets.add(offset);
@@ -85,10 +68,14 @@ try {
           }
         }
         // Bare JSDoc ? means any; ?string is a specific nullable type.
-        if (kind === anyKeyword || kind === wildcard || (kind === nullable && node.getText(source).trim() === '?')) {
+        if (
+          kind === SyntaxKind.AnyKeyword ||
+          kind === SyntaxKind.JSDocAllType ||
+          (kind === SyntaxKind.JSDocNullableType && node.getText(source).trim() === '?')
+        ) {
           report(node.getStart(source), 'no-any', 'Use a specific type instead of any or a JSDoc wildcard.');
         }
-        // Token-inclusive children retain JSDoc types omitted by childrenIter in the pinned beta.
+        // Token-inclusive children retain JSDoc types omitted by childrenIter in the pinned compiler.
         pending.push(...node.getChildren(source), ...(node.jsDoc ?? []));
       }
     } finally {

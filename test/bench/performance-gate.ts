@@ -172,7 +172,10 @@ const openReplacing: OpenPeer = async (qos, topic, receive) => {
       const sequence = count++;
       if (sequence === 0) return;
       const published = peer.publish(payload);
-      if (sequence < burst - 1) return published;
+      if (sequence < burst - 1) {
+        await published;
+        return;
+      }
       const unexpected = Buffer.from(payload);
       unexpected.writeUInt32BE(burst, 0);
       await Promise.all([published, peer.publish(unexpected)]);
