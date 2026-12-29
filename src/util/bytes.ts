@@ -47,11 +47,10 @@ export function isBytes(value: unknown): value is Uint8Array {
 }
 
 /**
- * The length of a Uint8Array as its internal slot holds it, because a subclass can override the byteLength getter.
- * Infinity for any other value, so a size check rejects it.
+ * The caller has already checked the byte view. Read its internal length because a subclass can override byteLength.
+ * If the getter is unavailable, Infinity makes the size check reject the value.
  */
-export function ownByteLength(value: unknown): number {
-  if (!isBytes(value)) return Number.POSITIVE_INFINITY;
+export function ownByteLength(value: ReadonlyBytes): number {
   const length: unknown = arrayByteLength?.call(value);
   return typeof length === 'number' ? length : Number.POSITIVE_INFINITY;
 }
