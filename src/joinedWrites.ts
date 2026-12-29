@@ -2,9 +2,9 @@ import { joinedBytes } from './nativeWriteBudget.js';
 import type { ReadonlyBytes } from './util/bytes.js';
 
 /**
- * Joins the packets of one synchronous burst, because each WebSocket message costs far more than a small packet. MQTT 5
- * allows several packets in one message [MQTT-6.0.0-2]. The first packet leaves at once, so a single one never waits.
- * The rest leave when the caller's turn ends.
+ * Joins the packets of one synchronous burst, because each write to a socket costs far more than a small packet. MQTT 5
+ * allows several packets in one WebSocket message [MQTT-6.0.0-2]. The first packet leaves at once, so a single one never
+ * waits. The rest leave when the caller's turn ends.
  *
  * A socket from a custom agent can run application code inside `send`, and that code can publish. Every function
  * therefore updates the state before it sends, so such a packet follows the ones written before it.

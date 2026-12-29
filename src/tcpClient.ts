@@ -4,6 +4,7 @@ import type { ByteInbound, ByteWriter, OpenContext } from './byteTransport.js';
 import type { ClientFactory } from './session.js';
 import { nodePlatform, publicationFrames } from './nodePlatform.js';
 import { createByteClient, flushNativeWrites, type ByteClientOptions, type ByteWriterWithFlush } from './transportCore.js';
+import { joinWrites } from './joinedWrites.js';
 import { MqttError } from './mqttError.js';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 
@@ -51,6 +52,19 @@ export function createTcpClient(options: Readonly<TcpClientOptions>): ClientFact
     options,
     { ...nodePlatform, publicationFrames },
   );
+}
+
+/** The frames of one burst usually lie next to each other in memory. One view then covers them without a copy. */
+function joinFrames(frames: readonly ReadonlyBytes[], size: number): ReadonlyBytes {
+  const [first] = frames;
+  if (first === undefined) return new Uint8Array();
+  const { buffer, byteOffset } = first;
+  let end = byteOffset;
+  for (const frame of frames) {
+    if (frame.byteOffset !== end || frame.buffer !== buffer) return Buffer.concat(frames, size);
+    end += frame.length;
+  }
+  return new Uint8Array(buffer, byteOffset, size);
 }
 
 /** Open a TCP or TLS socket and adapt it to the byte transport contract. */
@@ -118,15 +132,23 @@ async function openTcpSocket(
     inbound.end(new MqttError('ERR_MQTT_TRANSPORT', connectionLabel + ' socket closed'));
   });
 
-  let writeBatch: 'idle' | 'first' | 'corked' = 'idle';
-  const flushPending = () => {
-    if (writeBatch !== 'corked') return;
-    writeBatch = 'first';
-    socket.uncork();
-  };
   let drained: (() => void) | undefined;
+  const writes = joinWrites<ReadonlyBytes>(
+    // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and two more microtasks for every write. docs/measurements.md#one-read-buffer-and-one-promise-for-each-write records the cost.
+    (bytes) =>
+      new Promise((resolve, reject) => {
+        socket.write(bytes, (error?: Readonly<Error> | null) => {
+          if (error) reject(error);
+          else {
+            resolve();
+            drained?.();
+          }
+        });
+      }),
+    joinFrames,
+  );
   const writer: ByteWriterWithFlush = {
-    ...(tlsOptions === undefined ? { [flushNativeWrites]: flushPending } : {}),
+    [flushNativeWrites]: writes.flush,
     onDrain(wake) {
       drained = wake;
       socket.on('drain', wake);
@@ -136,36 +158,15 @@ async function openTcpSocket(
       };
     },
     get bufferedBytes() {
-      return socket.writableLength;
+      return socket.writableLength + writes.waitingBytes();
     },
-    // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and two more microtasks for every packet that the client sends. docs/measurements.md#one-read-buffer-and-one-promise-for-each-write records the cost.
-    write(bytes: ReadonlyBytes) {
-      // Node's TLS writer already coalesces these writes before they reach the socket.
-      if (tlsOptions === undefined && writeBatch === 'idle') {
-        writeBatch = 'first';
-        // Keep the first packet on the immediate write path. Buffer only a synchronous burst's tail.
-        queueMicrotask(() => {
-          flushPending();
-          writeBatch = 'idle';
-        });
-      } else if (writeBatch === 'first') {
-        writeBatch = 'corked';
-        socket.cork();
-      }
-      return new Promise((resolve, reject) => {
-        socket.write(bytes, (error?: Readonly<Error> | null) => {
-          if (error) reject(error);
-          else {
-            resolve();
-            drained?.();
-          }
-        });
-      });
-    },
+    write: writes.write,
     async close(force) {
       if (!socket.destroyed) {
         if (force) socket.destroy();
-        else socket.destroySoon();
+        // After `destroy` this only rejects the packets that wait for the end of the turn.
+        writes.flush();
+        if (!force) socket.destroySoon();
       }
       await closed;
     },

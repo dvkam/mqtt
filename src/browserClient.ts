@@ -9,7 +9,7 @@ import type { SubscriptionLimits } from './subscriptionExchanges.js';
 import { createByteClient, type SessionOptions } from './transportCore.js';
 import { openMqttWebSocket } from './websocket.js';
 import { resolveWebSocketMessageLimit } from './websocketLimits.js';
-import { joinWrites } from './websocketWrites.js';
+import { joinWrites } from './joinedWrites.js';
 import { MqttError } from './mqttError.js';
 import type { WillOptions } from './will.js';
 import type { ReadonlyDeep } from './util/bytes.js';

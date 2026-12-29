@@ -7,7 +7,7 @@ import type { ClientFactory } from './session.js';
 import { nodePlatform } from './nodePlatform.js';
 import { createByteClient, type ByteClientOptions } from './transportCore.js';
 import { resolveWebSocketMessageLimit } from './websocketLimits.js';
-import { joinWrites } from './websocketWrites.js';
+import { joinWrites } from './joinedWrites.js';
 import { MqttError } from './mqttError.js';
 import type { ClientOptions, RawData } from 'ws';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
