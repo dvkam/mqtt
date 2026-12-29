@@ -27,7 +27,7 @@ export interface BoxCommit {
 type Send = (packet: ReadonlyDeep<import('./wireCodec.js').ClientPacket>, wait?: boolean) => Promise<void>;
 export interface BoxSender {
   readonly maxInFlight: number;
-  readonly acknowledge: (id: number) => boolean;
+  readonly acknowledge: (id: number, resent: boolean) => boolean;
   readonly wrap: (
     normal: Readonly<{ send: Send }>,
     drain: Pick<import('./nativeDrain.js').NativeDrain, 'ready' | 'defer'>,

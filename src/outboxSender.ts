@@ -53,6 +53,7 @@ export function claimSender(maxInFlight: number, attached: boolean, journal: Sen
   const pending = new Set<string>();
   const expired = new Set<string>();
   const submitted = new Set<number>();
+  const answered = new Set<number>();
   let tail: Promise<void> | undefined;
   const fail = (error: Readonly<Error>) => {
     if (!released) network?.[3](error);
@@ -160,8 +161,13 @@ export function claimSender(maxInFlight: number, attached: boolean, journal: Sen
       for (const seq of reply.expired) if (pending.delete(seq)) expired.add(seq);
       wake();
     },
-    acknowledge(id) {
+    acknowledge(id, resent) {
       if (submitted.delete(id)) return true;
+      if (resent) {
+        // The broker can still answer the original PUBLISH while its replay waits behind another write.
+        answered.add(id);
+        return true;
+      }
       fail(new MqttError('ERR_MQTT_PROTOCOL', 'PUBACK before MQTT outbox submission'));
       return false;
     },
@@ -169,6 +175,7 @@ export function claimSender(maxInFlight: number, attached: boolean, journal: Sen
       return async (packet, wait) => {
         if (packet.cmd !== 'publish' || (packet.qos !== 1 && packet.qos !== 2)) return normal.send(packet, wait);
         const id = packet.messageId;
+        if (packet.dup === true && answered.delete(id)) return undefined;
         const publication = journal.recorded(id);
         const link = publication?.outbox;
         if (!link) {
@@ -196,9 +203,11 @@ export function claimSender(maxInFlight: number, attached: boolean, journal: Sen
         };
         const submit = async () => {
           if (released) throw new MqttError('ERR_MQTT_CLOSING', 'MQTT outbox lease ended');
+          if (packet.dup === true && answered.delete(id)) return undefined;
           const seconds = remaining(link, outboxTime());
           if (packet.dup !== true && seconds === 0) return withdraw('expired');
-          const bytes = encodePacket({ ...packet, messageExpiryInterval: seconds });
+          // MQTT 4.4 requires replay. Mosquitto 2.0.22 can keep zero indefinitely, so use the shortest positive interval.
+          const bytes = encodePacket({ ...packet, messageExpiryInterval: seconds === 0 ? 1 : seconds });
           submission.started = true;
           submitted.add(id);
           const sent = write(bytes);
@@ -213,6 +222,7 @@ export function claimSender(maxInFlight: number, attached: boolean, journal: Sen
           else await drain.defer(size, attempt, submit);
           return undefined;
         } catch (error) {
+          if (packet.dup === true && answered.delete(id)) return undefined;
           if (!submission.started && isMqttError(error, 'ERR_MQTT_CAPACITY') && journal.recorded(id)) {
             if (packet.dup === true) throw recordNativeBudgetFailure(packet, error);
             return await withdraw('local-limit');

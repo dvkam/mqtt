@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
-import { openOutbox, OutboxSettledError, type OutboxResult } from '../src/outbox.js';
+import { openOutbox, OutboxSettledError, type OutboxResult, type Outbox } from '../src/outbox.js';
 import { createTransportClient } from '../src/portableClient.js';
 import { createReconnectingClient, type ReconnectEvent } from '../src/reconnect.js';
 import type { ByteClientOptions } from '../src/transportCore.js';
@@ -782,7 +782,7 @@ test.each([true, false])('a linked deadline only prevents a fresh attempt, Sessi
       .toMatchObject([{ kind: sessionPresent ? 'accepted' : 'expired', priorDeliveryPossible: true }]);
     expect(after.sent(0)).toEqual(sessionPresent ? ['publish t qos 1 id 1 dup'] : []);
     const packets = after.connection(0).packets.filter((packet) => packet.cmd === 'publish');
-    expect(packets.map((packet) => packet.messageExpiryInterval)).toEqual(sessionPresent ? [0] : []);
+    expect(packets.map((packet) => packet.messageExpiryInterval)).toEqual(sessionPresent ? [1] : []);
   } finally {
     await current.disconnect({ drain: false });
   }
@@ -930,4 +930,129 @@ test.each([
   }
   await using next = await openOutbox(path, discard);
   expect(next.stats().bytes).toBe(0);
+});
+
+test('the broker can answer an active resumed exchange while the preceding replay write is still pending', async () => {
+  const path = await location();
+  const first = await openOutbox(path, discard);
+  await Promise.all(['a', 'b'].map(async (id) => first.add('t/' + id, id, { id })));
+  const peer = exchangeBroker();
+  const session = await createTransportClient(peer.transport, { ...settings, sessionState: first }).connect();
+  await expect.poll(() => peer.sent(0).length).toBe(2);
+  await session.disconnect({ drain: false });
+  await first.close();
+  const results: OutboxResult[] = [];
+  await using box = await openOutbox(path, {
+    onResults(page) {
+      results.push(...page);
+    },
+  });
+  const after = exchangeBroker({
+    connack: () => ({ sessionPresent: true }),
+    hold: ({ topic }) => topic === 't/a',
+    answer: acknowledge,
+    immediate: true,
+  });
+  const resumed = await createTransportClient(after.transport, { ...settings, sessionState: box }).connect();
+  try {
+    await expect.poll(() => after.sent(0)).toEqual(['publish t/a qos 1 id 1 dup']);
+    after.connection(0).deliver({ cmd: 'puback', messageId: 2, reasonCode: 151 });
+    await expect
+      .poll(() => results)
+      .toMatchObject([
+        { id: 'a', kind: 'accepted' },
+        { id: 'b', kind: 'refused', reasonCode: 151 },
+      ]);
+    after.releaseWrites();
+    await box.add('t/c', 'c', { id: 'c' });
+    await expect.poll(() => box.stats().bytes).toBe(0);
+    expect(after.sent(0)).toEqual(['publish t/a qos 1 id 1 dup', 'publish t/c qos 1 id 1']);
+    await resumed.ping();
+  } finally {
+    after.releaseWrites();
+    await resumed.disconnect({ drain: false });
+  }
+});
+
+async function blockedWriter(box: Readonly<Outbox>, resumed: boolean) {
+  let reads = 0;
+  let holding = false;
+  let drained: (() => void) | undefined;
+  const peer = exchangeBroker({
+    connack: () => {
+      holding = true;
+      return { sessionPresent: resumed };
+    },
+    buffered: () => (holding && ++reads > (resumed ? 0 : 1) ? 256 : 0),
+    onDrain(wake) {
+      drained = wake;
+      return () => {
+        drained = undefined;
+      };
+    },
+  });
+  const ended = Promise.withResolvers<unknown>();
+  const session = await createTransportClient(peer.transport, {
+    ...settings,
+    sessionState: box,
+    maxBufferedBytes: 256,
+    onSessionEnd: (end) => {
+      ended.resolve(end);
+    },
+  }).connect();
+  function release() {
+    holding = false;
+    drained?.();
+  }
+  return {
+    session,
+    ended: ended.promise,
+    release,
+    async answer() {
+      await expect.poll(() => typeof drained).toBe('function');
+      expect(peer.sent(0)).toEqual([]);
+      peer.connection(0).deliver({ cmd: 'puback', messageId: 1, reasonCode: 0 });
+    },
+    sent: () => peer.sent(0),
+    async [Symbol.asyncDispose]() {
+      release();
+      await session.disconnect({ drain: false }).catch(() => {});
+    },
+  };
+}
+
+test('a PUBACK during native backpressure completes the original exchange and cancels its pending replay', async () => {
+  const results: OutboxResult[] = [];
+  await using box = await openOutbox(await location(), {
+    onResults(page) {
+      results.push(...page);
+    },
+  });
+  await box.add('value', 'first', { id: 'a' });
+  const first = exchangeBroker();
+  const current = await createTransportClient(first.transport, { ...settings, sessionState: box }).connect();
+  await expect.poll(() => first.sent(0).length).toBe(1);
+  await current.disconnect({ drain: false });
+  await using writer = await blockedWriter(box, true);
+  await writer.answer();
+  await expect.poll(() => results).toMatchObject([{ id: 'a', kind: 'accepted', priorDeliveryPossible: true }]);
+  writer.release();
+  await expect.poll(() => writer.session.status().publishing.activeExchanges).toBe(0);
+  expect(writer.sent()).toEqual([]);
+  await writer.session.ping();
+});
+
+test('a fresh link cannot be acknowledged during native backpressure before its first submission', async () => {
+  const results: OutboxResult[] = [];
+  await using box = await openOutbox(await location(), {
+    onResults(page) {
+      results.push(...page);
+    },
+  });
+  await box.add('value', 'first', { id: 'a' });
+  await using writer = await blockedWriter(box, false);
+  await writer.answer();
+  await expect(writer.ended).resolves.toMatchObject({ kind: 'error', error: { code: 'ERR_MQTT_PROTOCOL' } });
+  expect(results).toEqual([]);
+  expect(await box.lookup('a')).toMatchObject({ kind: 'linked' });
 });

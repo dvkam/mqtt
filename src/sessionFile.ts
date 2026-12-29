@@ -311,7 +311,7 @@ function bind(
         settle(id, code, resent) {
           if (current !== lease) return;
           const link = lease.recorded(id)?.outbox;
-          if (link && sender?.acknowledge(id) !== true) return;
+          if (link && sender?.acknowledge(id, resent) !== true) return;
           lease.settle(id, code, resent);
           note(link ? { kind: 'settle', id, code, sequence: link.sequence } : { kind: 'remove', id });
           // An ACK can arrive inside write(), before a native failure or a long idle period.
