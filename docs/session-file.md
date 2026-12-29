@@ -31,7 +31,7 @@ try {
 
 The example publishes a new reading on every run. When the broker resumes the session, the client continues the old exchanges before it sends that reading. A new call to `publish` always starts another publication, even with the same topic and payload.
 
-Use a nonempty identifier and a positive Session Expiry Interval. Here the broker can keep the session for an hour after disconnect. It can change that interval in CONNACK. An expired session or a CONNACK with Session Present false starts a fresh session and clears the previous exchanges. `file.inFlight` lists the topic, Packet Identifier and QoS of those publications, and not their payloads. A file cannot restore a session that the broker has lost, and the client then drops the unfinished publications. Keep your own copy of a message until its publish fulfills if you must be able to send it again. The [reliable service recipe](recipes/reliable-service.md) does that with an outbox.
+Use a nonempty identifier and a positive Session Expiry Interval. Here the broker can keep the session for an hour after disconnect. It can change that interval in CONNACK. An expired session or a CONNACK with Session Present false starts a fresh session and clears the previous exchanges. `file.inFlight` lists the topic, Packet Identifier, QoS and [tag](publishing.md#name-a-message) of those publications, and not their payloads. A file cannot restore a session that the broker has lost, and the client then drops the unfinished publications. A [reconnecting client](reconnect.md#dropped-publications) hands them back with their payloads in `dropped`. Keep your own copy of a message until its publish fulfills if you must be able to send it again. The [reliable service recipe](recipes/reliable-service.md) does that with an outbox.
 
 ## First connection and reset
 
@@ -47,7 +47,7 @@ For [automatic reconnects](reconnect.md#resuming-the-session), pass the file in 
 
 ## What survives
 
-The file keeps outstanding QoS 1 and QoS 2 publications, their order, Packet Identifiers and acknowledgment phase. It records the identifiers of incoming QoS 2 deliveries that await PUBREL and the highest QoS the broker may deliver. Supply `onMessage` again before connecting. Subscription callbacks, unresolved promises, QoS 0 messages and publications still in the local queue live only in the process.
+The file keeps outstanding QoS 1 and QoS 2 publications, their order, tags, Packet Identifiers and acknowledgment phase. It records the identifiers of incoming QoS 2 deliveries that await PUBREL and the highest QoS the broker may deliver. Supply `onMessage` again before connecting. Subscription callbacks, unresolved promises, QoS 0 messages and publications still in the local queue live only in the process.
 
 When the file holds a session, the client starts its Subscription Identifiers at a random number. This reduces the chance of reusing an identifier from the previous process. When that session resumes on a broker that supports identifiers, a message without an identifier or with only unknown identifiers goes to the client's `onMessage`, even if its topic matches a new subscription with an identifier. The reconnecting client sends every configured subscription on its first connection after a restart, even with Session Present true. Only this process knows which subscriptions succeeded.
 
@@ -55,7 +55,7 @@ Before writing a QoS 1 or 2 SUBSCRIBE, the client commits the requested QoS. The
 
 A QoS 1 message can arrive again. For QoS 2 the client commits a successful delivery before sending PUBREC. If a process dies after your handler performs an external action and before that commit, the handler can run again. Use an application identifier and record it with the action when that matters.
 
-The worker owns one SQLite connection in exclusive locking mode. Use a private directory on a local disk with hard links. Payloads and properties are stored in plaintext. Keep the database and any `-wal`, `-shm` and `-journal` files together. Close the file before moving or backing it up. A crash during creation can leave a temporary `.mqtt-` directory.
+The worker owns one SQLite connection in exclusive locking mode. Use a private directory on a local disk with hard links. Payloads, tags and properties are stored in plaintext. Keep the database and any `-wal`, `-shm` and `-journal` files together. Close the file before moving or backing it up. A crash during creation can leave a temporary `.mqtt-` directory.
 
 ## Errors and close
 

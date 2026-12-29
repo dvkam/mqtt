@@ -31,6 +31,7 @@ The [`PublishResult`](public-types.md#broker-acknowledgment-results) also carrie
 | `qos` | `0`, `1` or `2` | The PUBLISH QoS. Defaults to 0. |
 | `wait` | `boolean` | A local option. Set it to true to [wait for publication capacity](outgoing-admission.md#waiting-for-admission). Defaults to false. |
 | `signal` | `AbortSignal` | Not sent. See [cancellation](#cancellation). |
+| `tag` | String of 1 to 256 characters | Not sent. Your own name for a QoS 1 or QoS 2 message. See [name a message](#name-a-message). |
 | `retain` | `boolean` | The RETAIN flag. The broker keeps the message for later subscribers. |
 | `payloadFormatIndicator` | `0` or `1` | 1 marks the payload as UTF-8 text. |
 | `messageExpiryInterval` | Integer from 0 to 4,294,967,295 | Seconds the broker keeps an undelivered message. |
@@ -55,6 +56,23 @@ const source = await createTcpClient({
 ```
 
 The client reads only the options above from the message, including its `retain` flag, and ignores the other fields.
+
+## Name a message
+
+The promise of `publish()` tells you how a message ended while its connection lasts. When the connection ends first, the promise rejects, and later reports about the message arrive as events. Set `tag` to recognize the message in them, for example with the key of its database row:
+
+```ts
+await session.publish('orders/created', order.body, { qos: 1, tag: order.id });
+```
+
+| Report | When it repeats the tag |
+| --- | --- |
+| `uncertain` in `onSessionEnd` and in `previous` of a `connected` event | The connection ended before the exchange did. |
+| `sessionState.inFlight` and `resent` | A session holds or continues the exchange. |
+| `puback`, `pubrec` and `pubcomp` events | The broker answered a continued exchange. |
+| `dropped` in a `connected` or `stopped` event | The client gave the message up, because the broker lost the session. |
+
+The tag stays on your side and never reaches the broker. A subscriber that must recognize a repeated message needs an identifier in the payload or in `userProperties`. The client does not check that a tag is unique. A [session file](session-file.md) stores tags in plaintext. A tag at QoS 0 rejects with `ERR_MQTT_INVALID_ARGUMENT`, because nothing reports on a QoS 0 message later.
 
 ## Request and response
 

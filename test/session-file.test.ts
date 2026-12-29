@@ -82,7 +82,7 @@ test.each(['empty', 'garbage', 'foreign', 'newer', 'damaged'])('a %s file is nev
   else {
     if (kind !== 'foreign') await (await open(path)).shutdown();
     using db = new DatabaseSync(path);
-    if (kind === 'newer') db.exec('PRAGMA user_version=2');
+    if (kind === 'newer') db.exec('PRAGMA user_version=3');
     else if (kind === 'damaged') db.exec('DELETE FROM session');
     else db.exec("CREATE TABLE notes (value TEXT); INSERT INTO notes VALUES ('keep me')");
   }
@@ -328,12 +328,12 @@ test('a publication survives process death after the worker acknowledges its com
   expect(next.binding.state.inFlight).toEqual([{ topic: 'plant/7', messageId: 7, qos: 2, acknowledged: false }]);
 });
 
-test('open rejects a damaged publication even if the SQLite pages are readable', async () => {
+test.each(['checksum = checksum + 1', "tag = 'other'"])('open rejects a publication damaged by %s', async (damage) => {
   const path = await location();
   writeUntil(path, 'ack');
   {
     using db = new DatabaseSync(path);
-    db.exec('UPDATE outgoing SET checksum = checksum + 1');
+    db.exec('UPDATE outgoing SET ' + damage);
   }
   await expect(open(path)).rejects.toMatchObject({ code: 'ERR_MQTT_SESSION_STORE' });
 });

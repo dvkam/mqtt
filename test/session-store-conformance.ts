@@ -235,6 +235,91 @@ const cases: readonly Case[] = [
     },
   ],
   [
+    'a tag stays with its publication from PUBLISH to PUBCOMP',
+    async (create) => {
+      const store = await create();
+      const [lease] = await connect(store);
+      lease.record(publication('a', { tag: 'one' }), 1);
+      lease.record(publication('a', { qos: 2, tag: 'two' }), 2);
+      lease.record(publication('a'), 3);
+      lease.received(2, 0, false);
+      const expected = [
+        { topic: 'a', messageId: 2, qos: 2, acknowledged: true, tag: 'two' },
+        { topic: 'a', messageId: 1, qos: 1, acknowledged: false, tag: 'one' },
+        { topic: 'a', messageId: 3, qos: 1, acknowledged: false },
+      ];
+      expect(store.binding.state.inFlight).toStrictEqual(expected);
+      await disconnect(store, lease);
+      const next = (await store.durable?.reopen()) ?? store;
+      expect(next.binding.state.inFlight).toStrictEqual(expected);
+      const [second, resumed] = await connect(next, present);
+      if (resumed instanceof MqttError) throw resumed;
+      expect(resumed.map(([messageId, { tag }]) => [messageId, tag])).toEqual([
+        [2, 'two'],
+        [1, 'one'],
+        [3, undefined],
+      ]);
+      await disconnect(next, second);
+    },
+  ],
+  [
+    'drop hands over the payload and options of each publication without a PUBREC',
+    async (create) => {
+      const store = await create();
+      const [lease] = await connect(store);
+      const correlationData = Uint8Array.of(9);
+      const properties = {
+        payloadFormatIndicator: undefined,
+        messageExpiryInterval: 60,
+        contentType: undefined,
+        responseTopic: 'reply',
+        correlationData,
+        userProperties: [
+          ['k', '1'],
+          ['k', '2'],
+        ] satisfies [string, string][],
+      };
+      lease.record(publication('a', { retain: true, tag: 'one', properties, propertyBytes: 32 }), 1);
+      lease.record(publication('b', { qos: 2, payload: new Uint8Array(0), payloadBytes: 0 }), 2);
+      lease.record(publication('c', { qos: 2, tag: 'three' }), 3);
+      lease.received(3, 0, false);
+      await disconnect(store, lease);
+      const next = (await store.durable?.reopen()) ?? store;
+      const { inFlight } = next.binding.state;
+      const dropped = next.binding.drop();
+      expect(dropped).toEqual([
+        { topic: 'c', messageId: 3, qos: 2, acknowledged: true, tag: 'three' },
+        {
+          topic: 'a',
+          messageId: 1,
+          qos: 1,
+          acknowledged: false,
+          tag: 'one',
+          payload: Uint8Array.of(1, 2),
+          options: {
+            qos: 1,
+            retain: true,
+            tag: 'one',
+            messageExpiryInterval: 60,
+            responseTopic: 'reply',
+            correlationData: Uint8Array.of(9),
+            userProperties: [
+              ['k', '1'],
+              ['k', '2'],
+            ],
+          },
+        },
+        { topic: 'b', messageId: 2, qos: 2, acknowledged: false, payload: new Uint8Array(0), options: { qos: 2 } },
+      ]);
+      expect(dropped[0]).not.toHaveProperty('payload');
+      // `inFlight` is a view of the store, so it hands out no bytes.
+      for (const entry of inFlight) expect(entry).not.toHaveProperty('payload');
+      expect(next.binding.state.inFlight).toEqual([]);
+      const again = claim(next);
+      await disconnect(next, again);
+    },
+  ],
+  [
     'a stored publication that the connection cannot carry keeps the state',
     async (create) => {
       const store = await create();
@@ -326,7 +411,9 @@ const cases: readonly Case[] = [
       second.record(publication('b'), 1);
       await disconnect(store, second);
 
-      expect(store.binding.drop()).toEqual([{ topic: 'b', messageId: 1, qos: 1, acknowledged: false }]);
+      expect(store.binding.drop()).toEqual([
+        { topic: 'b', messageId: 1, qos: 1, acknowledged: false, payload: Uint8Array.of(1, 2), options: { qos: 1 } },
+      ]);
       expect(store.binding.holdsSession()).toBe(false);
       late(first);
       late(second);
@@ -340,7 +427,9 @@ const cases: readonly Case[] = [
       expect(third.epoch()).toBe(epoch + 2);
       await commit(store, third);
       third.record(publication('c'), 1);
-      expect(store.binding.drop()).toEqual([{ topic: 'c', messageId: 1, qos: 1, acknowledged: false }]);
+      expect(store.binding.drop()).toEqual([
+        { topic: 'c', messageId: 1, qos: 1, acknowledged: false, payload: Uint8Array.of(1, 2), options: { qos: 1 } },
+      ]);
       late(third);
       expect(store.binding.state.inFlight).toEqual([]);
       expect(store.binding.deliveryQos()).toBe(0);

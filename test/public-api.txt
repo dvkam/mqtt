@@ -23,6 +23,7 @@ mqtt ClientSession
 mqtt ConnectionInfo
 mqtt DiagnosticObserver
 mqtt DisconnectOptions
+mqtt DroppedPublication
 mqtt MessageHandler
 mqtt MessageProperties
 mqtt MqttError
@@ -30,6 +31,7 @@ mqtt MqttErrorCode
 mqtt MqttErrorDetails
 mqtt NodeMessage
 mqtt OpenContext
+mqtt PublicationTag
 mqtt PublishOptions
 mqtt PublishProperties
 mqtt PublishResult
@@ -69,6 +71,7 @@ mqtt/browser ClientSession
 mqtt/browser ConnectionInfo
 mqtt/browser DiagnosticObserver
 mqtt/browser DisconnectOptions
+mqtt/browser DroppedPublication
 mqtt/browser MessageHandler
 mqtt/browser MessageProperties
 mqtt/browser MqttError
@@ -76,6 +79,7 @@ mqtt/browser MqttErrorCode
 mqtt/browser MqttErrorDetails
 mqtt/browser PageLifecycleOptions
 mqtt/browser PageReturn
+mqtt/browser PublicationTag
 mqtt/browser PublishOptions
 mqtt/browser PublishProperties
 mqtt/browser PublishResult
@@ -124,6 +128,7 @@ mqtt/portable ClientSession
 mqtt/portable ConnectionInfo
 mqtt/portable DiagnosticObserver
 mqtt/portable DisconnectOptions
+mqtt/portable DroppedPublication
 mqtt/portable MessageHandler
 mqtt/portable MessageProperties
 mqtt/portable MqttError
@@ -132,6 +137,7 @@ mqtt/portable MqttErrorDetails
 mqtt/portable OpenContext
 mqtt/portable ProtocolInputCode
 mqtt/portable ProtocolInputError
+mqtt/portable PublicationTag
 mqtt/portable PublishMessage
 mqtt/portable PublishOptions
 mqtt/portable PublishProperties
@@ -180,6 +186,7 @@ export type { BrowserSession } from './browserClient.js';
 export type { MessageProperties } from './messageProperties.js';
 export type { UserProperty } from './codec.js';
 export type { WillOptions } from './will.js';
+export type { PublicationTag } from './publication.js';
 export type { PublishProperties } from './publication.js';
 export type { ClientFactory } from './session.js';
 export type { ClientSession } from './session.js';
@@ -196,6 +203,7 @@ export type { SubscribeResult } from './session.js';
 export type { MessageHandler } from './session.js';
 export type { ReceivedMessage } from './session.js';
 export type { UncertainPublication } from './session.js';
+export type { DroppedPublication } from './session.js';
 export type { UnsubscribeResult } from './session.js';
 export { createReconnectingClient } from './reconnect.js';
 export { createSessionState } from './sessionState.js';
@@ -350,6 +358,7 @@ export type { SubscribeResult } from './session.js';
 export type { MessageHandler } from './session.js';
 export type { ReceivedMessage } from './session.js';
 export type { UncertainPublication } from './session.js';
+export type { DroppedPublication } from './session.js';
 export type { UnsubscribeResult } from './session.js';
 export { createReconnectingClient } from './reconnect.js';
 export type { Reconnectable } from './reconnect.js';
@@ -362,6 +371,7 @@ export type { NodeMessage } from './nodeMessage.js';
 export type { MessageProperties } from './messageProperties.js';
 export type { UserProperty } from './codec.js';
 export type { WillOptions } from './will.js';
+export type { PublicationTag } from './publication.js';
 export type { PublishProperties } from './publication.js';
 export type { ClientDiagnostic } from './diagnostics.js';
 export type { DiagnosticObserver } from './diagnostics.js';
@@ -472,6 +482,7 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
 import type { ByteTransport } from './byteTransport.js';
 import type { ClientFactory } from './session.js';
 import { type ByteClientOptions } from './transportCore.js';
+export type { PublicationTag } from './publication.js';
 export type { PublishProperties } from './publication.js';
 export type { ByteInbound } from './byteTransport.js';
 export type { ByteTransport } from './byteTransport.js';
@@ -509,6 +520,7 @@ export type { SubscribeResult } from './session.js';
 export type { MessageHandler } from './session.js';
 export type { ReceivedMessage } from './session.js';
 export type { UncertainPublication } from './session.js';
+export type { DroppedPublication } from './session.js';
 export type { UnsubscribeResult } from './session.js';
 export { createReconnectingClient } from './reconnect.js';
 export type { Reconnectable } from './reconnect.js';
@@ -541,6 +553,9 @@ export interface PublishProperties {
     correlationData?: Uint8Array;
     userProperties?: readonly UserProperty[];
 }
+export interface PublicationTag {
+    tag?: string;
+}
 
 ## publicationAdmission.d.ts
 export interface PublicationLimits {
@@ -558,6 +573,7 @@ import type { SessionEnd } from './session.js';
 import type { SessionEndObserver } from './session.js';
 import type { SubscribeResult } from './session.js';
 import type { MessageHandler } from './session.js';
+import type { DroppedPublication } from './session.js';
 import type { UncertainPublication } from './session.js';
 import { type SubscriptionFlags } from './subscriptionFlags.js';
 import { type SessionState } from './sessionState.js';
@@ -598,6 +614,7 @@ type Acknowledgment<Kind extends 'puback' | 'pubrec' | 'pubcomp'> = Readonly<{
     kind: Kind;
     topic: string;
     messageId: number;
+    tag?: string;
     reasonCode: number;
 }>;
 export type ReconnectEvent<Bytes extends Uint8Array = Uint8Array> = Readonly<{
@@ -609,7 +626,7 @@ export type ReconnectEvent<Bytes extends Uint8Array = Uint8Array> = Readonly<{
     subscriptions: readonly SubscriptionRestore[];
     resumed: boolean;
     resent?: readonly UncertainPublication[];
-    dropped?: readonly UncertainPublication[];
+    dropped?: readonly DroppedPublication[];
 }> | Acknowledgment<'puback'> | Acknowledgment<'pubrec'> | Acknowledgment<'pubcomp'> | Readonly<{
     kind: 'retrying';
     attempt: number;
@@ -619,6 +636,7 @@ export type ReconnectEvent<Bytes extends Uint8Array = Uint8Array> = Readonly<{
     kind: 'stopped';
     reason: 'disconnect' | 'aborted' | 'refused' | 'fatal' | 'exhausted';
     error?: Readonly<Error>;
+    dropped?: readonly DroppedPublication[];
 }>;
 export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
     readonly subscriptions?: readonly SubscriptionIntent<Bytes>[];
@@ -645,6 +663,7 @@ export declare function createReconnectingClient<Options extends Reconnectable &
 ## session.d.ts
 import type { SessionState } from './sessionState.js';
 import type { PublishMessage } from './messageProperties.js';
+import type { PublicationTag } from './publication.js';
 import type { PublishProperties } from './publication.js';
 import type { SubscriptionFlags } from './subscriptionFlags.js';
 export interface UncertainPublication {
@@ -652,7 +671,21 @@ export interface UncertainPublication {
     readonly messageId: number;
     readonly qos: 1 | 2;
     readonly acknowledged: boolean;
+    readonly tag?: string;
 }
+export type DroppedPublication = Omit<UncertainPublication, 'acknowledged' | 'qos'> & ({
+    readonly acknowledged: false;
+    readonly qos: 1 | 2;
+    readonly payload: Uint8Array;
+    readonly options: PublishProperties & PublicationTag & {
+        qos: 1 | 2;
+    };
+} | {
+    readonly acknowledged: true;
+    readonly qos: 2;
+    readonly payload?: never;
+    readonly options?: never;
+});
 export type SessionEnd = Readonly<{
     kind: 'disconnect';
 }> | Readonly<{
@@ -661,7 +694,7 @@ export type SessionEnd = Readonly<{
     uncertain?: readonly UncertainPublication[];
 }>;
 export type SessionEndObserver = (this: void, event: SessionEnd) => void | Promise<void>;
-export interface PublishOptions extends PublishProperties {
+export interface PublishOptions extends PublishProperties, PublicationTag {
     qos?: 0 | 1 | 2;
     wait?: boolean;
     signal?: AbortSignal;

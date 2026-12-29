@@ -22,7 +22,7 @@ A PUBCOMP with reason 0x92, Packet Identifier not found, also ends the exchange 
 
 ### When the session ends first
 
-Every pending publish promise rejects with the session's error. `onSessionEnd` and the next `connected` event of a [reconnecting client](reconnect.md#lost-publications) list each written publication in `uncertain`, with its `qos` and an `acknowledged` flag.
+Every pending publish promise rejects with the session's error. `onSessionEnd` and the next `connected` event of a [reconnecting client](reconnect.md#lost-publications) list each written publication in `uncertain`, with its `qos`, its [`tag`](publishing.md#name-a-message) and an `acknowledged` flag.
 
 | `uncertain` entry | What is known | What a resumed session sends |
 | --- | --- | --- |
