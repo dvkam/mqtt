@@ -195,3 +195,34 @@ test('a session that ends while a handler runs leaves no timer of the handler li
   await settle();
   expect(vi.getTimerCount()).toBe(0);
 });
+
+test('an operation that starts before the CONNECT write settled keeps the shorter limit', async () => {
+  const writes: (number | undefined)[] = [];
+  const outcomes: unknown[] = [];
+  const transport: ByteTransport = {
+    name: 'Held',
+    async open(inbound: Readonly<ByteInbound>): Promise<ByteWriter> {
+      return Promise.resolve({
+        bufferedBytes: 0,
+        async write(chunk: ReadonlyDeep<Uint8Array>) {
+          writes.push(chunk[0]);
+          // CONNACK and a PUBREL arrive in one chunk while the CONNECT write is pending. The client answers with PUBCOMP.
+          if (chunk[0] === 0x10) inbound.bytes(Uint8Array.of(...connack, 0x62, 2, 0, 7));
+          return new Promise<void>(() => {});
+        },
+        async close() {},
+      });
+    },
+  };
+  createTransportClient(transport, { clientId: 'held', keepAlive: 0, connectTimeoutMs: 1000, timeoutMs: 50 })
+    .connect()
+    .catch((reason: unknown) => {
+      outcomes.push(reason);
+    });
+  await settle();
+  expect(writes).toEqual([0x10, 0x70]);
+  await vi.advanceTimersByTimeAsync(49);
+  expect(outcomes).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(outcomes).toMatchObject([{ code: 'ERR_MQTT_TIMEOUT', message: 'MQTT operation timed out' }]);
+});

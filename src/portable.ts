@@ -295,6 +295,8 @@ class PortableClient<Bytes extends Uint8Array> {
   private readonly onMessage: MessageHandler<Bytes> | undefined;
   private readonly timeoutMs: number;
   private readonly connectTimeoutMs: number;
+  /** Rejects the CONNECT exchange when the session ends. */
+  private endAttempt?: (reason: Readonly<Error>) => void;
   // Set when the application limits its handlers.
   private readonly handlers: Operations | undefined;
   private readonly publications: PublicationAdmission;
@@ -573,15 +575,22 @@ class PortableClient<Bytes extends Uint8Array> {
   async open(acceptConnection?: (connection: ReadonlyDeep<ConnectionInfo>) => void): Promise<ConnectionInfo> {
     const connectAt = performance.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // No PINGREQ follows a CONNECT before its CONNACK, so MQTT-3.1.2-20 also limits the time that the CONNECT takes. Only
-    // a Keep Alive below the connect timeout needs its own timer.
+    // The attempt has a timer of its own, because an operation with a shorter limit can start while the CONNECT write is
+    // pending. No PINGREQ follows a CONNECT before its CONNACK, so MQTT-3.1.2-20 also limits the time that the CONNECT
+    // takes.
     const limitConnect = (keepAlive: number): void => {
       clearTimeout(timer);
-      const limitMs = keepAlive * 1000;
-      if (limitMs === 0 || limitMs >= this.connectTimeoutMs) return;
+      const keepAliveMs = keepAlive * 1000;
+      const idle = keepAliveMs > 0 && keepAliveMs < this.connectTimeoutMs;
+      const limitMs = idle ? keepAliveMs : this.connectTimeoutMs;
       timer = setTimeout(
         () => {
-          void this.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT Keep Alive passed before the CONNECT finished')).catch(ignore);
+          void this.abort(
+            new MqttError(
+              'ERR_MQTT_TIMEOUT',
+              idle ? 'MQTT Keep Alive passed before the CONNECT finished' : 'MQTT connection timed out',
+            ),
+          ).catch(ignore);
         },
         Math.max(0, connectAt + limitMs - performance.now()),
       );
@@ -1652,19 +1661,20 @@ class PortableClient<Bytes extends Uint8Array> {
         if (matches(reply)) resolve(reply);
       };
     });
+    const answered = async (): Promise<Acknowledgment> => {
+      const sent = this.sendPacket(packet).then(() => {
+        this.wrote = true;
+        if (ping) this.pingAt = performance.now();
+      });
+      const [received] = await Promise.all([ack, sent]);
+      return received;
+    };
     try {
-      return await this.operations.run(
-        async () => {
-          const sent = this.sendPacket(packet).then(() => {
-            this.wrote = true;
-            if (ping) this.pingAt = performance.now();
-          });
-          const [received] = await Promise.all([ack, sent]);
-          return received;
-        },
-        background ? 'auto-ping' : 'operation',
-        packet.cmd === 'connect' ? this.connectTimeoutMs : undefined,
-      );
+      if (packet.cmd !== 'connect') return await this.operations.run(answered, background ? 'auto-ping' : 'operation');
+      const ended = new Promise<never>((_, reject) => {
+        this.endAttempt = reject;
+      });
+      return await Promise.race([answered(), ended]);
     } catch (error) {
       const failure = transportFailure(error, ping ? 'MQTT ping failed' : 'MQTT connect failed');
       // Retire before freeing the acknowledgment slot. PINGRESP has no request ID.
@@ -1673,6 +1683,7 @@ class PortableClient<Bytes extends Uint8Array> {
       }
       throw failure;
     } finally {
+      this.endAttempt = undefined;
       this.pendingAck = undefined;
     }
   }
@@ -1707,6 +1718,7 @@ class PortableClient<Bytes extends Uint8Array> {
     const uncertain = this.outbound?.retire(error, uncertainPublication);
     this.qosZeroWrites.retire(error);
     this.operations.retire(error);
+    this.endAttempt?.(error);
     this.handlers?.retire(error);
     try {
       this.unlisten?.();

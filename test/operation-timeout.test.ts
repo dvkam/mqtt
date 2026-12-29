@@ -98,7 +98,8 @@ test.each(['connect', 'disconnect'] as const)('%s timeout requests forced closur
   const pending = (kind === 'connect' ? opening : (await opening).disconnect()).catch((reason: unknown) => reason);
   await Promise.resolve();
   vi.advanceTimersByTime(100);
-  expect(await pending).toMatchObject({ message: 'MQTT operation timed out', code: 'ERR_MQTT_TIMEOUT', fatal: true });
+  const message = kind === 'connect' ? 'MQTT connection timed out' : 'MQTT operation timed out';
+  expect(await pending).toMatchObject({ message, code: 'ERR_MQTT_TIMEOUT', fatal: true });
   expect(peer.close).toHaveBeenCalledExactlyOnceWith(true);
 });
 
