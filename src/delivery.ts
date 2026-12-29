@@ -63,6 +63,9 @@ function order<Bytes extends Uint8Array>(limit: number, host: DeliveryHost<Bytes
       while (head) {
         const { repeat, write } = head;
         if (repeat !== undefined) {
+          const earlier = host.acknowledgments.written();
+          if (earlier !== undefined) await earlier;
+          // The PUBREL can arrive during the wait, and the session can end.
           if (repeats.get(repeat) === head) {
             repeats.delete(repeat);
             await host.answer({ cmd: 'pubrec', messageId: repeat, reasonCode: 0 });
@@ -73,7 +76,8 @@ function order<Bytes extends Uint8Array>(limit: number, host: DeliveryHost<Bytes
           if (typeof write === 'number') host.acknowledgments.add(write);
           else if (write !== null) {
             const earlier = host.acknowledgments.written();
-            if (earlier !== undefined) await earlier;
+            // A slow write must not extend the crash window of a finished QoS 2 delivery, so its commit starts now.
+            if (earlier !== undefined) await Promise.all([earlier, host.commitStep('inbound-publish')]);
             // The session can end during the wait, and nothing follows its DISCONNECT.
             if (retired) return;
             await host.operations.run(write, 'inbound-publish');
@@ -101,7 +105,7 @@ function order<Bytes extends Uint8Array>(limit: number, host: DeliveryHost<Bytes
         if (retired) return;
         running -= 1;
         // A slow predecessor must not extend the crash window of a finished QoS 2 delivery. Start its
-        // commit now. At the head the ordinary durable writer already does this before sending PUBREC.
+        // commit now. At the head `drain` or the ordinary durable writer already does this before sending PUBREC.
         if (durable === true && head !== reply) {
           void host.commitStep('inbound-publish').then(
             () => {

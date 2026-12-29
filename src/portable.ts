@@ -1,7 +1,14 @@
 import { joinAcknowledgments } from './acknowledgments.js';
 import { handlerFailures, type CreateDelivery, type DeliveryOrder, type Ready } from './deliveryBinding.js';
 import type { AuthenticationFlow, AuthHost, ReauthenticateOptions } from './authBinding.js';
-import { notifyObserver, packetReceiver, packetSender, type ClientDiagnostic, type DiagnosticObserver } from './diagnostics.js';
+import {
+  notifyObserver,
+  packetReceiver,
+  packetSender,
+  reportPacket,
+  type ClientDiagnostic,
+  type DiagnosticObserver,
+} from './diagnostics.js';
 import { endingFailure, invalidOption, MqttError, transportFailure } from './mqttError.js';
 import { ProtocolInputError } from './protocolInputError.js';
 import type { PublishMessage } from './messageProperties.js';
@@ -79,8 +86,12 @@ export interface PacketTransport<Bytes extends Uint8Array = Uint8Array> {
   readonly supportsSharedSubscriptions?: boolean;
   /** Write `packet`. The built-in adapters record a write-budget refusal against this same object. */
   send(packet: ClientPacket, wait?: boolean): Promise<void>;
-  /** Write a successful PUBACK for each Packet Identifier in one piece. Without this method each goes through `send`. */
-  acknowledge?(messageIds: readonly number[]): Promise<void>;
+  /**
+   * Write a PUBACK for each entry in one piece. An entry is a Packet Identifier, negative for a refusal. Returns undefined,
+   * and writes nothing, when the write budget has no room for all of them or the transport is closing by force. The
+   * budget keeps `spareBytes` free for a packet that follows. Without this method each PUBACK goes through `send`.
+   */
+  acknowledge?(entries: readonly number[], spareBytes: number): Promise<void> | undefined;
   readonly nativeDrain?: Pick<NativeDrain, 'ready' | 'watch' | 'stop'>;
   /**
    * Call `onWrite` when the write of a SUBSCRIBE starts, after the write budget admitted it. The broker cannot have a
@@ -166,7 +177,14 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
  * Implementation specific error: "The PUBLISH is valid but the receiver is not willing to accept it" (MQTT 5 section
  * 3.4.2.1, and the same for PUBREC in section 3.5.2.1).
  */
-const unhandledReason = 0x83;
+export const unhandledReason = 0x83;
+
+/** The size of a DISCONNECT with a reason code. Acknowledgments in front of it must leave it room in the write budget. */
+const disconnectBytes = 3;
+
+function acknowledgment([entry = 0]: readonly number[]): ClientPacket {
+  return { cmd: 'puback', messageId: Math.abs(entry), reasonCode: entry > 0 ? 0 : unhandledReason };
+}
 
 /**
  * Where a QoS 2 publication of this connection is. `received` waits for its PUBREC, `acknowledged` for its PUBREL and
@@ -293,7 +311,7 @@ class PortableClient<Bytes extends Uint8Array> {
   private readonly delivery?: DeliveryOrder<Bytes>;
   readonly acknowledgments = joinAcknowledgments({
     busy: () => this.inboundUnsettled > 0,
-    write: async (entries) => this.operations.run(async () => this.writeAcknowledgments(entries), 'inbound-publish'),
+    write: (entries) => this.writeAcknowledgments(entries),
     resume: () => {
       this.advanceInbound();
     },
@@ -972,29 +990,61 @@ class PortableClient<Bytes extends Uint8Array> {
       return;
     }
     if (entry !== undefined) {
-      if (this.writesEnded === undefined) this.acknowledgments.add(entry);
+      this.acknowledgments.add(entry);
       // `resume` continues with the next message.
       if (this.acknowledgments.pause()) return;
     }
     this.inboundUnsettled -= 1;
   }
 
-  /** The connection ends after this write, so its failure changes nothing. */
+  /**
+   * Submit the acknowledgments that no write has taken, in the caller's turn, because a DISCONNECT or the end of the
+   * transport follows. Those that would leave no room for it in the write budget stay unsent, and the broker sends their messages again.
+   * The connection ends after these writes, so their failure changes nothing.
+   */
   private writeLastAcknowledgments(entries: readonly number[]): void {
-    if (entries.length > 0) void this.writeAcknowledgments(entries).catch(ignore);
+    let start = 0;
+    let count = entries.length;
+    while (count > 0 && start < entries.length) {
+      const written = this.submitAcknowledgments(entries.slice(start, start + count), disconnectBytes);
+      if (written === undefined) count >>= 1;
+      else {
+        written.catch(ignore);
+        start += count;
+      }
+    }
   }
 
-  private async writeAcknowledgments(entries: readonly number[]): Promise<void> {
+  private writeAcknowledgments(entries: readonly number[]): Promise<void> | undefined {
+    let refused = false;
+    // They leave the Receive Maximum before the write, because the broker can send the next message in answer to it.
     this.inboundOutstanding -= entries.length;
-    // An observer gets an event for each packet, and a refusal has a reason code.
-    if (this.transport.acknowledge !== undefined && this.onDiagnostic === undefined && entries.every((entry) => entry > 0))
-      await this.transport.acknowledge(entries);
-    else
-      await Promise.all(
-        entries.map(async (entry) =>
-          this.sendPacket({ cmd: 'puback', messageId: Math.abs(entry), reasonCode: entry > 0 ? 0 : unhandledReason }),
-        ),
-      );
+    const written = this.operations.run(async () => {
+      const sent = this.submitAcknowledgments(entries, 0);
+      if (sent !== undefined) await sent;
+      // `send` rejects with the error of the write budget, which ends the session.
+      else if (entries.length === 1) await this.sendPacket(acknowledgment(entries));
+      else refused = true;
+    }, 'inbound-publish');
+    if (!refused) return written;
+    this.inboundOutstanding += entries.length;
+    return undefined;
+  }
+
+  /** Hand the acknowledgments to the transport in one write. Returns undefined when it did not take them. */
+  private submitAcknowledgments(entries: readonly number[], spareBytes: number): Promise<void> | undefined {
+    const { transport, onDiagnostic: observer } = this;
+    let sent: Promise<void> | undefined;
+    if (transport.acknowledge !== undefined) {
+      sent = transport.acknowledge(entries, spareBytes);
+      if (sent !== undefined && observer !== undefined)
+        for (let left = entries.length; left > 0; left--) reportPacket(observer, 'outbound', 'puback');
+    } else if (entries.length === 1) sent = this.sendPacket(acknowledgment(entries));
+    return sent === undefined ? undefined : this.acknowledged(sent, entries);
+  }
+
+  private async acknowledged(sent: Readonly<Promise<void>>, entries: readonly number[]): Promise<void> {
+    await sent;
     this.wrote = true;
     for (const entry of entries) if (entry < 0) this.reportUnhandled({ kind: 'refused', qos: 1 });
   }
@@ -1043,7 +1093,8 @@ class PortableClient<Bytes extends Uint8Array> {
         await Promise.resolve();
       }
       const written = ready ? undefined : this.acknowledgments.written();
-      if (written !== undefined) await written;
+      // The delivery becomes durable without that wait, because a restarted process would call the handler again.
+      if (written !== undefined) await Promise.all([written, this.commitStep('inbound-publish')]);
       if (this.writesEnded) return;
       const write = async (): Promise<void> => {
         if (this.session?.commit === undefined) this.advanceExchange('pubrec', messageId);
@@ -1762,7 +1813,7 @@ class PortableClient<Bytes extends Uint8Array> {
 
   async abort(error: Readonly<Error>, disconnectReason?: number, origin?: 'handler'): Promise<void> {
     // The handlers of these messages succeeded, so the broker should not send them again after a resume.
-    const handled = this.acknowledgments.take();
+    const handled = this.acknowledgments.end();
     this.forcedClose ??= Promise.resolve().then(async () => {
       this.writeLastAcknowledgments(handled);
       if (disconnectReason !== undefined) await this.reportProtocolError(disconnectReason);
@@ -1819,7 +1870,7 @@ class PortableClient<Bytes extends Uint8Array> {
       }
       this.drainingPublications = false;
       this.stopKeepAlive();
-      this.writeLastAcknowledgments(this.acknowledgments.take());
+      this.writeLastAcknowledgments(this.acknowledgments.end());
       // MQTT-3.14.4-1: no packet may follow DISCONNECT.
       this.endWrites(closingError());
       await this.operations.run(async () =>

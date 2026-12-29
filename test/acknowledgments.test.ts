@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { joinAcknowledgments } from '../src/acknowledgments.js';
 import { parallel } from '../src/delivery.js';
 import { encodePacket } from '../src/codec.js';
 import { createTransportClient, type ByteClientOptions, type ClientDiagnostic, type SessionEnd } from '../src/portableClient.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
-import { exchangeBroker, settle, type ExchangeScript } from './experiments/exchange-broker.js';
+import { durableSession } from './experiments/durable-session.js';
+import { exchangeBroker, settle, type Delivery, type ExchangeScript, type ReadPacket } from './experiments/exchange-broker.js';
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
@@ -36,7 +38,13 @@ async function receiver(options: ReadonlyDeep<Options>, script: Readonly<Exchang
     },
     ...options,
   }).connect();
-  return { session, connection: peer.connection(0), releaseWrites: peer.releaseWrites, ends };
+  return {
+    session,
+    connection: peer.connection(0),
+    sent: () => peer.sent(0),
+    releaseWrites: peer.releaseWrites,
+    ends,
+  };
 }
 
 const ids = [1, 2, 3, 300, 65_535];
@@ -189,10 +197,241 @@ test('a write budget with room for one acknowledgment gets them one after the ot
     { onMessage: () => {}, maxBufferedBytes: 40, reservedControlBytes: 10 },
     { buffered: () => buffered },
   );
-  buffered = 35;
+  buffered = 33;
   connection.deliverBytes(chunk([1, 2, 3]));
   await settle();
   expect(connection.frames).toEqual([puback(1), puback(2), puback(3)]);
+});
+
+/** With 33 bytes buffered this budget has room for one PUBACK and a DISCONNECT behind it. */
+const narrow = { onMessage: () => {}, maxBufferedBytes: 40, reservedControlBytes: 10 };
+const holdFirst = ({ cmd, messageId }: ReadPacket) => cmd === 'puback' && messageId === 1;
+
+function qosTwo(messageId: number, dup = false): Delivery {
+  return { cmd: 'publish', topic: 'reading', payload: 'x', qos: 2, messageId, dup };
+}
+
+test.each([undefined, parallel(2)])(
+  'an acknowledgment that did not fit keeps its place in the Receive Maximum',
+  async (delivery) => {
+    let buffered = 0;
+    const { connection, session, sent, ends, releaseWrites } = await receiver(
+      { ...narrow, delivery, receiveMaximum: 3 },
+      { buffered: () => buffered, hold: holdFirst },
+    );
+    buffered = 33;
+    connection.deliverBytes(chunk([1, 2, 3]));
+    await settle();
+    expect(sent()).toEqual(['puback 1']);
+    expect(session.status().receiving.receiveMaximumUsed).toBe(2);
+    connection.deliverBytes(chunk([4, 5]));
+    await settle();
+    expect(ends).toMatchObject([{ kind: 'error', error: { code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x93 } }]);
+    releaseWrites();
+    await settle();
+    expect(sent()).toEqual(['puback 1', 'puback 2', 'puback 3', 'puback 4', 'disconnect']);
+  },
+);
+
+test('no acknowledgment follows DISCONNECT when a group was written in parts', async () => {
+  let buffered = 0;
+  const { connection, session, sent, releaseWrites } = await receiver(narrow, {
+    buffered: () => buffered,
+    hold: (packet) => holdFirst(packet) || packet.cmd === 'disconnect',
+  });
+  buffered = 33;
+  connection.deliverBytes(chunk([1, 2, 3]));
+  await settle();
+  const closing = session.disconnect();
+  await settle();
+  expect(sent()).toEqual(['puback 1', 'puback 2', 'puback 3', 'disconnect']);
+  releaseWrites();
+  await closing;
+  await settle();
+  expect(sent().at(-1)).toBe('disconnect');
+});
+
+test('the last write takes only what fits in front of DISCONNECT', async () => {
+  let buffered = 0;
+  const { connection, session, sent } = await receiver(
+    {
+      ...narrow,
+      receiveMaximum: 12,
+      onMessage({ messageId }) {
+        if (messageId === 11) void session.disconnect();
+      },
+    },
+    {
+      buffered: () => buffered,
+      answer({ cmd }) {
+        if (cmd === 'puback') buffered += 4;
+        return undefined;
+      },
+    },
+  );
+  connection.deliverBytes(chunk(Array.from({ length: 11 }, (_, index) => index + 1)));
+  await settle();
+  // Eleven PUBACKs take 44 bytes, and the budget of 40 keeps room for DISCONNECT. The broker sends the last ones again.
+  expect(connection.frames[0]).toEqual(puback(1, 2, 3, 4, 5));
+  expect(sent()).toHaveLength(10);
+  expect(sent().at(-1)).toBe('disconnect');
+});
+
+test('no acknowledgment passes a refusal that does not fit', async () => {
+  let buffered = 0;
+  const { connection, session, sent, ends } = await receiver(
+    { maxBufferedBytes: 40, reservedControlBytes: 10 },
+    { buffered: () => buffered },
+  );
+  await session.subscribe('handled', { qos: 1, onMessage: () => {} });
+  buffered = 36;
+  connection.deliverBytes([...chunk([1], 'other'), ...chunk([2], 'handled')]);
+  await settle();
+  expect(sent()).toEqual(['subscribe']);
+  expect(ends).toMatchObject([{ kind: 'error', error: { code: 'ERR_MQTT_TRANSPORT' } }]);
+});
+
+test('slow handlers behind a pending write wait until their own acknowledgments are written', async () => {
+  const written: string[][] = [];
+  const { connection, sent, releaseWrites } = await receiver(
+    {
+      onMessage() {
+        written.push(sent());
+        vi.advanceTimersByTime(3);
+      },
+    },
+    { hold: holdFirst },
+  );
+  connection.deliverBytes(chunk([1]));
+  await settle();
+  connection.deliverBytes(chunk([2, 3, 4]));
+  await settle();
+  expect(written).toHaveLength(3);
+  releaseWrites();
+  await settle();
+  expect(written[3]).toEqual(['puback 1', 'puback 2', 'puback 3']);
+  expect(sent().at(-1)).toBe('puback 4');
+});
+
+test('a repeated PUBREC waits for the acknowledgments before it', async () => {
+  const { connection, sent, releaseWrites } = await receiver({ onMessage: () => {}, delivery: parallel(2) }, { hold: holdFirst });
+  connection.deliver(qosTwo(5));
+  await settle();
+  connection.deliverBytes(chunk([1]));
+  await settle();
+  connection.deliverBytes(chunk([2]));
+  connection.deliver(qosTwo(5, true));
+  await settle();
+  expect(sent()).toEqual(['pubrec 5', 'puback 1']);
+  releaseWrites();
+  await settle();
+  expect(sent()).toEqual(['pubrec 5', 'puback 1', 'puback 2', 'pubrec 5']);
+});
+
+test('a PUBREL that arrives while a repeated PUBREC waits takes its place', async () => {
+  const { connection, sent, releaseWrites } = await receiver({ onMessage: () => {}, delivery: parallel(2) }, { hold: holdFirst });
+  connection.deliver(qosTwo(5));
+  await settle();
+  connection.deliverBytes(chunk([1]));
+  connection.deliver(qosTwo(5, true));
+  await settle();
+  connection.deliver({ cmd: 'pubrel', messageId: 5, reasonCode: 0 });
+  await settle();
+  releaseWrites();
+  await settle();
+  expect(sent()).toEqual(['pubrec 5', 'puback 1', 'pubcomp 5']);
+});
+
+test.each([undefined, parallel(2)])('a QoS 2 delivery becomes durable while a PUBACK write is pending', async (delivery) => {
+  const store = durableSession({ mode: 'grouped' });
+  const calls: number[] = [];
+  const { connection, sent, releaseWrites } = await receiver(
+    {
+      delivery,
+      sessionState: store.binding.state,
+      sessionExpiryInterval: 60,
+      onMessage: ({ messageId = 0 }) => {
+        calls.push(messageId);
+      },
+    },
+    { hold: holdFirst },
+  );
+  connection.deliverBytes(chunk([1]));
+  await settle();
+  connection.deliver(qosTwo(2));
+  await settle();
+  await store.idle();
+  expect(calls).toEqual([1, 2]);
+  expect(sent()).toEqual(['puback 1']);
+  // A process that ended here would find the delivery and not call the handler again.
+  expect(store.durable()).toContain('delivered 2');
+  releaseWrites();
+  await settle();
+  await store.idle();
+  await settle();
+  expect(sent()).toEqual(['puback 1', 'pubrec 2']);
+});
+
+test('a failed write lets the packets that wait for it go on, and nothing follows it', async () => {
+  const events: string[] = [];
+  const failure = new Error('write failed');
+  let writes = 0;
+  const acknowledgments = joinAcknowledgments({
+    busy: () => false,
+    async write() {
+      writes += 1;
+      throw failure;
+    },
+    resume: () => {},
+    fail(reason) {
+      events.push(String(reason));
+    },
+  });
+  acknowledgments.add(1);
+  void acknowledgments.written()?.then(() => events.push('continued'));
+  await settle();
+  expect(events).toEqual(['Error: write failed', 'continued']);
+  acknowledgments.add(2);
+  await settle();
+  expect(writes).toBe(1);
+  expect(acknowledgments.written()).toBeUndefined();
+});
+
+test('an abort from onDiagnostic lets no acknowledgment follow the forced close', async () => {
+  const controller = new AbortController();
+  const events: string[] = [];
+  const peer = exchangeBroker();
+  await createTransportClient(
+    {
+      name: 'Observed broker',
+      async open(inbound, context) {
+        const writer = await peer.transport.open(inbound, context);
+        return {
+          bufferedBytes: 0,
+          async write(bytes) {
+            events.push('write ' + String(bytes[0]));
+            await writer.write(bytes);
+          },
+          async close(force) {
+            events.push('close');
+            await writer.close(force);
+          },
+        };
+      },
+    },
+    {
+      clientId: 'reader',
+      keepAlive: 0,
+      signal: controller.signal,
+      onMessage: () => {},
+      onDiagnostic(event) {
+        if (event.kind === 'packet' && event.command === 'puback') controller.abort();
+      },
+    },
+  ).connect();
+  peer.connection(0).deliverBytes(chunk([1, 2, 3]));
+  await settle();
+  expect(events).toEqual(['write 16', 'write 64', 'close']);
 });
 
 test('a refused message keeps its place in the order', async () => {
@@ -206,11 +445,7 @@ test('a refused message keeps its place in the order', async () => {
   connection.frames.length = 0;
   connection.deliverBytes([...chunk([1], 'handled'), ...chunk([2], 'other'), ...chunk([3], 'handled')]);
   await settle();
-  expect(connection.frames.map(([, , high, low, reason]) => [high, low, reason])).toEqual([
-    [0, 1, undefined],
-    [0, 2, 0x83],
-    [0, 3, undefined],
-  ]);
+  expect(connection.frames).toEqual([[...puback(1), 0x40, 3, 0, 2, 0x83, ...puback(3)]]);
   expect(events).toEqual([{ kind: 'refused', qos: 1 }]);
 });
 
@@ -225,4 +460,5 @@ test('onDiagnostic reports every acknowledgment', async () => {
   connection.deliverBytes(chunk([1, 2]));
   await settle();
   expect(events).toHaveLength(2);
+  expect(connection.frames).toEqual([puback(1, 2)]);
 });
