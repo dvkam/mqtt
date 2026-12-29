@@ -523,6 +523,24 @@ The packed client before and after the change ran on an i7-7500U with Node 26.13
 
 Small messages gain the most. V8 keeps an array of up to 64 bytes in its own heap, and Node needs memory outside of it for each buffer that it writes. This run did not measure that step on its own. The ranges for single messages overlap.
 
+### The first QoS 1 publish in a fresh browser
+
+On 29 December 2026 the client separated reading the PUBLISH options from validating a nonempty property section. The encoder and the client still check the type of byte views at their boundaries. The size calculation and the copy use the checked view. The copy still checks its length again, since a getter can resize a buffer.
+
+The comparison used an i7-7500U, headless Chromium 161.0.8219.4 and Node 26.13.0. Each round ran the branch, `6eb995e` and an identical copy of that build in separate fresh processes. The order rotated and reversed. The client published 64 bytes to `phone/baseline01/cold` at QoS 1 without properties. A loopback WebSocket peer replied with PUBACK reason code 16.
+
+For the instruction counts, the page paused after CONNACK. The driver enabled `perf stat` on the renderer main thread and resumed the page with one DevTools command that waited for the publish promise. The count includes the command and its result. These runs used no CPU throttling. Node used the browser entry point after import and a simulated WebSocket that delivered each reply on a separate event loop turn. The scripts are outside the repository.
+
+The table gives median main thread instructions including kernel work. The last column compares the branch with `6eb995e` in the same round and gives the median ratio and its range.
+
+| Workload | Rounds | Main | Copy | Branch | Paired ratio |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Chromium, first publish to PUBACK | 20 | 5,108,996 | 5,118,551 | 4,862,420 | 0.952 (0.939 to 0.960) |
+| Node, first publish to PUBACK | 18 | 5,931,300 | 5,911,992 | 5,576,969 | 0.940 (0.918 to 0.963) |
+| Node, client creation to first PUBACK | 12 | 31,264,642 | 31,292,421 | 30,938,080 | 0.989 (0.981 to 1.003) |
+
+Separate Chromium traces recorded 53 V8 compilation events during the first publish on both builds. A run with u8-mqtt 0.6.7 recorded seven and used 1,378,342 median renderer instructions over 20 runs. The difference in work remains large. Instruction counts alone do not predict elapsed time to the first PUBACK.
+
 ### Forwarded and async promises
 
 `promise-function-async` asks for an `async` function wherever a function returns a promise, and `require-await` asks an `async` function to wait for something or to return a promise. [The benchmark](../test/bench/promise-forwarding.ts) measures what each form costs for a call that returns a promise it was given, which is what the QoS 0 publish path and a transport writer do. It has no client and no I/O. Three runs under Node 26.13.0 on Linux x64, 4,000,000 calls per timing and 100,000 calls per allocation reading:

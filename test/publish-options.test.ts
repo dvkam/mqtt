@@ -76,6 +76,20 @@ test('treats null options like no options', async () => {
   expect(lastPublish()).toMatchObject({ cmd: 'publish', topic: 't', retain: false });
 });
 
+test('a PUBLISH property getter supplies the same value for validation, sizing and writing', async () => {
+  const { session, lastPublish } = await connected();
+  let reads = 0;
+  await session.publish('request', 'x', {
+    qos: 1,
+    get responseTopic() {
+      reads++;
+      return reads === 1 ? 'reply/7' : 'invalid/#';
+    },
+  });
+  expect(reads).toBe(1);
+  expect(lastPublish()).toMatchObject({ responseTopic: 'reply/7' });
+});
+
 test('encodes and decodes each PUBLISH property, a byte payload and retain on the wire', () => {
   const packet: ClientPacket = { cmd: 'publish', topic: 't', payload: Uint8Array.of(0, 255), ...properties };
   // The encoder writes User Properties first, then the other properties in identifier order.

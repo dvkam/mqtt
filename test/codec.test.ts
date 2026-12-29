@@ -568,6 +568,13 @@ test.each([
   }).toThrow(new RangeError('Invalid MQTT binary data'));
 });
 
+test('the public encoder rejects a non-byte view as PUBLISH Correlation Data', () => {
+  const packet = { cmd: 'publish', topic: 'a', payload: Uint8Array.of(1), correlationData: Uint16Array.of(2) };
+  expect(() => {
+    Reflect.apply(encodePacket, undefined, [packet]);
+  }).toThrow(new RangeError('Invalid MQTT binary data'));
+});
+
 function resizableStorage(length: number) {
   const storage: unknown = Reflect.construct(ArrayBuffer, [length, { maxByteLength: 2 }]);
   if (!(storage instanceof ArrayBuffer)) throw new Error('Expected resizable storage');

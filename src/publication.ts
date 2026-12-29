@@ -125,7 +125,9 @@ export function optionalUserProperties(value: unknown): UserProperty[] | undefin
   return pairs;
 }
 
-function capturedProperties(options: RuntimeOptions): { properties: PublicationProperties | undefined; propertyBytes: number } {
+const emptyProperties = { properties: undefined, propertyBytes: 1 } as const;
+
+function capturedProperties(options: RuntimeOptions) {
   const { payloadFormatIndicator, messageExpiryInterval, contentType, responseTopic, correlationData, userProperties } = options;
   if (
     payloadFormatIndicator === undefined &&
@@ -135,7 +137,27 @@ function capturedProperties(options: RuntimeOptions): { properties: PublicationP
     correlationData === undefined &&
     userProperties === undefined
   )
-    return { properties: undefined, propertyBytes: 1 };
+    return emptyProperties;
+  return validatedProperties(
+    payloadFormatIndicator,
+    messageExpiryInterval,
+    contentType,
+    responseTopic,
+    correlationData,
+    userProperties,
+  );
+}
+
+// Keep validation out of the first compile for a PUBLISH without properties. An option can be a getter, so pass
+// the six values already read instead of reading the options again.
+function validatedProperties(
+  payloadFormatIndicator: unknown,
+  messageExpiryInterval: unknown,
+  contentType: unknown,
+  responseTopic: unknown,
+  correlationData: unknown,
+  userProperties: unknown,
+): { properties: PublicationProperties; propertyBytes: number } {
   let size = 0;
   if (payloadFormatIndicator !== undefined) {
     if (payloadFormatIndicator !== 0 && payloadFormatIndicator !== 1) throw invalid('Invalid MQTT Payload Format Indicator');

@@ -354,11 +354,11 @@ class FrameWriter {
   }
 
   /**
-   * Copies a Uint8Array that `binarySize` measured. A Subscription Identifier getter runs after Correlation Data is sized
-   * and can resize its buffer, so the length is compared again.
+   * The view comes from the reader or passed binarySize. A Subscription Identifier getter can resize its buffer after
+   * Correlation Data is sized, so check the length again before copying the same view.
    */
-  bytes(value: unknown, length: number): void {
-    if (!isBytes(value) || ownByteLength(value) !== length) throw new RangeError('MQTT bytes changed during encoding');
+  bytes(value: ReadonlyBytes, length: number): void {
+    if (ownByteLength(value) !== length) throw new RangeError('MQTT bytes changed during encoding');
     this.frame.set(value, this.offset);
     this.offset += length;
   }
