@@ -121,14 +121,16 @@
         <p>
           The page keeps retrying temporary failures, even before the first connection. Choose "Disconnect" to stop. The first retry
           waits 2.5 to 5 seconds. Choose "Retry now" beside the connection status to skip the wait. You can also call
-          <code>retryNow()</code> here to see its return value. It returns false when no retry is waiting.
-          <code>watchPageLifecycle</code> checks the connection when the page comes back after it was hidden, frozen or kept in the
-          back-forward cache, and the list shows each return.
+          <code>retryNow()</code> here to see its return value. It returns false when no retry is waiting. Choose "Call status()" to
+          log the state of the client and how many messages wait or have no acknowledgment. <code>watchPageLifecycle</code> checks
+          the connection when the page comes back after it was hidden, frozen or kept in the back-forward cache, and the list shows
+          each return.
         </p>
         <p>Re-authenticate with the scripted broker to see AUTH in both directions. It echoes a number for this demo only.</p>
         <button id="reauthenticate" type="button">Re-authenticate</button>
         <button id="drop" type="button">Drop connection</button>
         <button id="retry-now" type="button">Call retryNow()</button>
+        <button id="client-status" type="button">Call status()</button>
         <div class="log" role="log" aria-labelledby="reconnect-heading" tabindex="0">
           <ol id="reconnects" data-testid="reconnects"></ol>
         </div>

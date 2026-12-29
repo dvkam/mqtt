@@ -117,6 +117,9 @@ function order<Bytes extends Uint8Array>(limit: number, host: DeliveryHost<Bytes
   }
 
   return {
+    get queued() {
+      return waiting.size;
+    },
     activate() {
       active = true;
       pump();

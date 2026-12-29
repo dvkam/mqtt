@@ -56,6 +56,7 @@ const disconnectButton = element('disconnect', HTMLButtonElement);
 const reauthenticateButton = element('reauthenticate', HTMLButtonElement);
 const dropButton = element('drop', HTMLButtonElement);
 const retryButton = element('retry-now', HTMLButtonElement);
+const statusButton = element('client-status', HTMLButtonElement);
 const lists: Readonly<Record<PlaygroundLogName, HTMLOListElement>> = {
   reconnects: element('reconnects', HTMLOListElement),
   results: element('results', HTMLOListElement),
@@ -144,6 +145,7 @@ function render(state: Readonly<PlaygroundState>): void {
   dropButton.disabled = controls.dropDisabled;
   reauthenticateButton.disabled = controls.dropDisabled;
   retryButton.disabled = controls.retryNowDisabled;
+  statusButton.disabled = controls.clientStatusDisabled;
 
   const recoverWasFocused = focused === recoverButton;
   if (recovery === undefined) {
@@ -287,6 +289,9 @@ disconnectButton.addEventListener('click', () => {
 });
 retryButton.addEventListener('click', () => {
   playground.retryNow();
+});
+statusButton.addEventListener('click', () => {
+  playground.clientStatus();
 });
 reauthenticateButton.addEventListener('click', () => {
   void playground.reauthenticate();

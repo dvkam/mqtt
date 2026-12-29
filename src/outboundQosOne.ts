@@ -268,6 +268,10 @@ export class OutboundQosOne<Item> {
     return this.active.size > 0;
   }
 
+  get activeCount(): number {
+    return this.active.size;
+  }
+
   /** Rejects the queued publications and drops the resends that have not started. Returns how many resends it dropped. */
   stop(reason: Readonly<Error>): number {
     this.stopped ??= reason;

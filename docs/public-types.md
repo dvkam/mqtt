@@ -93,6 +93,7 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `DroppedPublication` | `mqtt`, `mqtt/browser`, `mqtt/portable` | A stored publication that the client [gave up](reconnect.md#dropped-publications), with its payload and options unless the broker had it |
 | `PublicationTag` | `mqtt`, `mqtt/browser`, `mqtt/portable` | The `tag` option that [names a message](publishing.md#name-a-message) in later reports |
 | `createReconnectingClient`, `ReconnectOptions`, `ReconnectEvent`, `ReconnectingClient`, `Reconnectable`, `SubscriptionIntent`, `SubscriptionRestore` | `mqtt`, `mqtt/browser`, `mqtt/portable` | A client that opens a new session after each failure. See [reconnecting](reconnect.md). |
+| `SessionStatus`, `ReconnectStatus`, `ReconnectFailure` | `mqtt`, `mqtt/browser`, `mqtt/portable` | What `status()` of a session and of a reconnecting client returns. See [read the current state](reconnect.md#read-the-current-state). |
 | `watchPageLifecycle`, `PageLifecycleOptions`, `PageReturn` | `mqtt/browser` | Checks a reconnecting client each time the page comes back. See [page lifecycle](page-lifecycle.md). |
 | `ClientFactory` | `mqtt`, `mqtt/browser`, `mqtt/portable` | One cached connection attempt through `connect()` |
 | `ClientSession` | `mqtt`, `mqtt/browser`, `mqtt/portable` | Subscribe, unsubscribe, text and byte publish, ping and disconnect promises |

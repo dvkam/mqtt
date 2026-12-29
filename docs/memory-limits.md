@@ -1,6 +1,6 @@
 # Memory limits
 
-Every place where the client can hold data for a peer or an application that is too slow has a limit. This page lists them. The options are for the TCP, Node WebSocket, browser and custom transport clients unless the row says otherwise.
+Every place where the client can hold data for a peer or an application that is too slow has a limit. This page lists them, and [`session.status()`](reconnect.md#read-the-current-state) returns the current numbers for publications and received messages. The options are for the TCP, Node WebSocket, browser and custom transport clients unless the row says otherwise.
 
 ## Outgoing data
 

@@ -29,6 +29,7 @@ Nothing is on npm yet. The first release will contain the following.
 - A protocol error during the drain replaces the requested DISCONNECT reason with the error code. Before CONNACK the client tries to report the error without delaying the rejection of `connect()`.
 - Over WebSocket, the packets of one turn share a message of up to 16 KiB. A broker that accepts only one packet for each message does not follow MQTT 5.
 - `create` in `createReconnectingClient` can return a promise, for example to fetch a new token or a signed URL for each attempt. The options it gets always have a `signal`. `createTimeoutMs` limits the wait.
+- `status()` on a session and on a reconnecting client returns the [current state](docs/reconnect.md#read-the-current-state): the connection state, the last failure without its text, and how many messages wait or have no acknowledgment. Test doubles of both need this method.
 - Automatic Keep Alive, reconnecting with restored subscriptions, and resuming an MQTT session within one process.
 - `createReconnectingClient` now retries temporary failures indefinitely by default, including before the first connection. Set `maxAttempts: 10` to keep the previous limit.
 - When the broker or the client sets a positive effective Session Expiry Interval, the client keeps unfinished exchanges in memory. The factory, session and reconnecting client expose `sessionState` for a [manual resume](docs/reconnect.md#keep-the-state-for-a-manual-resume).
@@ -45,7 +46,7 @@ Nothing is on npm yet. The first release will contain the following.
 
 Known limits:
 
-- MQTT 3.1.1, enhanced authentication and automatic server redirects are not supported.
+- MQTT 3.1.1 and automatic server redirects are not supported.
 - Browser session state lasts only as long as the page keeps it.
 - The browser client rejects shared subscriptions.
 - [The profile](docs/mqtt5-profile.md) maps the MQTT 5 clauses that apply to this client to their status.

@@ -37,32 +37,32 @@ const entries = [
     source:
       'import {createBrowserClient} from "mqtt/browser"; export const open = (url, clientId) => createBrowserClient({url, clientId}).connect();',
     module: 'browserClient.js',
-    minifiedLimit: 108_350,
-    gzipLimit: 30_350,
+    minifiedLimit: 109_050,
+    gzipLimit: 30_550,
   },
   {
     name: 'Browser with parallel delivery',
     source:
       'import {createBrowserClient} from "mqtt/browser"; import {parallel} from "mqtt/delivery"; export const open = (url, clientId, onMessage) => createBrowserClient({url, clientId, onMessage, delivery: parallel(4)}).connect();',
     module: 'delivery.js',
-    minifiedLimit: 109_550,
-    gzipLimit: 30_700,
+    minifiedLimit: 110_400,
+    gzipLimit: 30_950,
   },
   {
     name: 'Browser with authentication',
     source:
       'import {createBrowserClient} from "mqtt/browser"; import {enhancedAuthentication} from "mqtt/auth"; export const open = (url, clientId, provider) => createBrowserClient({url, clientId, authentication: enhancedAuthentication(provider)}).connect();',
     module: 'auth.js',
-    minifiedLimit: 112_650,
-    gzipLimit: 31_750,
+    minifiedLimit: 113_400,
+    gzipLimit: 31_950,
   },
   {
     name: 'Reconnecting browser',
     source:
       'import {createBrowserClient, createReconnectingClient} from "mqtt/browser"; export const open = (url, clientId) => createReconnectingClient(createBrowserClient, {url, clientId});',
     module: 'reconnect.js',
-    minifiedLimit: 114_850,
-    gzipLimit: 32_350,
+    minifiedLimit: 116_500,
+    gzipLimit: 32_950,
   },
   {
     name: 'Codec',
@@ -76,8 +76,8 @@ const entries = [
     source: 'export {createTcpClient} from "mqtt";',
     module: 'tcpClient.js',
     node: true,
-    minifiedLimit: 107_550,
-    gzipLimit: 30_300,
+    minifiedLimit: 108_300,
+    gzipLimit: 30_500,
   },
 ];
 

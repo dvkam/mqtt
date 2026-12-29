@@ -1,5 +1,6 @@
 import type { NativeDrain } from './nativeDrain.js';
 import { MqttError } from './mqttError.js';
+import type { SessionStatus } from './session.js';
 import { utf8Length } from './util/utf8.js';
 
 export interface PublicationLimits {
@@ -98,6 +99,10 @@ export class PublicationAdmission {
   /** The largest packet the client may send: the broker's Maximum Packet Size, or the largest packet MQTT can frame. */
   get packetLimit(): number {
     return this.maximumPacketSize;
+  }
+
+  get status(): Pick<SessionStatus['publishing'], 'pending' | 'pendingBytes' | 'waiting' | 'waitingBytes'> {
+    return { pending: this.items, pendingBytes: this.bytes, waiting: this.waitingItems, waitingBytes: this.waitingBytes };
   }
 
   limitPacketSize(maximumPacketSize: number): void {

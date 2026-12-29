@@ -156,6 +156,8 @@ try {
     await reconnects.getByText('connected generation 1 attempt 1, previous end: none').waitFor();
     await page.getByRole('button', { name: 'Call retryNow()', exact: true }).click();
     await reconnects.getByText('retryNow() returned false').waitFor();
+    await page.getByRole('button', { name: 'Call status()', exact: true }).click();
+    await reconnects.getByText('status() returned {"state":"connected","generation":1').waitFor();
 
     // A headless page stays visible, so the page's visibilityState getter is replaced before the dispatched events.
     await page.evaluate(() => {
