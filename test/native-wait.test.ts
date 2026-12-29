@@ -126,18 +126,17 @@ test('a writer without a drain event uses one timer while blocked and releases i
     reservedControlBytes: 16,
     keepAlive: 0,
   }).connect();
-  // The shared operation timer stays idle after CONNECT and each exchange.
-  const sessionTimers = 1;
-  expect(vi.getTimerCount()).toBe(sessionTimers);
+  expect(vi.getTimerCount()).toBe(0);
   buffered = 48;
   const first = client.publish('a', '', { wait: true, qos: 2 });
   const second = client.publish('b', '', { wait: true, qos: 1 });
   await settle();
-  expect(vi.getTimerCount()).toBe(sessionTimers + 1);
+  expect(vi.getTimerCount()).toBe(1);
   buffered = 0;
   await vi.advanceTimersByTimeAsync(10);
   await Promise.all([first, second]);
-  expect(vi.getTimerCount()).toBe(sessionTimers);
+  // The timer of the operations stays set for the next one.
+  expect(vi.getTimerCount()).toBe(1);
   buffered = 48;
   const pending = client.publish('c', '', { wait: true });
   broker.connection(0).end();

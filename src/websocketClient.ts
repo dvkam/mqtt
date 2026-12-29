@@ -101,7 +101,6 @@ async function openSocket(
     ALPNProtocols: tls?.ALPNProtocols,
     rejectUnauthorized: true,
     headers,
-    handshakeTimeout: timeoutMs,
     perMessageDeflate: false,
     maxPayload: maxWebSocketMessageBytes,
   };

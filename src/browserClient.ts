@@ -36,7 +36,22 @@ export interface BrowserClientOptions extends PublicationLimits, SubscriptionLim
    * 16 MiB with the defaults of both. Defaults to 16.
    */
   receiveMaximum?: number;
+  /**
+   * How long a connection attempt may take in milliseconds, an integer from 1 to 2,147,483,647. It covers opening the
+   * transport, with DNS, TLS and the WebSocket handshake, and the wait for CONNACK. Defaults to 30,000.
+   */
+  connectTimeoutMs?: number;
+  /**
+   * How long one operation of an open session may take in milliseconds, an integer from 1 to 2,147,483,647. The limit
+   * covers a write and the wait for the broker's answer. It does not cover a message handler. Defaults to 3,000.
+   */
   timeoutMs?: number;
+  /**
+   * How long a handler may take for one QoS 1 or QoS 2 message in milliseconds, an integer from 1 to 2,147,483,647. A
+   * handler that takes longer ends the session with `ERR_MQTT_TIMEOUT`, and the broker can deliver the message again.
+   * Without a value a handler has no limit. Messages at QoS 1 and QoS 2 wait for the handler before them.
+   */
+  handlerTimeoutMs?: number;
   /**
    * The largest incoming MQTT packet in bytes, an integer from 2 to 268,435,460. A larger packet ends the connection.
    * When you set it, the client also sends it as the CONNECT Maximum Packet Size. The broker then discards a larger
@@ -89,7 +104,7 @@ async function openBrowserSocket(
 ): Promise<ByteWriter> {
   const { timeoutMs } = context;
   const maxWebSocketMessageBytes = resolveWebSocketMessageLimit(context.maxPacketBytes, options.maxWebSocketMessageBytes);
-  const socket = await openMqttWebSocket(options.url, { signal: context.signal, timeoutMs });
+  const socket = await openMqttWebSocket(options.url, context.signal);
   let closeSeen = () => {};
   const closed = new Promise<void>((resolve) => {
     closeSeen = resolve;

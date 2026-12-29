@@ -258,7 +258,7 @@ test('a handler that rethrows a non-fatal rejection ends the session with a fata
 test.each(['disconnect', 'timeout'] as const)('fences handler completion after %s', async (end) => {
   const held = gate();
   const broker = await peer({
-    timeoutMs: 30,
+    handlerTimeoutMs: 30,
     async onMessage() {
       await held.promise;
     },
@@ -336,14 +336,14 @@ test('bounds the protocol-error report if its transport write stays pending', as
   }
 });
 
-test('the inbound deadline does not supersede an in-progress graceful disconnect', async () => {
+test('the handler timeout does not supersede an in-progress graceful disconnect', async () => {
   vi.useFakeTimers();
   const handler = gate();
   const write = gate();
   try {
     const broker = await peer(
       {
-        timeoutMs: 50,
+        handlerTimeoutMs: 50,
         async onMessage() {
           await handler.promise;
         },

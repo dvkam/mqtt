@@ -24,6 +24,17 @@ The owner gave no separate reason. [MQTT 5 sections 3.4.2.1 and 3.5.2.1](https:/
 
 [MQTT.js](https://github.com/mqttjs/MQTT.js/blob/main/src/lib/client.ts) types `publishAsync()` as a packet or `undefined`. [HiveMQ's Java client](https://github.com/hivemq/hivemq-mqtt-client/blob/master/src/main/java/com/hivemq/client/mqtt/mqtt5/message/publish/Mqtt5PublishResult.java) exposes PUBACK or PUBREC and can expose the full QoS 2 exchange. We use one [result](publishing.md#the-brokers-answer) for both acknowledgments.
 
+## Separate limits for connecting and for handlers
+
+On 28 December 2026 the owner chose how long a connection attempt and a message handler may take. Both shared `timeoutMs`, 3 seconds by default, with every other operation.
+
+| Option | Consequence |
+| --- | --- |
+| Keep one `timeoutMs`. | One option to learn. A slow link never connects, a handler that needs 4 seconds ends the session and gets the message again, and raising the value hides a dead connection for longer. |
+| `connectTimeoutMs` and `handlerTimeoutMs` beside `timeoutMs` (chosen). | Each limit fits what it covers. An application that relied on the 3 seconds to end a hung handler must set `handlerTimeoutMs`. |
+
+The owner approved a longer limit for connecting and a longer one or none for handlers. The values are ours. `connectTimeoutMs` is 30 seconds, as `connectTimeout` is in MQTT.js. It covers the whole attempt until CONNACK, and `context.signal` tells a custom transport when it passed. `handlerTimeoutMs` has no default. MQTT 5 names no time in which a receiver must acknowledge a message, and [section 4.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html) lets a broker send it again only on a new connection, so a slow handler breaks no rule. MQTT.js waits for `handleMessage` without a limit too. The cost is a handler that never settles: it blocks the QoS 1 and QoS 2 messages after it, and only `handlerTimeoutMs` makes that visible. See [the three limits](deadlines.md).
+
 ## TLS options for Node WebSocket
 
 On 28 December 2026 the owner chose where an application supplies the TLS settings of a Node WebSocket.

@@ -29,7 +29,7 @@ const pubrecOne = [0x50, 2, 0, 1];
 const pubcompOne = [0x70, 2, 0, 1];
 const pubrecTwo = [0x50, 2, 0, 2];
 
-type Options = Readonly<Pick<ByteClientOptions, 'cleanStart' | 'timeoutMs' | 'onMessage'>>;
+type Options = Readonly<Pick<ByteClientOptions, 'cleanStart' | 'handlerTimeoutMs' | 'onMessage'>>;
 
 /**
  * One session state, a broker that answers Session Present true from the second connection on, and a QoS 2 handler whose
@@ -172,22 +172,24 @@ test('a second failure ends the session without PUBREC, and the next resumed ses
   await third.disconnect();
 });
 
-test('the operation deadline covers the wait for the handler of the earlier connection', async () => {
+test('the handler timeout covers the wait for the handler of the earlier connection', async () => {
   const { peer, calls, ends, connect, interrupted, fulfill } = setup();
-  await interrupted({ timeoutMs: 50 });
-  await connect({ timeoutMs: 50 });
+  await interrupted({ handlerTimeoutMs: 50 });
+  await connect({ handlerTimeoutMs: 50 });
   const second = peer.connection(1);
   await vi.advanceTimersByTimeAsync(30);
   second.deliver(message('A', 1, true));
   await vi.advanceTimersByTimeAsync(49);
   expect(ends[1]).toEqual([]);
   await vi.advanceTimersByTimeAsync(1);
-  expect(ends[1]).toMatchObject([{ kind: 'error', error: { code: 'ERR_MQTT_TIMEOUT', message: 'MQTT operation timed out' } }]);
+  expect(ends[1]).toMatchObject([
+    { kind: 'error', error: { code: 'ERR_MQTT_TIMEOUT', message: 'MQTT message handler timed out' } },
+  ]);
   // The transport closes without DISCONNECT, as for a handler that outlasts the deadline on its own connection.
   expect(second.frames).toEqual([]);
   expect(second.closes).toEqual([true]);
   // The next resumed session starts over, and the handler that still runs answers its duplicate.
-  const third = await connect({ timeoutMs: 50 });
+  const third = await connect({ handlerTimeoutMs: 50 });
   peer.connection(2).deliver(message('A', 1, true));
   await settle();
   fulfill('A');
@@ -198,10 +200,10 @@ test('the operation deadline covers the wait for the handler of the earlier conn
   await third.disconnect();
 });
 
-test('a handler call that follows a failed earlier handler gets its own operation deadline', async () => {
+test('a handler call that follows a failed earlier handler gets a handler timeout of its own', async () => {
   const { peer, calls, ends, connect, interrupted, fulfill, fail } = setup();
-  await interrupted({ timeoutMs: 50 });
-  const session = await connect({ timeoutMs: 50 });
+  await interrupted({ handlerTimeoutMs: 50 });
+  const session = await connect({ handlerTimeoutMs: 50 });
   peer.connection(1).deliver(message('A', 1, true));
   await vi.advanceTimersByTimeAsync(40);
   fail('A');
@@ -567,7 +569,7 @@ test.each(Array.from({ length: 16 }, (_, turns) => turns))(
   },
 );
 
-test('a handler that never settles makes a reconnecting client use up its attempts, each connection ending at the deadline', async () => {
+test('a handler that never settles makes a reconnecting client use up its attempts, each connection ending at the handler timeout', async () => {
   // The broker sends A with the CONNACK of each connection, as a duplicate from the second one on.
   const peer = exchangeBroker({
     connack: (index) => ({ sessionPresent: index >= 2 }),
@@ -580,6 +582,7 @@ test('a handler that never settles makes a reconnecting client use up its attemp
     {
       clientId: 'receiver',
       sessionExpiryInterval: 60,
+      handlerTimeoutMs: 3000,
       async onMessage() {
         calls += 1;
         await new Promise<void>(() => {});
@@ -596,10 +599,48 @@ test('a handler that never settles makes a reconnecting client use up its attemp
   await vi.advanceTimersByTimeAsync(600_000);
   const stopped = events.filter((event: Readonly<ReconnectEvent>) => event.kind === 'stopped');
   expect(stopped).toMatchObject([{ kind: 'stopped', reason: 'exhausted', error: { code: 'ERR_MQTT_TIMEOUT' } }]);
-  // Each connection lasted the default timeoutMs of 3,000 and ended without DISCONNECT.
+  // Each connection lasted the handlerTimeoutMs of 3,000 and ended without DISCONNECT.
   expect(peer.connections).toHaveLength(10);
   expect(peer.connections.map((connection: Readonly<{ frames: readonly unknown[] }>) => connection.frames.length)).toEqual(
     Array.from({ length: 10 }, () => 0),
   );
   expect(calls).toBe(1);
+});
+
+test('without a handler timeout a resumed connection waits for the handler of the earlier one and stays usable', async () => {
+  const { peer, calls, ends, connect, interrupted, fulfill } = setup();
+  await interrupted();
+  const session = await connect();
+  const second = peer.connection(1);
+  second.deliver(message('A', 1, true));
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(ends[1]).toEqual([]);
+  expect(second.frames).toEqual([]);
+  fulfill('A');
+  await settle();
+  expect(calls).toEqual(['A']);
+  expect(second.frames).toEqual([pubrecOne]);
+  await session.disconnect();
+});
+
+test('a connection that ends while it waits for an earlier handler leaves the message to its successor', async () => {
+  const { peer, calls, connect, interrupted, fail, fulfill } = setup();
+  await interrupted();
+  await connect();
+  peer.connection(1).deliver(message('A', 1, true));
+  await settle();
+  peer.connection(1).end();
+  await settle();
+  fail('A');
+  await settle();
+  // The ended connection must not call its handler for a message that it can no longer acknowledge.
+  expect(calls).toEqual(['A']);
+  const third = await connect();
+  peer.connection(2).deliver(message('A', 1, true));
+  await settle();
+  expect(calls).toEqual(['A', 'A dup']);
+  fulfill('A');
+  await settle();
+  expect(peer.connection(2).frames).toEqual([pubrecOne]);
+  await third.disconnect();
 });

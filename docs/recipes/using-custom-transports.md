@@ -2,7 +2,7 @@
 
 Use `createTransportClient` when you already have a byte connection, such as a Node `Duplex` returned by a tunnel. The client handles MQTT framing and the session. Import from `mqtt` for Buffer payloads or from `mqtt/portable` for Uint8Array payloads.
 
-This example adapts a connected `Duplex` in byte mode that emits `close` after the socket closes. Start the local broker, save the example as `duplex.ts`, and run `node duplex.ts` with Node 26 in the project where you installed the tarball. For an adapter that opens the socket in `open`, use its `signal` and `timeoutMs`. [Local broker setup](../running-the-sample.md)
+This example adapts a connected `Duplex` in byte mode that emits `close` after the socket closes. Start the local broker, save the example as `duplex.ts`, and run `node duplex.ts` with Node 26 in the project where you installed the tarball. For an adapter that opens the socket in `open`, release it when `signal` aborts. [Local broker setup](../running-the-sample.md)
 
 ```ts
 import type { Duplex } from 'node:stream';

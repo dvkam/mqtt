@@ -6,8 +6,8 @@ import { broker } from './experiments/scripted-broker.js';
 import { MqttError } from '../src/mqttError.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
 
-/** An open session holds a timer for its Keep Alive and, until `timeoutMs` passed, the idle one of its operations. */
-const sessionTimers = 2;
+/** A newly opened session holds one timer, for its Keep Alive. */
+const sessionTimers = 1;
 
 function page() {
   const window = new EventTarget();
@@ -188,8 +188,10 @@ test.each(['return first', 'overdue timers first'] as const)(
     expect(returns).toEqual([
       { trigger: 'visibilitychange', awayMs: 600_000, outcome: order === 'return first' ? 'retried' : 'answered' },
     ]);
-    expect(pings(1)).toBe(order === 'return first' ? 0 : 1);
-    expect(vi.getTimerCount()).toBe(sessionTimers);
+    // The timer that limits a ping stays set for the next operation until `timeoutMs` passed.
+    const pinged = order === 'return first' ? 0 : 1;
+    expect(pings(1)).toBe(pinged);
+    expect(vi.getTimerCount()).toBe(sessionTimers + pinged);
     await vi.advanceTimersByTimeAsync(10 * 60_000);
     expect(peer.connections).toHaveLength(2);
     expect(events.map((event) => event.kind)).toEqual(['connected', 'retrying', 'connected']);

@@ -193,7 +193,7 @@ Read `sessionState.inFlight` before `connect()` when you need the list. A CONNAC
 
 If the state held a session and a [Clean Start went unanswered](connack-agreement.md#an-unanswered-clean-start), read `sessionState.inFlight` and connect again with `cleanStart: true`, because the broker may have replaced that session.
 
-A handler that never settles for a QoS 2 message ends its connection at `timeoutMs` without DISCONNECT, so the broker publishes the Will. Each resumed connection that receives the duplicate waits for that handler and can time out again. This can continue indefinitely. A finite `maxAttempts` stops the cycle only when each session ends before `stableAfterMs`.
+A handler that never settles blocks the QoS 1 and QoS 2 messages after it, on this connection and on each resumed one, while the session stays open. With `handlerTimeoutMs` set, such a handler for a QoS 2 message ends its connection without DISCONNECT, so the broker publishes the Will. Each resumed connection that receives the duplicate waits for that handler and can time out again. This can continue indefinitely. A finite `maxAttempts` stops the cycle only when each session ends before `stableAfterMs`.
 
 ### A session that the state does not hold
 
