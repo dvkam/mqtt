@@ -128,6 +128,7 @@ export interface SessionLease {
   readonly answered: (qos: 0 | 1 | 2) => void;
   /** A SUBACK of this session granted `qos`. */
   readonly granted: (qos: 0 | 1 | 2) => void;
+  readonly deliveryQos: SessionBinding['deliveryQos'];
   /**
    * Absent on a store that keeps nothing durable, such as the state in memory. Returns undefined when every change made
    * so far is durable. Otherwise it returns a promise that fulfills once every change made before the call is durable.
@@ -304,6 +305,32 @@ function exchanges(
   };
 }
 
+/** Pending requests count until SUBACK because the first matching message can arrive before it. */
+export function subscriptionQos() {
+  let grantedQos: 0 | 1 | 2 = 0;
+  // The SUBSCRIBE packets without a SUBACK, by the QoS they requested.
+  const unanswered: [number, number, number] = [0, 0, 0];
+  return {
+    requested(qos: 0 | 1 | 2) {
+      unanswered[qos] += 1;
+    },
+    answered(qos: 0 | 1 | 2) {
+      unanswered[qos] -= 1;
+    },
+    granted(qos: 0 | 1 | 2) {
+      if (qos > grantedQos) grantedQos = qos;
+    },
+    deliveryQos: () => {
+      if (grantedQos === 2 || unanswered[2] > 0) return 2;
+      return grantedQos === 1 || unanswered[1] > 0 ? 1 : 0;
+    },
+    clear() {
+      grantedQos = 0;
+      unanswered.fill(0);
+    },
+  };
+}
+
 /** Bind a new in-memory store, with `events` for a reconnecting client. */
 export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBinding {
   let events = observer;
@@ -313,9 +340,7 @@ export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBin
   let releases: Stored = new Map();
   const inbound = inboundQosTwo();
   const routes = new SubscriptionRoutes();
-  let grantedQos: 0 | 1 | 2 = 0;
-  // The SUBSCRIBE packets without a SUBACK, by the QoS they requested.
-  const unanswered: [number, number, number] = [0, 0, 0];
+  const subscriptions = subscriptionQos();
   let epoch = 0;
   const inFlight = (): UncertainPublication[] => {
     const list: UncertainPublication[] = [];
@@ -366,8 +391,7 @@ export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBin
             clear();
             inbound.clear();
             routes.clear();
-            grantedQos = 0;
-            unanswered.fill(0);
+            subscriptions.clear();
             // MQTT-3.2.2-5: the broker replaced the session that the state held, so the next epoch starts. A state that
             // held none gets its first session in the epoch it has.
             if (owner !== undefined) leaseEpoch = epoch += 1;
@@ -406,14 +430,15 @@ export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBin
         forget: steps.forget,
         inbound,
         routes,
+        deliveryQos: subscriptions.deliveryQos,
         requested(qos) {
-          if (leaseEpoch === epoch) unanswered[qos] += 1;
+          if (leaseEpoch === epoch) subscriptions.requested(qos);
         },
         answered(qos) {
-          if (leaseEpoch === epoch) unanswered[qos] -= 1;
+          if (leaseEpoch === epoch) subscriptions.answered(qos);
         },
         granted(qos) {
-          if (leaseEpoch === epoch && qos > grantedQos) grantedQos = qos;
+          if (leaseEpoch === epoch) subscriptions.granted(qos);
         },
         release() {
           if (released) return undefined;
@@ -433,10 +458,7 @@ export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBin
         },
       };
     },
-    deliveryQos() {
-      if (grantedQos === 2 || unanswered[2] > 0) return 2;
-      return grantedQos === 1 || unanswered[1] > 0 ? 1 : 0;
-    },
+    deliveryQos: subscriptions.deliveryQos,
     holdsSession: () => owner !== undefined,
     requiresCleanStart: () => requiresCleanStart,
     drop() {
@@ -445,8 +467,7 @@ export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBin
       releases = new Map();
       inbound.clear();
       routes.clear();
-      grantedQos = 0;
-      unanswered.fill(0);
+      subscriptions.clear();
       owner = undefined;
       requiresCleanStart = false;
       epoch += 1;

@@ -413,7 +413,7 @@ Reason given: an acknowledgment is mandatory, and one with an error code is the 
 
 Consequences, added by the pull request author:
 
-- DISCONNECT 0x9B stays for a PUBLISH above the Maximum QoS of the broker's CONNACK, which is the case that section 3.3.4 names. The client did not check that before.
+- Update, 29 December 2026. Section 3.3.4 limits DISCONNECT 0x9B to unsolicited messages above the Maximum QoS in CONNACK. The client checks the highest granted or still pending subscription QoS before rejecting such a message. The session keeps that upper bound across resumes and unsubscribes. This avoids tracking each filter, but can let an unsolicited message through.
 - A client without a handler for QoS 1 now sends its Receive Maximum too, because it takes part in these exchanges.
 - A PUBACK with a reason code takes 5 bytes. A client without a handler for every QoS up to the broker's Maximum QoS declines a Maximum Packet Size of 4.
 - A refusal removes the stored record of an earlier QoS 2 message with the same Packet Identifier before its PUBREC leaves (MQTT-4.3.3-9).
@@ -604,7 +604,7 @@ Consequences, added by the pull request author:
 - The session state keeps the phase of each outbound QoS 2 exchange and the inbound identifiers that wait for PUBREL. It drops the payload of a publication when its PUBREC arrives.
 - A resumed session sends every stored PUBREL whatever the broker's Receive Maximum is, because MQTT 5 section 4.9 lets the quota hold back only PUBLISH packets. The exchanges still fill quota slots, so a PUBLISH waits for their PUBCOMPs.
 - A PUBCOMP ends an exchange only once the client handed its PUBREL to the transport. An earlier one is ignored, so the exchange stays stored and a later connection finishes it.
-- The client answers no PUBREC and no PUBREL once `disconnect()` was called, also during the drain. MQTT-4.3.3-4 and MQTT-4.3.3-11 ask for those answers, so [QoS 2](qos2.md#known-limit) lists this as a known limit.
+- Update, 29 December 2026. The client answers successful PUBREC and PUBREL packets during the drain (MQTT-4.3.3-4 and MQTT-4.3.3-11). DISCONNECT ends the replies (MQTT-3.14.4-1). See the [remaining limit](qos2.md#known-limit).
 
 What follows: [QoS 2](qos2.md) is the guide. The journal that survives a process restart is #14, and it has to store the same phases and inbound identifiers. The session binding reports each step of an inbound delivery, so a journal can store a Packet Identifier when the handler fulfilled and not before.
 
@@ -793,7 +793,9 @@ Reason given: a PUBACK that is already on its way should settle its publication,
 
 Consequences: `disconnect()` takes `drain`, `drainTimeoutMs` and `reasonCode`. A publication that the drain gives up on rejects with `ERR_MQTT_TIMEOUT`, and its outcome is unknown. `drain: false` keeps the immediate DISCONNECT. [Disconnect options and outcomes](qos1-publish.md#disconnect-with-active-publications)
 
-What follows: inbound PUBLISH packets that arrive during the drain are dropped without a diagnostic, which #149 asks for.
+Update, 29 December 2026. Calling `disconnect()` stops new deliveries. Queued and new messages stay unanswered because the broker must be able to send them again on resume. MQTT-4.5.0-2 requires acknowledgment but sets no deadline. No diagnostic reports these unfinished deliveries.
+
+The client still answers a repeated QoS 2 PUBLISH for an earlier delivery. A handler that fulfills during the drain still gets its PUBACK or PUBREC. A session file must commit before PUBREC or PUBCOMP. Waiting for the handler could deadlock a handler that awaits `disconnect()`, so the drain waits only for outbound exchanges and commits that hold back PUBREC or PUBCOMP. They share one deadline. If DISCONNECT goes out first, no reply follows.
 
 Update, 28 November 2026: [#185](https://github.com/dvkam/mqtt/pull/185) merged this work on 26 November 2026.
 

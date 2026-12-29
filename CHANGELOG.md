@@ -6,6 +6,10 @@ Each release lists what an application notices: new features, changed behavior a
 
 Nothing is on npm yet. The first release will contain the following.
 
+- Until the client writes DISCONNECT it still acknowledges completed deliveries and answers QoS 2 exchanges. Calling `disconnect()` stops new deliveries and does not wait for running handlers.
+- A subscription can receive a message above the Maximum QoS in CONNACK. The client sends DISCONNECT 0x9B only when the message also exceeds the session's highest granted or pending subscription QoS.
+- An empty Topic Name with an unbound in-range Topic Alias and a Session Expiry Interval in a broker DISCONNECT now cause protocol error 0x82.
+
 - On Node, pass a [session file](docs/session-file.md) from `openSessionFile` in `mqtt/session-file` as `sessionState` to resume after a process restart. A file defaults to Clean Start false. Opening can fail with `ERR_MQTT_SESSION_IN_USE` or `ERR_MQTT_SESSION_STORE`. A failed commit ends the connection.
 - The option `adoptBrokerSession` is gone. A client continues a session only with the state of that session. Pass a session file to continue it in a new process, or connect with `cleanStart: true` to replace it.
 - MQTT 5 over TCP, TLS and WebSocket in Node, over WebSocket in browsers, and over a custom byte transport.

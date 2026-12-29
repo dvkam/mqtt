@@ -377,11 +377,11 @@ test('disconnect() drains a QoS 2 exchange through PUBREL and PUBCOMP before DIS
   connection.deliver(pubrec(9));
   connection.deliver(pubrec(1));
   await settle();
-  expect(sent()).toEqual(['publish a qos 2 id 1', 'pubrel 1']);
+  expect(sent()).toEqual(['publish a qos 2 id 1', 'pubrel 9', 'pubrel 1']);
   connection.deliver(pubcomp(1));
   await expect(publishing).resolves.toEqual({ reasonCode: 0 });
   await closing;
-  expect(sent()).toEqual(['publish a qos 2 id 1', 'pubrel 1', 'disconnect']);
+  expect(sent()).toEqual(['publish a qos 2 id 1', 'pubrel 9', 'pubrel 1', 'disconnect']);
 });
 
 test.each(['PUBACK', 'PUBREC', 'PUBCOMP'] as const)(

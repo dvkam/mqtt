@@ -233,8 +233,11 @@ export function readProperties(bytes: Uint8Array, start: number, kind: PropertyK
   const properties: DecodedProperties = {};
   while (section.offset < end) {
     const identifier = section.variable();
-    if (((assignedKinds[identifier] ?? 0) & bit) === 0)
-      throw new ProtocolInputError('Invalid MQTT ' + name + ' property identifier', 0x81);
+    if (((assignedKinds[identifier] ?? 0) & bit) === 0) {
+      // Table 2-4 permits Session Expiry Interval on DISCONNECT, but MQTT-3.14.2-2 forbids it from the broker.
+      const code = identifier === 0x11 && kind === 'disconnect' ? 0x82 : 0x81;
+      throw new ProtocolInputError('Invalid MQTT ' + name + ' property identifier', code);
+    }
     switch (identifier) {
       case 0x01:
         if (properties.payloadFormatIndicator !== undefined) throw section.duplicate();

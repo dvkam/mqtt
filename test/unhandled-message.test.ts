@@ -266,11 +266,14 @@ test('a refusal whose write fails ends the session and is not reported', async (
   expect(unhandled).toEqual([]);
 });
 
-test('disconnect() answers nothing more', async () => {
+test('a message dropped before disconnect() still gets its PUBREC', async () => {
   const { session, connection } = await open({});
   connection.deliver(publication(2, 1));
   await session.disconnect();
-  expect(connection.frames).toEqual([[0xe0, 0]]);
+  expect(connection.frames).toEqual([
+    [0x50, 2, 0, 1],
+    [0xe0, 0],
+  ]);
 });
 
 test('a client without onMessage declines a broker that cannot receive the 5 bytes of a refusal', async () => {

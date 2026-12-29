@@ -96,8 +96,7 @@ test.each(['connect', 'disconnect'] as const)('%s timeout requests forced closur
   const peer = stalledPeer('resolve', false, kind === 'connect');
   const opening = connectPortable(peer.transport, { clientId: 'cleanup-once', timeoutMs: 100, connectTimeoutMs: 100 });
   const pending = (kind === 'connect' ? opening : (await opening).disconnect()).catch((reason: unknown) => reason);
-  await Promise.resolve();
-  vi.advanceTimersByTime(100);
+  await vi.advanceTimersByTimeAsync(100);
   const message = kind === 'connect' ? 'MQTT connection timed out' : 'MQTT operation timed out';
   expect(await pending).toMatchObject({ message, code: 'ERR_MQTT_TIMEOUT', fatal: true });
   expect(peer.close).toHaveBeenCalledExactlyOnceWith(true);

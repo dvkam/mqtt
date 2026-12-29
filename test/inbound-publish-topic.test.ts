@@ -71,7 +71,7 @@ test.each(adapters)('%s advertises its cap and resolves new and replaced binding
 test.each([
   { label: 'zero', topic: 'valid', alias: 0, reasonCode: 0x94 },
   { label: 'above cap', topic: 'valid', alias: 3, reasonCode: 0x94 },
-  { label: 'unbound', topic: '', alias: 2, reasonCode: 0x94 },
+  { label: 'unbound', topic: '', alias: 2, reasonCode: 0x82 },
   { label: 'wildcard binding', topic: 'bad/#', alias: 2, reasonCode: 0x82 },
 ] as const)('rejects $label before diagnostics or delivery and fences the suffix', async ({ topic, alias, reasonCode }) => {
   const onMessage = vi.fn<(packet: unknown) => void>();
@@ -136,8 +136,8 @@ test('does not carry bindings to a replacement network connection', async () => 
   const next = await openPeer('tcp', [...aliased('', 1), 0xd0, 0], onMessage, options);
   try {
     const client = await next.open();
-    await expect(client.ping()).rejects.toMatchObject({ reasonCode: 0x94 });
-    await expect.poll(() => next.disconnectReasons).toEqual([0x94]);
+    await expect(client.ping()).rejects.toMatchObject({ reasonCode: 0x82 });
+    await expect.poll(() => next.disconnectReasons).toEqual([0x82]);
     expect(onMessage).toHaveBeenCalledTimes(2);
   } finally {
     await next.close();

@@ -424,7 +424,7 @@ test.each(['fulfills', 'fails'] as const)(
 );
 
 test.each(['fulfills', 'fails'] as const)(
-  'a disconnect() that still drains writes no PUBREC and calls no handler when the earlier handler %s',
+  'the drain answers only a successful delivery when the earlier handler %s',
   async (outcome) => {
     const { peer, calls, connect, interrupted, fulfill, fail } = setup({
       answer: (packet, index) => (index === 2 && packet.topic === 'drained' ? undefined : acknowledge(packet)),
@@ -442,12 +442,16 @@ test.each(['fulfills', 'fails'] as const)(
     else fail('A');
     await settle();
     expect(calls).toEqual(['A']);
-    expect(second.frames.filter((frame: readonly number[]) => frame[0] === 0x50)).toEqual([]);
+    expect(second.frames.filter((frame: readonly number[]) => frame[0] === 0x50)).toEqual(
+      outcome === 'fulfills' ? [pubrecOne] : [],
+    );
     second.deliver({ cmd: 'puback', messageId: 1, reasonCode: 0 });
     await closing;
     await publishing;
     expect(second.frames.at(-1)).toEqual([0xe0, 0]);
-    expect(second.frames.filter((frame: readonly number[]) => frame[0] === 0x50)).toEqual([]);
+    expect(second.frames.filter((frame: readonly number[]) => frame[0] === 0x50)).toEqual(
+      outcome === 'fulfills' ? [pubrecOne] : [],
+    );
     expect(calls).toEqual(['A']);
   },
 );
@@ -643,4 +647,25 @@ test('a connection that ends while it waits for an earlier handler leaves the me
   await settle();
   expect(peer.connection(2).frames).toEqual([pubrecOne]);
   await third.disconnect();
+});
+
+test('a resumed connection answers a delivery it first sees again during the drain', async () => {
+  const { peer, calls, connect, interrupted, fulfill } = setup();
+  await interrupted();
+  fulfill('A');
+  await settle();
+  const session = await connect();
+  const second = peer.connection(1);
+  const publishing = session.publish('drained', 'x', { qos: 1 });
+  await settle();
+  const closing = session.disconnect();
+  await settle();
+  second.deliver(message('A', 1, true));
+  await settle();
+  second.deliver(pubrel(1));
+  await settle();
+  second.deliver({ cmd: 'puback', messageId: 1, reasonCode: 0 });
+  await Promise.all([closing, publishing]);
+  expect(calls).toEqual(['A']);
+  expect(second.frames.slice(1)).toEqual([pubrecOne, pubcompOne, [0xe0, 0]]);
 });

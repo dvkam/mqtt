@@ -54,7 +54,7 @@ Without a resumed session the client sends neither packet again. An entry with `
 | Packet from the broker | What the client does |
 | --- | --- |
 | A second PUBREC for an exchange, or a PUBREC for the identifier of a QoS 1 exchange | Ignores it. The exchange keeps the reason code of its first PUBREC. |
-| A PUBREC below 0x80 for an identifier without an exchange | Writes PUBREL with reason 0x92, so the broker can drop what it holds. After `disconnect()` it writes nothing. |
+| A PUBREC below 0x80 for an identifier without an exchange | Writes PUBREL with reason 0x92, so the broker can drop what it holds. It can still send this reply during the drain. A four-byte Maximum Packet Size leaves no space for the reason code. |
 | A PUBREC for a stored PUBLISH that a resumed session has not sent again yet, because it waits for a quota slot | Ignores it. The PUBLISH goes out again with DUP set, and the PUBREC that answers it continues the exchange. |
 | A PUBREC of 0x80 or above for an identifier without an exchange | Ignores it |
 | A PUBCOMP for an exchange that has no PUBREC yet or whose PUBREL the client has not written yet, or for an identifier without an exchange | Ignores it. The exchange stays pending. |
@@ -117,7 +117,7 @@ In the third case the current connection treats the duplicate as the connection 
 | While the client holds the PUBREC | What happens |
 | --- | --- |
 | The current connection ends | The client writes nothing for the publication. The handler keeps running, and the next resumed session holds the PUBREC of the next duplicate in the same way. |
-| `disconnect()` is called | The client writes no PUBREC and calls no handler, also while it still waits for outbound exchanges. A handler that fulfills afterwards answers the duplicate of the next resumed session at once. One that fails leaves the publication to a handler call of that session. |
+| `disconnect()` is called | If the earlier handler fulfills during the drain, the client can send PUBREC until it writes DISCONNECT. If the handler fails, the client leaves the publication for the next resume. |
 | A later connection gets Session Present false | The client forgets the publication. A PUBLISH with its Packet Identifier is then a new message, and the outcome of the old handler changes nothing. |
 | No connection follows | The outcome of the handler changes nothing. The client still observes a rejection, so the runtime reports no unhandled rejection. |
 
@@ -127,11 +127,11 @@ The outcome of a handler changes only its own delivery. After Session Present fa
 
 The client sends a Receive Maximum in CONNECT, 16 unless `receiveMaximum` sets another value. A QoS 2 publication counts against it from its PUBLISH until the client has submitted its PUBCOMP. A PUBLISH that exceeds it ends the session with `ERR_MQTT_PROTOCOL` and DISCONNECT 0x93. Handlers run one at a time in arrival order, and the publications behind the running one wait. The next one can start as soon as the PUBREC before it was written, so it does not wait for the PUBREL of the publication before. A publication that arrives while a PUBCOMP write is pending is delivered after that write settles. [Choosing a Receive Maximum](qos1-receive.md#choosing-a-receive-maximum) A PUBREL that arrives before the client sent its PUBREC, and a PUBLISH that uses the identifier of an open exchange for another message before the client sent its PUBCOMP, are protocol errors with reason 0x82. An identifier that has waited for PUBREL since an earlier connection does not count, because the Receive Maximum starts over with each connection. Its PUBLISH counts when the broker sends it again on this connection.
 
-After `disconnect()` the client answers no PUBLISH and no PUBREL. An identifier that waits for PUBREL stays in the session state.
+During the drain the client still answers PUBREL with PUBCOMP and a repeated PUBLISH for an earlier delivery with PUBREC. A handler that finishes successfully during the drain also gets its PUBREC. A [session file](session-file.md) must commit the delivery before PUBREC and its removal before PUBCOMP. These commits share the drain deadline with outbound exchanges. If DISCONNECT goes out first, the client writes no further packet (MQTT-3.14.4-1).
 
 ### Known limit
 
-MQTT-4.3.3-4 asks for a PUBREL after each accepting PUBREC, and MQTT-4.3.3-11 for a PUBCOMP after each PUBREL. The client does not answer once `disconnect()` was called, also while it still waits for outbound exchanges before it writes DISCONNECT. A PUBREL that arrives in that time gets no PUBCOMP, and a PUBREC for an identifier without an exchange gets no PUBREL. The PUBREC of an exchange that the drain waits for still gets its PUBREL. A resumed session answers the packets when the broker sends them again. Without a resumed session the broker drops its state with the session.
+Calling `disconnect()` stops new deliveries. The client discards queued messages and leaves them and new PUBLISH packets unanswered. MQTT-4.5.0-2 requires acknowledgment even when the application ignores a message, but sets no deadline. The client leaves these deliveries unfinished so the broker can send them again when the session resumes. Acknowledging them now would lose them. Without a resume the broker drops them when the session expires. The client never waits for a handler to finish because the handler may itself await `disconnect()`.
 
 ### A message that Mosquitto delivers twice
 

@@ -23,7 +23,7 @@ export function createInboundTopicResolver(maximum: number) {
       return topic;
     }
     const bound = topics.get(alias);
-    if (bound === undefined) throw new ProtocolInputError('Unbound MQTT Topic Alias', 0x94);
+    if (bound === undefined) throw new ProtocolInputError('Unbound MQTT Topic Alias', 0x82);
     return bound;
   };
   return {

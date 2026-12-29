@@ -1166,3 +1166,84 @@ test('MQTT-3.14.4-1: no PUBCOMP follows a DISCONNECT that became due while the r
   expect(sent()).toEqual(['pubrec 7', 'disconnect']);
   expect(ends).toEqual([{ kind: 'disconnect' }]);
 });
+
+test('the drain commits a delivery and its release before sending PUBREC and PUBCOMP', async () => {
+  const gate = Promise.withResolvers<void>();
+  const { session, store, peer, sent } = await open({}, { onMessage: async () => gate.promise });
+  const remote = peer.connection(0);
+  const publishing = session.publish('out', 'x', { qos: 1 });
+  await settle();
+  store.flush();
+  await settle();
+  remote.deliver(inbound(7));
+  const closing = session.disconnect();
+  gate.resolve();
+  await settle();
+  expect(sent()).toEqual(['publish out qos 1 id 1']);
+  store.flush();
+  await settle();
+  expect(sent().slice(1)).toEqual(['pubrec 7']);
+  expect(restarted(store).phase(7)).toBe('delivered');
+  remote.deliver({ cmd: 'pubrel', messageId: 7, reasonCode: 0 });
+  await settle();
+  expect(sent().slice(1)).toEqual(['pubrec 7']);
+  store.flush();
+  await settle();
+  expect(restarted(store).phase(7)).toBeUndefined();
+  remote.deliver({ cmd: 'puback', messageId: 1, reasonCode: 0 });
+  await settle();
+  store.flush();
+  await Promise.all([publishing, closing]);
+  expect(sent().slice(1)).toEqual(['pubrec 7', 'pubcomp 7', 'disconnect']);
+});
+
+test('unknown identifiers still get their replies before DISCONNECT when no commit is pending', async () => {
+  const { session, peer } = await open();
+  const remote = peer.connection(0);
+  const closing = session.disconnect();
+  remote.deliver({ cmd: 'pubrel', messageId: 7, reasonCode: 0 });
+  remote.deliver({ cmd: 'pubrec', messageId: 8, reasonCode: 0 });
+  await closing;
+  expect(remote.frames).toEqual([
+    [0x70, 3, 0, 7, 0x92],
+    [0x62, 3, 0, 8, 0x92],
+    [0xe0, 0],
+  ]);
+});
+
+test('the last PUBCOMP can still commit during the drain without an outbound publication', async () => {
+  const { session, peer, store, sent } = await open({}, { onMessage() {} });
+  const remote = peer.connection(0);
+  remote.deliver(inbound(7));
+  await settle();
+  store.flush();
+  await settle();
+  const closing = session.disconnect();
+  remote.deliver({ cmd: 'pubrel', messageId: 7, reasonCode: 0 });
+  await settle();
+  expect(sent()).toEqual(['pubrec 7']);
+  store.flush();
+  await closing;
+  expect(sent()).toEqual(['pubrec 7', 'pubcomp 7', 'disconnect']);
+});
+
+test('a pending delivery commit cannot extend the drain deadline', async () => {
+  const { session, peer, store, sent } = await open({}, { onMessage() {} });
+  const publishing = session.publish('out', 'x', { qos: 1 });
+  await settle();
+  store.flush();
+  await settle();
+  peer.connection(0).deliver(inbound(7));
+  await settle();
+  const closing = session.disconnect({ drainTimeoutMs: 10 });
+  await vi.advanceTimersByTimeAsync(5);
+  peer.connection(0).deliver({ cmd: 'puback', messageId: 1, reasonCode: 0 });
+  await publishing;
+  await vi.advanceTimersByTimeAsync(4);
+  expect(sent().slice(1)).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(sent().slice(1)).toEqual(['disconnect']);
+  store.flush();
+  await closing;
+  expect(sent().slice(1)).toEqual(['disconnect']);
+});
