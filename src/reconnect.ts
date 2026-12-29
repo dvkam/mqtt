@@ -224,7 +224,8 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
   readonly initialDelayMs?: number;
   /**
    * The highest ceiling of the delay between attempts, in milliseconds. A finite number of 0 or more. A value below
-   * `initialDelayMs` is raised to `initialDelayMs`. Defaults to 30,000.
+   * `initialDelayMs` is raised to `initialDelayMs`. The client never waits longer than 2,147,483,647, the limit of a
+   * timer. Defaults to 30,000.
    */
   readonly maxDelayMs?: number;
   /**
@@ -280,7 +281,10 @@ export interface ReconnectStatus {
   readonly failure?: ReconnectFailure;
   /** The reason of the `stopped` event. */
   readonly stopReason?: 'aborted' | 'disconnect' | 'exhausted' | 'fatal' | 'refused';
-  /** The numbers of the open session, also while its subscriptions are being made and while it disconnects. */
+  /**
+   * What `status()` of the open session returns, also while its subscriptions are being made and while it disconnects. A
+   * session that your own factory made decides itself what that is.
+   */
   readonly session?: SessionStatus;
 }
 
@@ -299,7 +303,7 @@ export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
    * opens, while a session is connected and after the client stopped, it does nothing and returns false.
    */
   retryNow(): boolean;
-  /** What the client does at this moment. Each call returns a new frozen object. It never throws. */
+  /** What the client does at this moment. Each call returns a new frozen object. */
   status(): ReconnectStatus;
   /** Stops reconnecting, then disconnects the current session with `options`. */
   disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
@@ -327,17 +331,28 @@ const retryCodes: ReadonlySet<MqttErrorCode> = new Set([
 type StopReason = Extract<ReconnectEvent, { kind: 'stopped' }>['reason'];
 
 function describeFailure(stage: ReconnectFailure['stage'], error: unknown): ReconnectFailure {
-  if (!(error instanceof MqttError)) return Object.freeze({ stage });
-  const { code, reasonCode } = error;
-  return Object.freeze({ stage, code, ...(reasonCode === undefined ? {} : { reasonCode }) });
+  try {
+    if (error instanceof MqttError) {
+      const { code, reasonCode } = error;
+      // The application's factory can throw an MqttError whose fields hold anything, and the snapshot can end up in a log.
+      return Object.freeze({
+        stage,
+        ...(/^ERR_MQTT_[A-Z_]+$/u.test(code) ? { code } : {}),
+        ...(reasonCode !== undefined && Number.isInteger(reasonCode) && reasonCode >= 0 && reasonCode <= 255 ? { reasonCode } : {}),
+      });
+    }
+  } catch {
+    // A field that throws says nothing about the failure.
+  }
+  return Object.freeze({ stage });
 }
 
-function stopReason(error: Readonly<Error>): 'refused' | 'fatal' | undefined {
+function stopReason(error: Readonly<Error>, { code, reasonCode }: ReconnectFailure): 'refused' | 'fatal' | undefined {
   if (error instanceof RetryableOpeningError) return undefined;
   if (error instanceof MqttError) {
-    if (error.code === 'ERR_MQTT_REFUSED') return retryRefusals.has(error.reasonCode) ? undefined : 'refused';
-    if (error.code === 'ERR_MQTT_BROKER_DISCONNECT') return stopDisconnects.has(error.reasonCode) ? 'fatal' : undefined;
-    return retryCodes.has(error.code) ? undefined : 'fatal';
+    if (code === 'ERR_MQTT_REFUSED') return retryRefusals.has(reasonCode) ? undefined : 'refused';
+    if (code === 'ERR_MQTT_BROKER_DISCONNECT') return stopDisconnects.has(reasonCode) ? 'fatal' : undefined;
+    return code !== undefined && retryCodes.has(code) ? undefined : 'fatal';
   }
   // Node rejects an option of its own that is out of range, such as a port, with a RangeError on every attempt.
   return error instanceof RangeError ? 'fatal' : undefined;
@@ -394,6 +409,9 @@ function milliseconds(value: number | undefined, fallback: number, name: string)
   if (!(Number.isFinite(value) && value >= 0)) throw invalid(name + ' must be a finite number of 0 or more');
   return value;
 }
+
+// The longest delay of setTimeout, about 24.9 days.
+const maxTimerMs = 2_147_483_647;
 
 function closed(): MqttError {
   return new MqttError('ERR_MQTT_CLOSING', 'Client disconnected');
@@ -625,7 +643,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     if (userSignal?.aborted === true) return;
     const { error } = event;
     failure = describeFailure(unsent ? 'create' : opened ? 'session' : 'connect', error);
-    const reason = unsent ? undefined : stopReason(error);
+    const reason = unsent ? undefined : stopReason(error, failure);
     if (reason !== undefined) {
       stop(reason, error);
       return;
@@ -646,7 +664,8 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     if (stopped()) return;
     state = 'waiting';
     // From attempt 1,025 the power of two is Infinity, and zero times Infinity is NaN.
-    const ceiling = initialDelayMs === 0 ? 0 : Math.min(maxDelayMs, initialDelayMs * 2 ** Math.max(0, attempt - 1));
+    // A timer runs a longer delay than its limit after 1 ms.
+    const ceiling = initialDelayMs === 0 ? 0 : Math.min(maxDelayMs, maxTimerMs, initialDelayMs * 2 ** Math.max(0, attempt - 1));
     const delayMs = ceiling / 2 + share * (ceiling / 2);
     timer = setTimeout(open, delayMs);
     retryAt = performance.now() + delayMs;

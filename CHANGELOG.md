@@ -46,7 +46,7 @@ Nothing is on npm yet. The first release will contain the following.
 
 Known limits:
 
-- MQTT 3.1.1, enhanced authentication and automatic server redirects are not supported.
+- MQTT 3.1.1 and automatic server redirects are not supported.
 - Browser session state lasts only as long as the page keeps it.
 - The browser client rejects shared subscriptions.
 - [The profile](docs/mqtt5-profile.md) maps the MQTT 5 clauses that apply to this client to their status.

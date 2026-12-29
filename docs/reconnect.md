@@ -281,7 +281,7 @@ The state keeps no clock and does not read the Session Expiry Interval. A sessio
 
 ## Retries
 
-The delay before attempt `n + 1` is drawn from half to all of `min(maxDelayMs, initialDelayMs × 2^(n − 1))`. So `initialDelayMs` is the ceiling of the delay before the second attempt. The defaults are 1,000 and 30,000 milliseconds, and a `maxDelayMs` below `initialDelayMs` is raised to `initialDelayMs`. One timer runs at a time, and the client arms it before it reports the `retrying` event.
+The delay before attempt `n + 1` is drawn from half to all of `min(maxDelayMs, initialDelayMs × 2^(n − 1))`. So `initialDelayMs` is the ceiling of the delay before the second attempt. The defaults are 1,000 and 30,000 milliseconds, and a `maxDelayMs` below `initialDelayMs` is raised to `initialDelayMs`. No delay exceeds 2,147,483,647 milliseconds, about 24.9 days, because a timer cannot run longer. One timer runs at a time, and the client arms it before it reports the `retrying` event.
 
 Setting `initialDelayMs: 0` disables the delay for every attempt. Set a finite `maxAttempts` with it to avoid retrying without a pause throughout an outage.
 
@@ -353,7 +353,7 @@ A single session has `status()` too:
 
 A number that stays at its limit shows where messages pile up, but not why. With `activeExchanges` at its limit, for example, the broker, the network or your own acknowledgment traffic can be slow. After a resume, `pending` and `activeExchanges` can exceed their limits, because the client has to finish the exchanges it already started. The numbers are 0 after the session ended. [Memory limits](memory-limits.md) explains what happens at each limit.
 
-Each call returns a new frozen object. The client counts nothing extra for it, so a call costs a few object allocations and a client that never calls it pays nothing for each message. The snapshot has no topic, payload, URL, credential or error text, because those can end up in a log. The `retrying` and `stopped` events have the full error.
+Each call returns a new frozen object. The client counts nothing extra for it, so a call costs a few object allocations and a client that never calls it pays nothing for each message. The snapshot has no topic, payload, URL, credential or error text, because those can end up in a log. If your own factory wraps the session, `session` is what the `status()` of your wrapper returns. The `retrying` and `stopped` events have the full error.
 
 ## Prepare for an outage
 

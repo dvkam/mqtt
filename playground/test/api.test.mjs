@@ -214,9 +214,9 @@ await test('every scripted broker interaction works end to end through Playgroun
     retain: false,
     tag: 'order-7',
   });
-  const { state, session } = playground.clientStatus();
-  assert.equal(state, 'connected');
-  assert.equal(session.publishing.activeExchanges, 1, 'the publication without an acknowledgment');
+  const status = playground.clientStatus();
+  assert.equal(status?.state, 'connected');
+  assert.equal(status.session?.publishing.activeExchanges, 1, 'the publication without an acknowledgment');
   assert.equal(playground.drop(), true);
   const failedUnacked = await unacked;
   assert.equal(failedUnacked.ok, false);
