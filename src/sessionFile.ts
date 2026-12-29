@@ -125,7 +125,6 @@ function bind(
   beginFirstConnect: SessionFileStore['beginFirstConnect'],
   attach: (events: Readonly<SessionEvents>) => void,
   detach: () => void,
-  lose: () => void,
 ): { binding: SessionFileStore['binding']; inUse: () => boolean } {
   let current: SessionLease | undefined;
   const binding = {
@@ -207,8 +206,8 @@ function bind(
             inbound.delivered(id, token);
             if (!handling || inbound.phase(id) !== 'delivered') return;
             note({ kind: 'delivered', id });
-            // The handler outlived its connection, so no PUBREC asks for the commit, and only close() can report a failure.
-            if (current !== lease) void commit()?.catch(lose);
+            // The handler outlived its connection, so no PUBREC asks for the commit. close() reports a failure.
+            if (current !== lease) void commit()?.catch(() => {});
           },
           release(id) {
             const result = inbound.release(id);
@@ -275,7 +274,10 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
   let failure: Readonly<Error> | undefined;
   let closing = false;
   let closed: Promise<void> | undefined;
-  // The delivery of a handler that outlived its connection was not saved.
+  // Whether the changes, the running batch or a failed one hold a delivery to a QoS 2 handler. The connection can end
+  // before it sees the failure, so close() reports it.
+  let newDelivery = false;
+  let savingDelivery = false;
   let lostDelivery = false;
   let batches = 0;
   let changes: Change[] = [];
@@ -286,6 +288,7 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
   const fail = (error: Readonly<Error>): void => {
     if (failure) return;
     failure = error;
+    lostDelivery = newDelivery || savingDelivery;
     ready?.reject(error);
     running?.reject(error);
     waiting?.reject(error);
@@ -301,6 +304,8 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
     const transfer: ArrayBuffer[] = [];
     for (const change of changes) if (change.kind === 'publish') transfer.push(change.packet);
     changes = [];
+    savingDelivery = newDelivery;
+    newDelivery = false;
     dirty = false;
     batches++;
     try {
@@ -311,6 +316,7 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
   };
   worker.on('message', (reply: ReadonlyDeep<Reply>) => {
     if (reply === 'committed') {
+      savingDelivery = false;
       running?.resolve();
       running = undefined;
       start();
@@ -369,6 +375,10 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
     },
     note(change) {
       dirty = true;
+      if (change.kind === 'delivered') {
+        newDelivery = true;
+        lostDelivery = failure !== undefined;
+      }
       if (failure || closing) return;
       if (change.kind === 'pending') pending = change.pending;
       else if (change.kind !== 'subscription') {
@@ -443,9 +453,6 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
     },
     () => {
       observer = undefined;
-    },
-    () => {
-      lostDelivery = true;
     },
   );
   return {

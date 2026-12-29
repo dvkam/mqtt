@@ -1006,25 +1006,35 @@ test('a QoS 2 handler that finishes after disconnect is recorded before the file
   await session.disconnect();
 });
 
-test('close() reports that the delivery of a late handler could not be saved', async () => {
-  const store = await openSessionStore(await location());
-  const { state } = store.binding;
-  const handler = Promise.withResolvers<void>();
-  const message = { cmd: 'publish', topic: 'topic', payload: 'once', qos: 2, messageId: 7 } as const;
-  const peer = exchangeBroker({ answer: ({ cmd }) => (cmd === 'connect' ? [message] : undefined) });
-  const started = Promise.withResolvers<void>();
-  const session = await createTransportClient(peer.transport, {
-    ...settings,
-    sessionState: state,
-    async onMessage() {
-      started.resolve();
+test.each(['after', 'before'] as const)(
+  'close() reports an unsaved delivery of a handler that settles %s the end',
+  async (order) => {
+    const store = await openSessionStore(await location());
+    const { state } = store.binding;
+    const handler = Promise.withResolvers<void>();
+    const message = { cmd: 'publish', topic: 'topic', payload: 'once', qos: 2, messageId: 7 } as const;
+    const peer = exchangeBroker({ answer: ({ cmd }) => (cmd === 'connect' ? [message] : undefined) });
+    const started = Promise.withResolvers<void>();
+    const session = await createTransportClient(peer.transport, {
+      ...settings,
+      sessionState: state,
+      async onMessage() {
+        started.resolve();
+        await handler.promise;
+      },
+    }).connect();
+    await started.promise;
+    if (order === 'before') {
+      handler.resolve();
       await handler.promise;
-    },
-  }).connect();
-  await started.promise;
-  await session.disconnect();
-  const failure = new MqttError('ERR_MQTT_SESSION_STORE', 'The disk is full');
-  store.fail(failure);
-  handler.resolve();
-  await expect(store.binding.state.close()).rejects.toBe(failure);
-});
+    }
+    const ending = session.disconnect({ drain: false }).catch(() => {});
+    const failure = new MqttError('ERR_MQTT_SESSION_STORE', 'The disk is full');
+    if (order === 'after') await ending;
+    else await Promise.resolve();
+    store.fail(failure);
+    handler.resolve();
+    await ending;
+    await expect(store.binding.state.close()).rejects.toBe(failure);
+  },
+);
