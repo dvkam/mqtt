@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { encodePacket } from '../src/codec.js';
 import { MqttError } from '../src/mqttError.js';
+import { connectPortable, type PacketTransport, type ReceivedPacket } from '../src/portable.js';
 import { createTransportClient, type ByteClientOptions, type SessionEnd } from '../src/portableClient.js';
+import { portablePlatform } from '../src/portablePlatform.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
 import { durableSession, type DurableSession } from './experiments/durable-session.js';
 import {
@@ -253,6 +255,44 @@ test.each(['timeout', 'end', 'failure'] as const)('%s while committing the reque
   await settle();
   expect(ends).toMatchObject([{ kind: 'error', error: expected[cause] }]);
   expect(sent().filter((cmd) => cmd !== 'disconnect')).toEqual([]);
+});
+
+test('a packet transport that does not report its writes gives a waiting SUBSCRIBE no message', async () => {
+  const store = durableSession({ mode: 'hand' });
+  const lease = store.binding.claim('client');
+  if (lease instanceof MqttError) throw lease;
+  let receive: (packet: ReceivedPacket) => void = () => {};
+  let close: Parameters<PacketTransport['listen']>[1] = () => {};
+  const transport: PacketTransport = {
+    async send(packet) {
+      await Promise.resolve();
+      if (packet.cmd === 'connect')
+        receive({ cmd: 'connack', sessionPresent: false, reasonCode: 0, subscriptionIdentifiersAvailable: false });
+      if (packet.cmd === 'subscribe') receive({ cmd: 'suback', messageId: packet.messageId, granted: [packet.qos ?? 0] });
+    },
+    listen(onPacket, onClose) {
+      receive = onPacket;
+      close = onClose;
+      return () => {};
+    },
+    close: async () => Promise.resolve(),
+  };
+  const calls: string[] = [];
+  const named = (name: string) => () => {
+    calls.push(name);
+  };
+  const connecting = connectPortable(transport, { clientId: 'client', session: lease, toBytes: portablePlatform.bytes });
+  await settle();
+  store.flush();
+  const session = await connecting;
+  await session.subscribe('a/#', { onMessage: named('wide') });
+  const waiting = track(session.subscribe('a/b', { qos: 2, onMessage: named('never written') }));
+  await settle();
+  receive({ cmd: 'publish', topic: 'a/b', qos: 0, payload: new Uint8Array(), retain: false, dup: false });
+  close(new Error('interrupted'));
+  await expect(waiting.promise).rejects.toThrow('interrupted');
+  expect(calls).toEqual(['wide']);
+  expect(store.binding.deliveryQos()).toBe(0);
 });
 
 test('MQTT-3.14.4-1: no subscription or waiting publish follows DISCONNECT during a commit', async () => {

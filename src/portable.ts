@@ -142,14 +142,14 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
   onDiagnostic?: DiagnosticObserver;
   onSessionEnd?: SessionEndObserver;
   /**
-   * Receives each message that no subscription handler takes, at every QoS. A subscription at QoS 1 or QoS 2 needs it. At
-   * those levels the client acknowledges the message after the handler returned or its promise fulfilled, and it calls the
-   * handler for one message at a time. It does not wait for the handler at QoS 0. A handler that throws or rejects ends
-   * the session at every QoS.
+   * Receives each message that no subscription handler takes, at every QoS. A subscription at QoS 1 or QoS 2 needs it or
+   * a handler of its own. At those levels the client acknowledges the message after the handler returned or its promise
+   * fulfilled, and it calls the handler for one message at a time. It does not wait for the handler at QoS 0. A handler
+   * that throws or rejects ends the session at every QoS.
    *
-   * Without the handler, the client refuses a QoS 1 message with reason code 0x83 in PUBACK, and it accepts and drops a
-   * QoS 2 message. `onDiagnostic` reports both, the session goes on, and the broker does not send the message again. A
-   * QoS 0 message is dropped too.
+   * Without any handler for a message, the client refuses it at QoS 1 with reason code 0x83 in PUBACK, accepts and drops
+   * it at QoS 2, and drops it at QoS 0. `onDiagnostic` reports all three. The session goes on, and the broker does not
+   * send the message again.
    */
   onMessage?: MessageHandler<Bytes>;
 }
@@ -337,7 +337,14 @@ class PortableClient<Bytes extends Uint8Array> {
     this.transport = transport;
     this.onDiagnostic = options.onDiagnostic;
     this.onSessionEnd = options.onSessionEnd;
-    this.sendPacket = packetSender(transport, this.onDiagnostic);
+    const send = packetSender(transport, this.onDiagnostic);
+    this.sendPacket =
+      transport.watchSubscribe === undefined
+        ? async (packet, wait) => {
+            if (packet.cmd === 'subscribe') this.subscriptions.sent(packet.messageId);
+            await send(packet, wait);
+          }
+        : send;
     this.options = options;
     this.clientId = options.clientId;
     this.will = options.will;
@@ -810,7 +817,6 @@ class PortableClient<Bytes extends Uint8Array> {
       if (retainHandling !== undefined) packet.retainHandling = retainHandling;
     }
     return this.operations.run(async () => {
-      if (this.transport.watchSubscribe === undefined) this.subscriptions.sent(messageId);
       try {
         const sent = this.sendIdentified(packet, subscribing ? 'MQTT subscription send failed' : 'MQTT unsubscribe send failed');
         const [{ reasonCode, reasonString, userProperties }] = await Promise.all([reservation.acknowledged, sent]);
