@@ -1,12 +1,13 @@
 ----------------------------- MODULE ParallelDelivery -----------------------------
 \* Rule: At most two deliveries run in a window of three. Only a fulfilled prefix can get PUBACK or PUBREC.
-\* A write waits for its predecessor. PUBREC requires a committed delivery and holds credit until PUBCOMP.
+\* A PUBREC write waits for its predecessor, and PUBACKs that are ready leave together. PUBREC requires a committed delivery and holds credit until PUBCOMP.
 \* No new work or reply starts after failure.
 \* Source: src/delivery.ts (schedule, pump, drain, retire)
 \* Source: src/portable.ts (receiveQosOne, deliverQosOne, deliverQosTwo, sendDurably, advanceExchange)
 \* Tests: test/parallel-delivery.test.ts, test/session-durable-order.test.ts
 \* Mapping: Admit models receiveQosOne, Start models pump and Finish returns a handler slot. Commit represents
-\* the durable wait before PUBREC. Submit and Written bracket the operation deadline of one ordered reply.
+\* the durable wait before PUBREC. Submit and Written bracket the operation deadline of one ordered PUBREC. A PUBACK
+\* has no Written step here, because QosOneInbound covers the write that carries several of them.
 \* Complete models PUBCOMP submission. Stop covers failed work, write failure, timeout or transport loss.
 \* Not modeled: Serial delivery, activation, disconnect drain, retries, duplicate identifiers and session resume.
 \* QosOneInbound and QosTwoInbound cover the serial path. DeliveryDrain covers disconnect. Tests cover resumed waits and repeated PUBREC.
@@ -37,12 +38,12 @@ Commit == /\ ~s.stopped
                 s' = [s EXCEPT !.committed = @ \cup {i}]
 
 Submit == /\ ~s.stopped \/ Fault = "late"
-          /\ s.writing = {} \/ Fault = "write"
           /\ \E i \in (1..s.started) \ Sent:
+              /\ i \notin Two \/ s.writing = {} \/ Fault = "write"
               /\ i = Len(s.sent) + 1 \/ Fault = "order"
               /\ i \in s.finished \/ Fault = "early"
               /\ i \notin Two \/ i \in s.committed \/ Fault = "commit"
-              /\ s' = [s EXCEPT !.sent = Append(@, i), !.writing = @ \cup {i}, !.late = s.stopped]
+              /\ s' = [s EXCEPT !.sent = Append(@, i), !.writing = @ \cup ({i} \cap Two), !.late = s.stopped]
 
 Written == /\ s.writing # {}
            /\ s' = [s EXCEPT !.writing = {}]

@@ -121,6 +121,20 @@ function checkConnectString(value: unknown, name: 'clientId' | 'username'): void
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', `MQTT ${name} must be a string of at most 65,535 UTF-8 bytes without U+0000`);
 }
 
+/** A PUBACK without a reason code reports success (MQTT 5 section 3.4.2.1). */
+function encodeAcknowledgments(messageIds: readonly number[]): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(messageIds.length * 4);
+  let offset = 0;
+  for (const messageId of messageIds) {
+    bytes[offset] = 0x40;
+    bytes[offset + 1] = 2;
+    bytes[offset + 2] = messageId >> 8;
+    bytes[offset + 3] = messageId;
+    offset += 4;
+  }
+  return bytes;
+}
+
 function captureSessionOptions(
   options: Readonly<SessionOptions>,
   clientId: string,
@@ -367,6 +381,16 @@ async function connectOverBytes<Bytes extends Uint8Array>(
         onSubscribeWrite = onWrite;
       },
       supportsSharedSubscriptions,
+      async acknowledge(messageIds) {
+        const { length } = messageIds;
+        const wireBytes = length * 4 + (opened.frameOverhead?.(length * 4) ?? 0);
+        if (allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, 'control')) {
+          await opened.write(encodeAcknowledgments(messageIds));
+          return;
+        }
+        // A budget too small for all of them can still have room for one after the other.
+        for (const messageId of messageIds) await packets.send({ cmd: 'puback', messageId, reasonCode: 0 });
+      },
       // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every packet. docs/measurements.md#fewer-objects-per-publish records the cost.
       send(this: void, packet: ReadonlyDeep<ClientPacket>, wait?: boolean): Promise<void> {
         try {

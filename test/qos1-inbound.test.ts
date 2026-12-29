@@ -172,7 +172,7 @@ test('keeps inbound ownership separate and waits for application success before 
   }
 });
 
-test('holds one next PUBLISH during ACK write settlement and delivers a reused ID as a new message', async () => {
+test('delivers a reused ID as a new message during the ACK write and acknowledges it after that write', async () => {
   const acknowledged = gate();
   const delivered: boolean[] = [];
   const broker = await peer(
@@ -188,11 +188,12 @@ test('holds one next PUBLISH during ACK write settlement and delivers a reused I
   expect(broker.sent[broker.sent.length - 1]).toMatchObject({ cmd: 'puback', messageId: 7, reasonCode: 0 });
   broker.receive(publication(7, true));
   await expect(broker.client.ping()).resolves.toBeUndefined();
-  expect(delivered).toEqual([false]);
+  const acknowledgments = () => broker.sent.filter((packet: Readonly<{ cmd: string }>) => packet.cmd === 'puback');
+  expect(delivered).toEqual([false, true]);
+  expect(acknowledgments()).toHaveLength(1);
   acknowledged.release();
   await setImmediate();
-  expect(delivered).toEqual([false, true]);
-  expect(broker.sent.filter((packet: Readonly<{ cmd: string }>) => packet.cmd === 'puback')).toHaveLength(2);
+  expect(acknowledgments()).toHaveLength(2);
   await broker.client.disconnect();
 });
 
@@ -217,12 +218,12 @@ test.each(['handling', 'acknowledging'] as const)('bounds retained inbound messa
     await expect(broker.client.ping()).rejects.toMatchObject({ code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x93 });
     expect(broker.sent[broker.sent.length - 1]).toMatchObject({ cmd: 'disconnect', reasonCode: 0x93 });
     expect(broker.closes).toEqual([true]);
-    expect(received).toEqual([1]);
+    expect(received).toEqual(phase === 'handling' ? [1] : [1, 2]);
   } finally {
     held.release();
   }
   await setImmediate();
-  expect(received).toEqual([1]);
+  expect(received).toEqual(phase === 'handling' ? [1] : [1, 2]);
 });
 
 test('retires on handler rejection and does not send a successful PUBACK', async () => {
@@ -374,7 +375,7 @@ test('the handler timeout does not supersede an in-progress graceful disconnect'
   }
 });
 
-test('the incoming ACK write failure owns retirement and discards its waiting follower', async () => {
+test('the incoming ACK write failure owns retirement', async () => {
   const failure = new Error('PUBACK send failed');
   const { promise: write, reject: rejectWrite } = Promise.withResolvers<void>();
   const delivered: (number | undefined)[] = [];
@@ -392,7 +393,7 @@ test('the incoming ACK write failure owns retirement and discards its waiting fo
   rejectWrite(failure);
   await setImmediate();
   await expect(broker.client.ping()).rejects.toBe(failure);
-  expect(delivered).toEqual([7]);
+  expect(delivered).toEqual([7, 8]);
   expect(broker.closes).toEqual([true]);
 });
 
