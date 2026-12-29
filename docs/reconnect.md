@@ -64,19 +64,18 @@ import { createReconnectingClient, createTcpClient, isMqttError } from 'durable-
 
 declare function readToken(signal: AbortSignal): Promise<string>;
 
-const retryLogin = [0x86, 0x87] as const;
 let refusals = 0;
 const client = createReconnectingClient(
   async (options) => createTcpClient({ ...options, password: await readToken(options.signal) }),
   { host: 'broker.example', port: 8883, tls: {}, clientId: 'sensor-7', username: 'sensor-7' },
   {
-    retryLogin,
+    retryLogin: [0x86, 0x87],
     async onReconnect(event) {
       if (event.kind === 'connected') refusals = 0;
       if (event.kind !== 'retrying' || !isMqttError(event.error, 'ERR_MQTT_REFUSED')) return;
-      const { reasonCode } = event.error;
-      if (client.status().failure?.stage !== 'connect' || !retryLogin.some((code) => code === reasonCode)) return;
-      refusals++;
+      // A token supplier or a message handler can also report a refusal.
+      if (client.status().failure?.stage !== 'connect') return;
+      if (event.error.reasonCode === 0x86 || event.error.reasonCode === 0x87) refusals++;
       if (refusals >= 3) await client.disconnect();
     },
   },

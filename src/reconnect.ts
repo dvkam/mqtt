@@ -240,9 +240,10 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
   readonly maxAttempts?: number;
   /**
    * Retry these CONNACK refusals when `create` can refresh the login on each attempt. Choose Bad User Name or Password
-   * (0x86), Not authorized (0x87) or Bad authentication method (0x8c). Defaults to none. Repeated failures can lock
-   * an account. With the default delays, refusals can continue at two to four per minute. To limit only refused
-   * logins, count them in `onReconnect` and call `disconnect()`. The `maxAttempts` limit counts all failures together.
+   * (0x86), Not authorized (0x87) or Bad authentication method (0x8c). Without this option a refused login stops the
+   * client. Repeated failures can lock an account. With the default delays, refusals can continue at two to four per
+   * minute. To limit only refused logins, count them in `onReconnect` and call `disconnect()`. The `maxAttempts` limit
+   * counts all failures together.
    */
   readonly retryLogin?: readonly (0x86 | 0x87 | 0x8c)[];
   /**
