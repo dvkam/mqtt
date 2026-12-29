@@ -49,7 +49,7 @@ const source = await createTcpClient({
   host: 'broker.example',
   clientId: 'forwarder',
   onMessage(message) {
-    archive.publish('archive/' + message.topic, message.payload, message).catch(report);
+    archive.publish('archive/' + message.topic, message.payload, message).catch(console.error);
   },
 }).connect();
 ```
@@ -82,7 +82,7 @@ const responder = await createTcpClient({
   onMessage(message) {
     const { responseTopic, correlationData } = message;
     if (responseTopic === undefined) return;
-    responder.publish(responseTopic, '{"ok":true}', { qos: 1, correlationData }).catch(report);
+    responder.publish(responseTopic, '{"ok":true}', { qos: 1, correlationData }).catch(console.error);
   },
 }).connect();
 await responder.subscribe('commands/calibrate', { qos: 1 });

@@ -15,6 +15,7 @@ const status = 'plant/7/status';
 const store = new DatabaseSync('./plant-7.db');
 store.exec(`
   CREATE TABLE IF NOT EXISTS outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, topic TEXT, body TEXT, correlation BLOB);
+  CREATE TABLE IF NOT EXISTS refused (id INTEGER PRIMARY KEY, topic TEXT, body TEXT, correlation BLOB, reason TEXT);
   CREATE TABLE IF NOT EXISTS commands (id TEXT PRIMARY KEY, answer TEXT);
   CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value REAL);
 `);
@@ -22,6 +23,7 @@ const add = store.prepare('INSERT INTO outbox (topic, body, correlation) VALUES 
 const trim = store.prepare('DELETE FROM outbox WHERE id <= (SELECT max(id) FROM outbox) - 10000');
 const oldest = store.prepare('SELECT * FROM outbox ORDER BY id LIMIT 1');
 const remove = store.prepare('DELETE FROM outbox WHERE id = ?');
+const keep = store.prepare('INSERT OR REPLACE INTO refused SELECT *, ? FROM outbox WHERE id = ?');
 const earlier = store.prepare('SELECT answer FROM commands WHERE id = ?');
 const finish = store.prepare('INSERT INTO commands (id, answer) VALUES (?, ?)');
 const set = store.prepare('INSERT OR REPLACE INTO settings (name, value) VALUES (?, ?)');
@@ -36,7 +38,7 @@ function enqueue(topic, body, correlation = null) {
 function parse(payload) {
   try {
     const command = JSON.parse(payload.toString());
-    return typeof command?.id === 'string' && typeof command.celsius === 'number' ? command : undefined;
+    return typeof command?.id === 'string' && Number.isFinite(command.celsius) ? command : undefined;
   } catch {
     return undefined;
   }
@@ -80,16 +82,15 @@ const client = createReconnectingClient(
     subscriptions: [{ topic: 'plant/7/command', qos: 1 }],
     onReconnect(event) {
       if (event.kind === 'connected') {
-        for (const { error } of event.subscriptions) if (error) console.error('Subscription failed', error);
-        event.session.publish(status, 'online', { qos: 1, retain: true }).catch(() => {});
+        const failed = event.subscriptions.find(({ error }) => error);
+        if (failed) return fail('Subscription failed', failed.error);
+        event.session
+          .publish(status, 'online', { qos: 1, retain: true })
+          .catch((error) => console.error('Status not published', error.message));
         console.log('Connected');
       }
       if (event.kind === 'retrying') console.log('Retrying after', event.error.message);
-      if (event.kind === 'stopped' && event.reason !== 'disconnect') {
-        console.error('Client stopped', event.error);
-        process.exitCode = 1;
-        void stop();
-      }
+      if (event.kind === 'stopped' && event.reason !== 'disconnect') fail('Client stopped', event.error);
     },
   },
 );
@@ -113,16 +114,23 @@ async function send() {
       // The connection ended. The entry stays in the outbox and goes out again on the next connection.
       if (!isMqttError(error) || error.fatal) continue;
       console.error('Not accepted', next.topic, error.message);
+      keep.run(`${error.code} ${error.reasonCode ?? ''}`, next.id);
     }
     remove.run(next.id);
   }
 }
-const sending = send();
+const sending = send().catch((error) => fail('Sending failed', error));
 
 const timer = setInterval(() => {
   const reading = { id: crypto.randomUUID(), celsius: 20 + Math.random() };
   enqueue('plant/7/temperature', JSON.stringify(reading));
 }, 1000);
+
+function fail(text, error) {
+  console.error(text, error);
+  process.exitCode = 1;
+  void stop();
+}
 
 async function stop() {
   if (stopping) return;
@@ -142,15 +150,16 @@ process.once('SIGTERM', stop);
 ## What each part is for
 
 - **The outbox keeps every message until the broker accepted it.** A `publish()` that a lost connection interrupts rejects, and the broker may or may not have the message. The service publishes the same entry again. A consumer can therefore receive a reading twice and has to ignore an `id` that it already knows. The session file alone is not enough here, because the client drops its unfinished publications when the broker has lost the session.
+- **A refused message is kept.** The broker can refuse a publication, for example because a quota is full or an access rule forbids the topic. Sending it again at once would repeat the refusal, so the service moves the entry to the table `refused` and continues. Look at that table and decide what to send again.
 - **The outbox has a limit.** It drops the oldest entries above 10,000. Choose the number from your message rate and the longest outage you want to survive, and decide whether an old message or a new one is worth more.
-- **The session file lets the broker queue commands while the service is down.** With `resume: true` and an expiry of one day, the broker delivers the commands that arrived during a restart. `cleanStart: file.clientId === undefined` starts a new session only while the file holds none.
+- **The session file lets the broker queue commands while the service is down.** With `resume: true` and an expiry of one day, the broker delivers the commands that arrived during a restart. This needs a broker that kept the session, and a command that did not reach its own `messageExpiryInterval`. `cleanStart: file.clientId === undefined` starts a new session only while the file holds none.
 - **A command has an `id`.** The broker sends a QoS 1 message again when the acknowledgment got lost. The handler looks up the `id` and repeats the answer without a second effect. This works because the effect is in the same database. For an effect outside of it, such as a relay, make the action safe to repeat.
 - **The handler does not throw for a bad command.** A handler that fails ends the connection, and the broker would send the same message again on the next one. It throws only when the database fails.
-- **The Will and the `connected` event keep one retained status.** The broker publishes `offline` when it loses the service, and each connection publishes `online`.
+- **The Will and the `connected` event keep one retained status.** The broker publishes `offline` when it loses the service, and each connection publishes `online`. When the broker refuses the subscription, the service stops with exit code 1, because it could not take commands.
 - **`connectTimeoutMs` is 5 seconds.** On a link that drops every packet, one attempt otherwise takes up to 30 seconds.
 - **`stop()` works during an outage.** `disconnect()` also ends a client that is waiting for its next attempt. It waits for an active publication for up to `timeoutMs`, 3 seconds by default. Unsent entries stay in the outbox for the next start.
 
-The loop sends one message at a time, so its rate is at most one message for each round trip to the broker. To send faster, start a bounded group of publishes together, for example 16, and remove each entry when its own publish settled.
+The loop sends one message at a time, so its rate is at most one message for each round trip to the broker. To send faster, start a bounded group of publishes together, for example 16, and remove each entry when its own publish fulfilled.
 
 ## Send a command and wait for the answer
 
@@ -162,6 +171,8 @@ import { createTcpClient } from 'mqtt';
 const id = crypto.randomUUID();
 const replies = `operator/${id}/reply`;
 const answer = Promise.withResolvers();
+// The connection can fail before the code below waits for the answer.
+answer.promise.catch(() => {});
 const session = await createTcpClient({
   host: '127.0.0.1',
   port: 1883,
@@ -172,7 +183,6 @@ const session = await createTcpClient({
   onSessionEnd: () => answer.reject(new Error('The connection ended before the answer')),
 }).connect();
 const timer = setTimeout(() => answer.reject(new Error('No answer in 5 seconds')), 5000);
-answer.promise.catch(() => {});
 try {
   await session.subscribe(replies, { qos: 1 });
   const { reasonCode } = await session.publish('plant/7/command', JSON.stringify({ id, celsius: 21 }), {

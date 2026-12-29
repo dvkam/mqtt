@@ -6,16 +6,24 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 // A checkout on Windows can have CRLF.
 const read = (path: string): string => readFileSync(root + path, 'utf8').replaceAll('\r\n', '\n');
 
-/** The members of an interface or an object type, each with the default that its comment states. */
-function members(name: string): Map<string, string | undefined> {
+interface Member {
+  readonly required: boolean;
+  /** The default that the comment states. */
+  readonly initial: string | undefined;
+}
+
+/** The members of an interface or an object type. */
+function members(name: string): Map<string, Member> {
   const declaration = new RegExp(String.raw`^export (?:interface|type) ${name}\b[^;]*?\{\n(.*?)^\}`, 'msu');
   for (const file of globSync('src/*.ts', { cwd: root })) {
     const body = declaration.exec(read(file))?.[1];
     if (body === undefined) continue;
-    const found = new Map<string, string | undefined>();
-    for (const [, comment = '', option = ''] of body.matchAll(/^ {2}(?:\/\*\*(.*?)\*\/\s+)?(?:readonly )?(\w+)\??:/gmsu)) {
+    const found = new Map<string, Member>();
+    const pattern = /^ {2}(?:\/\*\*((?:(?!\*\/).)*)\*\/\s+)?(?:readonly )?(\w+)(\??)[:(<]/gmsu;
+    for (const [, comment = '', option = '', optional] of body.matchAll(pattern)) {
       const text = comment.replaceAll(/\s*\n\s*\*\s*/gu, ' ');
-      found.set(option, /\bDefaults to (.+?)(?:\.(?:\s|$)|, | \()/u.exec(text)?.[1]);
+      const initial = /\bDefaults to (.+?)(?:\.(?:\s|$)|, | \()/u.exec(text)?.[1];
+      found.set(option, { required: optional === '', initial });
     }
     return found;
   }
@@ -38,43 +46,60 @@ function rows(page: string, heading: string): Map<string, readonly string[]> {
 }
 
 const internal = ['session', 'onSessionState', 'maximumPacketSize', 'toBytes'];
-const byteClient = [
-  'PortableOptions',
-  'ByteClientOptions',
-  'SessionOptions',
-  'NativeWriteLimits',
-  'PublicationLimits',
-  'SubscriptionLimits',
-];
+const limits = ['PublicationLimits', 'SubscriptionLimits', 'NativeWriteLimits', 'SessionOptions'];
+const byteClient = ['PortableOptions', ...limits, 'ByteClientOptions'];
+const factories = {
+  TCP: [...byteClient, 'TcpClientOptions'],
+  WebSocket: [...byteClient, 'WebSocketClientOptions'],
+  browser: [...limits, 'BrowserClientOptions'],
+  'custom transport': byteClient,
+} as const;
 
-for (const [heading, types] of [
-  ['## Client factories', [...byteClient, 'TcpClientOptions', 'WebSocketClientOptions', 'BrowserClientOptions']],
-  ['## Reconnecting client', ['ReconnectOptions']],
-  ['## `subscribe()`', ['SubscriptionFlags', 'SubscribeOptions']],
-  ['## `disconnect()`', ['DisconnectOptions']],
-  ['## `watchPageLifecycle()`', ['PageLifecycleOptions']],
+/** The options of several types that a factory takes together. A later type replaces an option of an earlier one. */
+function options(types: readonly string[]): Map<string, Member> {
+  const all = new Map<string, Member>();
+  for (const type of types) {
+    for (const [option, member] of members(type))
+      if (type !== 'PortableOptions' || !internal.includes(option)) all.set(option, member);
+  }
+  return all;
+}
+
+test('docs/options.md names the factories that take each option', () => {
+  const documented = rows('docs/options.md', '## Client factories');
+  const wrong: string[] = [];
+  const taken = new Map<string, Map<string, Member>>();
+  for (const [factory, types] of Object.entries(factories)) taken.set(factory, options(types));
+  for (const [option, cells] of documented) {
+    const names = [...taken.keys()].filter((factory) => taken.get(factory)?.has(option) === true);
+    const expected = names.length === taken.size ? '' : names.join(', ');
+    const stated = cells[3]?.trim() ?? '';
+    if (stated !== expected) wrong.push(`${option} is in "${expected}" and not in "${stated}"`);
+  }
+  expect(wrong).toEqual([]);
+});
+
+for (const [heading, sources] of [
+  ['## Client factories', Object.values(factories)],
+  ['## Reconnecting client', [['ReconnectOptions']]],
+  ['## `subscribe()`', [['SubscriptionFlags', 'SubscribeOptions']]],
+  ['## `disconnect()`', [['DisconnectOptions']]],
+  ['## `watchPageLifecycle()`', [['PageLifecycleOptions']]],
 ] as const) {
   test(`docs/options.md lists the options and defaults under "${heading}"`, () => {
-    const expected = new Map<string, string | undefined>();
+    const documented = rows('docs/options.md', heading);
+    const declared = new Set<string>();
     const wrong: string[] = [];
-    for (const type of types) {
-      for (const [option, initial] of members(type)) {
-        if (type === 'PortableOptions' && internal.includes(option)) continue;
-        const earlier = expected.get(option);
-        // ByteClientOptions replaces cleanStart of the internal PortableOptions.
-        if (earlier !== undefined && initial !== undefined && earlier !== initial && option !== 'cleanStart')
-          wrong.push(`The comments of ${option} state two defaults, ${earlier} and ${initial}`);
-        expected.set(option, initial ?? earlier);
+    for (const types of sources) {
+      for (const [option, { required, initial }] of options(types)) {
+        declared.add(option);
+        const expected = initial ?? (required ? 'Required' : 'None');
+        const stated = documented.get(option)?.[0];
+        if (stated !== expected) wrong.push(`${option} is ${String(stated)} in the table and ${expected} in ${types.join(', ')}`);
       }
     }
-    const documented = rows('docs/options.md', heading);
-    expect([...documented.keys()].toSorted()).toEqual([...expected.keys()].toSorted());
-    for (const [option, [stated = '']] of documented) {
-      const initial = expected.get(option);
-      const matches = initial === undefined ? stated === 'None' || stated === 'Required' : stated === initial;
-      if (!matches) wrong.push(`${option} is ${stated} in the table and ${String(initial)} in the source`);
-    }
     expect(wrong).toEqual([]);
+    expect([...documented.keys()].toSorted()).toEqual([...declared].toSorted());
   });
 
   test(`docs/options.md says which options under "${heading}" the playground uses`, () => {
@@ -88,11 +113,61 @@ for (const [heading, types] of [
   });
 }
 
+test('the code uses the defaults that docs/options.md states', () => {
+  const written = new Map([
+    ['1 MiB', '1024 * 1024'],
+    ['1,000', '1000'],
+    ['1,024', '1024'],
+    ['3,000', '3000'],
+    ['30,000', '30_000'],
+    ['`Infinity`', 'Number.POSITIVE_INFINITY'],
+    ['`Math.random`', 'Math.random'],
+  ]);
+  const code = globSync('src/*.ts', { cwd: root }).map(read).join('\n');
+  const documented = new Map([
+    ...rows('docs/options.md', '## Client factories'),
+    ...rows('docs/options.md', '## Reconnecting client'),
+    ...rows('docs/options.md', '## `watchPageLifecycle()`'),
+  ]);
+  const wrong: string[] = [];
+  // The other defaults are computed or sit in a validator, and the tests of those options cover them.
+  for (const option of [
+    'maxPendingPublishes',
+    'maxPendingPublishBytes',
+    'maxWaitingPublishes',
+    'maxWaitingPublishBytes',
+    'maxPendingSubscriptions',
+    'maxPendingSubscriptionBytes',
+    'maxBufferedBytes',
+    'connectTimeoutMs',
+    'timeoutMs',
+    'initialDelayMs',
+    'maxDelayMs',
+    'maxAttempts',
+    'resume',
+    'random',
+    'checkAfterMs',
+  ]) {
+    const stated = documented.get(option)?.[0] ?? '';
+    const value = (written.get(stated) ?? stated).replaceAll('*', String.raw`\*`);
+    if (!new RegExp(String.raw`\b${option}(?: = |, )${value}(?![\w. ]*\*|\w)`, 'u').test(code))
+      wrong.push(`${option} is not ${stated} in the code`);
+  }
+  expect(wrong).toEqual([]);
+});
+
 test('docs/publishing.md lists every option of publish()', () => {
   const properties = members('PublishProperties');
-  const expected = [...members('PublishOptions').keys(), ...properties.keys()];
+  const own = members('PublishOptions');
   expect(properties.size).toBeGreaterThan(5);
-  expect([...rows('docs/publishing.md', '## Options').keys()].toSorted()).toEqual(expected.toSorted());
+  const documented = rows('docs/publishing.md', '## Options');
+  expect([...documented.keys()].toSorted()).toEqual([...own.keys(), ...properties.keys()].toSorted());
+  const wrong: string[] = [];
+  for (const [option, { initial }] of own) {
+    if (initial !== undefined && documented.get(option)?.[1]?.includes(`Defaults to ${initial}.`) !== true)
+      wrong.push(`${option} defaults to ${initial}`);
+  }
+  expect(wrong).toEqual([]);
 });
 
 test('docs/errors.md has a row for every error code', () => {

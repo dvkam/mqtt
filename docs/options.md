@@ -1,12 +1,12 @@
 # Options
 
-Every option that the client factories, `createReconnectingClient` and the session calls accept. [A test](../test/options-reference.test.ts) compares these tables with the source, so a new option or another default needs a new row here. The options of `publish()` have [their own table](publishing.md#options).
+These tables list every option that the client factories, `createReconnectingClient` and the session calls accept. [A test](../test/options-reference.test.ts) compares them with the declarations, the comments and most default values in the source. The options of `publish()` have [their own table](publishing.md#options).
 
 The column "Playground" says whether the [playground](../playground/README.md) uses the option.
 
 ## Client factories
 
-`createTcpClient`, `createWebSocketClient`, `createBrowserClient` and `createTransportClient` take these options. The last column names the factories when not all of them have the option.
+`createTcpClient`, `createWebSocketClient`, `createBrowserClient` and `createTransportClient` take these options. The last column names the clients when not all of them have the option.
 
 | Option | Default | Playground | Meaning | Only in |
 | --- | --- | --- | --- | --- |
@@ -20,7 +20,7 @@ The column "Playground" says whether the [playground](../playground/README.md) u
 | `username` | None | Yes | The CONNECT User Name | |
 | `password` | None | Yes | The CONNECT Password, a string or bytes | |
 | `will` | None | Yes | A [message that the broker publishes](will-message.md) when the connection is lost | |
-| `keepAlive` | 60 | Yes | [Keep Alive](deadlines.md#keep-alive) in seconds. 0 turns automatic pings off. | |
+| `keepAlive` | 60 | Yes | [Keep Alive](deadlines.md#keep-alive) in seconds. 0 turns automatic pings off, unless the broker sets a Server Keep Alive. | |
 | `cleanStart` | false for a session file and true otherwise | No | False asks the broker to [resume the session](reconnect.md#resuming-the-session). | |
 | `sessionExpiryInterval` | 0 | No | Seconds that the broker keeps the session after the connection closed | |
 | `sessionState` | None | No | The state of a session to continue, such as a [session file](session-file.md) | |
