@@ -41,7 +41,10 @@ function captures(text: string, pattern: Readonly<RegExp>): string[] {
 function rows(page: string, heading: string): Map<string, readonly string[]> {
   const section = read(page).split(`\n${heading}\n`)[1]?.split('\n## ')[0] ?? '';
   const table = new Map<string, readonly string[]>();
-  for (const [, option = '', cells = ''] of section.matchAll(/^\| `(\w+)` \| (.+?) \|$/gmu)) table.set(option, cells.split(' | '));
+  for (const [, option = '', cells = ''] of section.matchAll(/^\| `(\w+)` \| (.+?) \|$/gmu)) {
+    if (table.has(option)) throw new Error(`${page} lists ${option} twice under "${heading}"`);
+    table.set(option, cells.split(' | '));
+  }
   return table;
 }
 
