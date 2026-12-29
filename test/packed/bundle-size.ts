@@ -77,8 +77,8 @@ const entries = [
     source:
       'import {createBrowserClient, createReconnectingClient} from "mqtt/browser"; export const open = (url, clientId) => createReconnectingClient(createBrowserClient, {url, clientId});',
     module: 'reconnect.js',
-    minifiedLimit: 116_500,
-    gzipLimit: 32_950,
+    minifiedLimit: 116_800,
+    gzipLimit: 33_050,
   },
   {
     name: 'Codec',

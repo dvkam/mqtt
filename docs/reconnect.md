@@ -133,7 +133,7 @@ The event's `generation` counts the sessions that connected, starting at 1. A fa
 
 `session()` returns the same promise until that session ends. After an end, it returns the promise of the next session. A session object stays tied to its connection. Once the session ends, its calls reject with its error, so call `session()` again. Calls made while the client waits are not queued.
 
-`currentSession()` returns the session of the latest attempt and never waits for a later one. It fulfills once the broker accepted the connection, which is before the subscriptions are made, and it rejects when the attempt fails. Use it in a message handler that has to publish on the connection that delivered the message. A session that the broker resumed can deliver messages before `session()` fulfills. If that attempt fails, a handler that waits for `session()` would keep its data until a later attempt connects.
+`currentSession()` returns the session of the latest attempt and never waits for a later one. It fulfills once the broker accepted the connection, which is before the subscriptions are made, and it rejects when the attempt fails. Use it in a message handler that has to publish on the connection that delivered the message, and call it at the start of the handler, before the first `await`. A later call, also one in a [batch](qos1-receive.md#batches), can already return the session of the next attempt. A broker can deliver messages before `session()` fulfills. If that attempt fails, a handler that waits for `session()` would keep its data until a later attempt connects.
 
 ## Lost publications
 
@@ -141,7 +141,7 @@ When a session ends, every pending publish rejects with the session's error. A Q
 
 To be sure that a message arrives, keep it in the application until its `publish()` fulfills, and publish it again on the next session when the call rejected with a fatal error. The broker can then have it twice, so put an identifier in the payload. The [reliable service recipe](recipes/reliable-service.md) does this.
 
-`previous` is the end of the session reported by the previous `connected` event. Failed attempts in between do not replace it, so a publication lost before a refused CONNACK is still listed once a session connects.
+`previous` is the end of the session reported by the previous `connected` event. Failed attempts in between do not replace it, so a publication lost before a refused CONNACK is still listed once a session connects. A publication through `currentSession()` can be lost before its session has a `connected` event. Only `onSessionEnd` lists that one.
 
 ## Resuming the session
 

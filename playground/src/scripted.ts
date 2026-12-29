@@ -1,4 +1,4 @@
-import { encodePacket, PacketDecoder, type WirePacket } from 'mqtt/codec';
+import { encodePacket, PacketDecoder } from 'mqtt/codec';
 import type { ByteInbound, ByteTransport, ReadonlyBytes } from 'mqtt/portable';
 
 /** Whether an MQTT topic filter matches a topic name. A filter that starts with a wildcard matches no `$` topic. */
@@ -22,12 +22,16 @@ export interface ScriptedBroker {
   drop(): boolean;
 }
 
-type Publish = Extract<WirePacket, { cmd: 'publish' }>;
-
 /** The properties that a broker sends on unchanged (MQTT 5 section 3.3.2.3). */
-type Forwarded = Pick<Publish, 'payloadFormatIndicator' | 'contentType' | 'responseTopic' | 'correlationData' | 'userProperties'>;
+interface Forwarded {
+  readonly payloadFormatIndicator?: 0 | 1;
+  readonly contentType?: string;
+  readonly responseTopic?: string;
+  readonly correlationData?: ReadonlyBytes;
+  readonly userProperties?: readonly (readonly [string, string])[];
+}
 
-function forwarded(packet: Readonly<Forwarded>): Forwarded {
+function forwarded(packet: Forwarded): Forwarded {
   const { payloadFormatIndicator, contentType, responseTopic, correlationData, userProperties } = packet;
   return {
     ...(payloadFormatIndicator === undefined ? {} : { payloadFormatIndicator }),
@@ -46,7 +50,7 @@ interface ApplicationMessage {
   readonly retain: boolean;
   /** The Client Identifier of the publisher, which No Local compares. */
   readonly from: string;
-  readonly properties: Readonly<Forwarded>;
+  readonly properties: Forwarded;
 }
 
 interface Subscription {

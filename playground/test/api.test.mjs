@@ -2,6 +2,7 @@
 // Run from the repository root after installing the packed tarball into playground.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { setImmediate as macrotask } from 'node:timers/promises';
 import { createPlayground } from '../src/api.ts';
 
 /**
@@ -212,6 +213,8 @@ await test('every scripted broker interaction works end to end through Playgroun
 
   assert.equal(playground.retryNow(), false, 'retryNow() returns false while connected');
 
+  // An answer can arrive before the PUBACK of its request, so that publication can still be open here.
+  await macrotask();
   // Drop with an unacknowledged QoS 1 publish, recover immediately, and observe resubscription and retained Will.
   const unacked = playground.publish({
     topic: 'playground/unacknowledged',

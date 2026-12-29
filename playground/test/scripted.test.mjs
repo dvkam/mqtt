@@ -14,7 +14,7 @@ const text = new TextDecoder();
 function harness() {
   const broker = scriptedBroker();
   /** Opens a connection, sends CONNECT and returns the writer with the packets the broker sends. */
-  const connect = async (withWill = false, receiveMaximum = 65_535, offerMethod = false) => {
+  const connect = async (withWill = false, receiveMaximum = 65_535, offerMethod = false, willProperties = {}) => {
     const decoder = new PacketDecoder();
     /** @type {import('mqtt/codec').WirePacket[]} */
     const received = [];
@@ -28,7 +28,7 @@ function harness() {
       },
       context,
     );
-    const will = { topic: 'status', payload: new TextEncoder().encode('offline'), retain: true };
+    const will = { topic: 'status', payload: new TextEncoder().encode('offline'), retain: true, ...willProperties };
     await writer.write(
       encodePacket({
         cmd: 'connect',
@@ -67,7 +67,7 @@ await test('a topic filter matches as MQTT 4.7 defines', () => {
 });
 
 await test('forwards the properties of a message at every QoS, also when it is retained or a Will', async () => {
-  const { connect } = harness();
+  const { broker, connect } = harness();
   const properties = {
     payloadFormatIndicator: 1,
     contentType: 'text/plain',
@@ -92,7 +92,7 @@ await test('forwards the properties of a message at every QoS, also when it is r
   await writer.write(encodePacket({ cmd: 'publish', topic: 'kept', payload: Uint8Array.of(1), retain: true, ...properties }));
   await writer.write(encodePacket({ cmd: 'subscribe', messageId: 2, topics: ['kept'], qos: 0 }));
   await macrotask();
-  const seen = received.filter(({ cmd }) => cmd === 'publish');
+  const seen = received.filter((packet) => packet.cmd === 'publish');
   assert.deepEqual(
     seen.map(({ topic, qos = 0 }) => [topic, qos]),
     [
@@ -102,14 +102,23 @@ await test('forwards the properties of a message at every QoS, also when it is r
       ['kept', 0],
     ],
   );
-  for (const { payloadFormatIndicator, contentType, responseTopic, correlationData, userProperties } of seen)
+  // The connection that sent the Will is gone, so the retained copy shows what the broker kept.
+  assert.equal(broker.drop(), true);
+  await connect(true, undefined, false, properties);
+  assert.equal(broker.drop(), true);
+  const observer = await connect();
+  await observer.writer.write(encodePacket({ cmd: 'subscribe', messageId: 1, topics: ['status'], qos: 0 }));
+  await macrotask();
+  const wills = observer.received.filter((packet) => packet.cmd === 'publish');
+  assert.equal(wills.length, 1);
+  for (const { payloadFormatIndicator, contentType, responseTopic, correlationData, userProperties } of [...seen, ...wills])
     assert.deepEqual(
       {
         payloadFormatIndicator,
         contentType,
         responseTopic,
-        correlationData: Uint8Array.from(correlationData),
-        userProperties: userProperties.map((pair) => [...pair]),
+        correlationData: Uint8Array.from(correlationData ?? []),
+        userProperties: userProperties?.map(([name, value]) => [name, value]),
       },
       properties,
     );

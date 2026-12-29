@@ -300,7 +300,8 @@ export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
   /**
    * The session of the latest attempt, never that of a later one. It fulfills once the broker accepted the connection, which
    * is before the subscriptions are made, and rejects when the attempt fails. After the session ended, it still returns that
-   * session, whose calls reject. A message handler can use it to publish on the connection that delivered the message.
+   * session, whose calls reject. A message handler can use it to publish on the connection that delivered the message. It
+   * has to call it before its first `await`, because a later call can return the session of the next attempt.
    */
   currentSession(): Promise<ClientSession<Bytes>>;
   /**
@@ -528,10 +529,11 @@ type AttemptOptions<Options> = Fields<ReplacedOptions<Options> & Attempt>;
  * after a rejection of that promise, whatever the error is. An error that `create` throws synchronously stops the client.
  *
  * After a CONNACK, the client makes `subscriptions` unless it knows that the session already holds them. A QoS 1 or
- * QoS 2 publication that was in flight when a session ended is reported in the next `connected` event. A session
- * that the broker resumes with the same state continues its exchange with its Packet Identifier. Without `resume`,
- * only the factory options can supply that state. Throws `ERR_MQTT_INVALID_ARGUMENT` at once when an option in `reconnect` is
- * invalid, or when `resume` is set and `options` has no `sessionExpiryInterval` from 1 to 4,294,967,295.
+ * QoS 2 publication that was in flight when a session ended is reported in the next `connected` event. If the session had
+ * no `connected` event itself, only `onSessionEnd` reports it. A session that the broker resumes with the same state
+ * continues its exchange with its Packet Identifier. Without `resume`, only the factory options can supply that state.
+ * Throws `ERR_MQTT_INVALID_ARGUMENT` at once when an option in `reconnect` is invalid, or when `resume` is set and
+ * `options` has no `sessionExpiryInterval` from 1 to 4,294,967,295.
  */
 export function createReconnectingClient<Options extends Reconnectable & InlineOptions, Bytes extends Uint8Array = Uint8Array>(
   create: (options: AttemptOptions<Options>) => ClientFactory<Bytes> | Promise<ClientFactory<Bytes>>,
