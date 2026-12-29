@@ -396,6 +396,22 @@ The same peer acknowledged QoS 2 bursts with one write for PUBRECs and one for P
 
 In a local test that held the first write through 10,000 subsequent publications, its 85-byte frame kept 4,096 bytes alive. The current buffer held another 4,096 bytes. A 1 KiB buffer needed three allocations for 32 such frames. A 16 KiB buffer kept four times as much memory as the chosen size for the delayed write. A pending write can keep each older buffer it references alive. The native write budget still counts the bytes submitted to the socket.
 
+### A single wait for a QoS 1 write and its PUBACK
+
+On 29 December 2026 the client stopped creating a separate PUBACK promise for a new QoS 1 publication without a durable commit. The exchange tracks both the PUBLISH write and the PUBACK. It reports success once both succeed. An early PUBACK leaves the write deadline running. A PUBACK after the write queues one microtask so that the next write cannot reenter the packet callback. Resends, durable commits and QoS 2 keep their acknowledgment promises.
+
+On an i7-7500U with Node 26.13.0, `async_hooks` counted 12 promises and 10 promise jobs per sequential QoS 1 publish over TCP in `023bb14`, and 7 promises and 5 jobs with the change. These counts include the caller’s `await`. The probe subtracted the counts for 1,024 publishes from those for 3,072 on the same connection after 1,024 warmups. The extra microtask is separate from the promise jobs.
+
+The table gives median main thread instructions per publish, including kernel work. The baseline, an identical copy and the new client ran in separate processes in shuffled order, reversed every other round. Each sent 64-byte payloads to `comparison/topic`. In memory, the writer returned a settled promise and the client received all 32 PUBACKs together. Each process sent 8,192 messages per round after 64,000 warmups. Over TCP, the loopback peer wrote all the PUBACKs of each burst together. Two sets of processes sent 4,096 messages per round after 32,000 warmups in bursts, or 1,024 after 12,000 warmups one at a time. The last columns compare each round with the baseline. The scripts for these trials are outside the repository.
+
+| Transport | Burst | `023bb14` | Identical copy | New exchange | Median paired ratio | Fewer instructions |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Memory | 32 | 15,071 | 15,053 | 13,436 | 0.893 | 12/12 |
+| TCP | 32 | 24,850 | 24,938 | 22,149 | 0.857 | 20/24 |
+| TCP | 1 | 71,855 | 71,733 | 70,053 | 0.977 | 20/20 |
+
+The packed [QoS 1 benchmark](../test/bench/packed-qos1-qos2.ts) answers during the write. Six alternating pairs of 60,000 publishes after 10,000 warmups gave median rates of 190,159 and 197,183 publishes per second. The paired rate ratio was 1.037 (0.863 to 1.262). Two separate pairs with allocation sampling gave 4,034 and 3,349 bytes per publish. These rates exclude broker and network time.
+
 ### Forwarded and async promises
 
 `promise-function-async` asks for an `async` function wherever a function returns a promise, and `require-await` asks an `async` function to wait for something or to return a promise. [The benchmark](../test/bench/promise-forwarding.ts) measures what each form costs for a call that returns a promise it was given, which is what the QoS 0 publish path and a transport writer do. It has no client and no I/O. Three runs under Node 26.13.0 on Linux x64, 4,000,000 calls per timing and 100,000 calls per allocation reading:

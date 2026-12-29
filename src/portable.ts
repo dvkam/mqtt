@@ -743,12 +743,12 @@ class PortableClient<Bytes extends Uint8Array> {
     const outbound = new OutboundQosOne<OutgoingPublication>(
       receiveMaximum,
       this.identifiers,
-      // Only a session state that makes its changes durable has `commit`. Every other session keeps the transmit and
-      // release functions as they are, so its message path does not change.
+      // A durable session has to commit the record before the write and a refusal before the caller learns of it.
       this.session?.commit === undefined ? transmit : this.transmitDurable(transmit),
       this.session?.commit === undefined ? release : this.releaseDurable(release),
       isQosTwo,
       this.session?.record,
+      this.session?.commit === undefined ? this.writePublication.bind(this) : undefined,
     );
     this.outbound = outbound;
     const sender = this.session?.sender;
@@ -1243,6 +1243,18 @@ class PortableClient<Bytes extends Uint8Array> {
     // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async arrow allocates a second promise for every QoS 0 publish. test/bench/promise-forwarding.ts measures about 97 bytes and 41 to 57 ns more for each awaited call (docs/measurements.md).
     const write = () => this.sendPacket(publishPacket(publication), publication.wait);
     return this.resendPhase === undefined ? this.qosZeroWrites.run(write, release) : this.afterResends(write, release);
+  }
+
+  /** The queue observes both the write and the PUBACK. A durable exchange has an additional commit to wait for. */
+  private writePublication(publication: OutgoingPublication, messageId: number) {
+    const end = this.operations.publicationDeadline();
+    try {
+      const sent = this.sendIdentified(publishPacket(publication, messageId), 'MQTT publication send failed', publication.wait);
+      return { sent, end };
+    } catch (reason) {
+      end();
+      throw reason;
+    }
   }
 
   /** Write each QoS 1 or QoS 2 PUBLISH with the DUP flag `dup` and wait for its PUBACK or PUBREC. */

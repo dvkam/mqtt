@@ -274,7 +274,11 @@ const suback = [0x90, 0x04, 0x00, 0x01, 0x00, 0x00];
 test('a connection that ends at any moment around the SUBACK sends the request once', async () => {
   for (let turns = 0; turns < 12; turns++) {
     let withhold = true;
-    const { peer, client } = reconnecting({ answer: acknowledge, withholdSuback: () => withhold });
+    // A fast PUBACK can finish the publication before the connection ends. Keep it pending on the first connection.
+    const { peer, client } = reconnecting({
+      answer: (packet, connection) => (connection === 1 ? undefined : acknowledge(packet)),
+      withholdSuback: () => withhold,
+    });
     await client.session();
     const outcome = createRequester(client, { replyTopic })
       .request('t', 'x')
@@ -295,6 +299,23 @@ test('a connection that ends at any moment around the SUBACK sends the request o
     expect(await outcome).toBe(sent === undefined ? 'ERR_MQTT_TRANSPORT' : 'done');
     await client.disconnect();
   }
+});
+
+test('a completed publication keeps waiting for its reply across a reconnect without sending again', async () => {
+  const { peer, client } = reconnecting({ answer: acknowledge });
+  const session = await client.session();
+  const outcome = createRequester(client, { replyTopic })
+    .request('t', 'x', { timeoutMs: 200 })
+    .catch((error: unknown) => error);
+  await settle();
+  const first = peer.connection(0);
+  expect(published(first)).toHaveLength(1);
+  expect(session.status().publishing.activeExchanges).toBe(0);
+  first.end();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(published(peer.connection(1))).toHaveLength(0);
+  expect(await outcome).toMatchObject({ code: 'ERR_MQTT_NO_RESPONSE' });
+  await client.disconnect();
 });
 
 test('a request right after the end of a connection waits for the next one', async () => {
