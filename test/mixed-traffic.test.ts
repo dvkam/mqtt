@@ -1,10 +1,11 @@
 import { expect, test } from 'vitest';
 import { probePayload, ProbeRound } from './experiments/mixed-traffic-ledger.js';
 import { summarizeLatencies } from './experiments/latencies.js';
+import { isMqttError } from '../src/mqttError.js';
 import { createTcpClient } from '../src/tcpClient.js';
 import { createWebSocketClient } from '../src/websocketClient.js';
 
-const factories = { createTcpClient, createWebSocketClient };
+const factories = { createTcpClient, createWebSocketClient, isMqttError };
 import { runMixedTrafficProbe } from './experiments/mixed-traffic.js';
 
 test('latency summaries use nearest-rank successful samples', () => {

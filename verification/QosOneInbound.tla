@@ -1,5 +1,5 @@
 ---------------------------- MODULE QosOneInbound ----------------------------
-\* Rule: The session handles one inbound QoS 1 PUBLISH at a time, in arrival order. It holds at most as many
+\* Rule: The default session handles one inbound QoS 1 PUBLISH at a time, in arrival order. It holds at most as many
 \* publications as its Receive Maximum allows, and a publication leaves that count when its PUBACK is submitted. It
 \* keeps the PUBLISH packets that arrive between CONNACK and activation. It writes PUBACK only after the handler
 \* succeeded, even during a drain, and never after DISCONNECT. A handler failure during a graceful close does
@@ -12,7 +12,7 @@
 \* finally block. Drain is disconnect. Stop is the DISCONNECT write. Fail is fail. HandlerFailure is the catch
 \* in deliverQosOne. Publications are numbered in arrival order. limit is the Receive Maximum, and TLC checks
 \* each value from 1 to 3.
-\* Not modeled: A publication that no handler takes, which gets its PUBACK with an error code in the same order. Also
+\* Not modeled: ParallelDelivery covers concurrent handlers. A publication that no handler takes, which gets its PUBACK with an error code in the same order. Also
 \* Packet Identifier and DUP validation, redelivery after a reconnect, and the handler deadline. The
 \* client starts a publication in the same turn that frees its place in the line, and here Start is a step of its own.
 EXTENDS Naturals, Sequences

@@ -1,3 +1,4 @@
+import type { CreateDelivery, DeliveryOrder, Ready } from './deliveryBinding.js';
 import type { AuthenticationFlow, AuthHost, ReauthenticateOptions } from './authBinding.js';
 import { notifyObserver, packetReceiver, packetSender, type ClientDiagnostic, type DiagnosticObserver } from './diagnostics.js';
 import { endingFailure, invalidOption, MqttError, transportFailure } from './mqttError.js';
@@ -66,7 +67,9 @@ export type ReceivedPacket<Bytes extends Uint8Array = Uint8Array> =
   | QosOneMessage<PublishMessage<Bytes>>
   | QosTwoMessage<PublishMessage<Bytes>>;
 
-type AcknowledgedMessage<Bytes extends Uint8Array> = QosOneMessage<PublishMessage<Bytes>> | QosTwoMessage<PublishMessage<Bytes>>;
+export type AcknowledgedMessage<Bytes extends Uint8Array> =
+  | QosOneMessage<PublishMessage<Bytes>>
+  | QosTwoMessage<PublishMessage<Bytes>>;
 type QosTwoControl = Extract<BrokerPacket, { cmd: 'pubrec' | 'pubrel' | 'pubcomp' }>;
 
 export interface PacketTransport<Bytes extends Uint8Array = Uint8Array> {
@@ -93,6 +96,7 @@ export interface PacketTransport<Bytes extends Uint8Array = Uint8Array> {
 
 export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends PublicationLimits, SubscriptionLimits {
   clientId: string;
+  createDelivery?: CreateDelivery;
   createAuthentication?: (host: AuthHost) => AuthenticationFlow;
   username?: string;
   password?: Uint8Array;
@@ -108,8 +112,8 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
   keepAlive?: number;
   /**
    * How many QoS 1 and QoS 2 publications the broker may send before the client acknowledged them, an integer from 1 to
-   * 65,535. The client sends it as the CONNECT Receive Maximum. Handlers run one at a time in arrival order, and the
-   * publications behind the running one wait in memory. They can take `receiveMaximum` times `maxPacketBytes`, which is
+   * 65,535. The client sends it as the CONNECT Receive Maximum. By default handlers run one at a time in arrival order.
+   * Waiting and running messages stay in memory. They can take `receiveMaximum` times `maxPacketBytes`, which is
    * 16 MiB with the defaults of both. Defaults to 16.
    */
   receiveMaximum?: number;
@@ -136,16 +140,16 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
   /**
    * How long a handler may take for one QoS 1 or QoS 2 message in milliseconds, an integer from 1 to 2,147,483,647. A
    * handler that takes longer ends the session with `ERR_MQTT_TIMEOUT`, and the broker can deliver the message again.
-   * Without a value a handler has no limit. Messages at QoS 1 and QoS 2 wait for the handler before them.
+   * Without a value a handler has no limit. The wait for a handler slot does not count.
    */
   handlerTimeoutMs?: number;
   onDiagnostic?: DiagnosticObserver;
   onSessionEnd?: SessionEndObserver;
   /**
-   * Receives each message that no subscription handler takes, at every QoS. A subscription at QoS 1 or QoS 2 needs it or
-   * a handler of its own. At those levels the client acknowledges the message after the handler returned or its promise
-   * fulfilled, and it calls the handler for one message at a time. It does not wait for the handler at QoS 0. A handler
-   * that throws or rejects ends the session at every QoS.
+   * Receives each message that no subscription handler takes, at every QoS. A QoS 1 or QoS 2 subscription needs it
+   * unless it has its own handler. The client acknowledges these messages after the handlers fulfill.
+   * By default the client calls the handler for one such message at a time. It does not wait for the handler at QoS 0.
+   * A handler that throws or rejects ends the session at every QoS.
    *
    * Without any handler for a message, the client refuses it at QoS 1 with reason code 0x83 in PUBACK, accepts and drops
    * it at QoS 2, and drops it at QoS 0. `onDiagnostic` reports all three. The session goes on, and the broker does not
@@ -264,7 +268,7 @@ class PortableClient<Bytes extends Uint8Array> {
   // When the last PINGREQ write completed. A late check must not take the PINGREQ of a moment ago for an overdue one.
   private pingAt = 0;
   private automaticPing?: Promise<void>;
-  private readonly operations: Operations;
+  readonly operations: Operations;
   private failure?: Error;
   private closing?: Promise<void>;
   private drainingPublications = false;
@@ -282,8 +286,9 @@ class PortableClient<Bytes extends Uint8Array> {
   // The inbound publications that hold a place in the Receive Maximum. A QoS 1 publication leaves when its PUBACK is
   // submitted, and a QoS 2 publication when its PUBCOMP is.
   private inboundOutstanding = 0;
-  // The deliveries and PUBCOMP writes that have not settled. A handler starts only at 0, so handlers run one at a time
-  // and PUBACK and PUBREC leave in arrival order (MQTT-4.6.0-2 and MQTT-4.6.0-3).
+  private readonly delivery?: DeliveryOrder<Bytes>;
+  // In serial mode a handler starts only after all earlier deliveries and PUBCOMP writes settle.
+  // Both modes order PUBACK and PUBREC by arrival (MQTT-4.6.0-2 and MQTT-4.6.0-3).
   private inboundUnsettled = 0;
   // The publications that wait for their handler, in arrival order.
   private readonly inboundQueue = new FifoQueue<AcknowledgedMessage<Bytes>>();
@@ -370,6 +375,7 @@ class PortableClient<Bytes extends Uint8Array> {
         void this.abort(error, started && !this.writesEnded && this.publications.packetLimit >= 3 ? code : undefined).catch(ignore);
       },
     });
+    this.delivery = options.createDelivery?.<Bytes>(this);
     this.onMessage = options.onMessage;
     this.inbound = options.session?.inbound;
     this.routes = options.session?.routes ?? new SubscriptionRoutes();
@@ -754,6 +760,7 @@ class PortableClient<Bytes extends Uint8Array> {
     }
     this.activation = 'active';
     if (keepAlive > 0) this.startKeepAlive(keepAlive * 1000, connectAt);
+    this.delivery?.activate();
     this.startInbound();
     const interrupted = this.reportConnection('active');
     if (interrupted) throw interrupted;
@@ -867,7 +874,10 @@ class PortableClient<Bytes extends Uint8Array> {
         // MQTT-2.2.1-4: the broker may not use the identifier for another message before it has the PUBCOMP.
         if (received === 'released' || packet.qos === 1)
           this.rejectProtocolInput(new ProtocolInputError('MQTT PUBLISH reused a Packet Identifier before PUBCOMP', 0x82));
-        else if (received === 'acknowledged') void this.answer({ cmd: 'pubrec', messageId: packet.messageId, reasonCode: 0 });
+        else if (received === 'acknowledged') {
+          if (this.delivery) this.delivery.repeat(packet.messageId);
+          else void this.answer({ cmd: 'pubrec', messageId: packet.messageId, reasonCode: 0 });
+        }
         return;
       }
     }
@@ -883,17 +893,18 @@ class PortableClient<Bytes extends Uint8Array> {
     // the message waits.
     const routes = this.matchRoutes(packet);
     if (routes !== undefined) this.inboundRoutes.set(packet, routes);
-    if (this.activation === 'active' && this.inboundUnsettled === 0) this.deliver(packet);
+    if (this.delivery) this.delivery.schedule(packet);
+    else if (this.activation === 'active' && this.inboundUnsettled === 0) this.deliver(packet);
     else this.inboundQueue.push(packet);
   }
 
-  private deliver(packet: AcknowledgedMessage<Bytes>): void {
-    this.inboundUnsettled += 1;
-    if (packet.qos === 1) void this.deliverQosOne(packet);
-    else void this.deliverQosTwo(packet);
+  deliver(packet: AcknowledgedMessage<Bytes>, ready?: Ready): void {
+    if (!ready) this.inboundUnsettled += 1;
+    if (packet.qos === 1) void this.deliverQosOne(packet, ready);
+    else void this.deliverQosTwo(packet, ready);
   }
 
-  private async deliverQosOne(packet: QosOneMessage<PublishMessage<Bytes>>): Promise<void> {
+  private async deliverQosOne(packet: QosOneMessage<PublishMessage<Bytes>>, ready?: Ready): Promise<void> {
     const { messageId } = packet;
     const routes = this.inboundRoutes.size === 0 ? undefined : this.takeRoutes(packet);
     try {
@@ -904,17 +915,19 @@ class PortableClient<Bytes extends Uint8Array> {
         ? handled
         : this.handlers.run(async () => handled, 'inbound-publish'));
       if (this.writesEnded) return;
-      this.inboundOutstanding -= 1;
       const accepted = routes !== undefined || handler !== undefined;
-      await this.operations.run(async () => {
+      const write = async (): Promise<void> => {
+        this.inboundOutstanding -= 1;
         await this.sendPacket({ cmd: 'puback', messageId, reasonCode: accepted ? 0 : unhandledReason });
         this.wrote = true;
         if (!accepted) this.reportUnhandled({ kind: 'refused', qos: 1 });
-      }, 'inbound-publish');
+      };
+      if (ready) ready(write);
+      else await this.operations.run(write, 'inbound-publish');
     } catch (reason) {
       this.failInbound(reason);
     } finally {
-      this.advanceInbound();
+      if (!ready) this.advanceInbound();
     }
   }
 
@@ -925,7 +938,7 @@ class PortableClient<Bytes extends Uint8Array> {
    * PUBREC follows. When it still runs, the PUBLISH waits for it, as a duplicate on that connection would. PUBREC follows
    * when the handler fulfills, and this connection calls the handler only when that one failed.
    */
-  private async deliverQosTwo(packet: QosTwoMessage<PublishMessage<Bytes>>): Promise<void> {
+  private async deliverQosTwo(packet: QosTwoMessage<PublishMessage<Bytes>>, ready?: Ready): Promise<void> {
     const { messageId } = packet;
     const inbound = (this.inbound ??= inboundQosTwo());
     // A sender sets DUP on every PUBLISH it sends again (MQTT-3.3.1-1) and gives a new PUBLISH an identifier that no open
@@ -955,15 +968,17 @@ class PortableClient<Bytes extends Uint8Array> {
         await Promise.resolve();
       }
       if (this.writesEnded) return;
-      await this.operations.run(async () => {
+      const write = async (): Promise<void> => {
         if (this.session?.commit === undefined) this.advanceExchange('pubrec', messageId);
         await this.sendPacket({ cmd: 'pubrec', messageId, reasonCode: 0 });
         this.wrote = true;
-      }, 'inbound-publish');
+      };
+      if (ready) ready(write, this.session?.commit !== undefined);
+      else await this.operations.run(write, 'inbound-publish');
     } catch (reason) {
       this.failInbound(reason);
     } finally {
-      this.advanceInbound();
+      if (!ready) this.advanceInbound();
     }
   }
 
@@ -995,7 +1010,7 @@ class PortableClient<Bytes extends Uint8Array> {
   }
 
   /** A handler that failed, or an acknowledgment that could not be written, ends the session. */
-  private failInbound(reason: unknown): void {
+  failInbound(reason: unknown): void {
     if (!this.failure && !this.closing)
       void this.abort(
         reason instanceof Error ? endingFailure(reason) : new Error('MQTT inbound delivery failed', { cause: reason }),
@@ -1077,6 +1092,7 @@ class PortableClient<Bytes extends Uint8Array> {
       void this.answer({ cmd: 'pubcomp', messageId, reasonCode: 0 });
       return;
     }
+    this.delivery?.release(messageId);
     this.inboundExchanges.set(messageId, 'released');
     this.inboundUnsettled += 1;
     void this.answer({ cmd: 'pubcomp', messageId, reasonCode: 0 }, true);
@@ -1108,7 +1124,7 @@ class PortableClient<Bytes extends Uint8Array> {
    * `endsExchange` marks the PUBCOMP of a publication of this connection, so the next waiting PUBLISH starts once the
    * write settled.
    */
-  private async answer(
+  async answer(
     packet: Readonly<Extract<ClientPacket, { cmd: 'pubrec' | 'pubrel' | 'pubcomp' }>>,
     endsExchange = false,
   ): Promise<void> {
@@ -1357,7 +1373,7 @@ class PortableClient<Bytes extends Uint8Array> {
   }
 
   /** Wait under the operation deadline until the session state has made its changes durable. */
-  private async commitStep(deadlineOwner: DeadlineOwner): Promise<void> {
+  async commitStep(deadlineOwner: DeadlineOwner): Promise<void> {
     const committed = this.session?.commit?.();
     if (committed === undefined) return;
     const durable = this.durable(committed);
@@ -1473,6 +1489,7 @@ class PortableClient<Bytes extends Uint8Array> {
    * publications stay stored for a later resume.
    */
   private endWrites(error: Readonly<Error>): void {
+    this.delivery?.retire();
     this.writesEnded ??= error;
     this.transport.nativeDrain?.stop(error);
     const phase = this.resendPhase;
@@ -1630,6 +1647,7 @@ class PortableClient<Bytes extends Uint8Array> {
     this.authentication?.retire(error);
     this.publications.stop(error);
     this.dropResends(this.outbound?.stop(error) ?? 0);
+    this.delivery?.close();
     this.inboundQueue.clear();
     this.inboundRoutes.clear();
     void Promise.resolve()

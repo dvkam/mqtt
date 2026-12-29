@@ -1,3 +1,4 @@
+import { parallel } from 'mqtt/delivery';
 import {
   createTcpClient,
   createTransportClient,
@@ -101,6 +102,7 @@ export async function checkTcpDeclarations(signal: Readonly<AbortSignal>) {
     if (event.kind === 'connection') event.state.toUpperCase();
   };
   const tcp = createTcpClient({
+    delivery: parallel(4),
     onDiagnostic: observer,
     host: '127.0.0.1',
     maxPacketBytes: 4096,

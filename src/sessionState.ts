@@ -507,6 +507,7 @@ export function bindSessionState(
           if (released) return undefined;
           released = true;
           claimed = false;
+          inbound.stopWaiting();
           // A lease that `drop` ended has nothing to leave. Any other leaves copies, so its own maps are no longer the
           // state.
           if (leaseEpoch === epoch) {

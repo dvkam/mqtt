@@ -25,6 +25,7 @@ Keep workload, environment, tool versions, individual observations, summary and 
 | Node parser occupancy                  | [Individual observations](baseline/node-framing-occupancy.md)                                             | Native fragment bytes/items and compact assembly capacity; no allocation or timing claim             |
 | Mixed traffic preview                  | [Six observations](baseline/mixed-traffic-probe.md) and [method](mixed-traffic-probe.md)                  | QoS 0 bursts, capacity rejection, ping, subscriptions, delayed echoes and same-process metrics       |
 | Property decoding | [Three runs before and after](property-decoding.md#measurements) | Node decode throughput for packets with and without properties; no allocation or browser measurement |
+| Parallel delivery | [Slow handlers and control packets](#parallel-delivery) | QoS 1 deliveries with one or four handlers, and the QoS 0 mixed traffic probe |
 | Inbound receive window | [Receive Maximum over a 20 ms link](#inbound-receive-window) | QoS 1 and QoS 2 delivery rate for five values, with MQTT.js at the same values |
 | Packet identifier allocator            | [Set and bitset observations](baseline/packet-id-allocator.md)                                            | Sparse and nearly full occupancy, five repetitions per variant                                       |
 
@@ -173,6 +174,44 @@ MQTT_TEST_QOS=1 MQTT_TEST_RECEIVE_MAXIMUM=64 node bench/inbound-window.ts
 ```
 
 Copy the [runner](../test/bench/inbound-window.ts) to a `bench` directory next to the installed package. The broker configuration needs `max_queued_messages 0` and `max_inflight_messages 0`. Set `MQTT_TEST_MQTTJS` to the entry of an installed MQTT.js to compare it, and `MQTT_TEST_RTT_MS` to change the round trip.
+
+### Parallel delivery
+
+On 29 December 2026 a packed TCP client received 128 QoS 1 messages from a second client through Mosquitto 2.0.22 on loopback. Each handler waited for a 10 ms timer. The receiver pinged the broker throughout the run, waiting 10 ms after each response. The table gives all three delivery rates from the start of publishing until the last handler finished, and the medians of the three per-run ping percentiles in milliseconds. Each run used Node 26.13.0 on a two-core i7-7500U.
+
+| Receive Maximum | Concurrent deliveries | Messages/s | Ping p50 | Ping p99 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 1 | 91, 88, 88 | 0.74 | 1.34 |
+| 8 | 1 | 93, 95, 93 | 0.61 | 1.40 |
+| 8 | 4 | 367, 367, 379 | 0.38 | 2.71 |
+| 64 | 1 | 93, 93, 94 | 0.64 | 0.94 |
+| 64 | 4 | 370, 370, 366 | 0.48 | 1.94 |
+
+With one handler the rate stayed close to one message per 10 ms even with a larger window. Four independent waits overlapped. This measures a timer delay and excludes database contention, CPU-intensive work and time to the last PUBACK. The shorter runs had about 32 pings each, so their p99 is the slowest ping.
+
+The [mixed traffic probe](mixed-traffic-probe.md) uses QoS 0, which never consumes receive credit. For comparison, each TCP run below made 250 bursts, received 2,000 echoes and completed 250 pings or subscriptions. It used the same machine and runtime, with a scripted peer in the same process. The two right columns give the medians of the three per-run control latencies in milliseconds.
+
+| Receive Maximum | Echoes/s | Control p50 | Control p99 |
+| ---: | ---: | ---: | ---: |
+| 1 | 697, 696, 688 | 0.59 | 3.27 |
+| 8 | 686, 678, 723 | 0.69 | 3.18 |
+| 64 | 693, 691, 689 | 0.64 | 3.27 |
+
+For the first measurement use the [pinned broker](../test/bench/mosquitto.conf) with `max_queued_messages 0` and `max_inflight_messages 0`. Set `consumer` to the directory that holds the installed package. The second measurement runs against the local build and needs no broker.
+
+```sh
+mkdir -p "$consumer/bench" "$consumer/experiments"
+cp test/bench/parallel-delivery.ts "$consumer/bench/"
+cp test/experiments/latencies.ts "$consumer/experiments/"
+MQTT_TEST_PORT=18882 node "$consumer/bench/parallel-delivery.ts"
+
+pnpm build
+pnpm exec tsc -p test/bench/tsconfig.mixed.json
+for window in 1 8 64; do
+  MQTT_TEST_RECEIVE_MAXIMUM=$window MQTT_MIXED_ROUNDS=250 \
+    node --expose-gc .type-fixtures/mixed-probe/test/bench/mixed-traffic.js tcp 1
+done
+```
 
 ### Topic validation allocations
 

@@ -22,6 +22,7 @@ const modules = {
   '.': 'index',
   './portable': 'portableClient',
   './auth': 'auth',
+  './delivery': 'delivery',
   './codec': 'codec',
   './browser': 'browser',
   './ws': 'ws',
@@ -105,13 +106,16 @@ async function bundle(name: string, source: string, node = false) {
 
 const tcp = await bundle('tcp', 'export { createTcpClient } from "mqtt";', true);
 assert.ok(tcp.modules.some((id) => id.endsWith('/dist/tcpClient.js')));
-assert.ok(!tcp.modules.some((id) => id.endsWith('/dist/client.js')));
+assert.ok(!tcp.modules.some((id) => id.endsWith('/dist/client.js') || id.endsWith('/dist/delivery.js')));
 const loaded: unknown = await import(tcp.url);
 assert.ok(typeof loaded === 'object' && loaded !== null && 'createTcpClient' in loaded);
 assert.equal(typeof loaded.createTcpClient, 'function');
 assert.deepEqual(Object.keys(loaded), ['createTcpClient']);
 
-const unused = await bundle('unused', 'import "mqtt/browser"; import "mqtt/auth"; export const marker = 1;');
+const unused = await bundle(
+  'unused',
+  'import "mqtt/browser"; import "mqtt/auth"; import "mqtt/delivery"; export const marker = 1;',
+);
 assert.deepEqual(
   unused.modules.filter((id) => id.includes('/node_modules/mqtt/')),
   [],

@@ -1,10 +1,16 @@
+import { parallel, type DeliveryOptions, type DeliveryPolicy } from 'mqtt/delivery';
 import type { WirePacket } from 'mqtt/codec';
 import { createBrowserClient, createReconnectingClient, createSessionState } from 'mqtt/browser';
 import type { BrowserClientOptions, BrowserSession, ClientFactory, ClientSession } from 'mqtt/browser';
 
+const policy: DeliveryPolicy = parallel(4);
+const delivery: DeliveryOptions = { delivery: policy };
+// @ts-expect-error The order comes from parallel, never a bare number.
+export const invalid: DeliveryOptions = { delivery: 4 };
 const namedOptions: BrowserClientOptions = {
   url: 'wss://localhost/mqtt',
   clientId: 'named-browser-types',
+  ...delivery,
   onMessage(message) {
     const bytes: Uint8Array = message.payload;
     const qualityOfService: 0 | 1 | 2 = message.qos;

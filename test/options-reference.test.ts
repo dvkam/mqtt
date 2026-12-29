@@ -48,8 +48,8 @@ function rows(page: string, heading: string): Map<string, readonly string[]> {
   return table;
 }
 
-const internal = ['createAuthentication', 'session', 'onSessionState', 'maximumPacketSize', 'toBytes'];
-const limits = ['PublicationLimits', 'SubscriptionLimits', 'NativeWriteLimits', 'SessionOptions'];
+const internal = ['createAuthentication', 'createDelivery', 'session', 'onSessionState', 'maximumPacketSize', 'toBytes'];
+const limits = ['PublicationLimits', 'SubscriptionLimits', 'NativeWriteLimits', 'SessionOptions', 'DeliveryOptions'];
 const byteClient = ['PortableOptions', ...limits, 'ByteClientOptions'];
 const factories = {
   TCP: [...byteClient, 'TcpClientOptions'],

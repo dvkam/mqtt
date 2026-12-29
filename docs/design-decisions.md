@@ -127,6 +127,14 @@ How can a producer wait for capacity without retrying on a timer?
 
 The default remains rejection. Waiting calls have [separate limits on count and wire bytes](outgoing-admission.md#waiting-for-admission). The same option covers the native write budget. A writer can report a drain. The browser client checks its buffered amount on a timer only while blocked.
 
+## Handlers can overlap while acknowledgments stay in order
+
+This updates the earlier [Receive Maximum decision](#the-caller-sets-the-inbound-receive-maximum-and-handlers-still-run-one-at-a-time) for [#158](https://github.com/dvkam/mqtt/issues/158).
+
+Receive Maximum controls what the broker can send. It cannot say whether application effects may finish out of order. The client keeps serial delivery by default. Importing `parallel` from `mqtt/delivery` opts into a separate work limit and lets bundles omit the coordinator when the application keeps the default.
+
+One message occupies one place across all matching handlers until they settle. A finished delivery frees a place while its reply waits. An earlier failure ends the connection and prevents later acknowledgments. MQTT-4.6.0-2 and MQTT-4.6.0-3 require order separately by level. One writer preserves both orders and the existing order across levels. A stalled QoS 2 commit can therefore hold back a QoS 1 reply. See [parallel delivery](qos1-receive.md#parallel-delivery).
+
 ## The caller sets the inbound Receive Maximum, and handlers still run one at a time
 
 Written on 28 December 2026 (UTC), for [#158](https://github.com/dvkam/mqtt/issues/158). The options below were not put to the owner as a question before the work. The default is a proposal that can change until the first release.

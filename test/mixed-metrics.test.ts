@@ -5,10 +5,11 @@ import { afterEach, expect, test, vi } from 'vitest';
 import * as metrics from './experiments/mixed-traffic-metrics.js';
 import * as peers from './experiments/mixed-traffic-peer.js';
 import { runMixedTrafficProbe } from './experiments/mixed-traffic.js';
+import { isMqttError } from '../src/mqttError.js';
 import { createTcpClient } from '../src/tcpClient.js';
 import { createWebSocketClient } from '../src/websocketClient.js';
 
-const factories = { createTcpClient, createWebSocketClient };
+const factories = { createTcpClient, createWebSocketClient, isMqttError };
 
 afterEach(() => {
   vi.restoreAllMocks();

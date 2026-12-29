@@ -1,7 +1,6 @@
 import type { TcpClientOptions } from '../../src/tcpClient.js';
 import type { WebSocketClientOptions } from '../../src/websocketClient.js';
 import type { ClientSession } from '../../src/session.js';
-import { isMqttError } from '../../src/mqttError.js';
 import { ProbeRound } from './mixed-traffic-ledger.js';
 import { summarizeLatencies, type LatencySummary } from './latencies.js';
 import { startMixedTrafficPeer } from './mixed-traffic-peer.js';
@@ -10,19 +9,22 @@ import { observeProbe } from './mixed-traffic-metrics.js';
 export interface MixedTrafficOptions {
   transport: 'tcp' | 'websocket';
   rounds?: number;
+  receiveMaximum?: number;
   echoDelayMs?: number;
   readPauseMs?: number;
   observerIterations?: number;
   deadlineMs?: number;
   echoFault?: 'duplicate' | 'corrupt' | 'missing';
 }
-// The packed benchmark passes the factories of the installed package. Its SessionState and Authentication brands differ
-// from those in the source, so the probe omits both.
+// The packed benchmark passes the factories of the installed package. Its opaque options have different brands
+// from those in the source, so the probe omits them.
 type ProbeSession = Pick<ClientSession, 'subscribe' | 'publish' | 'ping' | 'disconnect'>;
-type ProbeFactory<Options> = (options: Readonly<Omit<Options, 'sessionState' | 'authentication'>>) => {
+type ProbeFactory<Options> = (options: Readonly<Omit<Options, 'sessionState' | 'authentication' | 'delivery'>>) => {
   connect(): Promise<ProbeSession>;
 };
 export interface MixedTrafficFactories {
+  // The installed package and the probe compiled from source have distinct MqttError constructors.
+  readonly isMqttError: (reason: unknown, code: 'ERR_MQTT_CAPACITY') => boolean;
   readonly createTcpClient: ProbeFactory<TcpClientOptions>;
   readonly createWebSocketClient: ProbeFactory<WebSocketClientOptions>;
 }
@@ -149,6 +151,7 @@ export async function runMixedTrafficProbe(
     const factoryOptions = {
       ...peer,
       clientId: 'mixed-probe',
+      receiveMaximum: options.receiveMaximum,
       signal: controller.signal,
       timeoutMs: 3000,
       maxPendingPublishes: 8,
@@ -176,7 +179,7 @@ export async function runMixedTrafficProbe(
               current.accepted(id, performance.now());
             },
             (reason: unknown) => {
-              if (!isMqttError(reason, 'ERR_MQTT_CAPACITY')) throw reason;
+              if (!factories.isMqttError(reason, 'ERR_MQTT_CAPACITY')) throw reason;
               current.rejected(id);
             },
           ),
