@@ -328,7 +328,7 @@ When a message handler throws or rejects, the client retries with the same delay
 | Any other broker DISCONNECT | Retry |
 | Any other `MqttError` code, such as `ERR_MQTT_PROTOCOL`, `ERR_MQTT_INVALID_ARGUMENT` or `ERR_MQTT_SESSION_MISSING` | Stop with reason `fatal` |
 | A `RangeError` from the client, such as the one Node throws for a port above 65,535 | Stop with reason `fatal` |
-| Any error that `create` throws before it returns | Stop with reason `fatal` |
+| Any error that `create` throws before it returns, or that a getter in its options throws | Stop with reason `fatal` |
 | Any rejection of a promise that `create` returned, or no result within `createTimeoutMs` | Retry |
 | `maxAttempts` attempts since the last stable session | Stop with reason `exhausted` |
 | `client.disconnect()` or `disconnect()` on the session | Stop with reason `disconnect` |
