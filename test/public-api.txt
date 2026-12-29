@@ -237,7 +237,9 @@ export interface BrowserClientOptions extends PublicationLimits, SubscriptionLim
     signal?: AbortSignal;
     keepAlive?: number;
     receiveMaximum?: number;
+    connectTimeoutMs?: number;
     timeoutMs?: number;
+    handlerTimeoutMs?: number;
     maxPacketBytes?: number;
     maxWebSocketMessageBytes?: number;
     outboundTopicAliasMaximum?: number;
@@ -455,7 +457,9 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
     username?: string;
     keepAlive?: number;
     receiveMaximum?: number;
+    connectTimeoutMs?: number;
     timeoutMs?: number;
+    handlerTimeoutMs?: number;
     onDiagnostic?: DiagnosticObserver;
     onSessionEnd?: SessionEndObserver;
     onMessage?: MessageHandler<Bytes>;

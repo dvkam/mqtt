@@ -175,7 +175,7 @@ See the [browser client profile](https://github.com/dvkam/mqtt/blob/main/docs/br
 
 The [implemented MQTT 5 profile and requirements ledger](https://github.com/dvkam/mqtt/blob/main/docs/mqtt5-profile.md) lists supported transports, options, error responses, pre-CONNACK and MQTT 3.1.1 refusal matrices, and clause-by-clause test owners.
 
-The [deadline guide](https://github.com/dvkam/mqtt/blob/main/docs/deadlines.md) defines timeout validation, captured settings and the limits of relative operation budgets.
+The [deadline guide](https://github.com/dvkam/mqtt/blob/main/docs/deadlines.md) describes the three time limits: `connectTimeoutMs` for a connection attempt, `timeoutMs` for each operation and `handlerTimeoutMs` for a message handler.
 
 The [outgoing admission guide](https://github.com/dvkam/mqtt/blob/main/docs/outgoing-admission.md) defines publication count and wire-byte limits. Defaults allow 32 pending publications within 1 MiB. Capacity rejection occurs before sending and leaves the session usable. The [memory limits](https://github.com/dvkam/mqtt/blob/main/docs/memory-limits.md) page lists every limit for outgoing and incoming data.
 

@@ -44,7 +44,11 @@ function slowTransport(openMs: number, answerMs: number) {
   return { transport, closes, aborts };
 }
 
-async function attempt(openMs: number, answerMs: number, options: Readonly<{ connectTimeoutMs?: number }> = {}) {
+async function attempt(
+  openMs: number,
+  answerMs: number,
+  options: Readonly<{ connectTimeoutMs?: number; keepAlive?: number }> = {},
+) {
   const peer = slowTransport(openMs, answerMs);
   const outcomes: unknown[] = [];
   const connect = async () => {
@@ -87,6 +91,14 @@ test('the signal of the open aborts at the limit with the error that connect() r
   expect(aborts).toMatchObject([{ code: 'ERR_MQTT_TIMEOUT', message: 'Slow connection timed out' }]);
   expect(outcomes).toEqual(aborts);
   expect(vi.getTimerCount()).toBe(0);
+});
+
+test('MQTT-3.1.2-20: a Keep Alive below the connect timeout ends the wait for CONNACK, also when it is above timeoutMs', async () => {
+  const { outcomes } = await attempt(1, 60_000, { keepAlive: 10 });
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(outcomes).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(outcomes).toMatchObject([{ code: 'ERR_MQTT_TIMEOUT', message: 'MQTT Keep Alive passed before the CONNECT finished' }]);
 });
 
 test('operations keep the shorter limit once the session is open', async () => {
@@ -165,4 +177,21 @@ test('a handler that ends its own session and then fails leaves no unobserved re
   peer.connection(0).deliver(publication(1, 7));
   await settle();
   expect(ends).toMatchObject([{ kind: 'error', error: { code: 'ERR_MQTT_TRANSPORT' } }]);
+});
+
+test('a session that ends while a handler runs leaves no timer of the handler limit behind', async () => {
+  const peer = exchangeBroker();
+  await createTransportClient(peer.transport, {
+    clientId: 'interrupted',
+    keepAlive: 0,
+    handlerTimeoutMs: 600_000,
+    onMessage: async () => new Promise<void>(() => {}),
+  }).connect();
+  await vi.advanceTimersByTimeAsync(5000);
+  peer.connection(0).deliver(publication(1, 7));
+  await settle();
+  expect(vi.getTimerCount()).toBe(1);
+  peer.connection(0).end();
+  await settle();
+  expect(vi.getTimerCount()).toBe(0);
 });
