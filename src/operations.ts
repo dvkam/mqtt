@@ -32,14 +32,15 @@ export class Operations {
     this.expired = expired;
   }
 
+  /** Only an operation that runs alone, such as CONNECT, may take another `timeoutMs`, because the order is by deadline. */
   // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every QoS 1 and QoS 2 message. docs/measurements.md#fewer-objects-per-publish records the cost.
-  run<Result>(start: () => Promise<Result>, owner: DeadlineOwner = 'operation'): Promise<Result> {
+  run<Result>(start: () => Promise<Result>, owner: DeadlineOwner = 'operation', timeoutMs = this.timeoutMs): Promise<Result> {
     if (this.stopped) return Promise.reject(this.stopped);
     const { promise, resolve, reject } = Promise.withResolvers<Result>();
     const { last } = this;
-    const expiry = performance.now() + this.timeoutMs;
+    const expiry = performance.now() + timeoutMs;
     const operation: Operation = { owner, expiry, reject, previous: last, next: undefined, settled: false };
-    this.watch();
+    this.watch(timeoutMs);
     if (last === undefined) this.first = operation;
     else last.next = operation;
     this.last = operation;
@@ -81,10 +82,10 @@ export class Operations {
     this.last = undefined;
   }
 
-  /** Have the timer run while an operation is pending. */
-  private watch(): void {
+  /** Have the timer run while an operation is pending. It never sleeps past `timeoutMs`, so a later operation can join. */
+  private watch(timeoutMs: number): void {
     const { timer } = this;
-    if (timer.handle === undefined) this.arm(this.timeoutMs);
+    if (timer.handle === undefined) this.arm(Math.min(timeoutMs, this.timeoutMs));
     else if (this.first === undefined) {
       timer.wake = this.wake;
       if (typeof timer.handle === 'object') timer.handle.ref();

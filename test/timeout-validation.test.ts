@@ -3,7 +3,7 @@ import type { ReceivedPacket } from '../src/portable.js';
 import { createTcpClient } from '../src/tcpClient.js';
 import { connectPortable, type PacketTransport } from '../src/portable.js';
 import { createWebSocketClient } from '../src/websocketClient.js';
-import { openMqttWebSocket } from '../src/websocket.js';
+import { createBrowserClient } from '../src/browserClient.js';
 import { createSessionState, createTransportClient } from '../src/portableClient.js';
 import { exchangeBroker } from './experiments/exchange-broker.js';
 import { startCancellationPeer } from './experiments/node-cancellation-peer.js';
@@ -97,7 +97,9 @@ test.each(invalidTimeouts)('rejects native WebSocket timeout %s before construct
     throw new Error('socket constructed');
   });
   vi.stubGlobal('WebSocket', construct);
-  await expect(openMqttWebSocket('ws://unused', { timeoutMs })).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+  await expect(createBrowserClient({ url: 'ws://unused', clientId: 'invalid', timeoutMs }).connect()).rejects.toMatchObject({
+    code: 'ERR_MQTT_INVALID_ARGUMENT',
+  });
   expect(construct).not.toHaveBeenCalled();
 });
 
@@ -139,4 +141,15 @@ test.each([1, 3000, 2_147_483_647])('uses validated timeout %s for the active se
   await client.publish('valid', 'message');
   expect(timer).toHaveBeenCalledWith(expect.any(Function), timeoutMs);
   await client.disconnect();
+});
+
+test.each(['connectTimeoutMs', 'handlerTimeoutMs'] as const)('rejects an invalid %s before the transport opens', async (option) => {
+  const open = vi.fn<() => never>(() => {
+    throw new Error('transport opened');
+  });
+  for (const value of invalidTimeouts)
+    await expect(
+      createTransportClient({ name: 'Unused', open }, { clientId: 'invalid-limit', [option]: value }).connect(),
+    ).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+  expect(open).not.toHaveBeenCalled();
 });

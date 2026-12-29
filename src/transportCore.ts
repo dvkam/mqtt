@@ -22,7 +22,7 @@ import {
 import { resolvePublicationLimits } from './publicationAdmission.js';
 import type { ClientFactory, ClientSession, ConnectionInfo } from './session.js';
 import { resolveSubscriptionLimits } from './subscriptionExchanges.js';
-import { resolveTimeout } from './timeout.js';
+import { resolveConnectTimeout, resolveTimeout } from './timeout.js';
 import { invalidOption, MqttError, transportFailure } from './mqttError.js';
 import { capturePassword } from './password.js';
 import { captureWill, type WillMessage, type WillOptions } from './will.js';
@@ -246,7 +246,10 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   checkConnectionSignal(signal);
   if (isAborted()) throw abortReason();
 
+  const connectTimeoutMs = resolveConnectTimeout(options.connectTimeoutMs);
   const timeoutMs = resolveTimeout(options.timeoutMs);
+  const { handlerTimeoutMs } = options;
+  if (handlerTimeoutMs !== undefined) resolveTimeout(handlerTimeoutMs);
   const publicationLimits = resolvePublicationLimits(options);
   const subscriptionLimits = resolveSubscriptionLimits(options);
   const writeLimits = resolveNativeWriteLimits(options);
@@ -347,10 +350,18 @@ async function connectOverBytes<Bytes extends Uint8Array>(
 
   try {
     if (isAborted()) throw abortReason();
+    const connectBy = performance.now() + connectTimeoutMs;
+    const timer = setTimeout(() => {
+      const reason = new MqttError('ERR_MQTT_TIMEOUT', name + ' connection timed out');
+      release();
+      teardown(input.retire('error', reason) ?? reason);
+    }, connectTimeoutMs);
     try {
       writer = await transport.open(inbound, { signal: opening.signal, timeoutMs, maxPacketBytes: input.maxPacketBytes });
     } catch (error) {
       throw input.reason ?? transportFailure(error, name + ' open failed');
+    } finally {
+      clearTimeout(timer);
     }
     const opened = writer;
     let encodePacket =
@@ -483,7 +494,9 @@ async function connectOverBytes<Bytes extends Uint8Array>(
           onSessionEnd,
           ...publicationLimits,
           ...subscriptionLimits,
+          connectTimeoutMs: Math.max(1, Math.ceil(connectBy - performance.now())),
           timeoutMs,
+          handlerTimeoutMs,
         },
         acceptConnection,
       );

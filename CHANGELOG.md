@@ -8,6 +8,8 @@ Nothing is on npm yet. The first release will contain the following.
 
 - MQTT 5 over TCP, TLS and WebSocket in Node, over WebSocket in browsers, and over a custom byte transport.
 - `publish()` now returns a `PublishResult` at QoS 1 and 2. Code that needs `Promise<void>` can await the call and discard the result. QoS 0 still returns no value.
+- A connection attempt may now take 30 seconds. Set `connectTimeoutMs` to change that. `timeoutMs` no longer covers it.
+- A handler for a QoS 1 or QoS 2 message may take as long as it needs. `timeoutMs` ended the session after 3 seconds before. Set `handlerTimeoutMs` to end the session when a handler takes too long.
 - Move Node WebSocket certificate and key settings into `tls`, for example `createWebSocketClient({ url, clientId, tls: { ca } })`. A TLS setting at the top level now makes `connect()` reject.
 - Publishing and subscribing at QoS 0, 1 and 2, with retain, a Will, User Properties, Topic Aliases and the other PUBLISH properties.
 - One `onMessage` handler in the client options for the messages of every QoS. The client acknowledges a QoS 1 or QoS 2 message after the handler's promise fulfilled. A rejected promise ends the session at every QoS.

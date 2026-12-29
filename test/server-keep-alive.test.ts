@@ -78,6 +78,7 @@ function scriptedPeer(
     keepAlive,
     signal: caller.signal,
     timeoutMs,
+    connectTimeoutMs: timeoutMs,
     onSessionEnd: (outcome) => {
       ends.push(outcome);
     },
@@ -166,7 +167,7 @@ test.each([
   { keepAlive: 1, timeoutMs: 250, endsAt: 250 },
   { keepAlive: 0, timeoutMs: 3000, endsAt: 3000 },
 ])(
-  'no CONNACK with Keep Alive $keepAlive and timeoutMs $timeoutMs ends the attempt after $endsAt ms',
+  'no CONNACK with Keep Alive $keepAlive and connectTimeoutMs $timeoutMs ends the attempt after $endsAt ms',
   async (limits: Readonly<{ keepAlive: number; timeoutMs: number; endsAt: number }>) => {
     vi.useFakeTimers();
     const peer = scriptedPeer(connack, 10_000, limits.timeoutMs, limits.keepAlive);

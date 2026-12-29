@@ -94,7 +94,7 @@ test('throwing unlisten cannot prevent the timeout forced-close request', async 
 test.each(['connect', 'disconnect'] as const)('%s timeout requests forced closure once across cleanup paths', async (kind) => {
   vi.useFakeTimers();
   const peer = stalledPeer('resolve', false, kind === 'connect');
-  const opening = connectPortable(peer.transport, { clientId: 'cleanup-once', timeoutMs: 100 });
+  const opening = connectPortable(peer.transport, { clientId: 'cleanup-once', timeoutMs: 100, connectTimeoutMs: 100 });
   const pending = (kind === 'connect' ? opening : (await opening).disconnect()).catch((reason: unknown) => reason);
   await Promise.resolve();
   vi.advanceTimersByTime(100);

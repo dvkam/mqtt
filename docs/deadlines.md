@@ -1,10 +1,18 @@
 # Connection and operation deadlines
 
-The built-in and custom byte transport factories accept timeoutMs as an integer from 1 through 2,147,483,647 milliseconds. Omitting it selects 3,000 milliseconds. Zero, negative values, fractions, NaN and infinities reject with `ERR_MQTT_INVALID_ARGUMENT`. Validation happens before TCP endpoint access, opening a custom transport or native WebSocket construction. A signal already aborted when the Node or native WebSocket attempt starts keeps its existing precedence.
+| Option | Default | What it limits |
+| --- | --- | --- |
+| `connectTimeoutMs` | 30,000 | One connection attempt: DNS, TCP, TLS and the WebSocket handshake, then CONNECT until CONNACK |
+| `timeoutMs` | 3,000 | One operation of an open session: a write, and the wait for the broker's answer |
+| `handlerTimeoutMs` | No limit | One call of a message handler at QoS 1 or QoS 2 |
+
+A connection over a slow link needs several round trips, so it gets more time than an operation. MQTT 5 sets no time limit for a receiver before it acknowledges a message, and a handler that writes to a database can need longer than a ping. MQTT.js, too, waits 30 seconds for a connection and as long as a handler takes. Without a limit, a handler that never settles blocks every later QoS 1 and QoS 2 message. Pings still succeed, so the session stays open and nothing reports the stall. Set `handlerTimeoutMs` when you would rather lose the connection, for example because the handler calls a service that can hang.
+
+Each option is an integer from 1 through 2,147,483,647 milliseconds. Zero, negative values, fractions, NaN and infinities reject with `ERR_MQTT_INVALID_ARGUMENT`. Validation happens before TCP endpoint access, opening a custom transport or native WebSocket construction. A signal already aborted when the Node or native WebSocket attempt starts keeps its existing precedence.
 
 Each supported factory captures its timeout when connect starts and uses that value through the transport-to-session handoff. The shared session keeps its own validated numeric deadline. Changing the original options afterward does not change active operation timers. This is not a promise to snapshot every other option.
 
-These are relative timeout budgets. They do not guarantee exact scheduling or a single end-to-end deadline across connection, acknowledgment and graceful close. Separate stages can each use the configured budget. Event-loop stalls can delay timer callbacks.
+These are relative timeout budgets. They do not guarantee exact scheduling. `connectTimeoutMs` covers a whole attempt. A QoS 2 exchange and a graceful close have several steps, and each step can use `timeoutMs`. Event-loop stalls can delay timer callbacks.
 
 The validation review added failing-before tests for TCP endpoint access, opening a custom transport and fractional native WebSocket timeouts. It also caught a browser handoff leak introduced by revalidating caller-mutated options after opening the socket. A regression now changes timeoutMs during each adapter's handshake and checks that the original attempt completes and disconnects.
 
@@ -30,7 +38,7 @@ MQTT-3.1.2-20 allows at most the Keep Alive between two packets from the client.
 
 A write does not read the clock, because that would add to the cost of each message. It sets a flag, and the client looks at the flag every quarter of the Keep Alive. When the flag is set, the idle time counts from the check before, so the PINGREQ after the last message goes out between half and three quarters of the Keep Alive. A client that sends nothing pings after three quarters. The first idle time counts from the start of the CONNECT write. A write that failed sets no flag. The client waits for PINGRESP until the operation timeout, or, without other traffic, until three quarters of the Keep Alive passed since the PINGREQ was written, whichever comes first. With the default `timeoutMs` of 3,000, the Keep Alive comes first only when the Keep Alive is below 4 seconds.
 
-The client sends no PINGREQ before CONNACK, so the Keep Alive also limits the CONNECT. If the CONNECT write has not finished or CONNACK has not arrived when `keepAlive` has passed since the start of that write, the attempt ends with `ERR_MQTT_TIMEOUT`. If CONNACK arrives while the write is still pending, a Server Keep Alive in it replaces `keepAlive` for this limit too. `timeoutMs` still applies, and the shorter of the two wins. With the default `timeoutMs` of 3,000, only a `keepAlive` of 1 or 2 changes anything. With the default `keepAlive` of 60, a `timeoutMs` above 60,000 does not extend the wait for CONNACK. A `keepAlive` of 0 adds no limit. The time to open the connection does not count.
+The client sends no PINGREQ before CONNACK, so the Keep Alive also limits the CONNECT. If the CONNECT write has not finished or CONNACK has not arrived when `keepAlive` has passed since the start of that write, the attempt ends with `ERR_MQTT_TIMEOUT`. If CONNACK arrives while the write is still pending, a Server Keep Alive in it replaces `keepAlive` for this limit too. `connectTimeoutMs` still applies, and the shorter of the two wins. With the default `connectTimeoutMs` of 30,000, only a `keepAlive` below 30 changes anything. With the default `keepAlive` of 60, a `connectTimeoutMs` above 60,000 does not extend the wait for CONNACK. A `keepAlive` of 0 adds no limit. The time to open the connection does not count.
 
 Choose a `keepAlive` well above the slowest answer you expect from the broker. If CONNACK takes longer than that, expect every attempt to end with `ERR_MQTT_TIMEOUT`. A CONNACK that arrives just before the late timer runs still wins. The broker may have accepted each CONNECT, so it can publish the Will each time the client gives up. When CONNACK arrives late but within the limit, the PINGREQ is already due and goes out at once. The same happens when CONNACK carries a Server Keep Alive that has passed since the CONNECT.
 

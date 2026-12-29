@@ -21,7 +21,7 @@ import type {
   UnsubscribeResult,
 } from './session.js';
 import { validateTopic, validateTopicName } from './util/validateTopic.js';
-import { resolveTimeout } from './timeout.js';
+import { resolveConnectTimeout, resolveTimeout } from './timeout.js';
 import { isAbortSignal } from './util/signal.js';
 import { rejected } from './util/rejected.js';
 import { capturePublication, type OutgoingPublication } from './publication.js';
@@ -120,7 +120,22 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
   adoptBrokerSession?: boolean;
   /** How this platform hands bytes to the application. Subscription handlers need it. */
   toBytes?: BytePlatform<Bytes>['bytes'];
+  /**
+   * How long a connection attempt may take in milliseconds, an integer from 1 to 2,147,483,647. It covers opening the
+   * transport, with DNS, TLS and the WebSocket handshake, and the wait for CONNACK. Defaults to 30,000.
+   */
+  connectTimeoutMs?: number;
+  /**
+   * How long one operation of an open session may take in milliseconds, an integer from 1 to 2,147,483,647. The limit
+   * covers a write and the wait for the broker's answer. It does not cover a message handler. Defaults to 3,000.
+   */
   timeoutMs?: number;
+  /**
+   * How long a handler may take for one QoS 1 or QoS 2 message in milliseconds, an integer from 1 to 2,147,483,647. A
+   * handler that takes longer ends the session with `ERR_MQTT_TIMEOUT`, and the broker can deliver the message again.
+   * Without a value a handler has no limit. Messages at QoS 1 and QoS 2 wait for the handler before them.
+   */
+  handlerTimeoutMs?: number;
   onDiagnostic?: DiagnosticObserver;
   onSessionEnd?: SessionEndObserver;
   /**
@@ -279,12 +294,16 @@ class PortableClient<Bytes extends Uint8Array> {
   // The handler for the messages that no subscription handler takes.
   private readonly onMessage: MessageHandler<Bytes> | undefined;
   private readonly timeoutMs: number;
+  private readonly connectTimeoutMs: number;
+  // Set when the application limits its handlers.
+  private readonly handlers: Operations | undefined;
   private readonly publications: PublicationAdmission;
   private readonly qosZeroWrites: QosZeroWrites;
 
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The client calls `send`, `listen` and `close` on `transport`, which write to and end the connection, and it calls the methods of `options.session`, which change the stored session. Read-only parameter types would be false for both.
   constructor(transport: PacketTransport<Bytes>, options: PortableOptions<Bytes>) {
     this.timeoutMs = resolveTimeout(options.timeoutMs);
+    this.connectTimeoutMs = resolveConnectTimeout(options.connectTimeoutMs);
     this.keepAliveSeconds = resolveKeepAlive(options.keepAlive);
     this.receiveMaximum = resolveReceiveMaximum(options.receiveMaximum);
     this.publications = new PublicationAdmission(options);
@@ -295,6 +314,12 @@ class PortableClient<Bytes extends Uint8Array> {
     this.operations = new Operations(this.timeoutMs, (deadlineOwner) => {
       this.operationExpired(deadlineOwner);
     });
+    if (options.handlerTimeoutMs !== undefined)
+      this.handlers = new Operations(resolveTimeout(options.handlerTimeoutMs), () => {
+        // The client acknowledges nothing after `disconnect()`, so the handler no longer matters to the session.
+        if (this.closing) return;
+        void this.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT message handler timed out')).catch(ignore);
+      });
     this.subscriptions = new SubscriptionExchanges(options, this.identifiers);
     this.transport = transport;
     this.onDiagnostic = options.onDiagnostic;
@@ -308,7 +333,7 @@ class PortableClient<Bytes extends Uint8Array> {
     // Only a session state that makes its changes durable has `commit`. Every other session keeps the packet writer as it
     // is. A PUBCOMP can follow a CONNACK before open() continues, so the wrapper is in place before the CONNECT.
     if (this.session?.commit !== undefined) this.sendPacket = this.sendDurably(this.sendPacket);
-    this.onMessage = hasHandler(options.onMessage) ? options.onMessage : undefined;
+    this.onMessage = options.onMessage;
     this.inbound = options.session?.inbound;
     this.routes = options.session?.routes ?? new SubscriptionRoutes();
     this.unlisten = transport.listen(
@@ -549,11 +574,11 @@ class PortableClient<Bytes extends Uint8Array> {
     const connectAt = performance.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     // No PINGREQ follows a CONNECT before its CONNACK, so MQTT-3.1.2-20 also limits the time that the CONNECT takes. Only
-    // a Keep Alive below the operation timeout needs its own timer.
+    // a Keep Alive below the connect timeout needs its own timer.
     const limitConnect = (keepAlive: number): void => {
       clearTimeout(timer);
       const limitMs = keepAlive * 1000;
-      if (limitMs === 0 || limitMs >= this.timeoutMs) return;
+      if (limitMs === 0 || limitMs >= this.connectTimeoutMs) return;
       timer = setTimeout(
         () => {
           void this.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT Keep Alive passed before the CONNECT finished')).catch(ignore);
@@ -774,12 +799,16 @@ class PortableClient<Bytes extends Uint8Array> {
     const { messageId } = packet;
     const routes = this.inboundRoutes.size === 0 ? undefined : this.takeRoutes(packet);
     try {
+      const handler = this.onMessage;
+      const handled = routes === undefined ? handler?.(packet) : deliverTo(routes, packet);
+      // A session that the handler itself ended runs nothing more under the limit, and nobody would observe a rejection.
+      await (this.handlers === undefined || handled === undefined || this.failure !== undefined
+        ? handled
+        : this.handlers.run(async () => handled, 'inbound-publish'));
+      if (this.failure || this.closing) return;
+      this.inboundOutstanding -= 1;
+      const accepted = routes !== undefined || handler !== undefined;
       await this.operations.run(async () => {
-        const handler = this.onMessage;
-        await (routes === undefined ? handler?.(packet) : deliverTo(routes, packet));
-        if (this.failure || this.closing) return;
-        this.inboundOutstanding -= 1;
-        const accepted = routes !== undefined || handler !== undefined;
         await this.sendPacket({ cmd: 'puback', messageId, reasonCode: accepted ? 0 : unhandledReason });
         this.wrote = true;
         if (!accepted) this.reportUnhandled({ kind: 'refused', qos: 1 });
@@ -812,37 +841,25 @@ class PortableClient<Bytes extends Uint8Array> {
     let deliver = earlier !== 'delivered';
     try {
       if (earlier === 'handling') {
-        // The operation deadline covers the wait, as it covers a handler of this connection.
-        deliver = !(await this.operations.run(async () => inbound.outcome(messageId), 'inbound-publish'));
-        // disconnect() stops new deliveries, so the next resumed session calls the handler.
-        if (deliver && this.closing) return;
+        // The handler timeout covers the wait, as it covers a handler of this connection.
+        const outcome = async (): Promise<boolean> => inbound.outcome(messageId);
+        deliver = !(await (this.handlers === undefined ? outcome() : this.handlers.run(outcome, 'inbound-publish')));
+        // disconnect() stops new deliveries, so the next resumed session calls the handler. A session that ended during
+        // the wait leaves the message to its successor as well.
+        if (this.failure || (deliver && this.closing)) return;
       }
+      if (deliver) {
+        const handled = this.handleQosTwo(packet, inbound);
+        await (this.handlers === undefined || this.failure !== undefined
+          ? handled
+          : this.handlers.run(async () => handled, 'inbound-publish'));
+      } else {
+        this.inboundRoutes.delete(packet);
+        // `answer` says why a write does not start while the client handles the packet that causes it.
+        await Promise.resolve();
+      }
+      if (this.failure || this.closing) return;
       await this.operations.run(async () => {
-        if (deliver) {
-          const routes = this.inboundRoutes.size === 0 ? undefined : this.takeRoutes(packet);
-          const handler = this.onMessage;
-          // A delivered record of an earlier connection is about another message by now. It must not outlive this one when
-          // its handler fails, and `release` is the step that a store makes durable.
-          inbound.release(messageId);
-          const delivery = inbound.begin(messageId);
-          try {
-            await (routes === undefined ? handler?.(packet) : deliverTo(routes, packet));
-          } catch (reason) {
-            inbound.failed(messageId, delivery);
-            throw reason;
-          }
-          // The handler can settle after its connection ended, so its outcome reaches the record through the token of
-          // this delivery, whatever became of this operation.
-          inbound.delivered(messageId, delivery);
-          // The client accepts a message that no handler takes. A refusing PUBREC would make Mosquitto stop the delivery
-          // on this connection, and the broker does not send a refused message again either (MQTT-4.4.0-2).
-          if (routes === undefined && handler === undefined) this.reportUnhandled({ kind: 'dropped', qos: 2 });
-        } else {
-          this.inboundRoutes.delete(packet);
-          // `answer` says why a write does not start while the client handles the packet that causes it.
-          await Promise.resolve();
-        }
-        if (this.failure || this.closing) return;
         if (this.session?.commit === undefined) this.advanceExchange('pubrec', messageId);
         await this.sendPacket({ cmd: 'pubrec', messageId, reasonCode: 0 });
         this.wrote = true;
@@ -852,6 +869,30 @@ class PortableClient<Bytes extends Uint8Array> {
     } finally {
       this.advanceInbound();
     }
+  }
+
+  /** Call the handler for a QoS 2 message and record the outcome, also after the connection ended. */
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This method hands `packet` to the application's handler, which owns the message and may write its fields and its payload (`browserFactory` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
+  private async handleQosTwo(packet: QosTwoMessage<PublishMessage<Bytes>>, inbound: InboundQosTwo): Promise<void> {
+    const { messageId } = packet;
+    const routes = this.inboundRoutes.size === 0 ? undefined : this.takeRoutes(packet);
+    const handler = this.onMessage;
+    // A delivered record of an earlier connection is about another message by now. It must not outlive this one when
+    // its handler fails, and `release` is the step that a store makes durable.
+    inbound.release(messageId);
+    const delivery = inbound.begin(messageId);
+    try {
+      await (routes === undefined ? handler?.(packet) : deliverTo(routes, packet));
+    } catch (reason) {
+      inbound.failed(messageId, delivery);
+      throw reason;
+    }
+    // The handler can settle after its connection ended, so its outcome reaches the record through the token of this
+    // delivery, whatever became of the session.
+    inbound.delivered(messageId, delivery);
+    // The client accepts a message that no handler takes. A refusing PUBREC would make Mosquitto stop the delivery
+    // on this connection, and the broker does not send a refused message again either (MQTT-4.4.0-2).
+    if (routes === undefined && handler === undefined) this.reportUnhandled({ kind: 'dropped', qos: 2 });
   }
 
   private reportUnhandled(event: ClientDiagnostic): void {
@@ -1622,6 +1663,7 @@ class PortableClient<Bytes extends Uint8Array> {
           return received;
         },
         background ? 'auto-ping' : 'operation',
+        packet.cmd === 'connect' ? this.connectTimeoutMs : undefined,
       );
     } catch (error) {
       const failure = transportFailure(error, ping ? 'MQTT ping failed' : 'MQTT connect failed');
@@ -1665,6 +1707,7 @@ class PortableClient<Bytes extends Uint8Array> {
     const uncertain = this.outbound?.retire(error, uncertainPublication);
     this.qosZeroWrites.retire(error);
     this.operations.retire(error);
+    this.handlers?.retire(error);
     try {
       this.unlisten?.();
       this.reportConnection('retired');

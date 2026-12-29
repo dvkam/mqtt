@@ -8,7 +8,7 @@ import { createBrowserClient } from 'mqtt/browser';
 const client = await createBrowserClient({
   url: 'wss://broker.example/mqtt',
   clientId: 'example',
-  timeoutMs: 3000,
+  connectTimeoutMs: 10_000,
   maxBufferedBytes: 1024 * 1024,
   maxWebSocketMessageBytes: 1024 * 1024,
   onMessage(message) {

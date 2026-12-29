@@ -47,7 +47,8 @@ When the decoder rejects broker input with a `ProtocolInputError`, the session s
 | `ERR_MQTT_REFUSED` | The broker refused CONNACK | `true` | The CONNACK reason code |
 | `ERR_MQTT_REFUSED` | The broker refused SUBACK, UNSUBACK or PUBACK, or answered a QoS 2 PUBLISH with a PUBREC of 0x80 or above | `false` | The acknowledgment's reason code |
 | `ERR_MQTT_TIMEOUT` | An operation passed `timeoutMs`, or a Keep Alive deadline passed while the CONNECT write, CONNACK or another acknowledgment was pending | `true` | None |
-| `ERR_MQTT_TIMEOUT` | The TCP or TLS connection, or the native WebSocket handshake, did not open within `timeoutMs` | `true` | None |
+| `ERR_MQTT_TIMEOUT` | The transport did not open, or CONNACK did not arrive, within `connectTimeoutMs` | `true` | None |
+| `ERR_MQTT_TIMEOUT` | A handler for a QoS 1 or QoS 2 message took longer than `handlerTimeoutMs` | `true` | None |
 | `ERR_MQTT_TIMEOUT` | The disconnect drain passed `drainTimeoutMs` before a publication's outcome was available. This includes a broker refusal that still needs to be made durable. The publication outcome is unknown and DISCONNECT proceeds. | `true` | None |
 | `ERR_MQTT_BROKER_DISCONNECT` | The broker sent DISCONNECT | `true` | The DISCONNECT reason code, 0 when omitted |
 | `ERR_MQTT_PROTOCOL` | The client cannot parse the packet. Examples include invalid fixed-header flags, a malformed Remaining Length, a field cut short inside a complete packet, invalid UTF-8 and a property on the wrong packet. | `true` | 0x81 |

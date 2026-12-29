@@ -158,12 +158,8 @@ async function openTcpSocket(
     socket.destroy(reason instanceof Error ? reason : undefined);
   };
   context.signal.addEventListener('abort', cancel, { once: true });
-  const timer = setTimeout(() => {
-    socket.destroy(new MqttError('ERR_MQTT_TIMEOUT', connectionLabel + ' connection timed out'));
-  }, context.timeoutMs);
   return new Promise<ByteWriter>((resolve, reject) => {
     const settle = () => {
-      clearTimeout(timer);
       context.signal.removeEventListener('abort', cancel);
     };
     const connected = () => {

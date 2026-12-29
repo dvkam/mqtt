@@ -229,7 +229,7 @@ A successful PUBACK says that the broker accepted the message. It does not say t
 | `properties.topicAliasMaximum` | `inboundTopicAliasMaximum` |
 | `autoAssignTopicAlias`, `autoUseTopicAlias` | `outboundTopicAliasMaximum` |
 | `keepalive` | `keepAlive`, 60 seconds in both |
-| `connectTimeout` | `timeoutMs`, 3 seconds by default. It also limits subscribe, publish, ping and disconnect |
+| `connectTimeout` | `connectTimeoutMs`, 30 seconds by default as in MQTT.js. `timeoutMs`, 3 seconds by default, limits each subscribe, publish, ping and disconnect |
 | `reconnectPeriod` | `initialDelayMs` and `maxDelayMs` of the reconnecting client |
 | `resubscribe` | `subscriptions` of the reconnecting client |
 | `will.properties.willDelayInterval` | `will.delayInterval`. The other Will properties are also fields of `will` |
