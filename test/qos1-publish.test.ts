@@ -254,7 +254,7 @@ test('disconnect sends DISCONNECT after the last active publication is acknowled
 });
 
 test('disconnect drain timeout reports an unknown delivery and still sends DISCONNECT', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
   try {
     const broker = await peer(undefined, { timeoutMs: 50 });
     const publication = broker.client.publish('a', 'no PUBACK', qosOne).catch((error: unknown) => error);
