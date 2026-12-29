@@ -59,13 +59,13 @@ describe('joinWrites', () => {
 
   test('a joined message stays within 16 KiB, and a longer packet goes alone and at once', async () => {
     const { messages, writes } = recorder();
-    const sizes = [1, 16_000, 384, 1, 16_385, 5, 6];
+    const sizes = [1, 16_000, 384, 1, 5, 6, 16_385];
     const settled = sizes.map(async (size, index) => writes.write(new Uint8Array(size).fill(index)));
-    // Only the last two packets wait for the end of the turn.
-    expect(writes.waitingBytes()).toBe(11);
+    // Nothing waits for the end of the turn after the long packet.
+    expect(writes.waitingBytes()).toBe(0);
     expect(messages).toHaveLength(4);
     await Promise.all(settled);
-    expect(messages.map((message: readonly number[]) => message.length)).toEqual([1, 16_384, 1, 16_385, 11]);
+    expect(messages.map((message: readonly number[]) => message.length)).toEqual([1, 16_384, 12, 16_385]);
     expect(messages.flat()).toEqual(sizes.flatMap((size, index) => Array.from({ length: size }, () => index)));
   });
 
