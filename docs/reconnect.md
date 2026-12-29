@@ -67,7 +67,7 @@ const client = createReconnectingClient(
 
 In a browser, return `createBrowserClient({ ...options, url: await signUrl(options.signal) })` in the same way. Pass on all the other options, because the client sets some of them for each attempt.
 
-The `signal` aborts when the client stops and when the promise takes longer than `createTimeoutMs`, 30 seconds by default. Hand it to `fetch` or your token library so that the request ends too. A result that arrives later is ignored and opens no connection.
+The `signal` aborts when the client stops during the attempt and when the promise takes longer than `createTimeoutMs`, 30 seconds by default. Hand it to `fetch` or your token library so that the request ends too. A result that arrives later is ignored and opens no connection.
 
 If the promise rejects, the client retries with the [usual delays](#retries), whatever the error is, and the attempt counts toward `maxAttempts`. The `retrying` event has the error. A mistake in your own function also rejects the promise, so log that event. Call `client.disconnect()` when retrying makes no sense, for example after the user signed out. When the broker refuses the credentials in CONNACK, the client stops as [the table](#retries) says.
 

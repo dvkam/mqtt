@@ -712,9 +712,13 @@ interface Attempt {
     readonly signal: AbortSignal;
     readonly onSessionEnd: SessionEndObserver;
 }
-type AttemptOptions<Options> = {
-    [Key in keyof (Options & Attempt)]: (Options & Attempt)[Key] | (Key extends 'signal' | 'onSessionEnd' | 'clientId' | 'cleanStart' | 'sessionState' ? Required<Reconnectable>[Key] : never);
+type ReplacedOptions<Options> = {
+    [Key in keyof Options]: Options[Key] | (Key extends 'signal' | 'onSessionEnd' | 'clientId' | 'cleanStart' | 'sessionState' ? Required<Reconnectable>[Key] : never);
 };
+type Fields<Type> = {
+    [Key in keyof Type]: Type[Key];
+};
+type AttemptOptions<Options> = Fields<ReplacedOptions<Options> & Attempt>;
 export declare function createReconnectingClient<Options extends Reconnectable & InlineOptions, Bytes extends Uint8Array = Uint8Array>(create: (options: AttemptOptions<Options>) => ClientFactory<Bytes> | Promise<ClientFactory<Bytes>>, options: Options, reconnect?: Readonly<ReconnectOptions<Bytes>>): ReconnectingClient<Bytes>;
 
 ## session.d.ts

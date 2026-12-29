@@ -204,9 +204,9 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
    * The subscriptions the session is to hold. After a CONNACK the client sends one SUBSCRIBE for each, unless it knows
    * that the session already holds them. It knows that once a `connected` event has listed a SUBACK, also a refused
    * one, or an `ERR_MQTT_INVALID_ARGUMENT` error for every entry. It no longer knows after a CONNACK with Session
-   * Present false, and after an attempt that ended without a `connected` event unless a refused CONNACK ended it. A
-   * SUBSCRIBE for a subscription that the session holds replaces it, and the broker sends the retained messages that
-   * match the filter again.
+   * Present false, and after an attempt that ended without a `connected` event. An attempt that ended with a refused
+   * CONNACK, or before `create` supplied a factory, changes nothing. A SUBSCRIBE for a subscription that the session
+   * holds replaces it, and the broker sends the retained messages that match the filter again.
    */
   readonly subscriptions?: readonly SubscriptionIntent<Bytes>[];
   /**
@@ -374,6 +374,11 @@ function waiter<Bytes extends Uint8Array>(): Waiter<Bytes> {
   return { promise, resolve, reject };
 }
 
+/** A promise of another realm, such as one of node:fs inside a Jest test, is no instance of this Promise. */
+function isPromise<Value extends object>(value: Readonly<Value | Promise<Value>>): value is Promise<Value> {
+  return 'then' in value && typeof value.then === 'function';
+}
+
 /** Wait for `pending`, which does not have to observe `signal`. The deadline aborts `controller`, and so `signal`. */
 async function beforeDeadline<Value>(
   pending: Readonly<Promise<Value>>,
@@ -385,20 +390,25 @@ async function beforeDeadline<Value>(
   const abort = (): void => {
     aborted.reject(signal.reason);
   };
+  // A listener of `create` can stop the event of its own signal, so this one listens to another.
+  const observed = AbortSignal.any([signal]);
   // `create` can stop the client before it returns its promise.
-  if (signal.aborted) abort();
-  else signal.addEventListener('abort', abort, { once: true });
+  if (observed.aborted) abort();
+  else observed.addEventListener('abort', abort, { once: true });
   const deadline = setTimeout(() => {
     controller.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT client factory timed out'));
   }, timeoutMs);
   try {
-    return await Promise.race([pending, aborted.promise]);
+    const value = await Promise.race([pending, aborted.promise]);
+    // A listener of `create` can fulfill its promise when the signal aborts, before the abort rejects.
+    signal.throwIfAborted();
+    return value;
   } catch (error) {
     // The rejection of a canceled request can arrive first, and its error may not name the cause.
     throw signal.aborted ? signal.reason : error;
   } finally {
     clearTimeout(deadline);
-    signal.removeEventListener('abort', abort);
+    observed.removeEventListener('abort', abort);
   }
 }
 
@@ -409,12 +419,17 @@ interface Attempt {
 
 // Each attempt replaces the signal and observer. A resumed session can also replace the identifier, Clean Start and
 // session state. A factory must accept those values even if the caller supplied a narrower type.
-// Every attempt has a signal, so `create` can cancel a request for credentials.
-type AttemptOptions<Options> = {
-  [Key in keyof (Options & Attempt)]:
-    | (Options & Attempt)[Key]
+type ReplacedOptions<Options> = {
+  [Key in keyof Options]:
+    | Options[Key]
     | (Key extends 'signal' | 'onSessionEnd' | 'clientId' | 'cleanStart' | 'sessionState' ? Required<Reconnectable>[Key] : never);
 };
+
+/** The same fields in one object type. A union keeps its members, and the editor shows the fields of the options. */
+type Fields<Type> = { [Key in keyof Type]: Type[Key] };
+
+// Every attempt has a signal, so `create` can cancel a request for credentials.
+type AttemptOptions<Options> = Fields<ReplacedOptions<Options> & Attempt>;
 
 /**
  * Keep a connection to the broker. `create` builds a fresh one-shot factory for each attempt. For a custom transport
@@ -663,8 +678,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     }
     void (async () => {
       try {
-        // A promise of another realm, such as one of node:fs inside a Jest test, is no instance of this Promise.
-        factory = 'then' in created ? await beforeDeadline(created, signal, controller, createTimeoutMs) : created;
+        factory = isPromise(created) ? await beforeDeadline(created, signal, controller, createTimeoutMs) : created;
       } catch (error) {
         end({ kind: 'error', error: transportFailure(error, 'MQTT client factory failed') }, true);
         return;
