@@ -149,6 +149,11 @@ export interface SessionLease {
    */
   readonly commit?: () => Promise<void> | undefined;
   /**
+   * The attempt was canceled and calls `release` once its transport gave up. A file waits for that when it is closed.
+   * Absent on a store without a `close`.
+   */
+  readonly ending?: () => void;
+  /**
    * The connection ended. The state can be claimed again at once. Returns the promise of the last commit, or undefined
    * when every change is durable. `disconnect()` waits for that promise.
    */

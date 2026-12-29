@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -7,11 +8,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { afterEach, expect, test } from 'vitest';
 import { openOutbox, OutboxSettledError, type OutboxResult, type Outbox } from '../src/outbox.js';
+import type { ByteTransport } from '../src/byteTransport.js';
 import { createTransportClient } from '../src/portableClient.js';
 import { createReconnectingClient, type ReconnectEvent, type ReconnectingClient } from '../src/reconnect.js';
 import { respond } from '../src/request.js';
 import type { ByteClientOptions } from '../src/transportCore.js';
 import { encodePacket } from '../src/codec.js';
+import type { ReadonlyDeep } from '../src/util/bytes.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { acknowledge, exchangeBroker } from './experiments/exchange-broker.js';
 import { openSessionFile } from '../src/sessionFileEntry.js';
@@ -1532,4 +1535,84 @@ test('a drain covers reopened rows and waits for the callback to succeed after a
   expect(calls).toBe(2);
   expect(again.stats()).toMatchObject({ results: 0, bytes: 0 });
   await again.drain();
+});
+
+// A DNS lookup cannot be canceled, so an opener can fail some time after the abort.
+const slowOpen = (opening: () => void): ByteTransport => ({
+  name: 'slow lookup',
+  async open(_inbound, { signal }) {
+    opening();
+    if (!signal.aborted) await once(signal, 'abort');
+    await delay(50);
+    throw new Error('lookup canceled');
+  },
+});
+
+test('close() waits for the canceled attempt of a stopped reconnecting client', async () => {
+  const path = await location();
+  const box = await openOutbox(path, discard);
+  await box.add('readings/7', 'x', { id: 'r7' });
+  const opening = Promise.withResolvers<void>();
+  const client = createReconnectingClient(
+    (options: ReadonlyDeep<ByteClientOptions>) => createTransportClient(slowOpen(opening.resolve), options),
+    { ...settings, sessionState: box },
+    { resume: true },
+  );
+  client.session().catch(() => {});
+  await opening.promise;
+  await expect(box.close()).rejects.toMatchObject(invalid);
+  await client.disconnect();
+  expect(box.stats().sender).toBe('connecting');
+  // Another client could reset the session while the first one still ends.
+  expect(() =>
+    createReconnectingClient(
+      (options: ReadonlyDeep<ByteClientOptions>) => createTransportClient(slowOpen(opening.resolve), options),
+      { ...settings, sessionState: box },
+      { resume: true },
+    ),
+  ).toThrow(expect.objectContaining(invalid));
+  await box.close();
+  expect(box.stats().sender).toBe('detached');
+  await using next = await openOutbox(path, discard);
+  expect(next.stats()).toMatchObject({ queued: 1, linked: 0 });
+});
+
+test('close() works when an opener stops the client before it returns a promise', async () => {
+  const box = await openOutbox(await location(), discard);
+  const closed = Promise.withResolvers<void>();
+  const client = createReconnectingClient(
+    (options: ReadonlyDeep<ByteClientOptions>) =>
+      createTransportClient(
+        slowOpen(() => {
+          void client
+            .disconnect()
+            .then(async () => box.close())
+            .then(closed.resolve, closed.reject);
+        }),
+        options,
+      ),
+    { ...settings, sessionState: box },
+    { resume: true },
+  );
+  client.session().catch(() => {});
+  await expect(closed.promise).resolves.toBeUndefined();
+});
+
+test('close() waits for an aborted attempt without a reconnecting client', async () => {
+  const box = await openOutbox(await location(), discard);
+  const controller = new AbortController();
+  const reason = new Error('signed out');
+  const opening = Promise.withResolvers<void>();
+  const connecting = createTransportClient(slowOpen(opening.resolve), {
+    ...settings,
+    sessionState: box,
+    signal: controller.signal,
+  }).connect();
+  const outcome = connecting.catch((error: unknown) => error);
+  await opening.promise;
+  controller.abort(reason);
+  const closing = box.close();
+  expect(box.close()).toBe(closing);
+  await closing;
+  expect(await outcome).toBe(reason);
 });

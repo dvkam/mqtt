@@ -37,7 +37,11 @@ export interface SessionFile extends SessionState, AsyncDisposable {
   readonly created: boolean;
   /** At open, the Client Identifier of a first CONNECT without an accepted CONNACK. */
   readonly firstConnectPending: string | undefined;
-  /** Wait for pending commits and release the file. Rejects while a client uses it. Once closing starts, every call returns the same promise. */
+  /**
+   * Wait for pending commits and release the file. Rejects while a client uses it. After `disconnect()` or an abort during
+   * a connection attempt, it waits until that attempt no longer uses the file. Once closing starts, every call returns
+   * the same promise.
+   */
   close(): Promise<void>;
 }
 
@@ -200,8 +204,17 @@ function bind(
   beginFirstConnect: SessionFileStore['beginFirstConnect'],
   { attach, detach, attached, fallbackQos, resumed }: Readonly<Attachment>,
   driver?: BoxDriver,
-): { binding: SessionFileStore['binding']; inUse: () => boolean } {
+): Pick<SessionFileStore, 'binding'> & { inUse: () => boolean; isEnding: () => boolean; released: () => Promise<void> } {
   let current: SessionLease | undefined;
+  // Set while a canceled attempt still holds the lease.
+  let ending: PromiseWithResolvers<void> | undefined;
+  const vacate = (): void => {
+    current = undefined;
+    ending?.resolve();
+    ending = undefined;
+    sender?.release();
+    sender = undefined;
+  };
   let sender: BoxSender | undefined;
   // Each reconnecting client gets a binding of its own, because the file has to tell its attempts from other clients.
   const bindingFor = (client: Readonly<SessionEvents> | undefined): SessionBinding => ({
@@ -227,9 +240,7 @@ function bind(
     },
     fallbackQos,
     drop() {
-      current = undefined;
-      sender?.release();
-      sender = undefined;
+      vacate();
       reset();
       return memory.drop();
     },
@@ -351,11 +362,12 @@ function bind(
           lease.granted(qos, handled);
           if (qos !== 0) note({ kind: 'subscription' });
         },
+        ending() {
+          if (current === lease) ending ??= Promise.withResolvers();
+        },
         release(): Promise<void> | undefined {
           if (current === lease) {
-            current = undefined;
-            sender?.release();
-            sender = undefined;
+            vacate();
             // A timeout or local refusal before the write leaves any earlier unanswered Clean Start in effect.
             if (prepared) note({ kind: 'pending', pending: memory.requiresCleanStart() });
           }
@@ -367,7 +379,12 @@ function bind(
   });
   const binding = { ...bindingFor(undefined), state };
   registerSessionBinding(binding);
-  return { binding, inUse: () => current !== undefined };
+  return {
+    binding,
+    inUse: () => current !== undefined,
+    isEnding: () => ending !== undefined,
+    released: async () => ending?.promise,
+  };
 }
 
 function workerArguments(): string[] {
@@ -576,6 +593,7 @@ export async function openFile<Methods extends object>(
     await journal.commit();
   };
   const finish = async (): Promise<void> => {
+    await released();
     // A handler that settled just before this call records its delivery after a few more microtasks.
     await new Promise<void>((resolve) => {
       setImmediate(resolve);
@@ -587,7 +605,7 @@ export async function openFile<Methods extends object>(
   // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost developer experience. An async close would wrap the shared promise. Callers could no longer compare the promises of close and async disposal as 'a session file has one owner until close' does in test/session-file.test.ts.
   const close = (): Promise<void> => {
     if (closed) return closed;
-    if (observer || inUse())
+    if (observer || (inUse() && !isEnding()))
       return Promise.reject(new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Disconnect before closing MQTT session file ' + path));
     driver?.close();
     closed = finish();
@@ -607,7 +625,7 @@ export async function openFile<Methods extends object>(
     close,
     [Symbol.asyncDispose]: close,
   });
-  const { binding, inUse } = bind(
+  const { binding, inUse, isEnding, released } = bind(
     memory,
     journal,
     state,
