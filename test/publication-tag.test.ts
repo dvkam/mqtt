@@ -115,7 +115,7 @@ test('a dropped publication can be published again from its event, and the tag n
   if (connected?.kind !== 'connected') throw new Error('Expected a connected event');
   const [entry] = connected.dropped ?? [];
   if (entry === undefined || entry.acknowledged) throw new Error('Expected a dropped publication with its payload');
-  expect(entry).toEqual({
+  expect(entry).toStrictEqual({
     topic: 'meter',
     messageId: 1,
     qos: 2,
@@ -150,6 +150,37 @@ test('a client that stops before it connects again reports the dropped publicati
     dropped: [{ topic: 'meter', messageId: 1, qos: 1, acknowledged: false, tag: 'row-1', options: { qos: 1, tag: 'row-1' } }],
   });
   expect(events.filter((event) => 'dropped' in event)).toHaveLength(1);
+});
+
+test('an abort while the next attempt reads the options keeps a publication that a reset would drop', async () => {
+  const peer = exchangeBroker();
+  const events: ReconnectEvent[] = [];
+  const abort = new AbortController();
+  let reads = 0;
+  const client = createReconnectingClient<ByteClientOptions>(
+    (options: ReadonlyDeep<ByteClientOptions>) => createTransportClient(peer.transport, options),
+    {
+      clientId: 'tags',
+      sessionExpiryInterval: 600,
+      signal: abort.signal,
+      get username() {
+        if (++reads > 1) abort.abort();
+        return 'user';
+      },
+    },
+    { resume: true, random: () => 0, onReconnect: (event) => void events.push(event) },
+  );
+  const session = await client.session();
+  const lost = session.publish('meter', '1', { qos: 1, tag: 'row-1' });
+  await settle();
+  client.resetSession();
+  reads = 1;
+  peer.connection(0).end();
+  await expect(lost).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(events.at(-1)).toMatchObject({ kind: 'stopped', reason: 'aborted' });
+  expect(events.at(-1)).not.toHaveProperty('dropped');
+  expect(client.sessionState?.inFlight).toMatchObject([{ tag: 'row-1' }]);
 });
 
 test('a one-shot session reports the tag in its uncertain list', async () => {

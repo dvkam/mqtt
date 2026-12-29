@@ -379,7 +379,10 @@ export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBin
         qos,
         acknowledged: false,
         payload,
-        options: properties === undefined ? options : { ...options, ...properties },
+        options:
+          properties === undefined
+            ? options
+            : Object.assign(options, Object.fromEntries(Object.entries(properties).filter(([, value]) => value !== undefined))),
       });
     }
     return list;

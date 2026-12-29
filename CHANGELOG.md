@@ -28,7 +28,8 @@ Nothing is on npm yet. The first release will contain the following.
 - `createReconnectingClient` now retries temporary failures indefinitely by default, including before the first connection. Set `maxAttempts: 10` to keep the previous limit.
 - When the broker or the client sets a positive effective Session Expiry Interval, the client keeps unfinished exchanges in memory. The factory, session and reconnecting client expose `sessionState` for a [manual resume](docs/reconnect.md#keep-the-state-for-a-manual-resume).
 - Name a QoS 1 or QoS 2 message with `tag` in the publish options. `uncertain`, `inFlight`, `resent`, `dropped` and the acknowledgment events of a reconnecting client repeat it.
-- An entry of `dropped` now carries the `payload` and `options` of the message unless the broker had accepted it, so an application can publish it again. The `stopped` event has the field too.
+- A session file now has format version 2, because it stores tags. The client refuses a file of version 1 with `ERR_MQTT_SESSION_STORE` and leaves it unchanged. Finish its exchanges with the earlier build, or start with a new file.
+- An entry of `dropped` now carries the `payload` and `options` of the message unless the broker had accepted it at QoS 2, so an application can publish it again. The `stopped` event has the field too.
 - Limits in items and bytes for pending publications, waiting publications and subscription calls, and `publish(..., { wait: true })` to wait for a free place.
 - `MqttError` with a stable `code` for every error that the client creates.
 - An encoder and a decoder for MQTT 5 packets without a client.

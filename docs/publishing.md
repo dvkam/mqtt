@@ -71,7 +71,7 @@ await session.publish('orders/created', order.body, { qos: 1, tag: order.id });
 | `uncertain` in `onSessionEnd` and in `previous` of a `connected` event | The connection ended before the exchange did. |
 | `sessionState.inFlight` and `resent` | A session holds or continues the exchange. |
 | `puback`, `pubrec` and `pubcomp` events | The broker answered a continued exchange. |
-| `dropped` in a `connected` or `stopped` event | The client gave the message up, because the broker lost the session. |
+| `dropped` in a `connected` or `stopped` event | The client gave the message up, because the broker lost the session or you called `resetSession()`. |
 
 The tag stays on your side and never reaches the broker. A subscriber that must recognize a repeated message needs an identifier in the payload or in `userProperties`. The client does not check that a tag is unique. A [session file](session-file.md) stores tags in plaintext. A tag at QoS 0 rejects with `ERR_MQTT_INVALID_ARGUMENT`, because nothing reports on a QoS 0 message later.
 

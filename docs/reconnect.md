@@ -182,7 +182,7 @@ const client = createReconnectingClient(
 );
 ```
 
-The bytes belong to your code. `payload` is always a `Uint8Array`, also when you published a string. `options` holds the QoS, the tag, the retain flag and the properties. It does not hold `wait` or `signal`. A Message Expiry Interval has the value of the first call, so subtract the time that has passed if it matters. An event exists only in memory. A process that ends before it handled the event loses the list, so keep a message that must arrive in [your own outbox](recipes/reliable-service.md).
+Do not log a complete `connected` or `stopped` event, because `dropped` contains payloads. The bytes belong to your code. `payload` is always a `Uint8Array`, also when you published a string. `options` holds the QoS, the tag, the retain flag and the properties. It does not hold `wait` or `signal`. A Message Expiry Interval has the value of the first call, so subtract the time that has passed if it matters. An event exists only in memory. A process that ends before it handled the event loses the list, so keep a message that must arrive in [your own outbox](recipes/reliable-service.md).
 
 ### Outcome of a continued publication
 

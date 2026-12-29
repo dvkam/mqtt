@@ -589,6 +589,8 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     };
     let stored: readonly UncertainPublication[] = [];
     let attemptOptions: AttemptOptions<Options> = { ...options, onSessionEnd, signal };
+    // A getter in the options can stop the client. Its stopped event is out, so a reset could no longer report anything.
+    if (stopped()) return;
     if (shared !== undefined) {
       // A reset must replace the session under its assigned identifier, even if the first Clean Start goes unanswered.
       if (attemptOptions.clientId === '') assignedClientId ??= shared.state.clientId;

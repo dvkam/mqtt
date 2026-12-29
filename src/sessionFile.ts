@@ -116,12 +116,14 @@ function restore(
 interface Journal {
   readonly note: (change: ReadonlyDeep<Change | { kind: 'pending'; pending: boolean } | { kind: 'subscription' }>) => void;
   readonly commit: NonNullable<SessionLease['commit']>;
+  /** Clear the stored session and commit it at once. `close()` reports a failure of that commit. */
+  readonly reset: () => void;
   readonly unavailable: (clientId: string) => MqttError | undefined;
 }
 
 function bind(
   memory: SessionBinding,
-  { note, commit, unavailable }: Journal,
+  { note, reset, commit, unavailable }: Journal,
   state: Readonly<SessionFile>,
   beginFirstConnect: SessionFileStore['beginFirstConnect'],
   attach: (events: Readonly<SessionEvents>) => void,
@@ -135,7 +137,7 @@ function bind(
     detach,
     drop() {
       current = undefined;
-      note({ kind: 'clear' });
+      reset();
       return memory.drop();
     },
     claim(clientId, cleanStart) {
@@ -280,6 +282,8 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
   let newDelivery = false;
   let savingDelivery = false;
   let lostDelivery = false;
+  // The application takes the publications that a reset drops. After a restart the file must not report them again.
+  let savedReset: Promise<void> | undefined;
   let batches = 0;
   let changes: Change[] = [];
   let pending = false;
@@ -390,6 +394,11 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
         changes.push(change);
       }
     },
+    reset() {
+      journal.note({ kind: 'clear' });
+      savedReset = journal.commit();
+      savedReset?.catch(() => {});
+    },
     commit(): Promise<void> | undefined {
       if (failure) return Promise.reject(failure);
       if (!dirty) return running?.promise;
@@ -420,6 +429,7 @@ export async function openSessionStore(path: string): Promise<SessionFileStore> 
       setImmediate(resolve);
     });
     await shutdown();
+    await savedReset;
     if (lostDelivery && failure) throw failure instanceof MqttError ? failure : fileError(path, failure);
   };
   // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost developer experience. An async close would wrap the shared promise. Callers could no longer compare the promises of close and async disposal as 'a session file has one owner until close' does in test/session-file.test.ts.
