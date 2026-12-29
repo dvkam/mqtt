@@ -4,15 +4,15 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { chromium, type Browser, type CDPSession, type Page } from 'playwright';
+import { chromium } from 'playwright';
 import { createFixture, sleep, waitFor, type Report } from './page-lifecycle-fixture.ts';
 import type { Retry } from './page-lifecycle-page.ts';
 
-// Playwright keeps every page visible and focused, passes --disable-background-timer-throttling and keeps a DevTools
-// session on every page, which blocks a discard. The hidden tab check starts Chromium itself with none of Playwright's
-// switches.
-// For the hidden, throttled and frozen tab, Playwright attaches with noDefaults. For the discard, a second Chromium
-// loads an extension, and a DevTools connection with no session on the tab calls chrome.tabs.discard in it.
+// Playwright emulates focus in every page it attaches to, so its pages never become hidden, and it passes
+// --disable-background-timer-throttling. The hidden tab check only takes the path of Chromium from Playwright. It starts
+// the browser with none of Playwright's switches and speaks the DevTools protocol itself.
+// The hidden, throttled and frozen tab has a DevTools session that emulates nothing. A session on a tab blocks its
+// discard, so for that a second Chromium loads an extension and the check calls chrome.tabs.discard in it.
 
 const inputRoot = process.argv[2];
 assert.ok(inputRoot !== undefined && inputRoot !== '', 'Expected packed consumer directory');
@@ -105,37 +105,139 @@ function enter(step: string, budgetSeconds: number): void {
   }, budgetSeconds * 1000);
 }
 
-let current: Browser | undefined;
-let client: Page | undefined;
-let cover: Page | undefined;
-let devtools: CDPSession | undefined;
-const tab = (): Page => {
+interface Devtools {
+  readonly send: (method: string, params?: Readonly<Record<string, unknown>>, sessionId?: string) => Promise<unknown>;
+  readonly close: () => void;
+}
+
+// A DevTools connection to the browser target. It attaches to no page unless the test asks for it.
+async function connectDevtools(browser: Readonly<Chromium>): Promise<Devtools> {
+  const socket = new WebSocket(`ws://${browser.endpoint}${browser.browserPath}`);
+  await new Promise((resolve, reject) => {
+    socket.addEventListener('open', resolve, { once: true });
+    socket.addEventListener('error', reject, { once: true });
+  });
+  let last = 0;
+  const waiting = new Map<number, PromiseWithResolvers<unknown>>();
+  socket.addEventListener('message', (event: Readonly<{ data: unknown }>) => {
+    const message: unknown = JSON.parse(String(event.data));
+    if (typeof message !== 'object' || message === null || !('id' in message) || typeof message.id !== 'number') return;
+    const reply = waiting.get(message.id);
+    waiting.delete(message.id);
+    if ('error' in message) reply?.reject(new Error(JSON.stringify(message.error)));
+    else reply?.resolve('result' in message ? message.result : undefined);
+  });
+  return {
+    async send(method, params = {}, sessionId) {
+      const reply = Promise.withResolvers<unknown>();
+      const id = ++last;
+      waiting.set(id, reply);
+      socket.send(JSON.stringify({ id, method, params, sessionId }));
+      const timer = setTimeout(() => {
+        reply.reject(new Error(`${method} got no reply`));
+      }, 15_000);
+      try {
+        return await reply.promise;
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+    close() {
+      socket.close();
+    },
+  };
+}
+
+function text(value: unknown, name: string): string {
+  assert.ok(typeof value === 'object' && value !== null && name in value, `Expected ${name} in ${JSON.stringify(value)}`);
+  const found: unknown = Object.getOwnPropertyDescriptor(value, name)?.value;
+  assert.ok(typeof found === 'string', `Expected a string ${name} in ${JSON.stringify(value)}`);
+  return found;
+}
+
+/** One tab with a DevTools session of its own, which emulates nothing. */
+interface Tab {
+  readonly send: (method: string, params?: Readonly<Record<string, unknown>>) => Promise<unknown>;
+  readonly evaluate: (expression: string) => Promise<unknown>;
+  readonly goto: (path: string) => Promise<void>;
+  readonly bringToFront: () => Promise<void>;
+}
+
+async function openTab(cdp: Readonly<Devtools>): Promise<Tab> {
+  const targetId = text(await cdp.send('Target.createTarget', { url: 'about:blank' }), 'targetId');
+  const sessionId = text(await cdp.send('Target.attachToTarget', { targetId, flatten: true }), 'sessionId');
+  const send: Tab['send'] = async (method, params) => cdp.send(method, params, sessionId);
+  const evaluate: Tab['evaluate'] = async (expression) => {
+    const reply = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    assert.ok(typeof reply === 'object' && reply !== null && 'result' in reply, JSON.stringify(reply));
+    if ('exceptionDetails' in reply) throw new Error(JSON.stringify(reply.exceptionDetails));
+    const { result } = reply;
+    return typeof result === 'object' && result !== null && 'value' in result ? result.value : undefined;
+  };
+  return {
+    send,
+    evaluate,
+    async goto(path) {
+      const url = fixture.origin + path;
+      await send('Page.navigate', { url });
+      const loaded = `document.readyState === 'complete' && location.href === ${JSON.stringify(url)}`;
+      const started = performance.now();
+      while ((await evaluate(loaded)) !== true) {
+        if (performance.now() - started > 10_000) throw new Error(`${url} did not load`);
+        await sleep(10);
+      }
+    },
+    async bringToFront() {
+      await send('Page.bringToFront');
+    },
+  };
+}
+
+let client: Tab | undefined;
+let cover: Tab | undefined;
+const tab = (): Tab => {
   if (client === undefined) throw new Error('No page');
   return client;
 };
 
-async function start(retry?: Readonly<Retry>): Promise<void> {
-  await tab().evaluate(
-    async ({ url, clientId, retry }: Readonly<{ url: string; clientId: string; retry: Readonly<Retry> | undefined }>) =>
-      (await import('/lifecycle.js')).start(url, clientId, retry),
-    { url: fixture.proxyUrl, clientId: fixture.clientId, retry },
+/** Calls a function that page-lifecycle-page.ts exports, in the tab of the client. */
+async function call(name: keyof typeof import('./page-lifecycle-page.ts'), ...args: readonly unknown[]): Promise<unknown> {
+  // JSON has no undefined, so a missing argument stays out of the list.
+  const list = args.filter((argument) => argument !== undefined).map((argument) => JSON.stringify(argument));
+  return tab().evaluate(`import('/lifecycle.js').then((page) => page.${name}(${list.join(', ')}))`);
+}
+
+function strings(value: unknown): string[] {
+  assert.ok(Array.isArray(value), `Expected a list in ${JSON.stringify(value)}`);
+  return value.map((item: unknown) => {
+    assert.ok(typeof item === 'string', `Expected strings in ${JSON.stringify(value)}`);
+    return item;
+  });
+}
+
+function number(value: unknown): number {
+  assert.ok(typeof value === 'number', `Expected a number instead of ${JSON.stringify(value)}`);
+  return value;
+}
+
+function rejection(value: unknown): Readonly<{ code: string; elapsedMs: number }> {
+  assert.ok(
+    typeof value === 'object' && value !== null && 'elapsedMs' in value,
+    `Expected a rejection in ${JSON.stringify(value)}`,
   );
+  return { code: text(value, 'code'), elapsedMs: number(value.elapsedMs) };
 }
 
 async function entries(): Promise<string[]> {
-  return tab().evaluate(async () => (await import('/lifecycle.js')).entries());
-}
-
-async function timeline(): Promise<string[]> {
-  return tab().evaluate(async () => (await import('/lifecycle.js')).timeline());
+  return strings(await call('entries'));
 }
 
 async function generation(): Promise<number> {
-  return tab().evaluate(async () => (await import('/lifecycle.js')).generation());
+  return number(await call('generation'));
 }
 
 async function timerChain(): Promise<number> {
-  return tab().evaluate(async () => (await import('/lifecycle.js')).timerChain(3, 10));
+  return number(await call('timerChain', 3, 10));
 }
 
 // The test polls from Node, because a timer loop in a hidden page is throttled itself.
@@ -149,14 +251,10 @@ async function until(prefix: string, from: number, timeoutMs = 5000): Promise<nu
   }
 }
 
-async function visibility(): Promise<string> {
-  return tab().evaluate(() => document.visibilityState);
-}
-
 async function hide(): Promise<void> {
   await cover?.bringToFront();
   const started = performance.now();
-  while ((await visibility()) !== 'hidden') {
+  while ((await tab().evaluate('document.visibilityState')) !== 'hidden') {
     if (performance.now() - started > 5000) throw new Error('The tab stayed visible');
     await sleep(10);
   }
@@ -168,9 +266,9 @@ async function show(): Promise<void> {
 
 async function open(path: string, retry?: Readonly<Retry>): Promise<void> {
   await show();
-  await tab().goto(fixture.origin + path);
+  await tab().goto(path);
   const before = fixture.opened();
-  await start(retry);
+  await call('start', fixture.proxyUrl, fixture.clientId, retry);
   assert.equal(await fixture.openedSince(before), 1);
 }
 
@@ -190,10 +288,7 @@ async function throttled(): Promise<void> {
   const known = (await entries()).length;
   const connections = fixture.opened();
   fixture.stall();
-  const pending = await tab().evaluate(
-    async (topic) => (await import('/lifecycle.js')).publishPending(topic),
-    `ci/lifecycle/${String(process.pid)}`,
-  );
+  const pending = rejection(await call('publishPending', `ci/lifecycle/${String(process.pid)}`));
   assert.equal(pending.code, 'ERR_MQTT_TIMEOUT');
   // The lower bound and the error code show the deadline. The upper bound leaves 2 seconds for a late wake-up.
   assert.ok(pending.elapsedMs >= 900 && pending.elapsedMs < 3000, `Settled after ${String(pending.elapsedMs)} ms`);
@@ -295,10 +390,10 @@ async function intensive(): Promise<void> {
 
 // Chromium can freeze a hidden tab. A frozen page runs no timer. The DevTools command freezes this tab the same way.
 async function freeze(ms: number): Promise<void> {
-  await devtools?.send('Page.setWebLifecycleState', { state: 'frozen' });
+  await tab().send('Page.setWebLifecycleState', { state: 'frozen' });
   await sleep(ms);
   assert.equal(fixture.open(), 1, 'The connection of the frozen tab stays open');
-  await devtools?.send('Page.setWebLifecycleState', { state: 'active' });
+  await tab().send('Page.setWebLifecycleState', { state: 'active' });
 }
 
 async function frozen(): Promise<void> {
@@ -333,11 +428,10 @@ async function frozen(): Promise<void> {
   known = (await entries()).length;
   connections = fixture.opened();
   fixture.stall();
-  await tab().evaluate(async (topic) => (await import('/lifecycle.js')).startPublish(topic), `ci/lifecycle/${String(process.pid)}`);
+  await call('startPublish', `ci/lifecycle/${String(process.pid)}`);
   await freeze(3000);
   await until('retrying ', known);
-  const pending = await tab().evaluate(async () => (await import('/lifecycle.js')).published());
-  assert.ok(pending !== undefined);
+  const pending = rejection(await call('published'));
   // The failed WebSocket and the overdue deadline both reject the publication. Chromium reported the WebSocket first.
   assert.ok(pending.code === 'ERR_MQTT_TRANSPORT' || pending.code === 'ERR_MQTT_TIMEOUT', pending.code);
   assert.ok(pending.elapsedMs >= 3000 && pending.elapsedMs < 5000, `Settled after ${String(pending.elapsedMs)} ms`);
@@ -362,56 +456,6 @@ async function frozen(): Promise<void> {
       log,
     }),
   );
-}
-
-interface Devtools {
-  readonly send: (method: string, params?: Readonly<Record<string, unknown>>, sessionId?: string) => Promise<unknown>;
-  readonly close: () => void;
-}
-
-// A DevTools connection to the browser target. It attaches to no page unless the test asks for it.
-async function connectDevtools(browser: Readonly<Chromium>): Promise<Devtools> {
-  const socket = new WebSocket(`ws://${browser.endpoint}${browser.browserPath}`);
-  await new Promise((resolve, reject) => {
-    socket.addEventListener('open', resolve, { once: true });
-    socket.addEventListener('error', reject, { once: true });
-  });
-  let last = 0;
-  const waiting = new Map<number, PromiseWithResolvers<unknown>>();
-  socket.addEventListener('message', (event: Readonly<{ data: unknown }>) => {
-    const message: unknown = JSON.parse(String(event.data));
-    if (typeof message !== 'object' || message === null || !('id' in message) || typeof message.id !== 'number') return;
-    const reply = waiting.get(message.id);
-    waiting.delete(message.id);
-    if ('error' in message) reply?.reject(new Error(JSON.stringify(message.error)));
-    else reply?.resolve('result' in message ? message.result : undefined);
-  });
-  return {
-    async send(method, params = {}, sessionId) {
-      const reply = Promise.withResolvers<unknown>();
-      const id = ++last;
-      waiting.set(id, reply);
-      socket.send(JSON.stringify({ id, method, params, sessionId }));
-      const timer = setTimeout(() => {
-        reply.reject(new Error(`${method} got no reply`));
-      }, 15_000);
-      try {
-        return await reply.promise;
-      } finally {
-        clearTimeout(timer);
-      }
-    },
-    close() {
-      socket.close();
-    },
-  };
-}
-
-function text(value: unknown, name: string): string {
-  assert.ok(typeof value === 'object' && value !== null && name in value, `Expected ${name} in ${JSON.stringify(value)}`);
-  const found: unknown = Object.getOwnPropertyDescriptor(value, name)?.value;
-  assert.ok(typeof found === 'string', `Expected a string ${name} in ${JSON.stringify(value)}`);
-  return found;
 }
 
 // The report of a load without its page events, which leaves what the client and the adapter recorded.
@@ -523,14 +567,12 @@ async function hidden(): Promise<string> {
   // Chromium throttles chained timers to one wake-up a minute once a page was hidden for 5 minutes. This parameter of
   // the feature shortens the 5 minutes to 10 seconds.
   const browser = await launch(['--enable-features=IntensiveWakeUpThrottling:grace_period_seconds/10']);
+  const cdp = await connectDevtools(browser);
   try {
-    current = await chromium.connectOverCDP(`http://${browser.endpoint}`, { noDefaults: true });
-    const [context] = current.contexts();
-    assert.ok(context !== undefined);
-    client = context.pages()[0] ?? (await context.newPage());
-    devtools = await context.newCDPSession(client);
-    cover = await context.newPage();
-    await cover.goto(fixture.origin + '/cover');
+    const version = text(await cdp.send('Browser.getVersion'), 'product');
+    client = await openTab(cdp);
+    cover = await openTab(cdp);
+    await cover.goto('/cover');
     try {
       enter('throttled timers', 40);
       await throttled();
@@ -540,16 +582,15 @@ async function hidden(): Promise<string> {
       await frozen();
     } catch (error) {
       console.log('The hidden tab check failed with this page log');
-      console.log(JSON.stringify(await timeline().catch(() => 'The page was gone')));
+      console.log(JSON.stringify(await call('timeline').catch(() => 'The page was gone')));
       throw error;
     }
     enter('stop the client', 10);
-    await tab().evaluate(async () => {
-      await (await import('/lifecycle.js')).stop();
-    });
+    await call('stop');
     await waitFor(() => fixture.open() === 0, 'the connection of the stopped client to close');
-    return current.version();
+    return version;
   } finally {
+    cdp.close();
     await browser.stop();
   }
 }
@@ -557,7 +598,7 @@ async function hidden(): Promise<string> {
 try {
   const version = await hidden();
   await discarded();
-  console.log(`Packed chromium ${version} hidden tab check passed`);
+  console.log(`Packed ${version} hidden tab check passed`);
 } finally {
   clearTimeout(watchdog);
   await cleanUp();
