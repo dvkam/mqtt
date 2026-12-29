@@ -23,6 +23,7 @@ Every place where the client can hold data for a peer or an application that is 
 | --- | --- | --- | --- |
 | QoS 1 and QoS 2 messages, including all [running deliveries](qos1-receive.md#parallel-delivery) | `receiveMaximum`, 16, and one more while an acknowledgment is being written | `receiveMaximum` times `maxPacketBytes` | The broker has to wait (MQTT-3.3.4-9). A broker that sends more ends the session with reason code 0x93. |
 | Messages of every QoS that wait for a [batch](qos1-receive.md#batches) to start, when you use one | `maxWaitingItems`, 16,384 | `maxWaitingItems` times `maxPacketBytes` | The session ends with `ERR_MQTT_RECEIVE_LIMIT`. |
+| Requests that wait for an answer, for each [requester](request-response.md) | `maxPending`, 32 | A copy of each payload until its publication ends | `request()` rejects with `ERR_MQTT_CAPACITY`. |
 | An incomplete packet | 1 | `maxPacketBytes`, 1 MiB | The session ends with `ERR_MQTT_RECEIVE_LIMIT`. The broker [learns the limit](tcp-packet-input.md#maximum-packet-size-in-connect) when the caller sets it. |
 | An incoming WebSocket message | 1 | `maxWebSocketMessageBytes`, twice `maxPacketBytes` | The session ends with `ERR_MQTT_RECEIVE_LIMIT`. |
 | Packet Identifiers of incoming QoS 2 messages before PUBREL, with the state of each delivery | `receiveMaximum` for each connection, and 65,535 in a session state | A number for each | The broker has to wait, as in the first row. |

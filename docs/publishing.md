@@ -77,37 +77,17 @@ The tag stays on your side and never reaches the broker. A subscriber that must 
 
 ## Request and response
 
-Set `responseTopic` and `correlationData` on the request. The responder publishes its reply to that topic with the same Correlation Data.
+[`mqtt/request`](request-response.md) sends a request and waits for its answer, and it answers requests of others. To do it yourself, set `responseTopic` and `correlationData`. The responder publishes its reply to that topic with the same Correlation Data, and the requester compares the bytes.
 
 ```ts
-const requestId = crypto.getRandomValues(new Uint8Array(8));
 await session.subscribe('reply/sensor-7');
 await session.publish('commands/calibrate', JSON.stringify({ offset: 0.2 }), {
   qos: 1,
   responseTopic: 'reply/sensor-7',
-  correlationData: requestId,
+  correlationData: crypto.getRandomValues(new Uint8Array(16)),
   contentType: 'application/json',
 });
 ```
-
-The responder answers in its handler or queues the answer. It uses the topic and the bytes of the request.
-
-```ts
-import { createTcpClient } from 'mqtt';
-
-const responder = await createTcpClient({
-  host: 'localhost',
-  clientId: 'sensor-7',
-  onMessage(message) {
-    const { responseTopic, correlationData } = message;
-    if (responseTopic === undefined) return;
-    responder.publish(responseTopic, '{"ok":true}', { qos: 1, correlationData }).catch(console.error);
-  },
-}).connect();
-await responder.subscribe('commands/calibrate', { qos: 1 });
-```
-
-The requester compares the `correlationData` of each reply and gives up after a time of its own choice. A missing reply does not mean that the command had no effect. The [reliable service recipe](recipes/reliable-service.md) has a complete requester, and a responder that answers a repeated command without a second effect.
 
 ## Validation
 

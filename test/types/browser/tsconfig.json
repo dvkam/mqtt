@@ -6,6 +6,7 @@
     "types": [],
     "paths": {
       "mqtt/delivery": ["../../../.type-fixtures/browser-api/delivery.d.ts"],
+      "mqtt/request": ["../../../.type-fixtures/browser-api/request.d.ts"],
       "mqtt/auth": ["../../../.type-fixtures/browser-api/auth.d.ts"],
       "mqtt/browser": ["../../../.type-fixtures/browser-api/browser.d.ts"],
       "mqtt/codec": ["../../../.type-fixtures/browser-api/codec.d.ts"],

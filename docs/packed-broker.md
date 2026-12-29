@@ -29,6 +29,7 @@ The [CI workflow](../.github/workflows/ci.yml) runs the installed package agains
 | Keep Alive, timeouts and errors | [A scripted TCP peer](../test/packed/server-keep-alive.mjs) sets Server Keep Alive. [The recovery check](../test/packed/first-connection-recovery.mjs) withholds CONNACK. [Error tests](../test/mqtt-error.test.ts) check codes and whether a session can continue. |
 | Backpressure and concurrent operations | Scripted tests control [subscription replies](../test/concurrent-subscriptions.test.ts), [publication limits](../test/outgoing-admission.test.ts), [waiting publishes](../test/publish-wait.test.ts) and [native write space](../test/native-wait.test.ts). |
 | Will and graceful shutdown | [The Will check](../test/packed/will-scenario.mjs) covers a normal disconnect, a dropped connection and reason 4 on both brokers. Scripted tests hold [QoS 1](../test/qos1-publish.test.ts) and [QoS 2](../test/qos2-publish.test.ts) acknowledgments during the drain. |
+| Request and response | [Two clients](../test/packed/request.mjs) exchange requests and answers through Mosquitto. |
 | Reconnect and recovery | A proxy drops TCP to Mosquitto for [subscription restoration](../test/packed/reconnect.mjs) and [session resumption](../test/packed/session-resume.mjs). [The restart check](../test/packed/emqx-restart.ts) restarts EMQX itself. [Page lifecycle checks](../test/packed/page-lifecycle.sh) use Mosquitto. |
 
 The [MQTT 5 profile](mqtt5-profile.md) lists the individual protocol rules and the tests for malformed packets.

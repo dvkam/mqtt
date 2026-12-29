@@ -69,7 +69,52 @@ test('returns the same session promise until that session ends', async () => {
   expect(client.session()).toBe(pending);
   await pending;
   expect(client.session()).toBe(pending);
+  // The client learns of the end one microtask later.
+  peer.connections[0]?.end();
+  const following = client.session();
+  expect(following).not.toBe(pending);
+  expect(client.session()).toBe(following);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(client.session()).toBe(following);
   await client.disconnect();
+  await expect(following).rejects.toMatchObject({ code: 'ERR_MQTT_CLOSING' });
+});
+
+test('currentSession belongs to one attempt', async () => {
+  const peer = broker({ suback: () => undefined });
+  const { client } = reconnecting(peer.transport, { subscriptions: [{ topic: 'lamp' }] });
+  const first = client.currentSession();
+  const settledSession = vi.fn<(session: unknown) => void>();
+  client.session().then(settledSession, () => {});
+  const session = await first;
+  expect(session.connection.sessionPresent).toBe(false);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(settledSession).not.toHaveBeenCalled();
+  peer.connections[0]?.end();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(client.status().state).toBe('waiting');
+  // Between two attempts it is still the session that ended, whose calls reject.
+  expect(await client.currentSession()).toBe(session);
+  await expect(session.publish('t', 'x')).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+  await vi.advanceTimersByTimeAsync(500);
+  expect(await client.currentSession()).not.toBe(session);
+  await client.disconnect();
+});
+
+test('currentSession rejects when its attempt fails, and after a stop before the first attempt', async () => {
+  const failing = createReconnectingClient(async () => Promise.reject(new Error('no token')), {}, { random: () => 0 });
+  const first = failing.currentSession();
+  await expect(first).rejects.toThrow('no token');
+  expect(failing.status().state).toBe('waiting');
+  await expect(failing.currentSession()).rejects.toThrow('no token');
+  const pending = failing.session();
+  await failing.disconnect();
+  await expect(pending).rejects.toMatchObject({ code: 'ERR_MQTT_CLOSING' });
+
+  const stopped = createReconnectingClient(async () => Promise.reject(new Error('no token')), {});
+  const unopened = stopped.currentSession();
+  await stopped.disconnect();
+  await expect(unopened).rejects.toMatchObject({ code: 'ERR_MQTT_CLOSING' });
 });
 
 test('doubles the delay up to maxDelayMs and spreads it with jitter', async () => {

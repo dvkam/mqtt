@@ -78,6 +78,9 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `PublishMessage`, `ReceivedPacket` | `mqtt/portable` | A QoS 0 message and the union of packets a session can receive. |
 | `parallel`, `DeliveryOptions`, `DeliveryPolicy` | `mqtt/delivery` | Run [several handlers at once](qos1-receive.md#parallel-delivery) with ordered acknowledgments. |
 | `batch`, `BatchHandler`, `BatchOptions` | `mqtt/delivery` | Hand [several messages to one handler call](qos1-receive.md#batches), for example for one transaction. |
+| `createRequester`, `Requester`, `RequesterOptions`, `RequestOptions` | `mqtt/request` | [Send a request](request-response.md#send-a-request) and wait for its answer. |
+| `respond`, `ReplyClient`, `RequestHandler`, `Reply`, `RespondOptions` | `mqtt/request` | [Answer requests](request-response.md#answer-a-request) in a message handler. |
+| `RequestProperties` | `mqtt/request` | The PUBLISH properties that a request and a reply can set. |
 | `enhancedAuthentication`, `Authentication`, `AuthenticationProvider` | `mqtt/auth` | Create a reusable [authentication provider](authentication.md). |
 | `AuthenticationStart`, `AuthenticationExchange`, `AuthenticationInput`, `AuthenticationReply` | `mqtt/auth` | One exchange and the inputs and replies of its callbacks. |
 | `ReauthenticateOptions` | `mqtt/auth` | Cancellation and timeout for `session.reauthenticate()`. |

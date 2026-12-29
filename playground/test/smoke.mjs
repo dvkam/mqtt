@@ -129,6 +129,11 @@ try {
     await messages.getByText('after the retained message was removed').waitFor();
     assert.equal(await messages.getByText(', retained] kept').count(), 1, 'an empty retained payload removes the message');
 
+    // The page answers its own request, with either broker.
+    await page.fill('#payload', 'who is there');
+    await page.click('#request');
+    await results.getByText('request playground/echo answered: Echo: who is there').waitFor();
+
     // A handler for one filter, more copies than the client accepts at once, and the end of the subscription.
     await page.fill('#filter', `playground-own/${process.pid}`);
     await page.selectOption('#subscribe-qos', '0');

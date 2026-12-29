@@ -7,6 +7,8 @@ mqtt/auth types = ./dist/auth.d.ts
 mqtt/auth import = ./dist/auth.js
 mqtt/delivery types = ./dist/delivery.d.ts
 mqtt/delivery import = ./dist/delivery.js
+mqtt/request types = ./dist/request.d.ts
+mqtt/request import = ./dist/request.js
 mqtt/codec types = ./dist/codec.d.ts
 mqtt/codec import = ./dist/codec.js
 mqtt/browser types = ./dist/browser.d.ts
@@ -204,6 +206,16 @@ mqtt/portable createReconnectingClient
 mqtt/portable createSessionState
 mqtt/portable createTransportClient
 mqtt/portable isMqttError
+mqtt/request Reply
+mqtt/request ReplyClient
+mqtt/request RequestHandler
+mqtt/request RequestOptions
+mqtt/request RequestProperties
+mqtt/request Requester
+mqtt/request RequesterOptions
+mqtt/request RespondOptions
+mqtt/request createRequester
+mqtt/request respond
 mqtt/session-file SessionFile
 mqtt/session-file SessionFileHandler
 mqtt/session-file SessionFileOptions
@@ -520,7 +532,7 @@ export interface PublishMessage<Bytes extends Uint8Array = Uint8Array> extends M
 
 ## mqttError.d.ts
 import type { UserProperty } from './codec.js';
-export type MqttErrorCode = 'ERR_MQTT_CAPACITY' | 'ERR_MQTT_RECEIVE_LIMIT' | 'ERR_MQTT_TIMEOUT' | 'ERR_MQTT_REFUSED' | 'ERR_MQTT_PROTOCOL' | 'ERR_MQTT_BROKER_DISCONNECT' | 'ERR_MQTT_CLOSING' | 'ERR_MQTT_TRANSPORT' | 'ERR_MQTT_AUTHENTICATION' | 'ERR_MQTT_ABORTED' | 'ERR_MQTT_INVALID_ARGUMENT' | 'ERR_MQTT_SESSION_CONFLICT' | 'ERR_MQTT_SESSION_MISSING' | 'ERR_MQTT_SESSION_IN_USE' | 'ERR_MQTT_SESSION_STORE';
+export type MqttErrorCode = 'ERR_MQTT_CAPACITY' | 'ERR_MQTT_RECEIVE_LIMIT' | 'ERR_MQTT_TIMEOUT' | 'ERR_MQTT_REFUSED' | 'ERR_MQTT_PROTOCOL' | 'ERR_MQTT_BROKER_DISCONNECT' | 'ERR_MQTT_CLOSING' | 'ERR_MQTT_TRANSPORT' | 'ERR_MQTT_AUTHENTICATION' | 'ERR_MQTT_ABORTED' | 'ERR_MQTT_INVALID_ARGUMENT' | 'ERR_MQTT_SESSION_CONFLICT' | 'ERR_MQTT_SESSION_MISSING' | 'ERR_MQTT_SESSION_IN_USE' | 'ERR_MQTT_SESSION_STORE' | 'ERR_MQTT_NO_RESPONSE';
 export interface MqttErrorDetails {
     readonly fatal?: boolean;
     readonly reasonCode?: number;
@@ -860,6 +872,7 @@ export interface ReconnectStatus {
 export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
     readonly sessionState?: SessionState | undefined;
     session(): Promise<ClientSession<Bytes>>;
+    currentSession(): Promise<ClientSession<Bytes>>;
     retryNow(): boolean;
     status(): ReconnectStatus;
     disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
@@ -877,6 +890,40 @@ type Fields<Type> = {
 };
 type AttemptOptions<Options> = Fields<ReplacedOptions<Options> & Attempt>;
 export declare function createReconnectingClient<Options extends Reconnectable & InlineOptions, Bytes extends Uint8Array = Uint8Array>(create: (options: AttemptOptions<Options>) => ClientFactory<Bytes> | Promise<ClientFactory<Bytes>>, options: Options, reconnect?: Readonly<ReconnectOptions<Bytes>>): ReconnectingClient<Bytes>;
+
+## request.d.ts
+import type { PublishProperties } from './publication.js';
+import type { ReconnectingClient } from './reconnect.js';
+import type { ClientSession } from './session.js';
+import type { MessageHandler } from './session.js';
+import type { ReceivedMessage } from './session.js';
+import type { ReadonlyBytes } from './util/bytes.js';
+export type RequestProperties = Readonly<Pick<PublishProperties, 'contentType' | 'messageExpiryInterval' | 'payloadFormatIndicator' | 'userProperties'>>;
+export interface RequesterOptions {
+    readonly replyTopic: string;
+    readonly maxPending?: number;
+    readonly timeoutMs?: number;
+}
+export interface RequestOptions extends RequestProperties {
+    readonly qos?: 0 | 1 | 2;
+    readonly timeoutMs?: number;
+    readonly signal?: AbortSignal;
+}
+export interface Requester<Bytes extends Uint8Array = Uint8Array> {
+    request(this: void, topic: string, payload: string | ReadonlyBytes, options?: RequestOptions): Promise<ReceivedMessage<Bytes>>;
+}
+export type ReplyClient<Bytes extends Uint8Array = Uint8Array> = Readonly<ReconnectingClient<Bytes>> | Readonly<ClientSession<Bytes>> | Readonly<Promise<Readonly<ClientSession<Bytes>>>>;
+export declare function createRequester<Bytes extends Uint8Array>(client: Readonly<ClientSession<Bytes>> | Readonly<ReconnectingClient<Bytes>>, options: RequesterOptions): Requester<Bytes>;
+export type Reply = string | ReadonlyBytes | (RequestProperties & {
+    readonly payload: string | ReadonlyBytes;
+}) | undefined;
+export type RequestHandler<Bytes extends Uint8Array = Uint8Array> = (this: void, message: ReceivedMessage<Bytes>) => Reply | Promise<Reply>;
+export interface RespondOptions<Bytes extends Uint8Array = Uint8Array> {
+    readonly allow: (this: void, topic: string, message: ReceivedMessage<Bytes>) => boolean;
+    readonly onReplyError: (this: void, error: unknown, message: ReceivedMessage<Bytes>) => void | Promise<void>;
+    readonly qos?: 0 | 1 | 2;
+}
+export declare function respond<Bytes extends Uint8Array>(client: (this: void) => ReplyClient<Bytes>, handler: RequestHandler<Bytes>, options: RespondOptions<Bytes>): MessageHandler<Bytes>;
 
 ## session.d.ts
 import type { ReauthenticateOptions } from './authBinding.js';

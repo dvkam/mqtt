@@ -298,6 +298,13 @@ export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
    */
   session(): Promise<ClientSession<Bytes>>;
   /**
+   * The session of the latest attempt, never that of a later one. It fulfills once the broker accepted the connection, which
+   * is before the subscriptions are made, and rejects when the attempt fails. After the session ended, it still returns that
+   * session, whose calls reject. A message handler can use it to publish on the connection that delivered the message. It
+   * has to call it before its first `await`, because a later call can return the session of the next attempt.
+   */
+  currentSession(): Promise<ClientSession<Bytes>>;
+  /**
    * Starts the next attempt now when the client waits for its retry timer, and clears that timer. The attempt counts
    * toward `maxAttempts` as one the timer started would. Returns true when it started an attempt. While an attempt
    * opens, while a session is connected and after the client stopped, it does nothing and returns false.
@@ -337,6 +344,7 @@ const retries: Readonly<Record<MqttErrorCode, boolean>> = {
   ERR_MQTT_SESSION_MISSING: false,
   ERR_MQTT_SESSION_IN_USE: false,
   ERR_MQTT_SESSION_STORE: false,
+  ERR_MQTT_NO_RESPONSE: false,
 };
 
 type StopReason = Extract<ReconnectEvent, { kind: 'stopped' }>['reason'];
@@ -521,10 +529,11 @@ type AttemptOptions<Options> = Fields<ReplacedOptions<Options> & Attempt>;
  * after a rejection of that promise, whatever the error is. An error that `create` throws synchronously stops the client.
  *
  * After a CONNACK, the client makes `subscriptions` unless it knows that the session already holds them. A QoS 1 or
- * QoS 2 publication that was in flight when a session ended is reported in the next `connected` event. A session
- * that the broker resumes with the same state continues its exchange with its Packet Identifier. Without `resume`,
- * only the factory options can supply that state. Throws `ERR_MQTT_INVALID_ARGUMENT` at once when an option in `reconnect` is
- * invalid, or when `resume` is set and `options` has no `sessionExpiryInterval` from 1 to 4,294,967,295.
+ * QoS 2 publication that was in flight when a session ended is reported in the next `connected` event. If the session had
+ * no `connected` event itself, only `onSessionEnd` reports it. A session that the broker resumes with the same state
+ * continues its exchange with its Packet Identifier. Without `resume`, only the factory options can supply that state.
+ * Throws `ERR_MQTT_INVALID_ARGUMENT` at once when an option in `reconnect` is invalid, or when `resume` is set and
+ * `options` has no `sessionExpiryInterval` from 1 to 4,294,967,295.
  */
 export function createReconnectingClient<Options extends Reconnectable & InlineOptions, Bytes extends Uint8Array = Uint8Array>(
   create: (options: AttemptOptions<Options>) => ClientFactory<Bytes> | Promise<ClientFactory<Bytes>>,
@@ -566,6 +575,11 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
   // The number of attempts since the last stable session.
   let attempt = 0;
   let next = waiter<Bytes>();
+  // Whether `next` still belongs to the session that connected last.
+  let taken = false;
+  // The session of the latest attempt. A call before the first attempt already gets the promise of that attempt.
+  let latest = waiter<Bytes>();
+  let started = false;
   let current: Readonly<ClientSession<Bytes>> | undefined;
   let sessionState: SessionState | undefined;
   let assignedClientId: string | undefined;
@@ -590,6 +604,13 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
 
   const report = (event: ReconnectEvent<Bytes>): void => {
     if (onReconnect !== undefined) void notifyObserver(onReconnect, event);
+  };
+
+  /** Give the next session a promise of its own, once for each session that connected. */
+  const renew = (): void => {
+    if (!taken) return;
+    taken = false;
+    next = waiter();
   };
 
   const release = (): void => {
@@ -630,6 +651,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     ownSignal?.removeEventListener('abort', onUserAbort);
     opening?.abort(error);
     next.reject(error);
+    latest.reject(error);
     release();
     const lost = takeDropped();
     report(reason === 'disconnect' ? { kind: 'stopped', reason, ...lost } : { kind: 'stopped', reason, error, ...lost });
@@ -672,7 +694,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       stop('exhausted', error);
       return;
     }
-    if (state === 'connected') next = waiter();
+    if (state === 'connected') renew();
     // The application's function runs before the state changes, so a call from it cannot start a second attempt.
     let share: number;
     try {
@@ -712,6 +734,9 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     if (stopped()) return;
     state = 'connecting';
     attempt++;
+    if (started) latest = waiter();
+    started = true;
+    const accepted = latest;
     // A CONNECT that reaches the broker can start a new session there even when its CONNACK never arrives. The client
     // therefore knows nothing about the subscriptions until this attempt reads Session Present true.
     const known = subscribed;
@@ -720,6 +745,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     const end = (event: SessionEnd, unsent = false): void => {
       if (thisAttempt.ended) return;
       thisAttempt.ended = true;
+      accepted.reject(event.kind === 'error' ? event.error : closed());
       sessionState = factory?.sessionState ?? sessionState;
       // A refused CONNACK is the exception. The broker processes Clean Start only for a CONNECT that it accepts (MQTT 5
       // section 3.1.4), so it started no session and the client still knows what it knew. Once connect() resolved, the
@@ -786,6 +812,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       if (superseded()) return;
       opening = undefined;
       current = session;
+      accepted.resolve(session);
       sessionState = session.sessionState;
       connectedAt = performance.now();
       const resumed = session.connection.sessionPresent;
@@ -806,6 +833,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       state = 'connected';
       failure = undefined;
       generation++;
+      taken = true;
       next.resolve(session);
       report({
         kind: 'connected',
@@ -832,7 +860,12 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
   return {
     // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost developer experience. `session` returns the one stored promise until that session ends, and the test 'returns the same session promise until that session ends' in test/reconnect.test.ts compares the promises with `toBe`. An async method would return a new promise on each call.
     session() {
+      // The session tells its observer one microtask after its end. A caller in between must not get the ended session.
+      if (state === 'connected' && current?.status().state === 'ended') renew();
       return stopError === undefined ? next.promise : Promise.reject(stopError);
+    },
+    async currentSession() {
+      return latest.promise;
     },
     get sessionState() {
       return sessionState;
