@@ -43,16 +43,16 @@ A Vercel Function on the Node runtime can use every entry except the [session fi
 
 - Choose Node 24 or 26. Vercel [picks the minor version itself](https://vercel.com/docs/functions/runtimes/node-js/node-js-versions). The client needs 24.24.0 or 26.13.0, or a later one in the same line, so log `process.version` once.
 - Give each request its own `clientId`. [One instance can run several requests at the same time](https://vercel.com/docs/fluid-compute), and a broker closes the older of two connections with one identifier.
-- A function ends after [300 seconds unless you raise the limit](https://vercel.com/docs/functions/limitations), so it cannot stay subscribed. Run a subscriber as a normal Node process.
+- With Fluid compute, the default of Vercel, a function ends [after 300 seconds](https://vercel.com/docs/functions/configuring-functions/duration). The paid plans can raise that limit, but no plan removes it, so a function cannot stay subscribed. Run a subscriber as a normal Node process.
 - The Edge runtime has no TCP sockets. Vercel [advises against it](https://vercel.com/docs/functions/runtimes/edge).
 
 We ran two such handlers at the same time in Node on our own machine. We did not deploy to Vercel.
 
 ## React Native
 
-Not supported yet. Nobody has run the client on a device. The WebSocket of React Native 0.89.1 [declares `bufferedAmount` and never sets it](https://github.com/facebook/react-native/blob/v0.89.1/packages/react-native/Libraries/WebSocket/WebSocket.js). The client needs that count to [limit the bytes that wait](native-write-reserve.md) on a slow connection, so `connect()` rejects with `ERR_MQTT_TRANSPORT` and names the property. Do not set it to 0 yourself. The limit would then never apply, and the memory of the application could grow without a bound.
+React Native is not supported yet, and nobody has run the client on a device. The WebSocket of React Native 0.89.1 [declares `bufferedAmount` and never sets it](https://github.com/facebook/react-native/blob/v0.89.1/packages/react-native/Libraries/WebSocket/WebSocket.js). The client needs that count to [limit the bytes that wait](native-write-reserve.md) on a slow connection, so `connect()` rejects with `ERR_MQTT_TRANSPORT` and names the property. Do not set it to 0 yourself. The limit would then never apply, and the memory of the application could grow without a bound.
 
-[MQTT.js](https://github.com/mqttjs/MQTT.js) documents React Native. With this client you need [a byte transport](public-types.md#custom-transport-contract) over a native socket module that reports its unsent bytes. A phone also suspends an application in the background, so neither client can stay connected there.
+[MQTT.js](https://github.com/mqttjs/MQTT.js) documents React Native. With this client you need [a byte transport](public-types.md#custom-transport-contract) over a native socket module that reports its unsent bytes. With either client, do not rely on the connection while the application is in the background, because the phone can suspend it.
 
 ## Left out
 

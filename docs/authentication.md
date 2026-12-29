@@ -29,7 +29,7 @@ Use one name in both places. The broker checks the name inside the exchange. EMQ
 - **Reuse the result.** One `scram()` value can serve all clients with these credentials. Deriving the key from the password is the slow part, so it keeps the key of the last successful login. The next login skips the derivation if the broker sends the same salt and iteration count, which is normal for one user. `reauthenticate()` works too.
 - **It needs Web Crypto.** Node has it. A browser offers it only to a page from `https:` or from the local machine. Elsewhere `scram` throws `ERR_MQTT_INVALID_ARGUMENT`.
 - **Errors.** A wrong password normally ends with `ERR_MQTT_REFUSED` from the broker. `ERR_MQTT_AUTHENTICATION` means that the client ended the exchange. If the broker broke the exchange or could not prove itself, the message says which. Any other failure, for example in Web Crypto, gives the general message `MQTT authentication failed`.
-- **A comma or an equals sign in the user name** is sent as the RFC demands, but EMQX 6.1.1 and 6.3.4 do not decode it and refuse the login.
+- **A comma or an equals sign in the user name** is sent as the RFC demands, but EMQX can refuse the login because it does not decode every such name. EMQX 6.1.1 and 6.3.4 refused the users `a,b` and `a=b`.
 - **EMQX drops the Will of a client that logs in with SCRAM**, or with any other login that needs an AUTH packet. It never publishes the message, not even after `disconnect({ reasonCode: 4 })`. We saw this in 6.3.4. [A fix is open](https://github.com/emqx/emqx/pull/20621). Until your EMQX has it, let a subscriber notice missing readings instead of waiting for the [Will](will-message.md).
 - Channel binding (the `-PLUS` methods) and SCRAM-SHA-1 are not supported.
 
