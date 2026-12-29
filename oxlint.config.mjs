@@ -86,7 +86,7 @@ export default defineConfig({
           { from: 'file', path: '../src/portable.ts', name: 'ReceivedPacket' },
           { from: 'file', path: '../../dist/byteTransport.d.ts', name: 'ByteInbound' },
           { from: 'file', path: '../../dist/reconnect.d.ts', name: 'ReconnectEvent' },
-          { from: 'package', package: 'mqtt', name: 'ByteInbound' },
+          { from: 'package', package: 'mqtt', name: ['ByteInbound', 'ReconnectEvent'] },
         ],
       },
     ],
