@@ -8,7 +8,7 @@
 \* or collects a fulfilled result. Open handles have separate callback lifetimes. Crash loses a
 \* pending commit and all memory, including knowledge that a callback already had an effect.
 \* Not modeled: MQTT exchanges, represented by a terminal decision. Outbox checks dispatch and recovery.
-\* One ID can be reused after collection with two inputs and two distinct sequences. Capacity is one row.
+\* One ID can be reused with two different inputs. OutboxPages checks collection of multiple results.
 EXTENDS Naturals, FiniteSets
 CONSTANT Fault
 VARIABLE s

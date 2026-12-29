@@ -100,7 +100,7 @@ export function openBox(db: Pick<DatabaseSync, 'exec' | 'prepare'>) {
   const read =
     'SELECT CAST(seq AS TEXT) AS sequence, id, added, expiry, digest, charge, prior, checksum, topic, retained, ready, body, result, reason, finished FROM entry';
   const byId = db.prepare(read + ' WHERE id=?');
-  const next = db.prepare(read + ' WHERE result IS NOT NULL ORDER BY seq LIMIT 1');
+  const next = db.prepare(read + ' WHERE result IS NOT NULL ORDER BY seq LIMIT 64');
   const due = db.prepare(read + ' WHERE result IS NULL AND expiry IS NOT NULL AND expiry<=? ORDER BY expiry,seq LIMIT 1');
   const firstExpiry = db.prepare('SELECT MIN(expiry) AS deadline FROM entry WHERE result IS NULL AND expiry IS NOT NULL');
   const oldest = db.prepare('SELECT MIN(added) AS oldest FROM entry WHERE result IS NULL');
@@ -108,7 +108,7 @@ export function openBox(db: Pick<DatabaseSync, 'exec' | 'prepare'>) {
   const finish = db.prepare(
     "UPDATE entry SET ready=0,topic=NULL,body=NULL,result='expired',finished=?,charge=?,checksum=? WHERE seq=?",
   );
-  const collect = db.prepare('DELETE FROM entry WHERE seq=? AND id=? AND result IS NOT NULL');
+  const collect = db.prepare('DELETE FROM entry WHERE seq=? AND id=? AND result IS NOT NULL RETURNING charge');
   const header = meta.get();
   const check = db
     .prepare(
@@ -139,14 +139,17 @@ export function openBox(db: Pick<DatabaseSync, 'exec' | 'prepare'>) {
     };
   }
 
-  function run(command: ReadonlyDeep<BoxCommand>, now: number): BoxResponse {
-    if (command.kind === 'next') {
-      const row = next.get();
-      if (!row) return { kind: 'done' };
+  function page(): BoxResponse {
+    const rows = next.all().map((row) => {
       const { terminal, sequence } = stored(row);
       if (!terminal) return broken();
-      return { kind: 'next', result: terminal, sequence };
-    }
+      return { result: terminal, sequence };
+    });
+    return rows.length ? { kind: 'next', page: rows } : { kind: 'done' };
+  }
+
+  function run(command: ReadonlyDeep<BoxCommand>, now: number): BoxResponse {
+    if (command.kind === 'next') return page();
     if (command.kind === 'expire') {
       // Work in bounded pages so protocol commits and shutdown also get turns.
       for (let n = 0; n < 64; n++) {
@@ -167,14 +170,12 @@ export function openBox(db: Pick<DatabaseSync, 'exec' | 'prepare'>) {
       return { kind: 'lookup', entry: terminal ?? { ...receipt, kind: 'queued' } };
     }
     if (command.kind === 'collect') {
-      const row = byId.get(command.id);
-      if (!row) return broken();
-      const { terminal, sequence, charge } = stored(row);
-      if (!terminal || sequence !== command.sequence) return broken();
-      collect.run(sequence, command.id);
-      release.run(1, charge);
-      results--;
-      return { kind: 'done' };
+      // The next page is selected in this transaction. One disk sync can acknowledge up to 64 results.
+      let freed = 0;
+      for (const { sequence, id } of command.keys) freed += integer(collect.get(sequence, id)?.['charge']);
+      release.run(command.keys.length, freed);
+      results -= command.keys.length;
+      return page();
     }
     const { topic, addedAt, expiresAt, generated, maxItems, maxBytes } = command;
     let { id } = command;

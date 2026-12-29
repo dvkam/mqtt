@@ -10,6 +10,8 @@ export interface BoxCounts {
   readonly nextExpiry?: number;
 }
 
+export type ResultPage = readonly { readonly sequence: string; readonly result: OutboxResult }[];
+
 export type BoxCommand =
   | {
       kind: 'add';
@@ -25,13 +27,13 @@ export type BoxCommand =
   | { kind: 'lookup'; id: string }
   | { kind: 'next' }
   | { kind: 'expire' }
-  | { kind: 'collect'; id: string; sequence: string };
+  | { kind: 'collect'; keys: readonly { id: string; sequence: string }[] };
 
 export type BoxResponse =
   | { kind: 'receipt'; receipt: OutboxReceipt }
   | { kind: 'lookup'; entry?: OutboxEntry }
   | { kind: 'settled'; result: OutboxResult }
-  | { kind: 'next'; result: OutboxResult; sequence: string }
+  | { kind: 'next'; page: ResultPage }
   | { kind: 'conflict' | 'maxItems' | 'maxBytes' | 'done' };
 
 export interface BoxBatch {

@@ -90,11 +90,11 @@ if (directory !== undefined && route !== undefined) {
   try {
     const { openOutbox } = await import('mqtt/outbox');
     const storage = join(root, 'box');
-    const first = await openOutbox(storage, { onResult() {} });
+    const first = await openOutbox(storage, { onResults() {} });
     const receipt = await first.add('readings', 'value', { id: 'reading-1' });
     await first.close();
     {
-      await using box = await openOutbox(storage, { onResult() {} });
+      await using box = await openOutbox(storage, { onResults() {} });
       assert.deepEqual(await box.lookup(receipt.id), { kind: 'queued', ...receipt });
     }
     console.log('The packed outbox recovered a committed offline reading.');

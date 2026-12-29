@@ -562,7 +562,7 @@ import { type SessionFileOptions } from './sessionFile.js';
 import { MqttError } from './mqttError.js';
 import type { ReadonlyBytes } from './util/bytes.js';
 export interface OutboxOptions extends SessionFileOptions {
-    onResult: (this: void, result: OutboxResult) => void | Promise<void>;
+    onResults: (this: void, results: readonly OutboxResult[]) => void | Promise<void>;
     maxInFlight?: number;
     maxItems?: number;
     maxBytes?: number;
@@ -616,7 +616,7 @@ export interface OutboxStats {
     readonly oldestAddedAt?: number;
     readonly sender: 'detached' | 'connecting' | 'ready' | 'waiting' | 'failed';
     readonly reporting?: {
-        readonly id: string;
+        readonly ids: readonly string[];
         readonly failures: number;
         readonly retryAt?: number;
     };

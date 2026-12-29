@@ -6,8 +6,8 @@ const path = process.argv[2];
 if (path === undefined) throw new Error('Missing path');
 const cut = process.env['CUT'];
 const box = await openOutbox(path, {
-  onResult({ id }) {
-    appendFileSync(path + '.effects', id);
+  onResults(results) {
+    appendFileSync(path + '.effects', results.map(({ id }) => id).join(','));
     if (cut === 'effect') killWriter();
   },
 });
@@ -21,7 +21,10 @@ if (cut === 'full') {
   }
   await box.close();
 } else {
-  const adding = box.add('reading', 'payload', { id: 'a', messageExpiryInterval: cut?.endsWith('-2') === true ? 2 : 0 });
+  const delayed = cut?.endsWith('-2') === true;
+  const adding = Promise.all(
+    (delayed ? ['a'] : ['a', 'b']).map(async (id) => box.add('reading', 'payload', { id, messageExpiryInterval: delayed ? 2 : 0 })),
+  );
   if (cut === 'staged') killWriter();
   await adding;
   // The worker and the callback keep this process alive until the fault hook kills it.

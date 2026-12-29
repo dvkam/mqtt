@@ -3,14 +3,21 @@ import { capturePublication, type PublishProperties } from './publication.js';
 import { maxMqttPacketBytes, publishSize } from './publicationAdmission.js';
 import { openFile, type SessionFile, type SessionFileOptions } from './sessionFile.js';
 import { MqttError } from './mqttError.js';
-import { outboxTime, type BoxCounts, type BoxCommand, type BoxResponse, type BoxDriver } from './outboxProtocol.js';
+import {
+  outboxTime,
+  type BoxCounts,
+  type BoxCommand,
+  type BoxResponse,
+  type BoxDriver,
+  type ResultPage,
+} from './outboxProtocol.js';
 import type { ReadonlyBytes } from './util/bytes.js';
 import { validateMqttString, validateTopicName } from './util/validateTopic.js';
 import { encodePacket } from './wireCodec.js';
 
 export interface OutboxOptions extends SessionFileOptions {
-  /** Return or fulfill after recording the result. A rejection or crash before collection can repeat the call. */
-  onResult: (this: void, result: OutboxResult) => void | Promise<void>;
+  /** Record up to 64 available results together. A rejection or crash before collection can repeat the page. */
+  onResults: (this: void, results: readonly OutboxResult[]) => void | Promise<void>;
   /** Maximum concurrent outbox exchanges once a sender attaches. Defaults to 16. */
   maxInFlight?: number;
   /** Includes results awaiting collection. Defaults to 10,000. */
@@ -81,7 +88,7 @@ export interface OutboxStats {
   readonly oldestAddedAt?: number;
   readonly sender: 'detached' | 'connecting' | 'ready' | 'waiting' | 'failed';
   readonly reporting?: {
-    readonly id: string;
+    readonly ids: readonly string[];
     readonly failures: number;
     readonly retryAt?: number;
   };
@@ -90,7 +97,7 @@ export interface OutboxStats {
 export interface Outbox extends SessionFile {
   /** Capture the bytes now. Fulfill after local commit. The ID never appears on the wire. */
   add(topic: string, payload: string | ReadonlyBytes, options?: Readonly<OutboxAddOptions>): Promise<OutboxReceipt>;
-  /** Read committed work. A result acknowledged by onResult can already have been collected. */
+  /** Read committed work. A result acknowledged by onResults can already have been collected. */
   lookup(id: string): Promise<OutboxEntry | undefined>;
   /** Last committed worker counts and current local reservations. */
   stats(): OutboxStats;
@@ -119,7 +126,7 @@ interface Request {
 export async function openOutbox(path: string, options: Readonly<OutboxOptions>): Promise<Outbox> {
   if (!isObject(options)) throw invalid('options');
   const {
-    onResult,
+    onResults,
     maxInFlight = 16,
     maxItems = 10_000,
     maxBytes = 64 * 1024 * 1024,
@@ -127,7 +134,7 @@ export async function openOutbox(path: string, options: Readonly<OutboxOptions>)
     maxPendingAdds = 64,
     maxPendingBytes = 4 * 1024 * 1024,
   } = options;
-  if (typeof onResult !== 'function') throw invalid('onResult');
+  if (typeof onResults !== 'function') throw invalid('onResults');
   for (const [name, value] of Object.entries({ maxInFlight, maxItems, maxBytes, maxEntryBytes, maxPendingAdds, maxPendingBytes }))
     if (!Number.isSafeInteger(value) || value < 1) throw invalid(name);
   if (maxInFlight > 65_535) throw invalid('maxInFlight');
@@ -262,38 +269,41 @@ export async function openOutbox(path: string, options: Readonly<OutboxOptions>)
       pendingBytes,
       sender: failure ? 'failed' : 'detached',
       ...(oldestAddedAt === undefined ? {} : { oldestAddedAt }),
-      ...(reporting ? { reporting: { ...reporting } } : {}),
+      ...(reporting ? { reporting: { ...reporting, ids: [...reporting.ids] } } : {}),
     };
   }
 
   const stopped = (): boolean => closed || failure !== undefined;
 
-  async function report(result: OutboxResult, sequence: string, failures: number): Promise<void> {
+  async function report(page: ResultPage, failures: number): Promise<void> {
     if (stopped()) return;
-    const { id } = result;
-    reporting = { id, failures };
+    const ids = page.map(({ result }) => result.id);
+    reporting = { ids, failures };
     try {
-      await onResult({ ...result });
+      // Preserve the exact page across retries, even when a JavaScript callback changes its copy.
+      await onResults(page.map(({ result }) => ({ ...result })));
     } catch {
       if (stopped()) return;
       const delay = Math.min(60_000, 1000 * 2 ** failures);
-      reporting = { id, failures: failures + 1, retryAt: outboxTime() + delay };
+      reporting = { ids, failures: failures + 1, retryAt: outboxTime() + delay };
       retry = setTimeout(() => {
-        void report(result, sequence, failures + 1);
+        void report(page, failures + 1);
       }, delay);
       return;
     }
-    // A handler may have closed this file itself. Its return cannot acknowledge a result on a new handle.
+    // A handler may have closed this file itself. Its return cannot acknowledge a page on a new handle.
     if (stopped()) return;
-    await request(() => ({ kind: 'collect', id, sequence })).catch(() => {});
+    const keys = page.map(({ sequence, result }) => ({ sequence, id: result.id }));
+    const reply = await request(() => ({ kind: 'collect', keys })).catch(() => undefined);
     reporting = undefined;
-    wake();
+    if (reply?.kind === 'next') void report(reply.page, 0);
+    else wake();
   }
 
   async function select(): Promise<void> {
     const reply = await request(() => ({ kind: 'next' })).catch(() => undefined);
     reportPending = false;
-    if (reply?.kind === 'next') await report(reply.result, reply.sequence, 0);
+    if (reply?.kind === 'next') await report(reply.page, 0);
     else wake();
   }
 
@@ -348,7 +358,7 @@ export async function openOutbox(path: string, options: Readonly<OutboxOptions>)
       fail(error) {
         failure = error;
         stop();
-        for (const batch of [...submitted, staged]) for (const request of batch) request.deferred.reject(error);
+        for (const batch of [...submitted, staged]) for (const item of batch) item.deferred.reject(error);
         submitted.length = 0;
         staged = [];
       },

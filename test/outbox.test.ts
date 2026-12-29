@@ -20,7 +20,7 @@ async function location(): Promise<string> {
 afterEach(async () => {
   for (const directory of directories.splice(0)) await rm(directory, { force: true, recursive: true });
 });
-const discard = { onResult() {} };
+const discard = { onResults() {} };
 const invalid = { code: 'ERR_MQTT_INVALID_ARGUMENT' };
 const full = { code: 'ERR_MQTT_CAPACITY' };
 const corrupt = { code: 'ERR_MQTT_SESSION_STORE' };
@@ -94,8 +94,8 @@ test('a result remains available until the callback fulfills and cannot be resub
   const hold = Promise.withResolvers<void>();
   const calls: OutboxResult[] = [];
   await using box = await openOutbox(await location(), {
-    async onResult(result) {
-      calls.push(result);
+    async onResults(results) {
+      calls.push(...results);
       await hold.promise;
     },
   });
@@ -105,7 +105,7 @@ test('a result remains available until the callback fulfills and cannot be resub
   const result = await box.lookup('a');
   expect(result).toEqual(calls[0]);
   expect(result).toMatchObject({ ...receipt, kind: 'expired', priorDeliveryPossible: false });
-  expect(box.stats()).toMatchObject({ bytes: 257, results: 1, reporting: { id: 'a', failures: 0 } });
+  expect(box.stats()).toMatchObject({ bytes: 257, results: 1, reporting: { ids: ['a'], failures: 0 } });
   const error: unknown = await box.add('readings', 'hello', options).catch((reason: unknown) => reason);
   expect(error).toBeInstanceOf(OutboxSettledError);
   expect(error).toMatchObject({ ...invalid, result, fatal: false });
@@ -124,7 +124,7 @@ test('a hung result handler can close its own file and a late return cannot affe
   const stopped = Promise.withResolvers<void>();
   const finish = Promise.withResolvers<void>();
   const first = await openOutbox(path, {
-    async onResult() {
+    async onResults() {
       await first.close();
       stopped.resolve();
       await finish.promise;
@@ -134,8 +134,8 @@ test('a hung result handler can close its own file and a late return cannot affe
   await stopped.promise;
   const calls: string[] = [];
   await using box = await openOutbox(path, {
-    onResult({ id }) {
-      calls.push(id);
+    onResults(results) {
+      for (const { id } of results) calls.push(id);
     },
   });
   await expect.poll(() => box.stats().results).toBe(0);
@@ -148,7 +148,7 @@ test('a hung result handler can close its own file and a late return cannot affe
 test('a rejection backs off while other calls work, and reopening retries immediately', async () => {
   const path = await location();
   const first = await openOutbox(path, {
-    onResult() {
+    onResults() {
       throw new Error('offline');
     },
   });
@@ -159,8 +159,8 @@ test('a rejection backs off while other calls work, and reopening retries immedi
   await first.close();
   const calls: string[] = [];
   await using box = await openOutbox(path, {
-    onResult({ id }) {
-      calls.push(id);
+    onResults(results) {
+      for (const { id } of results) calls.push(id);
     },
   });
   await expect.poll(() => box.stats().results).toBe(0);
@@ -244,15 +244,15 @@ test.each(['staged', 'before-1', 'after-1', 'effect', 'before-3', 'after-3'])(
     const expected = ['after-1', 'effect', 'before-3'].includes(cut);
     const calls: string[] = [];
     const box = await openOutbox(path, {
-      onResult({ id }) {
-        calls.push(id);
+      onResults(results) {
+        for (const { id } of results) calls.push(id);
       },
     });
     await expect.poll(() => box.stats().results).toBe(0);
-    expect(calls).toEqual(expected ? ['a'] : []);
+    expect(calls).toEqual(expected ? ['a', 'b'] : []);
     await box.close();
     const effect = await readFile(path + '.effects', 'utf8').catch(() => undefined);
-    expect(effect).toBe(['effect', 'before-3', 'after-3'].includes(cut) ? 'a' : undefined);
+    expect(effect).toBe(['effect', 'before-3', 'after-3'].includes(cut) ? 'a,b' : undefined);
     await using reopened = await openOutbox(path, discard);
     expect(reopened.stats().bytes).toBe(0);
   },
@@ -284,7 +284,7 @@ test('one stalled callback leaves expiry, lookup and insertion available and rel
   const path = await location();
   const hold = Promise.withResolvers<void>();
   const first = await openOutbox(path, {
-    async onResult() {
+    async onResults() {
       await hold.promise;
     },
   });
@@ -294,7 +294,7 @@ test('one stalled callback leaves expiry, lookup and insertion available and rel
     expect(first.stats().queued).toBe(1);
     expect(first.stats().bytes).toBeGreaterThan(16384);
     await expect.poll(async () => (await first.lookup('b'))?.kind, { interval: 10, timeout: 4000 }).toBe('expired');
-    expect(first.stats()).toMatchObject({ results: 2, bytes: 514, queued: 0, reporting: { id: 'a' } });
+    expect(first.stats()).toMatchObject({ results: 2, bytes: 514, queued: 0, reporting: { ids: ['a'] } });
     expect(await first.lookup('b')).toMatchObject({ expiresAt, kind: 'expired' });
   } finally {
     await first.close();
@@ -335,7 +335,7 @@ test('a large ID sequence survives collection and another open without being rou
   }
   const done = Promise.withResolvers<void>();
   const second = await openOutbox(path, {
-    onResult() {
+    onResults() {
       done.resolve();
     },
   });
@@ -353,7 +353,9 @@ test('the callback can look up its own result, try the same ID and retry without
   const repeated: unknown[] = [];
   const options = { messageExpiryInterval: 0, id: 'a' };
   await using box = await openOutbox(await location(), {
-    async onResult(result) {
+    async onResults(results) {
+      const [result] = results;
+      assert.ok(result);
       calls.push(result.id);
       repeated.push(await box.lookup(result.id));
       if (calls.length === 1) {
@@ -379,8 +381,8 @@ test.each(['before-2', 'after-2'])('reopening after %s of an expiry reports exac
   crash(path, cut);
   const seen: string[] = [];
   await using box = await openOutbox(path, {
-    onResult(result) {
-      seen.push(result.kind);
+    onResults(results) {
+      for (const result of results) seen.push(result.kind);
     },
   });
   await expect.poll(() => seen).toEqual(['expired']);
@@ -399,4 +401,43 @@ test('the offline preview cannot attach a sender or start a transport', async ()
   await expect(client.connect()).rejects.toThrow(/outbox dispatch/);
   expect(peer.connections).toHaveLength(0);
   expect(box.stats().sender).toBe('detached');
+});
+
+test('one commit can make more than two pages available and each fulfillment collects one complete page', async () => {
+  const ids = Array.from({ length: 130 }, (_, i) => String(i));
+  const pages: string[][] = [];
+  const outstanding: number[] = [];
+  await using box = await openOutbox(await location(), {
+    maxPendingAdds: ids.length,
+    onResults(results) {
+      pages.push(results.map((result) => result.id));
+      outstanding.push(box.stats().results);
+    },
+  });
+  await Promise.all(ids.map(async (id) => box.add('q', 'v', { id, messageExpiryInterval: 0 })));
+  await expect.poll(() => box.stats().results).toBe(0);
+  expect(pages).toEqual([ids.slice(0, 64), ids.slice(64, 128), ids.slice(128)]);
+  expect(outstanding).toEqual([130, 66, 2]);
+  expect(box.stats().bytes).toBe(0);
+});
+
+test('retry preserves every member of a rejected page even if the callback changed its copy and added another result', async () => {
+  const pages: string[][] = [];
+  await using box = await openOutbox(await location(), {
+    async onResults(results) {
+      pages.push(results.map((result) => result.id));
+      if (pages.length === 1) {
+        const [first] = results;
+        assert.ok(first);
+        Object.assign(first, { id: 'changed' });
+        await box.add('q', 'v', { id: 'later', messageExpiryInterval: 0 });
+        throw new Error('Try again');
+      }
+    },
+  });
+  await Promise.all(['a', 'b'].map(async (id) => box.add('q', 'v', { id, messageExpiryInterval: 0 })));
+  await expect.poll(() => box.stats().reporting?.failures).toBe(1);
+  expect(box.stats()).toMatchObject({ results: 3, reporting: { ids: ['a', 'b'] } });
+  await expect.poll(() => box.stats().results, { timeout: 4000 }).toBe(0);
+  expect(pages).toEqual([['a', 'b'], ['a', 'b'], ['later']]);
 });
