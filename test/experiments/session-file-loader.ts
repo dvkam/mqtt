@@ -9,6 +9,13 @@ registerHooks({
   },
 });
 
+// Another thread can take the signal. Keep this thread from reaching the next SQLite or wire action in the meantime.
+export function killWriter(): never {
+  process.kill(process.pid, 'SIGKILL');
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
+  throw new Error('The process survived SIGKILL');
+}
+
 // Stop inside SQLite's caller, before the worker can tell the client about the commit.
 if (!isMainThread) {
   const exec: unknown = Object.getOwnPropertyDescriptor(DatabaseSync.prototype, 'exec')?.value;
@@ -44,13 +51,12 @@ if (!isMainThread) {
           if (Atomics.wait(flags, 1, 0, 10000) === 'timed-out') throw new Error('Parent did not release COMMIT');
         }
       }
-      if (process.env['CUT'] === 'before-' + String(batch)) process.kill(process.pid, 'SIGKILL');
+      if (process.env['CUT'] === 'before-' + String(batch)) killWriter();
     }
     Reflect.apply(exec, this, [sql]);
     if (sql.endsWith('COMMIT') && this.prepare('PRAGMA fullfsync').get()?.['fullfsync'] !== 1)
       throw new Error('Missing fullfsync on the committing connection');
-    if (sql === 'COMMIT' && (process.env['CUT'] === 'after-' + String(batch) || process.env['CUT'] === 'busy'))
-      process.kill(process.pid, 'SIGKILL');
+    if (sql === 'COMMIT' && (process.env['CUT'] === 'after-' + String(batch) || process.env['CUT'] === 'busy')) killWriter();
     if (sql === 'COMMIT' && (process.env['CUT'] === 'full' || process.env['CUT'] === 'publish-full'))
       Reflect.apply(exec, this, ['PRAGMA max_page_count=12']);
   };

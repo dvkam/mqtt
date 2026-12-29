@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import { fork, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { openSessionFile } from '../src/sessionFileEntry.js';
+import { bindSessionState, createSessionState, registerSessionBinding } from '../src/sessionState.js';
 import { encodePacket } from '../src/codec.js';
 import { createReconnectingClient } from '../src/reconnect.js';
 import type { ByteClientOptions } from '../src/transportCore.js';
@@ -183,6 +184,13 @@ for (const edge of ['before', 'after']) {
       const path = await location();
       writeUntil(path, edge + '-' + String(batch));
       const committed = edge === 'before' ? batch - 1 : batch;
+      {
+        using db = new DatabaseSync(path, { readOnly: true });
+        expect(db.prepare('SELECT id FROM delivered').all()).toEqual(committed < 5 ? [] : [{ id: committed === 5 ? 42 : 43 }]);
+        expect(db.prepare('SELECT id, packet IS NULL AS acknowledged FROM outgoing').all()).toEqual(
+          committed >= 3 && committed < 7 ? [{ id: 7, acknowledged: Number(committed >= 4) }] : [],
+        );
+      }
       const store = await open(path);
       expect(store.firstConnectPending).toBe(committed === 1 ? 'client' : undefined);
       expect(store.binding.holdsSession()).toBe(committed >= 2);
@@ -755,4 +763,154 @@ test('after a restart the client renews its subscriptions and sends earlier deli
   } finally {
     await client.disconnect();
   }
+});
+
+test.each(['memory', 'file'])('a refused Clean Start keeps subscription handlers in %s', async (kind) => {
+  await using file = kind === 'file' ? await openSessionFile(await location()) : undefined;
+  const options = { ...settings, cleanStart: false, sessionState: file ?? createSessionState() };
+  const peer = exchangeBroker({
+    connack: (attempt) => (attempt === 2 ? { reasonCode: 0x88 } : { sessionPresent: attempt === 3 }),
+  });
+  const calls: string[] = [];
+  const first = await createTransportClient(peer.transport, options).connect();
+  try {
+    await first.subscribe('plant/#', {
+      onMessage() {
+        calls.push('filter');
+      },
+    });
+  } finally {
+    await first.disconnect();
+  }
+  await expect(createTransportClient(peer.transport, { ...options, cleanStart: true }).connect()).rejects.toMatchObject({
+    code: 'ERR_MQTT_REFUSED',
+    reasonCode: 0x88,
+  });
+  const resumed = await createTransportClient(peer.transport, {
+    ...options,
+    onMessage() {
+      calls.push('fallback');
+    },
+  }).connect();
+  try {
+    peer
+      .connection(2)
+      .deliverBytes([
+        ...encodePacket({ cmd: 'publish', topic: 'plant/a', payload: new Uint8Array(), subscriptionIdentifiers: [1] }),
+      ]);
+    expect(calls).toEqual(['filter']);
+  } finally {
+    await resumed.disconnect();
+  }
+});
+
+test('a reconnecting client cannot take a file from an open connection', async () => {
+  await using file = await openSessionFile(await location());
+  const peer = exchangeBroker();
+  const options = { ...settings, sessionState: file };
+  const session = await createTransportClient(peer.transport, options).connect();
+  try {
+    expect(() =>
+      createReconnectingClient((attempt: FileOptions) => createTransportClient(peer.transport, attempt), options, { resume: true }),
+    ).toThrow(/already has a client/);
+    await session.ping();
+  } finally {
+    await session.disconnect();
+  }
+});
+
+test('a file rejects an empty Client Identifier before the transport opens even with Clean Start', async () => {
+  await using file = await openSessionFile(await location());
+  const peer = exchangeBroker();
+  await expect(
+    createTransportClient(peer.transport, {
+      ...settings,
+      clientId: '',
+      cleanStart: true,
+      sessionState: file,
+    }).connect(),
+  ).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+  expect(peer.connections).toHaveLength(0);
+});
+
+test.each(['timeout', 'abort', 'failure'])('the client ends the wait for the commit before CONNECT on %s', async (outcome) => {
+  vi.useFakeTimers();
+  try {
+    const memory = bindSessionState();
+    const commit = Promise.withResolvers<void>();
+    const started = Promise.withResolvers<void>();
+    registerSessionBinding({
+      ...memory,
+      claim(clientId, cleanStart) {
+        const lease = memory.claim(clientId, cleanStart);
+        if (lease instanceof MqttError) return lease;
+        return {
+          ...lease,
+          async beforeConnect() {
+            started.resolve();
+            await commit.promise;
+          },
+        };
+      },
+    });
+    const peer = exchangeBroker();
+    const controller = new AbortController();
+    const errors: unknown[] = [];
+    const connecting = createTransportClient(peer.transport, {
+      ...settings,
+      sessionState: memory.state,
+      signal: controller.signal,
+      connectTimeoutMs: 100,
+    })
+      .connect()
+      .catch((error: unknown) => {
+        errors.push(error);
+      });
+    await started.promise;
+    await vi.advanceTimersByTimeAsync(99);
+    expect(errors).toEqual([]);
+    if (outcome === 'abort') controller.abort();
+    if (outcome === 'failure') commit.reject(new MqttError('ERR_MQTT_SESSION_STORE', 'commit failed'));
+    await vi.advanceTimersByTimeAsync(outcome === 'timeout' ? 1 : 0);
+    const expected =
+      outcome === 'abort'
+        ? { name: 'AbortError' }
+        : { code: outcome === 'timeout' ? 'ERR_MQTT_TIMEOUT' : 'ERR_MQTT_SESSION_STORE' };
+    expect(errors).toMatchObject([expected]);
+    expect(vi.getTimerCount()).toBe(0);
+    commit.resolve();
+    await connecting;
+    expect(peer.connection(0).packets).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test('Clean Start until the file holds a session recovers from a lost first CONNACK', async () => {
+  const path = await location();
+  writeUntil(path, 'reset');
+  await using file = await openSessionFile(path);
+  expect(file.firstConnectPending).toBe('client');
+  expect(file.clientId).toBeUndefined();
+  const peer = exchangeBroker({ connack: (attempt) => ({ sessionPresent: attempt > 1 }) });
+  const client = createReconnectingClient(
+    (options: FileOptions) => createTransportClient(peer.transport, options),
+    { ...settings, sessionState: file, cleanStart: file.clientId === undefined },
+    { resume: true, initialDelayMs: 1 },
+  );
+  try {
+    await client.session();
+    expect(peer.connection(0).packets[0]).toMatchObject({ cmd: 'connect', cleanStart: true });
+    expect(file.clientId).toBe('client');
+    peer.connection(0).end();
+    await expect.poll(() => peer.connections.length).toBe(2);
+    expect((await client.session()).connection.sessionPresent).toBe(true);
+    expect(peer.connection(1).packets[0]).toMatchObject({ cmd: 'connect', cleanStart: false });
+  } finally {
+    await client.disconnect();
+  }
+  await file.close();
+  await using next = await openSessionFile(path);
+  expect(next.clientId).toBe('client');
+  expect(next.firstConnectPending).toBeUndefined();
 });

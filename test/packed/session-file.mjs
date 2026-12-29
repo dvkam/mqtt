@@ -49,7 +49,12 @@ if (directory !== undefined && route !== undefined) {
         /** @param {Readonly<Uint8Array<Readonly<ArrayBuffer>>>} bytes */
         async write(bytes) {
           // Stop before PUBLISH or PUBREL on send, before PUBACK or PUBREC on receive.
-          if ((bytes[0] ?? 0) >>> 4 === cut) process.kill(process.pid, 'SIGKILL');
+          if ((bytes[0] ?? 0) >>> 4 === cut) {
+            process.kill(process.pid, 'SIGKILL');
+            // Another thread may take the signal. Never fall through to socket.write.
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
+            throw new Error('The process survived SIGKILL');
+          }
           if (!socket.write(bytes)) await once(socket, 'drain');
         },
         async close() {

@@ -8,6 +8,7 @@ import type { ByteClientOptions } from '../../src/transportCore.js';
 import { createReconnectingClient } from '../../src/reconnect.js';
 import { createTransportClient } from '../../src/portableClient.js';
 import { exchangeBroker } from './exchange-broker.js';
+import { killWriter } from './session-file-loader.js';
 import { connectionInfo } from './durable-session.js';
 
 const path = process.argv[2];
@@ -16,7 +17,7 @@ if (path === undefined) throw new Error('Missing path');
 if (process.env['CUT'] === 'shared') {
   using db = new DatabaseSync(path);
   db.exec('PRAGMA locking_mode=NORMAL; UPDATE session SET pending=1');
-  process.kill(process.pid, 'SIGKILL');
+  killWriter();
 }
 const timeout = process.env['CUT'] === 'timeout';
 const barrier = new Int32Array(new SharedArrayBuffer(8));
@@ -50,10 +51,7 @@ try {
   } else if (process.env['CUT'] === 'connect' || process.env['CUT'] === 'reset') {
     // The broker reads CONNECT in the write call. Die before it can return a CONNACK or the client can release the lease.
     const peer = exchangeBroker({
-      connack() {
-        process.kill(process.pid, 'SIGKILL');
-        throw new Error('The process survived SIGKILL');
-      },
+      connack: killWriter,
     });
     await createTransportClient(peer.transport, {
       clientId: 'client',
@@ -93,12 +91,14 @@ try {
         7,
       );
       await lease.commit?.();
-      if (process.env['CUT'] === 'ack') process.kill(process.pid, 'SIGKILL');
+      if (process.env['CUT'] === 'ack') killWriter();
       lease.received(7, 0, false);
       await lease.commit?.();
       lease.inbound.delivered(42, lease.inbound.begin(42));
       await lease.commit?.();
+      // Without a second identifier, losing commit 5 and completing commit 6 would both leave an empty table.
       lease.inbound.release(42);
+      lease.inbound.delivered(43, lease.inbound.begin(43));
       await lease.commit?.();
       lease.completed(7, 0, false);
       await lease.commit?.();

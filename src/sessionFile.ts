@@ -166,8 +166,6 @@ function bind(
         setCleanStartPending(pending) {
           if (current !== lease) return;
           prepared = false;
-          // The broker can still use the previous process's Subscription Identifiers and subscriptions without one.
-          lease.routes.adopt();
           lease.setCleanStartPending(pending);
           if (memory.holdsSession()) note({ kind: 'pending', pending: pending || memory.requiresCleanStart() });
         },
