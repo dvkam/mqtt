@@ -1,5 +1,4 @@
 import { notifyObserver } from './diagnostics.js';
-import type { WillOptions } from './will.js';
 import { checkConnectionSignal } from './util/signal.js';
 import { validateTopic } from './util/validateTopic.js';
 import { MqttError, transportFailure, type MqttErrorCode } from './mqttError.js';
@@ -50,13 +49,19 @@ export interface Reconnectable {
 }
 
 /**
- * Options whose literals TypeScript would widen without a type here, such as `qos: 1` to `number`. An inline `will` or
- * `tls` then compiles as it does in a call of the factory.
+ * Keeps the literals of an inline `will` and `tls`, which TypeScript would otherwise widen, such as `qos: 1` to
+ * `number`. The union with `object` leaves every other option to the factory, which decides what it accepts.
  */
-interface InlineOptions {
-  will?: Readonly<WillOptions>;
-  tls?: { readonly minVersion?: TlsVersion; readonly maxVersion?: TlsVersion };
-}
+type InlineOptions =
+  | {
+      will?: {
+        readonly qos?: 0 | 1 | 2;
+        readonly payloadFormatIndicator?: 0 | 1;
+        readonly userProperties?: readonly (readonly [string, string])[];
+      };
+      tls?: { readonly minVersion?: TlsVersion; readonly maxVersion?: TlsVersion };
+    }
+  | object;
 type TlsVersion = 'TLSv1' | 'TLSv1.1' | 'TLSv1.2' | 'TLSv1.3';
 
 /**

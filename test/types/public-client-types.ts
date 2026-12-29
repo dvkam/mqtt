@@ -209,6 +209,24 @@ export const reconnectingWebSocketWithWill = createReconnectingClient(createWebS
   tls: { maxVersion: 'TLSv1.3' },
   will: { topic: 'status', payload: 'offline', qos: 2 },
 });
+// The factory alone decides about every other option.
+export const reconnectingWithCertificate = createReconnectingClient(createTcpClient, {
+  host: 'localhost',
+  clientId: 'reconnecting',
+  tls: { ca: ['certificate'], ALPNProtocols: ['mqtt'] },
+});
+export const reconnectingWebSocketWithName = createReconnectingClient(createWebSocketClient, {
+  url: 'wss://localhost:8080',
+  clientId: 'reconnecting',
+  tls: { servername: 'broker.example' },
+});
+export const reconnectingWithOwnFactory = createReconnectingClient(
+  (options) => {
+    if (options.will !== undefined) options.will.retain = false;
+    return createTcpClient({ clientId: options.clientId, host: options.tls ? 'secure' : 'plain' });
+  },
+  { clientId: 'reconnecting', tls: true, will: { topic: 'status', payload: 'offline', retain: true } },
+);
 const invalidWill = { topic: 'status', payload: 'offline', qos: 3 } as const;
 // @ts-expect-error A Will has QoS 0, 1 or 2.
 createReconnectingClient(createTcpClient, { host: 'localhost', clientId: 'reconnecting', will: invalidWill });
