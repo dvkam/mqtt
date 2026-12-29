@@ -1,0 +1,193 @@
+import { closeSync, existsSync, linkSync, mkdtempSync, openSync, rmSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type { ReadonlyDeep } from './util/bytes.js';
+import { DatabaseSync, type SQLOutputValue } from 'node:sqlite';
+import { parentPort, workerData } from 'node:worker_threads';
+import { crc32 } from 'node:zlib';
+
+export type Change =
+  | { kind: 'clear' }
+  | { kind: 'publish'; id: number; topic: string; packet: ArrayBuffer }
+  | { kind: 'release' | 'remove' | 'delivered' | 'complete'; id: number };
+
+export interface Batch {
+  readonly client: string | null;
+  readonly first: string | null;
+  readonly qos: 0 | 1 | 2;
+  readonly pending: boolean;
+  readonly changes: readonly Change[];
+}
+
+export interface Snapshot {
+  readonly created: boolean;
+  readonly client: string | null;
+  readonly first: string | null;
+  readonly qos: 0 | 1 | 2;
+  readonly pending: boolean;
+  readonly exchanges: readonly { id: number; topic: string; packet: Uint8Array | null }[];
+  readonly delivered: readonly number[];
+}
+
+export type Reply = Snapshot | 'committed' | { error: Error; busy: boolean };
+
+// "MQTT". Check both the owner and the layout before doing any work on an existing database.
+const application = 0x4d515454;
+const schema = [
+  'CREATE TABLE session (slot INTEGER PRIMARY KEY CHECK(slot=1), client TEXT, first TEXT CHECK(client IS NULL OR first IS NULL), qos INTEGER NOT NULL CHECK(qos BETWEEN 0 AND 2), pending INTEGER NOT NULL CHECK(pending IN (0,1))) STRICT',
+  'CREATE TABLE outgoing (sequence INTEGER PRIMARY KEY, id INTEGER UNIQUE NOT NULL CHECK(id BETWEEN 1 AND 65535), topic TEXT NOT NULL, packet BLOB, checksum INTEGER NOT NULL) STRICT',
+  'CREATE TABLE delivered (id INTEGER PRIMARY KEY CHECK(id BETWEEN 1 AND 65535)) STRICT',
+];
+
+class InvalidFile extends Error {}
+
+function create(path: string): boolean {
+  // SQLite can replay an orphaned WAL into a new database with the same page layout.
+  const orphan = existsSync(path + '-wal') || existsSync(path + '-journal') || existsSync(path + '-shm');
+  if (existsSync(path)) return false;
+  if (orphan) throw new InvalidFile('Missing MQTT database beside SQLite recovery files');
+  // Make the schema visible in one step. Opening an empty file here could lock out its creator.
+  const directory = mkdtempSync(join(dirname(path), '.mqtt-'));
+  try {
+    const temporary = join(directory, 'session');
+    closeSync(openSync(temporary, 'wx', 0o600));
+    {
+      using db = new DatabaseSync(temporary);
+      db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+        BEGIN EXCLUSIVE; PRAGMA application_id=${String(application)}; PRAGMA user_version=1;
+        ${schema.join(';')}; INSERT INTO session VALUES(1,NULL,NULL,0,0); COMMIT`);
+    }
+    try {
+      linkSync(temporary, path);
+      return true;
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'EEXIST') return false;
+      throw error;
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+type Row = ReadonlyDeep<Record<string, SQLOutputValue>>;
+function open(path: string, send: (snapshot: ReadonlyDeep<Snapshot>) => void) {
+  const created = create(path);
+  const db = new DatabaseSync(path, { timeout: 0 });
+  try {
+    // Set EXCLUSIVE before the first WAL access. The same connection keeps the lock across commits.
+    db.exec('PRAGMA trusted_schema=OFF; PRAGMA locking_mode=EXCLUSIVE; PRAGMA synchronous=FULL');
+    if (
+      db.prepare('PRAGMA application_id').get()?.['application_id'] !== application ||
+      db.prepare('PRAGMA user_version').get()?.['user_version'] !== 1
+    )
+      throw new InvalidFile('Unknown MQTT session file or version');
+    const tables = db.prepare('SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY rowid').all();
+    if (
+      tables.length !== schema.length ||
+      schema.some((sql, i) => tables[i]?.['sql'] !== sql) ||
+      db.prepare('PRAGMA quick_check').get()?.['quick_check'] !== 'ok'
+    )
+      throw new InvalidFile('Invalid MQTT session database');
+    if (db.prepare('PRAGMA journal_mode').get()?.['journal_mode'] !== 'wal')
+      throw new InvalidFile('MQTT session file requires WAL');
+    db.exec('BEGIN EXCLUSIVE');
+    const { client, first, qos, pending } = db.prepare('SELECT client,first,qos,pending FROM session WHERE slot=1').get() ?? {};
+    if (
+      (client !== null && typeof client !== 'string') ||
+      (first !== null && typeof first !== 'string') ||
+      (qos !== 0 && qos !== 1 && qos !== 2) ||
+      (pending !== 0 && pending !== 1)
+    )
+      throw new InvalidFile('Invalid MQTT session header');
+    const exchanges = db
+      .prepare('SELECT id,topic,packet,checksum FROM outgoing ORDER BY sequence')
+      .all()
+      .map(({ id, topic, packet, checksum }: Row) => {
+        if (
+          typeof id !== 'number' ||
+          typeof topic !== 'string' ||
+          (packet !== null && !(packet instanceof Uint8Array)) ||
+          crc32(packet ?? topic, id) !== checksum
+        )
+          throw new InvalidFile('Invalid stored MQTT publication');
+        return { id, topic, packet };
+      });
+    const delivered = db
+      .prepare('SELECT id FROM delivered')
+      .all()
+      .map(({ id }: Row) => {
+        if (typeof id !== 'number') throw new InvalidFile('Invalid inbound Packet Identifier');
+        return id;
+      });
+    if (client === null && (exchanges.length || delivered.length || qos || pending))
+      throw new InvalidFile('Missing MQTT session owner');
+    db.exec('END');
+    const update = db.prepare('UPDATE session SET client=?, first=?, qos=?, pending=? WHERE slot=1');
+    const insert = db.prepare('INSERT INTO outgoing(id,topic,packet,checksum) VALUES(?,?,?,?)');
+    const remove = db.prepare('DELETE FROM outgoing WHERE id=? RETURNING topic');
+    const deliver = db.prepare('INSERT INTO delivered VALUES(?)');
+    const complete = db.prepare('DELETE FROM delivered WHERE id=?');
+    send({ created, client, first, qos, pending: pending === 1, exchanges, delivered });
+    return {
+      close() {
+        db.close();
+      },
+      commit({ client: owner, first: attempt, qos: level, pending: clean, changes }: ReadonlyDeep<Batch>) {
+        db.exec('BEGIN EXCLUSIVE');
+        update.run(owner, attempt, level, Number(clean));
+        for (const change of changes) {
+          if (change.kind === 'clear') {
+            db.exec('DELETE FROM outgoing; DELETE FROM delivered');
+            continue;
+          }
+          const { id, kind } = change;
+          if (kind === 'publish') {
+            const packet = new Uint8Array(change.packet);
+            insert.run(id, change.topic, packet, crc32(packet, id));
+          } else if (kind === 'delivered') deliver.run(id);
+          else if (kind === 'complete') complete.run(id);
+          else {
+            const topic = remove.get(id)?.['topic'];
+            // Reinsertion puts PUBREL in PUBREC order, independent of the order of the PUBLISH packets.
+            if (kind === 'release' && typeof topic === 'string') insert.run(id, topic, null, crc32(topic, id));
+          }
+        }
+        db.exec('COMMIT');
+      },
+    };
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+const port = parentPort;
+const path: unknown = workerData;
+if (!port || typeof path !== 'string') throw new InvalidFile('Missing MQTT session file worker arguments');
+let store: ReturnType<typeof open> | undefined;
+function failed(reason: unknown): void {
+  const error = reason instanceof Error ? reason : new InvalidFile('Session file operation failed', { cause: reason });
+  const busy = store === undefined && 'errcode' in error && typeof error.errcode === 'number' && (error.errcode & 255) === 5;
+  port?.postMessage({ error, busy } satisfies Reply);
+  port?.close();
+  store?.close();
+}
+try {
+  store = open(path, (snapshot) => {
+    port.postMessage(snapshot);
+  });
+  port.on('message', (batch: ReadonlyDeep<Batch> | null) => {
+    if (batch === null) {
+      store?.close();
+      port.close();
+      return;
+    }
+    try {
+      store?.commit(batch);
+      port.postMessage('committed' satisfies Reply);
+    } catch (error) {
+      failed(error);
+    }
+  });
+} catch (error) {
+  failed(error);
+}
