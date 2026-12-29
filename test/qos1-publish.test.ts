@@ -532,6 +532,58 @@ test('holds actual-send bytes through terminal cleanup and removes the cancellat
   }
 });
 
+test('retirement after PUBACK returns the write budget and ends the deadline only once', async () => {
+  const end = vi.fn<() => void>();
+  const releaseBudget = vi.fn<() => void>();
+  const other = vi.fn<() => Promise<number>>();
+  const outbound = new OutboundQosOne<string>(
+    1,
+    new PacketIdentifiers(),
+    other,
+    other,
+    () => false,
+    undefined,
+    () => ({ sent: Promise.resolve(), end }),
+  );
+  const pending = outbound.enqueue('a', releaseBudget);
+  await setImmediate();
+  expect(end).not.toHaveBeenCalled();
+  expect(releaseBudget).not.toHaveBeenCalled();
+  expect(outbound.accept(1, 0, {})).toBe('sent');
+  expect(outbound.accept(1, 0, {})).toBeUndefined();
+  const reason = new Error('connection lost');
+  expect(outbound.retire(reason, (_publication, _id, acknowledged) => acknowledged)).toEqual([true]);
+  await expect(pending).rejects.toBe(reason);
+  await setImmediate();
+  expect(end).toHaveBeenCalledTimes(1);
+  expect(releaseBudget).toHaveBeenCalledTimes(1);
+  expect(other).not.toHaveBeenCalled();
+});
+
+test('a PUBACK releases the next write outside the packet callback even when it answers synchronously', async () => {
+  const broker = await peer({ receiveMaximum: 1 });
+  const original = broker.transport.send.bind(broker.transport);
+  broker.transport.send = async (packet: ReadonlyDeep<ClientPacket>) => {
+    const sent = original(packet);
+    if (packet.cmd === 'publish' && packet.qos === 1 && packet.topic === 'second')
+      broker.receive({ cmd: 'puback', messageId: packet.messageId, reasonCode: 16 });
+    await sent;
+  };
+  const first = broker.client.publish('first', 'x', qosOne);
+  const second = broker.client.publish('second', 'y', qosOne);
+  const outcomes = Promise.allSettled([first, second]);
+  try {
+    await setImmediate();
+    broker.receive({ cmd: 'puback', messageId: 1, reasonCode: 0 });
+    expect(broker.published()).toHaveLength(1);
+    await expect(first).resolves.toEqual({ reasonCode: 0 });
+    await expect(second).resolves.toEqual({ reasonCode: 16 });
+  } finally {
+    broker.retire(new Error('fixture ended'));
+    await outcomes;
+  }
+});
+
 test('allocates before synchronous acknowledgments and keeps reentrant dispatch in FIFO order', async () => {
   const broker = await peer({ receiveMaximum: 2 });
   const original = broker.transport.send.bind(broker.transport);

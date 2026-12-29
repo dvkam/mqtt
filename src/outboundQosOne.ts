@@ -49,6 +49,8 @@ interface Exchange<Item> {
 
 const noneInFlight: readonly never[] = [];
 
+type Write<Item> = (outgoing: Item, messageId: number) => { sent: Promise<void>; end: () => void };
+
 type Transmit<Item> = (outgoing: Item, messageId: number, acknowledgment: Readonly<Promise<number>>) => Promise<number>;
 
 /**
@@ -104,6 +106,7 @@ export class OutboundQosOne<Item> {
   private savedQuota?: number;
 
   private readonly identifiers: Pick<PacketIdentifiers, 'reserve'>;
+  private readonly write: Write<Item> | undefined;
   private readonly transmit: Transmit<Item>;
   private readonly dispatched: ((outgoing: Item, messageId: number) => void) | undefined;
   private readonly release: Release;
@@ -116,7 +119,8 @@ export class OutboundQosOne<Item> {
   /**
    * `twoPhase` says whether a publication is QoS 2, whose exchange continues with `release` after an accepting PUBREC.
    * `dispatched` learns the Packet Identifier of each new exchange before `transmit` writes it. When it throws, the
-   * publication rejects with that error and its identifier returns.
+   * publication rejects with that error and its identifier returns. For a new QoS 1 publication without a durable
+   * commit, `write` leaves the wait for the PUBACK to this queue.
    */
   constructor(
     quota: number,
@@ -125,6 +129,7 @@ export class OutboundQosOne<Item> {
     release: Release,
     twoPhase: (outgoing: Item) => boolean,
     dispatched?: (outgoing: Item, messageId: number) => void,
+    write?: Write<Item>,
   ) {
     this.quota = quota;
     this.identifiers = identifiers;
@@ -133,6 +138,7 @@ export class OutboundQosOne<Item> {
     this.release = release;
     this.twoPhase = twoPhase;
     this.dispatched = dispatched;
+    this.write = write;
   }
 
   // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every QoS 1 and QoS 2 publish. docs/measurements.md#fewer-objects-per-publish records the cost.
@@ -417,7 +423,54 @@ export class OutboundQosOne<Item> {
       return;
     }
     if (this.twoPhase(publication.outgoing)) this.startTwoPhase(publication, identifier, false, false);
-    else this.start(publication, identifier, false);
+    else if (this.write === undefined) this.start(publication, identifier, false);
+    else this.writeOne(publication, identifier, this.write);
+  }
+
+  private writeOne(publication: Publication<Item>, identifier: IdentifierLease, write: Write<Item>): void {
+    const { messageId } = identifier;
+    let written = false;
+    let retired = false;
+    let end = ignore;
+    const settle = () => {
+      end();
+      const code = exchange.acknowledgmentCode;
+      if (!retired && code !== undefined) this.report(exchange, code);
+      this.finish(exchange);
+    };
+    // Finish outside the packet callback. The next publication might get a synchronous reply from its transport.
+    const answered = () => {
+      if (written) queueMicrotask(settle);
+    };
+    const exchange: Exchange<Item> = {
+      publication,
+      identifier,
+      resent: false,
+      acknowledge: answered,
+      rejectAck: () => {
+        retired = true;
+        if (exchange.acknowledgmentCode === undefined) answered();
+      },
+      acknowledgmentCode: undefined,
+      details: undefined,
+    };
+    this.active.set(messageId, exchange);
+    const failed = (reason: unknown) => {
+      end();
+      publication.reject(reason);
+      this.finish(exchange);
+    };
+    try {
+      const pending = write(publication.outgoing, messageId);
+      end = pending.end;
+      void pending.sent.then(() => {
+        written = true;
+        // A terminal session already rejected the caller and removed the exchange. Its bytes stay until this write.
+        if (retired || exchange.acknowledgmentCode !== undefined) settle();
+      }, failed);
+    } catch (reason) {
+      failed(reason);
+    }
   }
 
   private start(publication: Publication<Item>, identifier: IdentifierLease, resent: boolean): void {
