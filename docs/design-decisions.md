@@ -113,6 +113,24 @@ The package has no command line tool. MQTT.js ships one in the library, and its 
 
 What follows: the packed checks install the tarball and compare its files, entries, declarations and bundle sizes with this contract. The package name stays with [#24](https://github.com/dvkam/mqtt/issues/24).
 
+## One protocol version and one calling style
+
+Written on 29 December 2026 for [#19](https://github.com/dvkam/mqtt/issues/19). The owner wanted the open question of compatibility settled before 1.0. The author of this file chose the options below. The owner can still change them, because each one can be added after 1.0 without breaking an application.
+
+Which parts of the reach of MQTT.js does 1.0 have to match?
+
+| Candidate | Decision | Reason |
+| --- | --- | --- |
+| MQTT 3.1.1 | Later, if applications ask for it | The options, results and errors of this client carry MQTT 5 properties and reason codes, which 3.1.1 does not have. An entry of its own would keep both types honest. MQTT.js 5.18.1 speaks both versions with one set of types. |
+| Callbacks | No | Every asynchronous operation returns a promise. A second style would need overloads and tests of its own for each of them. |
+| Command line tool | No | [The package layout](#one-package-with-an-entry-for-each-platform) explains why. |
+| Bun and Deno | Tested, not promised | The packed programs run there without a change to the public API, and testing one fixed version of each takes about 20 seconds. [The Deno team ends its development](https://deno.com/blog/cloudflare) in October 2027, so Deno gets no further work. MQTT.js does not mention either runtime in its README or its `package.json`. |
+| Browser worker | Supported | `mqtt/browser` needs only `WebSocket` and timers, which a worker has. |
+| Mini programs | No | MQTT.js supports WeChat and Alipay. We have no device or account to test them. The byte transport lets an application supply that socket. |
+| Other transports | Through the byte transport | [A packed program](../test/packed/custom-transport.mjs) runs a session over an application's own stream. |
+
+What follows: CI runs [the packed programs](../test/packed/runtimes.sh) in one version of Bun and one of Deno. The table in [Supported platforms](support.md) says what is promised.
+
 ## Wait for capacity on the publish call
 
 Written on 28 December 2026 for [#154](https://github.com/dvkam/mqtt/issues/154). These options were not put to the owner. The pull request author chose the API below. The owner has not accepted it yet.

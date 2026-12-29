@@ -6,12 +6,41 @@ The last column says what CI checks. Other versions may work, but nobody checks 
 | --- | --- | --- |
 | Protocol | MQTT 5 | Both brokers below and scripted peers. MQTT 3.1.1 is not supported. |
 | Node | 24.24.0 or later in the 24.x line, 26.13.0 or later in the 26.x line | The test suite on both minimums, on Ubuntu. Windows and the installed package run on 26.13.0. |
+| Bun | Not promised | Bun 1.5.0 runs [the packed programs](../test/packed/runtimes.sh) on Ubuntu for each pull request. |
+| Deno | Not promised | Deno 2.9.10 runs the same programs. The Deno team [ends its development](#bun-and-deno) of the runtime in October 2027. |
 | Operating system | Ubuntu 26.04 and Windows | The test suite on both. The installed package on Ubuntu. |
 | Browser | Chrome 136, Firefox 138 and Safari 26, or later | Chromium, Firefox and WebKit from Playwright, weekly, in a manual run, and for a pull request that changes the source, the packed checks or the build setup. The minimums come from [the language features](toolchain-baseline.md) and are not tested. |
 | Broker | Any MQTT 5 broker | Eclipse Mosquitto 2.0.22 and EMQX 6.1.1. [Packed broker checks](packed-broker.md) |
 | TypeScript | 7.0.2 or later | 7.0.2 and 7.1.2 |
 | Bundler | Any that reads `exports` in `package.json` | Vite 8 for browsers and for server-side rendering |
 | Module format | ES modules | A static import, and `import('mqtt')` from CommonJS code. `require('mqtt')` fails. |
+
+## Bun and Deno
+
+The package has no code for these two runtimes. They work because they offer the Node modules that it uses. The programs cover TCP, reconnecting, resuming a session, QoS 2, requests, the Will, and the [session file](session-file.md) and the [outbox](outbox.md) after a SIGKILL. A failure there blocks a merge, as it does in Node. "Not promised" means that a new version of Bun or Deno can break the client, and that only the version above is tested.
+
+The Deno team joined Cloudflare on 9 October 2026. It promised [one more year of fixes](https://deno.com/blog/cloudflare) and then ends its development of the runtime. Choose Node or Bun for a new project. We remove the Deno test when keeping it costs work.
+
+Deno asks for permissions. `--allow-net` is enough for `createTcpClient`. `mqtt/ws` also needs `--allow-env=WS_NO_BUFFER_UTIL`, because the `ws` package reads that environment variable. A session file and an outbox need `--allow-all`, which turns the [sandbox of Deno](https://docs.deno.com/runtime/fundamentals/security/) off. With read and write permissions alone, Deno 2.9.10 does not accept the file address with which the client keeps SQLite from creating an empty database.
+
+## Workers
+
+- **In a browser**, `mqtt/browser` works in a dedicated worker as it does in a page. CI runs the same session in both in Chromium. A page that is suspended also suspends its workers, so the notes on the [page lifecycle](page-lifecycle.md) still apply. `watchPageLifecycle` does nothing in a worker, which has no `window` and no `document`. Listen for `visibilitychange`, `pageshow` and `resume` in the page and post a message to the worker when the page returns. The worker then calls `ping()` on a connected session, or `retryNow()` on a client that waits for its next attempt.
+- **In Node**, a client works in a `worker_threads` worker. `openSessionFile` and `openOutbox` start a worker of their own, so SQLite does not block the thread that calls them.
+
+## Left out
+
+| Feature | What to use |
+| --- | --- |
+| MQTT 3.1.1 | [MQTT.js](https://github.com/mqttjs/MQTT.js). A client for 3.1.1 could come later as an entry of its own without breaking this one. |
+| Callbacks in place of promises | `util.callbackify` in Node. |
+| Command line tool | `mosquitto_pub` and `mosquitto_sub`, or the tool of MQTT.js. |
+| WeChat and Alipay mini programs | [A byte transport](public-types.md#custom-transport-contract) over the socket of the platform. Nobody has tested one. |
+| Unix sockets, QUIC and other transports | A byte transport too. [Adapt a Node stream](recipes/using-custom-transports.md) |
+
+[The decision](design-decisions.md#one-protocol-version-and-one-calling-style) has the reasons.
+
+## Versions
 
 The package follows semantic versioning. While the version starts with 0, a minor release can change the public API or raise a minimum in this table. [The changelog](../CHANGELOG.md) says so.
 

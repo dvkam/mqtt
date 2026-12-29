@@ -234,35 +234,39 @@ let store: ReturnType<typeof open> | undefined;
 function failed(reason: unknown): void {
   const error = reason instanceof Error ? reason : new InvalidFile('Session file operation failed', { cause: reason });
   port?.postMessage({ error, busy: store === undefined && busy(error) } satisfies Reply);
-  port?.close();
+  end();
+}
+// Without its listener the port no longer keeps the worker alive. Deno has no close() on this port.
+function end(): void {
+  port?.off('message', receive);
   store?.close();
+}
+function receive(batch: ReadonlyDeep<Batch | BoxBatch> | null): void {
+  if (batch === null) {
+    end();
+    return;
+  }
+  try {
+    if ('outbox' in batch) {
+      if (!store?.box) throw new InvalidFile('Missing outbox');
+      const reply = store.box.apply(batch);
+      const transfers: ArrayBuffer[] = [];
+      for (const result of reply.outbox)
+        if (result.kind === 'pick')
+          for (const item of result.entries) if (item.packet.buffer instanceof ArrayBuffer) transfers.push(item.packet.buffer);
+      port?.postMessage(reply, transfers);
+      return;
+    }
+    port?.postMessage(store?.commit(batch) ?? 'committed');
+  } catch (error) {
+    failed(error);
+  }
 }
 try {
   store = await acquire(path, (snapshot) => {
     port.postMessage(snapshot);
   });
-  port.on('message', (batch: ReadonlyDeep<Batch | BoxBatch> | null) => {
-    if (batch === null) {
-      store?.close();
-      port.close();
-      return;
-    }
-    try {
-      if ('outbox' in batch) {
-        if (!store?.box) throw new InvalidFile('Missing outbox');
-        const reply = store.box.apply(batch);
-        const transfers: ArrayBuffer[] = [];
-        for (const result of reply.outbox)
-          if (result.kind === 'pick')
-            for (const item of result.entries) if (item.packet.buffer instanceof ArrayBuffer) transfers.push(item.packet.buffer);
-        port.postMessage(reply, transfers);
-        return;
-      }
-      port.postMessage(store?.commit(batch) ?? 'committed');
-    } catch (error) {
-      failed(error);
-    }
-  });
+  port.on('message', receive);
 } catch (error) {
   failed(error);
 }

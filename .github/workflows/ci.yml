@@ -198,6 +198,7 @@ jobs:
           MQTT_TEST_PORT=18883 timeout 20 node "$RUNNER_TEMP/mqtt-consumer/session-resume.mjs" | tee -a "$GITHUB_STEP_SUMMARY"
           MQTT_TEST_PORT=18883 timeout 45 node "$RUNNER_TEMP/mqtt-consumer/session-file.mjs" | tee -a "$GITHUB_STEP_SUMMARY"
           MQTT_TEST_PORT=18883 timeout 30 node "$RUNNER_TEMP/mqtt-consumer/qos2.mjs" | tee -a "$GITHUB_STEP_SUMMARY"
+          MQTT_TEST_PORT=18883 timeout 180 bash test/packed/runtimes.sh "$RUNNER_TEMP/mqtt-consumer" "$RUNNER_TEMP/runtimes" | tee -a "$GITHUB_STEP_SUMMARY"
           MQTT_PORT=18883 timeout 120 node test/bench/performance-gate.ts | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Recover the packed outbox after Mosquitto restarts
         run: |
