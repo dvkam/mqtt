@@ -38,6 +38,28 @@ The V8 heap sampler gives the last column during further bursts. It covers the w
 
 The runs used Node 26.13.0 and Mosquitto 2.0.22 with `set_tcp_nodelay true`, `max_inflight_messages 0` and `max_queued_messages 0`, on a laptop with an i7-7500U, which has two cores. Other programs ran on it, so the speeds spread widely. [A file](baseline/client-comparison.jsonl) records the 112 runs behind the table.
 
+## Starting and connecting
+
+This matters most for a process that sends a few messages and exits, and on a slow machine. The table compares this client with MQTT.js 5.18.1 over TCP.
+
+| Measurement | mqtt | MQTT.js |
+| --- | ---: | ---: |
+| Import the package | 48.4 ms (36.7 to 53.0) | 57.1 ms (42.8 to 100.3) |
+| First connection | 11.0 ms (8.4 to 12.5) | 87.9 ms (66.8 to 162.8) |
+| Process start to the first PUBACK | 125 ms (93 to 147) | 212 ms (164 to 359) |
+| CPU time until then | 149 ms (113 to 178) | 302 ms (233 to 488) |
+| Memory of the process at that point | 60.2 MiB (59.9 to 60.5) | 83.5 MiB (82.8 to 83.9) |
+| Connections per second, one after another | 1,672 (1,364 to 1,881) | 1,354 (1,191 to 1,820) |
+| CPU time for each of them | 649 µs (583 to 812) | 736 µs (611 to 830) |
+| V8 heap for each idle connection | 11.7 KiB (11.7 to 11.7) | 14.2 KiB (14.2 to 14.3) |
+| Memory for each idle connection | 50.4 KiB (50.4 to 53.5) | 59.6 KiB (58.2 to 62.8) |
+
+The first five rows come from a process that imports the client, connects once and publishes at QoS 1. The next two open 2,000 connections one after another. The last two divide the growth of a process by the 500 connections that it holds open. Every cell is a median, with the lowest and the highest run in parentheses. There were 24 starts, six runs of 2,000 connections and four idle runs for each client. The times moved by a quarter between two passes of the script on this laptop, for both clients alike, and the memory did not. The ranges for one connection after another overlap, so neither client is clearly faster there.
+
+This client imports its modules as separate files. One bundled file took 15 ms to import instead of 34 ms in a trial on the same laptop. The package does not do that, because it saves the time once for each process and needs a second build. [#178](https://github.com/dvkam/mqtt/issues/178)
+
+An application waits on the event loop while a client handles messages. In a trial of three runs for each client, which has no script here, a process that received about 45,000 small QoS 0 messages per second saw a 99th percentile delay of 1.07 ms with this client and 1.06 ms with MQTT.js, measured with a timer of 1 ms.
+
 ## What the numbers leave out
 
 - The script checks that every message arrives once, in order and with its length. No client lost a message.
@@ -62,3 +84,12 @@ MQTT_PORT=1883 node "$work/bench/client-comparison.ts"
 ```
 
 `MQTT_TEST_ROUNDS` sets the number of runs. Each run has its own process, and every second round goes through the clients in reverse order. The script prints each run as JSON on stderr. [The script](../test/bench/client-comparison.ts)
+
+The table about starting and connecting comes from a second script, which takes less than a minute. Copy it to the same `bench` directory.
+
+```sh
+cp test/bench/connection-costs.ts "$work/bench/"
+MQTT_PORT=1883 node "$work/bench/connection-costs.ts"
+```
+
+Each measurement has its own process and prints one line of JSON. [The script](../test/bench/connection-costs.ts)
