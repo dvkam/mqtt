@@ -248,11 +248,11 @@ On 29 December 2026 the QoS 1 and QoS 2 exchanges lost the promise that belonged
 
 | Publish | Sampled bytes before | Sampled bytes after | Throughput after against before |
 | --- | ---: | ---: | ---: |
-| QoS 0 | 1,717 | 1,757 | 0.999 |
-| QoS 1 | 5,253 | 4,490 | 1.055 |
-| QoS 2 | 11,200 | 9,750 | 1.031 |
+| QoS 0 | 1,754 | 1,735 | 1.011 |
+| QoS 1 | 5,208 | 4,433 | 1.076 |
+| QoS 2 | 11,144 | 9,731 | 0.996 |
 
-The QoS 0 path did not change. A trial without any deadline for QoS 1 reached 1.257, which is the most that this part could still save.
+The QoS 0 path did not change. QoS 2 saves memory and shows no clear change in throughput. A trial without any deadline for QoS 1 reached 1.257, which is the most that this part could still save.
 
 The table splits the sampled bytes before that change by the function that allocated them, including the promises it created. It lists the largest groups.
 
