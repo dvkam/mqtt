@@ -63,20 +63,3 @@ export function validateTopic(topic: unknown) {
   }
   return true;
 }
-
-/**
- * Validate an array of topics to see if any of them is valid or not
- * @param {Array} topics - Array of topics
- * @returns {String} If the topics is valid, returns null. Otherwise, returns the invalid one
- */
-export function validateTopics(topics: readonly string[]) {
-  if (topics.length === 0) {
-    return 'empty_topic_list';
-  }
-  for (const topic of topics) {
-    if (!validateTopic(topic)) {
-      return topic;
-    }
-  }
-  return null;
-}
