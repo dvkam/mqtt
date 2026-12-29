@@ -126,6 +126,25 @@ MQTT_TEST_WS_URL=ws://127.0.0.1:18881/mqtt node test/bench/packed-browser-echo.t
 
 For Node, copy the [runner](../test/bench/packed-websocket-burst.ts) and `test/experiments/latencies.ts` to `bench` and `experiments` directories next to the installed package. The [Chromium script](../test/bench/packed-browser-echo.ts) reports the bursts after the echoes of each QoS.
 
+### Connection loss
+
+[The connection loss test](../test/bench/connection-loss.ts) runs two resumed sessions behind a relay. The publisher sends at QoS 1 and QoS 2, and the relay cuts connections at random, also in the middle of a packet. The test fails when an acknowledged message is missing, when a message overtakes another one of its QoS or when a publish never settles. It counts QoS 2 messages that arrive twice and does not fail for them, because [Mosquitto](qos2.md#a-message-that-mosquitto-delivers-twice) and [EMQX](qos2.md#a-message-that-emqx-delivers-twice) can repeat them.
+
+Copy the test and `test/experiments/random.ts` into `bench` and `experiments` subdirectories of an installed consumer. Run it from the consumer against a broker that keeps an unlimited queue for a disconnected client. That is `max_inflight_messages 0` and `max_queued_messages 0` in Mosquitto and `max_mqueue_len = infinity` in EMQX.
+
+```sh
+MQTT_TEST_PORT=18882 MQTT_TEST_SEED=1 node bench/connection-loss.ts
+```
+
+Two seeds of 20 seconds each, on 29 December 2026 under Node 26.13.0:
+
+| Broker | Broken connections | Acknowledged at QoS 1 and QoS 2 | Missing | Out of order | QoS 2 messages that arrived twice |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Mosquitto 2.0.22 | 230 and 217 | 106,679 and 103,454 | 0 | 0 | 0 |
+| EMQX 6.1.1 | 185 and 159 | 14,865 and 31,010 | 0 | 0 | 3 and 3 |
+
+The table gives no throughput comparison, because EMQX closed many connections itself. [EMQX 6.1.1 limitations](packed-broker.md#emqx-611-limitations)
+
 ### Inbound receive window
 
 On 28 December 2026, one client received messages of 64 bytes through a proxy that adds 20 ms to each round trip, for five values of `receiveMaximum`. The default is 16. The runs used Node 26.13.0 and the pinned Mosquitto 2.0.22 fixture on a laptop with an i7-7500U, which has two cores. MQTT.js 5.18.1 ran the same workload with the same Receive Maximum. Each cell shows two runs in messages per second.

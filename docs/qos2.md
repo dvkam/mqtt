@@ -143,7 +143,15 @@ Mosquitto up to and including version 2.1.4 can send a QoS 2 message again after
 
 The client cannot tell this PUBLISH from a new message whose first copy was lost. MQTT-4.3.3-12 makes the client treat a PUBLISH as a new message once it has sent PUBCOMP for that Packet Identifier. We saw the repeats when connections broke several times a second and thousands of messages waited in the broker. Two commits on the master branch of Mosquitto fix this together, [45a934ba](https://github.com/eclipse-mosquitto/mosquitto/commit/45a934ba) and [9e81ccc5](https://github.com/eclipse-mosquitto/mosquitto/commit/9e81ccc5). Version 2.1.4, the newest on 28 December 2026, contains neither.
 
-If your application must never process a message twice, have the publisher put its own identifier in each message, for example in a User Property. Store the identifier and the result of the work in one transaction, so that a crash cannot separate them. Do not use `messageId` or `dup` for this, because a broker reuses Packet Identifiers for other messages.
+### A message that EMQX delivers twice
+
+EMQX 6.1.1 can forward one QoS 2 message to a subscriber twice, as two messages with different Packet Identifiers and without DUP. We traced it on 29 December 2026. The publisher sent the message once and finished its exchange, and both copies reached the subscriber on one connection. The connections of the subscriber broke several times a second in this test.
+
+The source suggests how it happens. When a client reconnects before EMQX has noticed the end of the old connection, [the new session process subscribes before the old one unsubscribes](https://github.com/emqx/emqx/blob/6.1.1/apps/emqx/src/emqx_session_mem.erl#L738-L756). A message published in between can reach both. The comparison that removes such copies looks at the messages that had arrived earlier.
+
+### If a repeated message would do harm
+
+The client cannot recognize the copies in either case. If your application must never process a message twice, have the publisher put its own identifier in each message, for example in a User Property. Store the identifier and the result of the work in one transaction, so that a crash cannot separate them. Do not use `messageId` or `dup` for this, because a broker reuses Packet Identifiers for other messages.
 
 ## Resumed sessions
 
