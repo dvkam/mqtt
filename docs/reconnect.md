@@ -210,7 +210,7 @@ The broker keeps its session after that close for the Session Expiry Interval in
 
 A reconnecting client with `resume` gets this answer when its first attempts send Clean Start false, the default with a file. Without a file or that option its first attempts send Clean Start true, and its later attempts continue a session that its state holds. With `cleanStart: false`, a CONNACK that is lost on the way leads here too. The broker started a session for that CONNECT, the state never saw it, and the next attempt meets it.
 
-Only the process that has the state can continue the session. On Node, a [session file](session-file.md) keeps the state for the next process. A reloaded browser page starts without one, so it connects with Clean Start true, and the broker discards the messages that it queued for the earlier page. Publish a value that such a page needs with `retain`, so that the broker sends it to the new session.
+Only the process that has the state can continue the session. On Node, a [session file](session-file.md) keeps the state for the next process. A reloaded browser page starts without one, so it connects with Clean Start true, and the broker discards the messages that it queued for the earlier page. Publish a value that such a page needs with `retain`. The broker then sends the last value of each topic when the page subscribes again, and none of the earlier ones.
 
 No option continues a session without its state. The client would not know which Packet Identifiers the broker still holds. A new QoS 2 publication that takes one of them gets PUBREC and reaches no subscriber (MQTT-4.3.3-10), and `publish()` would report success.
 
