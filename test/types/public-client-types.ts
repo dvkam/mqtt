@@ -215,28 +215,7 @@ export const resumedTcp = createTcpClient({
   sessionExpiryInterval: 3600,
   sessionState: createSessionState(),
 });
-export const adoptingTcp = createTcpClient({
-  host: 'localhost',
-  clientId: 'adopting',
-  cleanStart: false,
-  sessionExpiryInterval: 3600,
-  sessionState: createSessionState(),
-  adoptBrokerSession: true,
-  onMessage() {},
-});
 export const oneHandler = createTcpClient({ host: 'localhost', clientId: 'one-handler', async onMessage() {} });
-export const adoptingResume = createReconnectingClient(
-  createTcpClient,
-  {
-    host: 'localhost',
-    clientId: 'adopting',
-    cleanStart: false,
-    sessionExpiryInterval: 3600,
-    adoptBrokerSession: true,
-    onMessage() {},
-  },
-  { resume: true },
-);
 export type SessionStateIsBranded = RequireFalse<
   { readonly inFlight: readonly { topic: string; messageId: number; acknowledged: boolean }[] } extends SessionState ? true : false
 >;

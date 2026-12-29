@@ -58,10 +58,9 @@ async function commit(store: SessionStore, lease: SessionLease): Promise<void> {
 async function connect(
   store: SessionStore,
   connection: Readonly<ConnectionInfo> = absent,
-  adopt = false,
 ): Promise<readonly [lease: SessionLease, resumed: MqttError | readonly StoredExchange[]]> {
   const lease = claim(store, connection.clientId);
-  const resumed = lease.resume(connection, adopt);
+  const resumed = lease.resume(connection);
   await commit(store, lease);
   return [lease, resumed];
 }
@@ -129,7 +128,7 @@ const cases: readonly Case[] = [
       expect(store.binding.requiresCleanStart()).toBe(true);
       const fresh = claim(store);
       fresh.setCleanStartPending(true);
-      expect(fresh.resume(absent, false)).toEqual([]);
+      expect(fresh.resume(absent)).toEqual([]);
       await disconnect(store, fresh);
       expect(store.binding.requiresCleanStart()).toBe(false);
       const again = claim(store);
@@ -158,15 +157,6 @@ const cases: readonly Case[] = [
       const [third, resumed] = await connect(store, present);
       expect(summary(resumed)).toEqual([]);
       await disconnect(store, third);
-      // With `adopt`, a state without a session takes the broker's session, and it holds that session from then on.
-      const adopting = await create();
-      const [fourth, adopted] = await connect(adopting, present, true);
-      expect(summary(adopted)).toEqual([]);
-      expect(adopting.binding.holdsSession()).toBe(true);
-      await disconnect(adopting, fourth);
-      const [fifth, held] = await connect(adopting, present);
-      expect(summary(held)).toEqual([]);
-      await disconnect(adopting, fifth);
     },
   ],
   [
@@ -278,8 +268,8 @@ const cases: readonly Case[] = [
       lease.received(2, 0, false);
       lease.completed(2, 0, false);
       lease.forget(1);
-      expect(lease.resume(present, false)).toBeInstanceOf(MqttError);
-      expect(lease.resume(absent, false)).toBeInstanceOf(MqttError);
+      expect(lease.resume(present)).toBeInstanceOf(MqttError);
+      expect(lease.resume(absent)).toBeInstanceOf(MqttError);
       expect(store.binding.state.inFlight).toEqual(stored);
       const [next, resumed] = await connect(store, present);
       expect(summary(resumed)).toEqual([
@@ -311,13 +301,13 @@ const cases: readonly Case[] = [
         lease.forget(1);
         lease.requested(2);
         lease.granted(2);
-        expect(lease.resume(present, false)).toBeInstanceOf(MqttError);
-        expect(lease.resume(absent, false)).toBeInstanceOf(MqttError);
+        expect(lease.resume(present)).toBeInstanceOf(MqttError);
+        expect(lease.resume(absent)).toBeInstanceOf(MqttError);
       };
       // The first session of a state starts in the epoch that the state has.
       const first = claim(store);
       const epoch = first.epoch();
-      first.resume(absent, false);
+      first.resume(absent);
       expect(first.epoch()).toBe(epoch);
       await commit(store, first);
       first.record(publication('a'), 1);
@@ -326,7 +316,7 @@ const cases: readonly Case[] = [
       // MQTT-3.2.2-5: the broker replaced the session, so the state drops what it stored.
       const second = claim(store);
       expect(second.epoch()).toBe(epoch);
-      second.resume(absent, false);
+      second.resume(absent);
       expect(second.epoch()).toBe(epoch + 1);
       await commit(store, second);
       expect(store.binding.state.inFlight).toEqual([]);
@@ -346,7 +336,7 @@ const cases: readonly Case[] = [
       // A lease that is held when drop runs ends with it.
       const third = claim(store);
       expect(third.epoch()).toBe(epoch + 2);
-      third.resume(absent, false);
+      third.resume(absent);
       expect(third.epoch()).toBe(epoch + 2);
       await commit(store, third);
       third.record(publication('c'), 1);
@@ -360,7 +350,7 @@ const cases: readonly Case[] = [
       expect(store.binding.state.inFlight).toEqual([]);
       const fourth = claim(store);
       expect(fourth.epoch()).toBe(epoch + 3);
-      expect(fourth.resume(present, false)).toMatchObject({ code: 'ERR_MQTT_SESSION_MISSING' });
+      expect(fourth.resume(present)).toMatchObject({ code: 'ERR_MQTT_SESSION_MISSING' });
       await disconnect(store, fourth);
     },
   ],
@@ -453,15 +443,6 @@ const cases: readonly Case[] = [
       const [renewed] = await connect(store, absent);
       expect(store.binding.deliveryQos()).toBe(0);
       await disconnect(store, renewed);
-      store.binding.drop();
-
-      // The broker does not say which subscriptions an adopted session holds.
-      const adopting = claim(store);
-      expect(adopting.resume(present, true)).toEqual([]);
-      expect(store.binding.deliveryQos()).toBe(2);
-      await commit(store, adopting);
-      await disconnect(store, adopting);
-      expect(store.binding.deliveryQos()).toBe(2);
     },
   ],
 ];
@@ -489,7 +470,7 @@ const durableCases: readonly Case[] = [
       const lease = claim(store);
       expect(lease.commit?.()).toBeUndefined();
       // The first session of a state is a change.
-      lease.resume(absent, false);
+      lease.resume(absent);
       const started = lease.commit?.();
       expect(started).toBeInstanceOf(Promise);
       await store.durable?.settle();

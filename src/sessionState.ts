@@ -15,19 +15,18 @@ const sessionStateBrand: unique symbol = Symbol('SessionState');
  * inbound QoS 2 publication that the application received and that the broker has not released with PUBREL, and the
  * highest QoS at which the broker can deliver to the subscriptions of the session. Pass the same object as
  * `sessionState` to every connection of the session. When a connection sends Clean Start false and the broker answers
- * with Session Present true, the client continues each stored exchange with its Packet Identifier. It sends PUBREL for a QoS 2 publication that has
- * its PUBREC, and the PUBLISH with DUP set for any other. The broker also delivers to the subscriptions of the session
- * again, so a connection with Clean Start false needs the handlers for that QoS. Without them `connect()` rejects
- * with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. When the broker answers with Session Present false, the
- * client drops everything stored. One connection uses the state at a time.
+ * with Session Present true, the client continues each stored exchange with its Packet Identifier. It sends PUBREL for
+ * a QoS 2 publication that has its PUBREC, and the PUBLISH with DUP set for any other. The broker also delivers to the
+ * subscriptions of the session again, so a connection with Clean Start false needs the handlers for that QoS. Without
+ * them `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. When the broker answers with
+ * Session Present false, the client drops everything stored. One connection uses the state at a time.
  *
  * A state holds a session from the first CONNACK that a connection with it accepts. That is a CONNACK with Session
- * Present false, or one with Session Present true when `adoptBrokerSession` is set. Until then, and again after a
- * reconnecting client reset it, it holds none. A CONNACK with Session Present true then ends the connection with
- * `ERR_MQTT_SESSION_MISSING`, because the broker continues a session the client knows nothing of (MQTT-3.2.2-4), and
- * the state still holds none. From the CONNACK that it accepts, the state belongs to the Client Identifier of the
- * connection, and `connect()` with another `clientId` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport
- * opens (MQTT-3.1.3-2).
+ * Present false. Until then, and again after a reconnecting client reset it, it holds none. A CONNACK with Session
+ * Present true then ends the connection with `ERR_MQTT_SESSION_MISSING`, because the broker continues a session the
+ * client knows nothing of (MQTT-3.2.2-4), and the state still holds none. From the CONNACK that it accepts, the state
+ * belongs to the Client Identifier of the connection, and `connect()` with another `clientId` rejects with
+ * `ERR_MQTT_INVALID_ARGUMENT` before the transport opens (MQTT-3.1.3-2).
  *
  * If the transport took a CONNECT with Clean Start true and the client got no valid CONNACK, the broker may have
  * replaced the session. The state still lists its publications in `inFlight`, but `cleanStart: false` rejects with
@@ -88,10 +87,9 @@ export interface SessionLease {
    * Continue the stored session after CONNACK. Session Present false drops everything stored, and the state then holds
    * the new session of the connection's Client Identifier. With Session Present true, returns the stored exchanges in the
    * order to continue them. It returns the error that ends the connection when a publication no longer fits it, when
-   * the state holds no session, or when the lease has ended. With `adopt`, a state without a session takes the broker's
-   * session as its own instead.
+   * the state holds no session, or when the lease has ended.
    */
-  readonly resume: (connection: Readonly<ConnectionInfo>, adopt: boolean) => MqttError | readonly StoredExchange[];
+  readonly resume: (connection: Readonly<ConnectionInfo>) => MqttError | readonly StoredExchange[];
   /**
    * Store a copy of a new QoS 1 or QoS 2 publication before its first write, because the caller may reuse its payload
    * and Correlation Data once the publish settles. Throws instead of replacing a stored publication.
@@ -136,7 +134,7 @@ export interface SessionLease {
    *
    * The client waits for it before it writes a packet that depends on a change: the first PUBLISH of a publication after
    * `record`, PUBREL after `received`, PUBREC after `inbound.delivered`, PUBCOMP after `inbound.release`, and any packet
-   * after a `resume` that started or adopted a session. It also waits before it rejects a `publish()` whose publication
+   * after a `resume` that started a session. It also waits before it rejects a `publish()` whose publication
    * the broker refused or the write budget turned away. A rejected promise ends the session with its error.
    */
   readonly commit?: () => Promise<void> | undefined;
@@ -165,8 +163,8 @@ export interface SessionBinding {
   readonly detach?: () => void;
   /**
    * The highest QoS at which the broker can deliver to the subscriptions of the session. That is the highest QoS that a
-   * SUBACK granted or that a SUBSCRIBE without a SUBACK requested, and 2 after the state adopted a session. An
-   * unsubscribe does not lower it. Session Present false and `drop` reset it to 0.
+   * SUBACK granted or that a SUBSCRIBE without a SUBACK requested. An unsubscribe does not lower it. Session Present
+   * false and `drop` reset it to 0.
    */
   readonly deliveryQos: () => 0 | 1 | 2;
   /** Whether the state holds a session: a connection with it accepted a CONNACK, and no `drop` followed. */
@@ -355,7 +353,7 @@ export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBin
           // A refusal only answers this CONNECT. An earlier unanswered Clean Start still rules out a resume.
           unansweredCleanStart = pending && owner !== undefined;
         },
-        resume(connection, adopt) {
+        resume(connection) {
           if (released || leaseEpoch !== epoch) return conflict('MQTT session state no longer serves this connection');
           const stored: StoredExchange[] = [];
           if (!connection.sessionPresent) {
@@ -374,21 +372,14 @@ export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBin
             return stored;
           }
           // MQTT-3.2.2-4: a client without session state must close the connection. After a DISCONNECT with reason 0 the
-          // broker keeps its session for the Session Expiry Interval in effect, so the caller can still adopt it or
-          // replace it with Clean Start true. The message names both, because a reconnecting client stops with this
-          // error.
-          if (owner === undefined && !adopt)
+          // broker keeps its session for the Session Expiry Interval in effect, so a client that has its state can still
+          // continue it. The message names the way out, because a reconnecting client stops with this error.
+          if (owner === undefined)
             return new MqttError(
               'ERR_MQTT_SESSION_MISSING',
-              'MQTT broker resumed a session that the session state does not hold. Set adoptBrokerSession to continue it, or cleanStart: true to replace it',
+              'MQTT broker resumed a session that the session state does not hold. Connect with cleanStart: true to replace it',
               { reasonCode: 0 },
             );
-          if (owner === undefined) {
-            routes.adopt();
-            // Another process made the subscriptions of this session, and no packet says which.
-            grantedQos = 2;
-          }
-          owner = connection.clientId;
           // A PUBREL fits every Maximum Packet Size the client accepts, and no CONNACK capability applies to it.
           for (const [messageId, publication] of ownReleases) stored.push([messageId, publication, true]);
           const limit = connection.maximumPacketSize ?? Number.POSITIVE_INFINITY;

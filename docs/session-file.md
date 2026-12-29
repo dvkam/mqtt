@@ -58,7 +58,7 @@ The worker owns one SQLite connection in exclusive locking mode. Use a private d
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ERR_MQTT_SESSION_IN_USE`   | Another opener holds the database. Wait for it to close or exit before opening again.                                                                                                                     |
 | `ERR_MQTT_SESSION_STORE`    | Check the path and cause. Fix the space, permissions or storage problem before reopening. Preserve a damaged or unrecognized file and its recovery files for investigation.                               |
-| `ERR_MQTT_SESSION_MISSING`  | Check the broker, tenant, file and identifier. Recover the right file, [adopt the broker session](reconnect.md#a-session-that-the-state-does-not-hold) if you know what it holds, or explicitly reset it. |
+| `ERR_MQTT_SESSION_MISSING`  | Check the broker, tenant, file and identifier. Recover the right file, or explicitly reset the session. |
 | `ERR_MQTT_SESSION_CONFLICT` | Restore the [broker limits or write budget](errors.md) needed by the stored exchanges.                                                                                                                    |
 | `ERR_MQTT_INVALID_ARGUMENT` | Check the identifier, interval, handler and Clean Start requirements. Disconnect before closing the file.                                                                                                 |
 

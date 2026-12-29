@@ -11,6 +11,22 @@ Two terms used below:
 - The inbound rules are what the client does with each packet the broker sends: which packet types it accepts, how it shapes QoS 0 and QoS 1 messages, how it handles AUTH, and how it closes. At 351f172 the Node clients apply them in `src/nodePacketListener.ts` and `src/nodePacketInput.ts`, and the browser client has its own in `src/browserClient.ts` and `src/browserTransport.ts`.
 - A packet-level seam is a public hook for a custom transport that sends and receives decoded MQTT packets instead of bytes.
 
+## Only a client that has the session state continues a session
+
+On 28 December 2026 the owner chose what happens to `adoptBrokerSession` before version 1.0. With the option, a new state continued a session that an earlier process had left at the broker. MQTT-3.2.2-4 requires a client without session state to close the connection when CONNACK says Session Present, so the profile listed that rule as partial.
+
+| Option | Consequence |
+| --- | --- |
+| Keep the option and document it as an exception. | A restarted process keeps its queued messages. The rule stays partial, and a QoS 2 publication can be lost without an error. |
+| Remove the option now. | The rule holds. Until a file exists, no restarted process can continue its session. |
+| Build the [session file](session-file.md) first, then remove the option (chosen). | The rule holds, and a process on Node continues its session with its unfinished exchanges. A reloaded browser page starts a new session. |
+
+The owner asked to cover the rule in full. The option existed because the state could not survive a restart. A state that starts empty does not know the Packet Identifiers that the broker still holds, and the broker discards a new QoS 2 publication under one of them (MQTT-4.3.3-10).
+
+With `clean: false`, MQTT.js 5.18.1 takes a session as resumed whenever CONNACK says Session Present, also when its stores are empty after a restart. Its `connect` event carries the CONNACK, but no error says that the state is missing.
+
+The client also loses the unused byte format of the earlier journal design, `src/journalFormat.ts`. The session file uses SQLite instead. [Reconnecting](reconnect.md#a-session-that-the-state-does-not-hold) says what a client does without the state.
+
 ## The result of a publication
 
 On 28 December 2026 the owner chose to return the broker's answer from `publish()`. The question was how an application could tell when the broker found no matching subscribers.
@@ -186,7 +202,7 @@ Consequences, added by the pull request author:
 - The design also named `requested`, `subscribed`, `hasSubscriptions` and `observe`. They come with the pull requests that need them.
 - After `disconnect()` wrote its DISCONNECT, a commit that rejects writes nothing and closes nothing again, and `disconnect()` rejects with the error of the store. The last changes are not durable, and the session has no other channel for an error after it ended. Resolving would hide a store that lost them. The wait of `disconnect()` for the last commit ends at `timeoutMs` with `ERR_MQTT_TIMEOUT`, as every other wait for a commit does. A review of the pull request led to both, the pull request author chose them, and neither was put to the owner as a question.
 
-What follows: [Session journal](journal.md#the-client-and-its-store) describes the lease and the waits. The file journal implements the lease and has to pass `test/session-store-conformance.ts`.
+What follows: [Session journal](session-store.md) describes the lease and the waits. The file journal implements the lease and has to pass `test/session-store-conformance.ts`.
 
 ## Close on a broker session that the session state does not hold, and bind the state to a Client Identifier
 
@@ -280,6 +296,8 @@ Consequences, added by the pull request author:
 - `test/packed/qos2.mjs` and four tests connected a new state to a session of an earlier client. They now set `adoptBrokerSession`.
 
 What follows: [Reconnecting](reconnect.md#a-session-that-the-state-does-not-hold) is the guide, and [error codes](errors.md) lists the code. The model `SessionHeld` in `verification/` covers the rule. The journal of #14 stores the Client Identifier, the broker name and whether a CONNACK gave it a session, and applies the same rule after a restart.
+
+Update, 29 December 2026: the entry "Only a client that has the session state continues a session" removes `adoptBrokerSession`.
 
 ## End the session on a PUBLISH the client cannot acknowledge, and hold the PUBREC of a duplicate
 
@@ -469,7 +487,7 @@ Question: how does a reader tell the frames of a segment from other bytes that l
 | By the checks of the frame alone | A publication payload is stored inside a frame, and whoever supplies payloads can write a valid frame into one. A torn tail with such a payload then reads as damage, and a healthy journal cannot be opened. |
 | By the generation of the segment in every frame | The first version of the pull request had it, against blocks of a deleted segment in a torn tail. The generation is a small counter from the file name, so a payload can carry frames for a range of generations, and two journals on one file system both have a generation 1. |
 | By eight random bytes for each segment, in the prefix and in every frame (chosen, recommended by the review) | A payload author cannot know them, and no two segments share them. A reader compares them before it computes a CRC-32, so frame-shaped bytes cost one comparison where they cost a pass over the rest of the file before. A damaged prefix leaves them unknown. Only the first frame, where a writer puts no payload, then vouches for itself. |
-| The random bytes also in the file name | Catches a whole deleted segment that a file system leaves at the start of a new file. The writer lock of the design creates the file of the next generation by a name every opener can compute, which a random part in the name breaks. Not needed, because [the storage rules](journal.md#what-a-storage-layer-must-do) never use a generation number twice, so such a segment names another generation and reads as incomplete. |
+| The random bytes also in the file name | Catches a whole deleted segment that a file system leaves at the start of a new file. The writer lock of the design creates the file of the next generation by a name every opener can compute, which a random part in the name breaks. Not needed, because [the storage rules](https://github.com/dvkam/mqtt/blob/804cf04/docs/journal.md#what-a-storage-layer-must-do) never use a generation number twice, so such a segment names another generation and reads as incomplete. |
 
 Reason given by the pull request author: the review reproduced the denial with a planted frame in 5,072 of 5,256 cuts, and one mechanism answers it, the stale blocks of a same-numbered segment and the quadratic search.
 
@@ -484,7 +502,9 @@ Consequences, added by the pull request author:
 - Damage inside the last frame of a segment looks like a torn tail, and recovery drops that frame. A second sync for every commit would tell the two apart.
 - The module imports `node:zlib`, so it is for Node. `mqtt`, `mqtt/browser` and `mqtt/portable` do not import it, and the browser bundles do not change.
 
-What follows: [Session journal](journal.md) describes the format. The storage that reads and writes the segments, the lock, the entry point and the client changes are later pull requests for #14. The durability level, the session expiry rule, the error codes, the entry point name, the fields of a recovered publication, the inbound Receive Maximum and the takeover option are choices of those pull requests, and each records its own entry.
+What follows: [Session journal](https://github.com/dvkam/mqtt/blob/804cf04/docs/journal.md) describes the format. The storage that reads and writes the segments, the lock, the entry point and the client changes are later pull requests for #14. The durability level, the session expiry rule, the error codes, the entry point name, the fields of a recovered publication, the inbound Receive Maximum and the takeover option are choices of those pull requests, and each records its own entry.
+
+Update, 29 December 2026: the [session file](session-file.md) keeps the state in SQLite, and the segment format is removed. No release wrote it.
 
 ## Subscribe on a resumed session unless the client knows that the session holds the subscriptions
 

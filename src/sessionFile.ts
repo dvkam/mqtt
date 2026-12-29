@@ -66,23 +66,20 @@ function restore(
   const lease = memory.claim(client);
   if (lease instanceof MqttError) throw lease;
   // Replay into a new state. The real CONNACK on the next connection checks its limits against these publications.
-  lease.resume(
-    {
-      clientId: client,
-      sessionPresent: false,
-      sessionExpiryInterval: 0,
-      receiveMaximum: 65535,
-      maximumQos: 2,
-      retainAvailable: true,
-      keepAlive: 0,
-      serverKeepAlive: 0,
-      topicAliasMaximum: 0,
-      wildcardSubscriptionAvailable: true,
-      subscriptionIdentifiersAvailable: true,
-      sharedSubscriptionAvailable: true,
-    },
-    false,
-  );
+  lease.resume({
+    clientId: client,
+    sessionPresent: false,
+    sessionExpiryInterval: 0,
+    receiveMaximum: 65535,
+    maximumQos: 2,
+    retainAvailable: true,
+    keepAlive: 0,
+    serverKeepAlive: 0,
+    topicAliasMaximum: 0,
+    wildcardSubscriptionAvailable: true,
+    subscriptionIdentifiersAvailable: true,
+    sharedSubscriptionAvailable: true,
+  });
   // The broker can still use the previous process's Subscription Identifiers and subscriptions without one.
   lease.routes.adopt();
   lease.setCleanStartPending(pending);
@@ -169,10 +166,9 @@ function bind(
           lease.setCleanStartPending(pending);
           if (memory.holdsSession()) note({ kind: 'pending', pending: pending || memory.requiresCleanStart() });
         },
-        resume(connection, adopt) {
-          const fresh = !connection.sessionPresent || !memory.holdsSession();
-          const result = lease.resume(connection, adopt);
-          if (fresh && !(result instanceof MqttError)) note({ kind: 'clear' });
+        resume(connection) {
+          const result = lease.resume(connection);
+          if (!connection.sessionPresent && !(result instanceof MqttError)) note({ kind: 'clear' });
           return result;
         },
         record(publication, id) {

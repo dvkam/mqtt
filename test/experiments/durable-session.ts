@@ -6,7 +6,7 @@ import type { ReadonlyDeep } from '../../src/util/bytes.js';
 
 /** One change of the session state, with what a store needs to apply it again after a restart. */
 export type Change =
-  | Readonly<{ kind: 'session'; clientId: string; fresh: boolean }>
+  | Readonly<{ kind: 'session'; clientId: string }>
   | Readonly<{ kind: 'record'; messageId: number; publication: OutgoingPublication }>
   | Readonly<{ kind: 'settle' | 'received' | 'completed'; messageId: number; reasonCode: number }>
   | Readonly<{ kind: 'forget' | 'delivered' | 'released'; messageId: number }>
@@ -74,7 +74,7 @@ export function connectionInfo(fields: Readonly<Partial<ConnectionInfo>> = {}): 
 }
 
 function describe(change: ReadonlyDeep<Change>): string {
-  if (change.kind === 'session') return change.fresh ? 'session started' : 'session adopted';
+  if (change.kind === 'session') return 'session started';
   if (change.kind === 'drop') return 'drop';
   return change.kind + ' ' + String('messageId' in change ? change.messageId : change.qos);
 }
@@ -94,7 +94,7 @@ function copied(publication: ReadonlyDeep<OutgoingPublication>): OutgoingPublica
 
 /**
  * A session state that keeps a log of its changes and says through `commit` when they are durable. The state itself is
- * the one in memory, so every rule of `src/sessionState.ts` applies. The log stands for the file of a journal: `reopen`
+ * the one in memory, so every rule of `src/sessionState.ts` applies. The log stands for the file of a store: `reopen`
  * builds a new store from its durable part. The package does not export this code. The conformance suite and the wire
  * order tests use it.
  */
@@ -107,7 +107,7 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
   // The batch that collects commits, and the one whose write runs.
   let waiting: PromiseWithResolvers<void> | undefined;
   let running: (PromiseWithResolvers<void> & { readonly upTo: number }) | undefined;
-  // Whether the state holds a session, so that the log tells a started session from an adopted one.
+  // Whether the state holds a session, which the next one replaces.
   let held = false;
   let endLease: (() => void) | undefined;
   // Counts the sessions of the state as the epoch does. The steps of a subscribe() count after the lease was released.
@@ -186,11 +186,10 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
       state: inner.state,
       epoch: inner.epoch,
       setCleanStartPending: inner.setCleanStartPending,
-      resume(connection, adopt) {
-        const stored = inner.resume(connection, adopt);
+      resume(connection) {
+        const stored = inner.resume(connection);
         if (stored instanceof MqttError) return stored;
-        if (!connection.sessionPresent) note({ kind: 'session', clientId: connection.clientId, fresh: true });
-        else if (!held) note({ kind: 'session', clientId: connection.clientId, fresh: false });
+        if (!connection.sessionPresent) note({ kind: 'session', clientId: connection.clientId });
         if (!connection.sessionPresent && held && mine === generation) generation += 1;
         mine = generation;
         held = true;
@@ -282,7 +281,7 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
       const claimed = claim(change.clientId);
       if (claimed instanceof MqttError) throw claimed;
       lease = claimed;
-      const resumed = lease.resume(connectionInfo({ clientId: change.clientId, sessionPresent: !change.fresh }), true);
+      const resumed = lease.resume(connectionInfo({ clientId: change.clientId }));
       if (resumed instanceof MqttError) throw resumed;
       continue;
     }

@@ -116,8 +116,6 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
    */
   session?: SessionLease;
   onSessionState?: (state: SessionState) => void;
-  /** Whether `session` takes a session that the broker kept and it does not hold. Defaults to false. */
-  adoptBrokerSession?: boolean;
   /** How this platform hands bytes to the application. Subscription handlers need it. */
   toBytes?: BytePlatform<Bytes>['bytes'];
   /**
@@ -557,7 +555,7 @@ class PortableClient<Bytes extends Uint8Array> {
       this.routes = session.routes;
       this.inbound = session.inbound;
     }
-    const resumed = this.session?.resume(connection, this.options.adoptBrokerSession === true);
+    const resumed = this.session?.resume(connection);
     if (resumed instanceof MqttError) {
       void this.abort(resumed, 0).catch(() => {});
       return;
@@ -659,8 +657,8 @@ class PortableClient<Bytes extends Uint8Array> {
       this.session?.record,
     );
     this.outbound = outbound;
-    // A session that this CONNACK started or that the state adopted is a change of the state. It is durable before any
-    // packet follows the CONNACK, so a restarted process does not continue the session that the broker replaced.
+    // A session that this CONNACK started is a change of the state. It is durable before any packet follows the CONNACK, so
+    // a restarted process does not continue the session that the broker replaced.
     if (this.session?.commit !== undefined) await this.commitStep('operation');
     const resumed = reply.resends?.();
     if (resumed !== undefined && resumed.length > 0) {

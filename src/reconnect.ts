@@ -29,7 +29,7 @@ export interface Reconnectable {
    * Defaults to false with a session file and true otherwise. With `resume`, the attempts use this flag until a session
    * connects. Later attempts send false, and true again after `resetSession()`. Without `resume`, false needs a
    * `sessionState`. If the broker resumes a session the state does not hold, the client stops with reason `fatal` and
-   * `ERR_MQTT_SESSION_MISSING` unless `adoptBrokerSession` is set. This can happen when the first CONNACK was lost.
+   * `ERR_MQTT_SESSION_MISSING`. This can happen when the first CONNACK was lost.
    */
   cleanStart?: boolean;
   /**

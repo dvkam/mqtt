@@ -301,18 +301,20 @@ test.each([
 test('the client checks the handler that it uses, also when an option is a getter that changes', async () => {
   let reads = 0;
   const peer = exchangeBroker();
+  const options = { clientId: 'receiver', sessionExpiryInterval: 60, sessionState: createSessionState() };
+  const earlier = await createTransportClient(peer.transport, { ...options, onMessage: noop }).connect();
+  await earlier.subscribe('a', { qos: 1 });
+  await earlier.disconnect();
   const client = createTransportClient(peer.transport, {
-    clientId: 'receiver',
+    ...options,
     cleanStart: false,
-    sessionState: createSessionState(),
-    adoptBrokerSession: true,
     get onMessage() {
       reads += 1;
       return reads === 1 ? undefined : noop;
     },
   });
   await expect(client.connect()).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
-  expect(peer.connections).toHaveLength(0);
+  expect(peer.connections).toHaveLength(1);
 });
 
 // MQTT 5 section 3.3.4: "it uses a DISCONNECT packet with Reason Code 0x9B (QoS not supported)".

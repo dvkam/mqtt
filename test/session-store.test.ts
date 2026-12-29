@@ -56,7 +56,7 @@ test.each([false, true])('the in-memory lease releases its outgoing records afte
     propertyBytes: 1,
     qos: 2 as const,
   };
-  lease.resume(connectionInfo(), false);
+  lease.resume(connectionInfo());
   lease.record(publication, 1);
   lease.record(publication, 2);
   lease.received(2, 0, false);

@@ -293,18 +293,6 @@ test.each(modes)(
   },
 );
 
-test.each(modes)('subscribes on a session that it adopts from an earlier client, with %s', async (_name, mode) => {
-  const { reconnect, factory } = mode();
-  const { peer, client, events } = supervise(
-    { sessionPresent: () => true, suback: () => 1 },
-    { reconnect, factory: { ...factory, cleanStart: false, adoptBrokerSession: true, onMessage() {} } },
-  );
-  await client.session();
-  expect(peer.received(0).topics).toEqual(['commands/#']);
-  expect(events).toMatchObject([{ kind: 'connected', generation: 1, resumed: true, subscriptions: [granted] }]);
-  await client.disconnect();
-});
-
 test.each(modes)('subscribes on a resumed session after an attempt whose CONNACK never arrived, with %s', async (_name, mode) => {
   // The broker lost the session. The second CONNECT starts a new one, and its CONNACK with Session Present false is lost.
   const { peer, client, events, reconnectAfter } = supervise(

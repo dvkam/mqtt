@@ -19,13 +19,13 @@
 \* session state and in the queue, which starts every stored PUBREL at once, with the Receive Maximum of the new
 \* connection. Continue is a stored PUBLISH that drain sends again when the quota has a slot. Fresh is resume after
 \* Session Present false. A PUBREC for an exchange that waits in the resend phase has no action, as received ignores it.
-\* Not modeled: The settlement of a write apart from the write, the step between a PUBREC and its PUBREL write and so a
-\* PUBCOMP that arrives in it, reason codes, the identifier allocator, the order of the resends and QoS 1 exchanges in
-\* the same queue. Resume assumes a state that holds the session. For a state that holds none, resume in the session
-\* state returns an error or adopts the broker's session, which SessionHeld covers. The waits in transmitDurable and
-\* releaseDurable are no steps of their own, so the model leaves out a DISCONNECT that becomes due during a wait, the
-\* operation deadline of a wait, a store that fails, and the order that each chain of waits keeps, including unknown
-\* identifier replies behind the pending PUBREL.
+\* Not modeled: The settlement of a write apart from the write, the step between a PUBREC and its PUBREL write and so
+\* a PUBCOMP that arrives in it, reason codes, the identifier allocator, the order of the resends and QoS 1 exchanges
+\* in the same queue. Resume assumes a state that holds the session. For a state that holds none, resume in the
+\* session state returns an error, which SessionHeld covers. The waits in transmitDurable and releaseDurable are no
+\* steps of their own, so the model leaves out a DISCONNECT that becomes due during a wait, the operation deadline of
+\* a wait, a store that fails, and the order that each chain of waits keeps, including unknown identifier replies
+\* behind the pending PUBREL.
 EXTENDS Naturals, FiniteSets
 CONSTANT Fault
 VARIABLES connection, quota, phase, stored, outcome, accepted, completed, released, sealed, live, carried, drops

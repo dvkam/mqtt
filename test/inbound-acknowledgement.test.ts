@@ -417,54 +417,6 @@ test('an unsubscribe does not lower what the session state was granted', async (
   });
 });
 
-test('a client without onMessage cannot adopt a broker session', async () => {
-  // Another process can have subscribed at QoS 2 under this Client Identifier, and no packet says so.
-  const peer = exchangeBroker({ connack: () => ({ sessionPresent: true }) });
-  const sessionState = createSessionState();
-  const options = { clientId: 'resume', cleanStart: false, sessionExpiryInterval: 60, sessionState };
-  const adopting = createTransportClient(peer.transport, { ...options, adoptBrokerSession: true }).connect();
-  await expect(adopting).rejects.toMatchObject({
-    code: 'ERR_MQTT_INVALID_ARGUMENT',
-    fatal: false,
-    message: 'MQTT adoptBrokerSession needs onMessage, because the session can hold a subscription at any QoS',
-  });
-  expect(peer.connections).toHaveLength(0);
-  // The option has no effect on a connection with Clean Start true.
-  const clean = exchangeBroker();
-  const started = createTransportClient(clean.transport, {
-    ...options,
-    cleanStart: true,
-    adoptBrokerSession: true,
-  });
-  await (await started.connect()).disconnect();
-  // The state holds that session, so the option has nothing to adopt and asks for no handler.
-  const held = await createTransportClient(peer.transport, { ...options, adoptBrokerSession: true }).connect();
-  await held.disconnect();
-});
-
-test('a client with onMessage takes the messages of an adopted session, and a later client needs onMessage too', async () => {
-  const peer = exchangeBroker({ connack: () => ({ sessionPresent: true }) });
-  const delivered: number[] = [];
-  const handle = ({ qos }: Readonly<{ qos: number }>) => {
-    delivered.push(qos);
-  };
-  const options = { clientId: 'resume', cleanStart: false, sessionExpiryInterval: 60, sessionState: createSessionState() };
-  const adopted = await createTransportClient(peer.transport, {
-    ...options,
-    adoptBrokerSession: true,
-    onMessage: handle,
-  }).connect();
-  peer.connection(0).deliver(publication(2));
-  await settle();
-  expect(delivered).toEqual([2]);
-  await adopted.disconnect();
-  await expect(createTransportClient(peer.transport, { ...options }).connect()).rejects.toMatchObject({
-    code: 'ERR_MQTT_INVALID_ARGUMENT',
-    message: 'MQTT session can hold a QoS 2 subscription, which needs onMessage',
-  });
-  expect(peer.connections).toHaveLength(1);
-});
-
 test.each([1, 2] as const)('a SUBSCRIBE at QoS %i whose SUBACK never arrived counts for a later connection', async (qos) => {
   const peer = exchangeBroker({
     connack: (index) => ({ sessionPresent: index > 1 }),

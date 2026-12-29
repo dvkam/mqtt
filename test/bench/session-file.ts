@@ -16,23 +16,20 @@ try {
       try {
         const lease = store.binding.claim('bench');
         if (lease instanceof MqttError) throw lease;
-        lease.resume(
-          {
-            clientId: 'bench',
-            sessionPresent: false,
-            sessionExpiryInterval: 60,
-            receiveMaximum: 65535,
-            maximumQos: 2,
-            retainAvailable: true,
-            keepAlive: 0,
-            serverKeepAlive: 0,
-            topicAliasMaximum: 0,
-            wildcardSubscriptionAvailable: true,
-            subscriptionIdentifiersAvailable: true,
-            sharedSubscriptionAvailable: true,
-          },
-          false,
-        );
+        lease.resume({
+          clientId: 'bench',
+          sessionPresent: false,
+          sessionExpiryInterval: 60,
+          receiveMaximum: 65535,
+          maximumQos: 2,
+          retainAvailable: true,
+          keepAlive: 0,
+          serverKeepAlive: 0,
+          topicAliasMaximum: 0,
+          wildcardSubscriptionAvailable: true,
+          subscriptionIdentifiersAvailable: true,
+          sharedSubscriptionAvailable: true,
+        });
         const payload = new Uint8Array(size).fill(42);
         const publication = {
           topic: 'bench/data',

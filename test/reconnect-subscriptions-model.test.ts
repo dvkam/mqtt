@@ -4,7 +4,9 @@ import { encodePacket, PacketDecoder, type BrokerPacket } from '../src/codec.js'
 import { MqttError } from '../src/mqttError.js';
 import { createSessionState, createTransportClient, type ByteClientOptions } from '../src/portableClient.js';
 import { createReconnectingClient, type ReconnectEvent, type ReconnectOptions, type SubscriptionIntent } from '../src/reconnect.js';
+import { bindSessionState, type SessionState } from '../src/sessionState.js';
 import type { ReadonlyBytes, ReadonlyDeep } from '../src/util/bytes.js';
+import { connectionInfo } from './experiments/durable-session.js';
 
 // A model broker keeps at most one session and the filters that session holds. A driver walks a reconnecting client
 // through sequences of connections that fail in every place this file can script. After each connected event it compares
@@ -59,15 +61,15 @@ interface Step {
 }
 
 /**
- * With Clean Start false and without `adoptBrokerSession`, the client does not continue a session that its state does
- * not hold. It stops with `ERR_MQTT_SESSION_MISSING`, and the scenario ends there.
+ * With Clean Start false, the client does not continue a session that its state does not hold. It stops with
+ * `ERR_MQTT_SESSION_MISSING`, and the scenario ends there. A state from an earlier client holds the session, and this
+ * client does not know its subscriptions.
  */
 type Mode =
   | 'resume'
   | 'resume with Clean Start false'
-  | 'resume with Clean Start false and adoptBrokerSession'
   | 'a sessionState in the factory options'
-  | 'a sessionState and adoptBrokerSession in the factory options';
+  | 'a sessionState of an earlier client in the factory options';
 type Initial = 'no session' | 'a session without subscriptions' | 'a session with the subscriptions';
 
 interface Scenario {
@@ -99,9 +101,8 @@ const intentSets: readonly (readonly SubscriptionIntent[])[] = [
 const modes: readonly Mode[] = [
   'resume',
   'resume with Clean Start false',
-  'resume with Clean Start false and adoptBrokerSession',
   'a sessionState in the factory options',
-  'a sessionState and adoptBrokerSession in the factory options',
+  'a sessionState of an earlier client in the factory options',
 ];
 const sessionMissing = 'ERR_MQTT_SESSION_MISSING';
 const initials: readonly Initial[] = ['no session', 'a session without subscriptions', 'a session with the subscriptions'];
@@ -126,6 +127,16 @@ interface Connection {
   subscribeWrites: number;
 }
 
+/** A state whose session an earlier client started. */
+function heldState(): SessionState {
+  const { claim, state } = bindSessionState();
+  const lease = claim('model');
+  if (lease instanceof MqttError) throw lease;
+  lease.resume(connectionInfo({ clientId: 'model' }));
+  void lease.release();
+  return state;
+}
+
 /** Runs one scenario and returns what the client did that the model session contradicts. */
 async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
   const { intents, mode, steps } = scenario;
@@ -141,9 +152,9 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
   /** Whether a connected event listed the outcomes and only refused CONNACKs have followed it. */
   let knows = false;
   const resumes = mode.startsWith('resume');
-  const adopts = mode.includes('adoptBrokerSession');
+  const inherits = mode === 'a sessionState of an earlier client in the factory options';
   /** Whether the session state of the client holds a session: it accepted a CONNACK, and no reset followed. */
-  let holds = false;
+  let holds = inherits;
   /** Whether the client stopped where the model says it has to. An event sets it while the driver waits. */
   const outcome = { halted: false };
   const halted = (): boolean => outcome.halted;
@@ -204,8 +215,8 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
                   reasonCode: 0,
                   sharedSubscriptionAvailable: false,
                 });
-                // MQTT-3.2.2-4: only a client with Clean Start true or adoptBrokerSession gets past this CONNACK.
-                if (connection.sessionPresent && !holds && !adopts) connection.stops = true;
+                // MQTT-3.2.2-4: only a client whose state holds the session gets past this CONNACK.
+                if (connection.sessionPresent && !holds) connection.stops = true;
                 else holds = true;
               }
               if (kind === 'handlerEarly' || kind === 'handlerMissingEarly') publish();
@@ -324,8 +335,8 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
       onSessionEnd() {
         connections.at(-1)?.sessionEnd.resolve();
       },
-      ...(mode === 'resume' ? {} : { cleanStart: false, adoptBrokerSession: adopts }),
-      ...(resumes ? {} : { sessionState: createSessionState() }),
+      ...(mode === 'resume' ? {} : { cleanStart: false }),
+      ...(resumes ? {} : { sessionState: inherits ? heldState() : createSessionState() }),
     },
     {
       // Every retry delay is 50 ms.

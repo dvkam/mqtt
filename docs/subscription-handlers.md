@@ -61,7 +61,7 @@ The client keeps the handler with its filter, whatever the number of subscriptio
 
 ## Handlers and reconnecting
 
-The handlers belong to the MQTT session. A session that the broker resumed delivers to its subscriptions without a new SUBSCRIBE, so a [`sessionState`](reconnect.md#resuming-the-session) keeps the handlers for the next connection. They end when the broker starts a new session. A process that restarts has none, and its messages go to the handler in the client options until it subscribes again. With `adoptBrokerSession`, the broker can still hold messages with the identifiers of the earlier process. The client then starts its own identifiers at a random number between 1 and 268,435,455, so it is very unlikely that such a message reaches a new handler.
+The handlers belong to the MQTT session. A session that the broker resumed delivers to its subscriptions without a new SUBSCRIBE, so a [`sessionState`](reconnect.md#resuming-the-session) keeps the handlers for the next connection. They end when the broker starts a new session. A process that restarts has none, and its messages go to the handler in the client options until it subscribes again. With a [session file](session-file.md), the broker can still hold messages with the identifiers of the earlier process. The client then starts its own identifiers at a random number between 1 and 268,435,455, so it is very unlikely that such a message reaches a new handler.
 
 `createReconnectingClient` takes the handler in its subscription list:
 

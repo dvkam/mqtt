@@ -14,7 +14,7 @@ The session also validates Receive Maximum and Maximum QoS and checks the sessio
 
 A broker that accepts Clean Start replaces the old session, even if its CONNACK never reaches the client. Session Present on the next connection can then refer to the new session. Repeating an old PUBLISH or PUBREL there would continue an exchange the broker discarded. An old inbound QoS 2 Packet Identifier could also hide a new message.
 
-If a `sessionState` already holds a session and the transport took a CONNECT with `cleanStart: true` without a valid answer, `connect()` with that state and `cleanStart: false` rejects with `ERR_MQTT_INVALID_ARGUMENT` before opening the transport. This also applies with `adoptBrokerSession`. Read `sessionState.inFlight` for the unfinished publications. Connect with `cleanStart: true` again to start a new session and clear the old state. A [reconnecting client](reconnect.md#resuming-the-session) with `resume` retries Clean Start on its own until it connects, also after `resetSession()`.
+If a `sessionState` already holds a session and the transport took a CONNECT with `cleanStart: true` without a valid answer, `connect()` with that state and `cleanStart: false` rejects with `ERR_MQTT_INVALID_ARGUMENT` before opening the transport. Read `sessionState.inFlight` for the unfinished publications. Connect with `cleanStart: true` again to start a new session and clear the old state. A [reconnecting client](reconnect.md#resuming-the-session) with `resume` retries Clean Start on its own until it connects, also after `resetSession()`.
 
 A failure before the transport takes the write leaves the state as it was. So does a refused CONNACK. The broker processes Clean Start only when it accepts CONNECT, and a refusal says nothing about an earlier unanswered CONNECT. See [MQTT 5 sections 3.1.2.4 and 3.1.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html).
 
@@ -32,7 +32,7 @@ The portable codec reads and writes Assigned Client Identifier in CONNACK, rejec
 
 ## Session Present and a second CONNACK
 
-- A CONNACK with Session Present true after Clean Start true is a protocol error with reason code 0x82, and `connect()` rejects. After Clean Start false the client accepts Session Present false. It accepts true when the session state holds the session or `adoptBrokerSession` is set, and otherwise `connect()` rejects with `ERR_MQTT_SESSION_MISSING` (MQTT-3.2.2-4). [Resuming the session](reconnect.md#a-session-that-the-state-does-not-hold)
+- A CONNACK with Session Present true after Clean Start true is a protocol error with reason code 0x82, and `connect()` rejects. After Clean Start false the client accepts Session Present false. It accepts true when the session state holds the session, and otherwise `connect()` rejects with `ERR_MQTT_SESSION_MISSING` (MQTT-3.2.2-4). [Resuming the session](reconnect.md#a-session-that-the-state-does-not-hold)
 - A second CONNACK on the same connection is a protocol error with reason code 0x82, even when it repeats the first. It ends the session, or rejects `connect()` when `connect()` has not resolved yet. The client checks for it before it reads the Session Present flag, the authentication properties or the Assigned Client Identifier.
 
 ## Verification

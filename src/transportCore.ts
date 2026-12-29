@@ -41,15 +41,7 @@ export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array>
   extends
     Omit<
       PortableOptions<Bytes>,
-      | 'will'
-      | 'password'
-      | 'cleanStart'
-      | 'sessionExpiryInterval'
-      | 'session'
-      | 'onSessionState'
-      | 'adoptBrokerSession'
-      | 'maximumPacketSize'
-      | 'toBytes'
+      'will' | 'password' | 'cleanStart' | 'sessionExpiryInterval' | 'session' | 'onSessionState' | 'maximumPacketSize' | 'toBytes'
     >,
     SessionOptions,
     NativeWriteLimits {
@@ -77,8 +69,8 @@ export interface SessionOptions {
    * says whether it did. Defaults to false for a session file and true otherwise. False needs a `sessionState`.
    * The call rejects with `ERR_MQTT_INVALID_ARGUMENT` when that session can hold a subscription at a QoS that the
    * client has no handler for.
-   * While the state holds no session, false also needs a `sessionExpiryInterval` above 0 or `adoptBrokerSession`,
-   * because the broker would end a session it keeps when a connection without an interval closes.
+   * While the state holds no session, false also needs a `sessionExpiryInterval` above 0, because the broker would end a
+   * session it keeps when a connection without an interval closes.
    */
   cleanStart?: boolean;
   /**
@@ -98,18 +90,6 @@ export interface SessionOptions {
    * `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens without it.
    */
   sessionState?: SessionState;
-  /**
-   * Continue a session that the broker kept and the `sessionState` does not hold. Without it, a CONNACK with Session
-   * Present true for a state without a session ends the connection with `ERR_MQTT_SESSION_MISSING` (MQTT-3.2.2-4). Set
-   * it when a new process or a reloaded page has to keep the subscriptions and the queued messages of a session that an
-   * earlier one opened. The broker can hold a subscription at any QoS then, so `connect()` rejects with
-   * `ERR_MQTT_INVALID_ARGUMENT` before the transport opens unless the client has `onMessage`. The state starts empty, so it knows nothing of the exchanges the earlier one left open. A
-   * QoS 2 publication that gets the Packet Identifier of one of them is answered by the broker and never delivered, and
-   * an inbound QoS 2 message whose handler already ran can reach the handler again. Without a `sessionExpiryInterval`
-   * above 0 the broker ends the adopted session when the connection closes. With Clean Start true the option has no
-   * effect. Defaults to false.
-   */
-  adoptBrokerSession?: boolean;
 }
 
 // A JavaScript caller can request enhanced authentication even though the types omit it. Sending CONNECT
@@ -136,19 +116,15 @@ function captureSessionOptions(
   cleanStart: boolean;
   sessionExpiryInterval: number | undefined;
   session: SessionLease | undefined;
-  adoptBrokerSession: boolean;
 }> {
   const {
     cleanStart: requested,
     sessionExpiryInterval,
     sessionState,
-    adoptBrokerSession = false,
   }: Readonly<Partial<Record<keyof SessionOptions, unknown>>> = options;
   const binding = sessionBinding(sessionState);
   const cleanStart = requested === undefined ? binding?.file === undefined : requested;
   if (typeof cleanStart !== 'boolean') throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT cleanStart must be a boolean');
-  if (typeof adoptBrokerSession !== 'boolean')
-    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT adoptBrokerSession must be a boolean');
   if (sessionExpiryInterval !== undefined && !isSessionExpiryInterval(sessionExpiryInterval, 0))
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT sessionExpiryInterval must be an integer from 0 to 4294967295');
   if (sessionState !== undefined && binding === undefined)
@@ -162,26 +138,14 @@ function captureSessionOptions(
   // closes (MQTT 5 section 3.1.2.11.2). The client would refuse to continue a session that the state does not hold, and
   // the broker would discard that session all the same. A CONNACK can lower the interval (section 3.2.2.3.2), which
   // this check cannot see. An empty `clientId` is left to `claim`, which reports it.
-  if (
-    !cleanStart &&
-    !adoptBrokerSession &&
-    clientId !== '' &&
-    binding?.holdsSession() === false &&
-    (sessionExpiryInterval ?? 0) === 0
-  )
+  if (!cleanStart && clientId !== '' && binding?.holdsSession() === false && (sessionExpiryInterval ?? 0) === 0)
     throw new MqttError(
       'ERR_MQTT_INVALID_ARGUMENT',
-      'MQTT cleanStart: false with a sessionState that holds no session needs a sessionExpiryInterval above 0 or adoptBrokerSession. Use cleanStart: true otherwise',
+      'MQTT cleanStart: false with a sessionState that holds no session needs a sessionExpiryInterval above 0. Use cleanStart: true otherwise',
     );
   // The broker delivers to the subscriptions of a resumed session, so the handlers for them have to exist before the first
   // PUBLISH arrives. MQTT has no answer that makes the broker keep a message for later: a PUBACK or PUBREC with an error
-  // code ends the delivery (MQTT-4.4.0-2). Clean Start true makes the broker discard those subscriptions. Nothing tells
-  // the client what an adopted session holds, so it needs the handler. An empty `clientId` is left to `claim`.
-  if (!cleanStart && adoptBrokerSession && clientId !== '' && binding?.holdsSession() === false && !handlesMessages)
-    throw new MqttError(
-      'ERR_MQTT_INVALID_ARGUMENT',
-      'MQTT adoptBrokerSession needs onMessage, because the session can hold a subscription at any QoS',
-    );
+  // code ends the delivery (MQTT-4.4.0-2). Clean Start true makes the broker discard those subscriptions.
   const deliveryQos = cleanStart ? 0 : (binding?.deliveryQos() ?? 0);
   if (deliveryQos > 0 && !handlesMessages)
     throw new MqttError(
@@ -190,7 +154,7 @@ function captureSessionOptions(
     );
   const session = binding?.claim(clientId, cleanStart);
   if (session instanceof MqttError) throw session;
-  return { cleanStart, sessionExpiryInterval, session, adoptBrokerSession };
+  return { cleanStart, sessionExpiryInterval, session };
 }
 
 /**
