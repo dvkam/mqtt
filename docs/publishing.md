@@ -31,7 +31,7 @@ The [`PublishResult`](public-types.md#broker-acknowledgment-results) also carrie
 | `qos` | `0`, `1` or `2` | The PUBLISH QoS. Defaults to 0. |
 | `wait` | `boolean` | A local option. Set it to true to [wait for publication capacity](outgoing-admission.md#waiting-for-admission). Defaults to false. |
 | `signal` | `AbortSignal` | Not sent. See [cancellation](#cancellation). |
-| `tag` | String of 1 to 256 characters | Not sent. Your own name for a QoS 1 or QoS 2 message. See [name a message](#name-a-message). |
+| `tag` | String with a `length` of 1 to 256 | Not sent. Your own name for a QoS 1 or QoS 2 message. See [name a message](#name-a-message). |
 | `retain` | `boolean` | The RETAIN flag. The broker keeps the message for later subscribers. |
 | `payloadFormatIndicator` | `0` or `1` | 1 marks the payload as UTF-8 text. |
 | `messageExpiryInterval` | Integer from 0 to 4,294,967,295 | Seconds the broker keeps an undelivered message. |

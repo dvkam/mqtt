@@ -26,8 +26,8 @@ export interface PublishProperties {
 /** A name that the application gives to a QoS 1 or QoS 2 publication. */
 export interface PublicationTag {
   /**
-   * Your own name for the message, such as the key of its database row, from 1 to 256 characters. It stays on this side
-   * and never reaches the broker. Every later report about the publication repeats it: `uncertain`, `inFlight`,
+   * Your own name for the message, such as the key of its database row. Its `length` is from 1 to 256. It stays on this
+   * side and never reaches the broker. Every later report about the publication repeats it: `uncertain`, `inFlight`,
    * `resent`, `dropped` and the `puback`, `pubrec` and `pubcomp` events. A session file stores it. The client does not
    * check that a tag is unique. Needs QoS 1 or QoS 2, because nothing reports on a QoS 0 message.
    */
@@ -95,7 +95,7 @@ function oversizedText(
 
 function validTag(tag: unknown, qos: 0 | 1 | 2): string {
   if (typeof tag !== 'string' || tag === '' || tag.length > maxTagLength || !validateMqttString(tag))
-    throw invalid('MQTT publish tag must be a well-formed string of 1 to 256 characters without U+0000');
+    throw invalid('MQTT publish tag must be a well-formed string of length 1 to 256 without U+0000');
   if (qos === 0) throw invalid('MQTT publish tag needs QoS 1 or QoS 2');
   return tag;
 }
@@ -221,6 +221,7 @@ export function capturePublication(
     qos === 2
       ? { topic, payload: bytes, payloadBytes, retain: retain === true, properties, propertyBytes, qos }
       : { topic, payload: bytes, payloadBytes, retain: retain === true, properties, propertyBytes };
-  if (options.tag !== undefined) publication.tag = validTag(options.tag, qos);
+  const { tag } = options;
+  if (tag !== undefined) publication.tag = validTag(tag, qos);
   return publication;
 }

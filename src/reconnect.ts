@@ -456,7 +456,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
   const events: SessionEvents = {
     dropped(publications) {
       // Without an observer nobody can take the payloads, so the client does not keep them.
-      if (onReconnect !== undefined) dropped.push(...publications);
+      if (onReconnect !== undefined) for (const publication of publications) dropped.push(publication);
     },
     resent(kind, { topic, tag }, messageId, reasonCode) {
       const event: ReconnectEvent<Bytes> = { kind, topic, messageId, reasonCode, ...(tag === undefined ? {} : { tag }) };

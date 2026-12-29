@@ -182,6 +182,15 @@ test('an invalid tag and a tag at QoS 0 reject before the client sends anything'
   }
   await expect(session.publish('meter', '1', { tag: 'row-1' })).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
   expect(peer.sent(0)).toEqual([]);
+  let reads = 0;
+  const counted = {
+    qos: 1,
+    get tag() {
+      return `row-${String(++reads)}`;
+    },
+  } as const;
+  await expect(session.publish('meter', '1', counted)).resolves.toMatchObject({ reasonCode: 0 });
+  expect(reads).toBe(1);
   await expect(session.publish('meter', '1', { qos: 1, tag: '\u{1f600}'.repeat(128) })).resolves.toMatchObject({ reasonCode: 0 });
   await session.disconnect();
 });
