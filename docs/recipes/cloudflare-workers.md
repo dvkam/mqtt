@@ -62,7 +62,7 @@ npx wrangler vpc service create mqtt-broker --type tcp --tcp-port 8883 \
   --certificate-authority <CA_CERTIFICATE_ID> --cert-verification-mode verify_full
 ```
 
-`verify_full` checks the chain and the host name. `verify_ca` skips the host name, and `disabled` checks nothing. If the broker asks for a client certificate, upload it with `wrangler cert upload mtls-certificate` and add `--client-certificate <CLIENT_CERTIFICATE_ID>`. Bind the service in your Wrangler configuration:
+`verify_full` checks the chain and the host name. `verify_ca` skips the host name. If the broker asks for a client certificate, upload it with `wrangler cert upload mtls-certificate` and add `--client-certificate <CLIENT_CERTIFICATE_ID>`. Bind the service in your Wrangler configuration:
 
 ```json
 { "vpc_services": [{ "binding": "BROKER", "service_id": "<SERVICE_ID>" }] }
@@ -82,12 +82,14 @@ const vpcTransport = (service) => ({
     });
     // The VPC Service decides the host and the port. Cloudflare ignores this address.
     const socket = service.connect('broker.internal.example:8883', { secureTransport: 'on' });
-    const closeSocket = () => socket.close().catch(() => {});
+    // Closing waits for an attempt that is still connecting, so it needs a limit of its own.
+    const release = () => Promise.race([socket.close().catch(() => {}), scheduler.wait(timeoutMs)]);
     try {
       // This rejects when the broker's certificate fails the check.
       await Promise.race([socket.opened, aborted]);
+      signal.throwIfAborted();
     } catch (error) {
-      void closeSocket();
+      await release();
       throw error;
     }
     const read = async () => {
@@ -111,7 +113,7 @@ const vpcTransport = (service) => ({
       async close(force) {
         if (force) writer.abort().catch(() => {});
         else await Promise.race([writer.close().catch(() => {}), scheduler.wait(timeoutMs)]);
-        await closeSocket();
+        await release();
       },
     };
   },
@@ -119,6 +121,7 @@ const vpcTransport = (service) => ({
 
 export default {
   async fetch(request, env) {
+    if (request.method !== 'POST') return new Response('Send a reading with POST', { status: 405 });
     const session = await createTransportClient(vpcTransport(env.BROKER), {
       clientId: `worker-${crypto.randomUUID()}`,
       connectTimeoutMs: 5000,
