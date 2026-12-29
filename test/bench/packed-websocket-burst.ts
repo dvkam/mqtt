@@ -68,7 +68,9 @@ try {
     const options = { qos };
     await publish(options, 32, publications);
     const burst = await publish(options, 32, publications);
-    const single = await publish(options, 1, publications / 8);
+    // A version that joins a burst has run the socket's send code far less often by now, so warm the single path up too.
+    await publish(options, 1, publications / 2);
+    const single = await publish(options, 1, publications / 4);
     const bytes = await sampledBytes(options);
     console.log(JSON.stringify({ node: process.version, qos, publications, burst, single, sampledBytesPerPublication: bytes }));
   }

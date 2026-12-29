@@ -103,18 +103,20 @@ On 29 December 2026, five pairs of runs compared the WebSocket clients before an
 
 | Client | QoS | One message for each packet | Joined |
 | --- | ---: | ---: | ---: |
-| Node, messages per second | 0 | 39,305 (35,794 to 61,140) | 49,026 (48,243 to 82,371) |
-| Node, messages per second | 1 | 33,111 (30,359 to 37,172) | 35,585 (33,685 to 52,575) |
-| Node, CPU time per message | 0 | 27.3 µs (17.8 to 29.5) | 21.6 µs (13.5 to 22.0) |
-| Node, CPU time per message | 1 | 35.6 µs (31.9 to 39.3) | 31.0 µs (22.1 to 32.7) |
-| Node, sampled bytes per message | 0 | 5,717 (5,691 to 5,729) | 4,523 (4,516 to 4,541) |
-| Node, sampled bytes per message | 1 | 9,187 (9,154 to 9,194) | 8,023 (8,016 to 8,056) |
-| Chromium, messages per second | 0 | 6,812 (6,204 to 9,769) | 9,741 (9,398 to 14,668) |
-| Chromium, messages per second | 1 | 4,391 (4,334 to 5,317) | 5,347 (5,322 to 6,448) |
+| Node, messages per second | 0 | 40,709 (37,223 to 43,052) | 48,176 (45,308 to 66,181) |
+| Node, messages per second | 1 | 30,973 (29,701 to 32,012) | 33,554 (33,404 to 35,674) |
+| Node, CPU time per message | 0 | 26.1 µs (25.3 to 28.5) | 21.8 µs (15.8 to 22.2) |
+| Node, CPU time per message | 1 | 38.6 µs (37.4 to 39.6) | 32.3 µs (31.1 to 32.5) |
+| Node, sampled bytes per message | 0 | 5,675 (5,616 to 5,733) | 4,432 (4,391 to 4,479) |
+| Node, sampled bytes per message | 1 | 9,156 (9,123 to 9,174) | 8,024 (8,002 to 8,055) |
+| Chromium, messages per second | 0 | 6,461 (5,647 to 7,230) | 11,083 (9,517 to 14,515) |
+| Chromium, messages per second | 1 | 4,338 (4,124 to 4,375) | 5,420 (5,325 to 5,454) |
 
 Before the change, `WebSocket.send` took 22% of the busy time of the page in a CPU profile. The broker still sends each message back in its own WebSocket message, so the receiving half costs the same.
 
-A single publication sends the same bytes at the same moment as before. The separate runs spread too widely to compare its cost. A further run therefore loaded both versions and a second copy of the old one into one process and alternated between them in blocks. The medians for one publication at a time were 54, 56 and 53 µs of CPU time at QoS 0 in Node for the old version, the new one and the copy, and 78, 75 and 77 µs at QoS 1. In Chromium the round trip took 220, 227 and 223 µs at QoS 0, and 474, 472 and 475 µs at QoS 1.
+A single publication sends the same bytes at the same moment as before. In the Node runs, one publication at a time took 62.6 µs of CPU time (60.5 to 67.9) before and 64.7 µs (60.3 to 66.6) after at QoS 0. At QoS 1 it took 80.4 µs (69.3 to 82.6) before and 72.2 µs (54.8 to 77.0) after. The runner first warms the single path up. Without that, the new version looked about 14% slower at this step, because its bursts had run the socket's send code far less often.
+
+A further run loaded both versions and a second copy of the old one into one process and alternated between them in blocks of 500 publications, in random order. The medians were 57.5, 57.9 and 57.6 µs of CPU time at QoS 0 for the old version, the new one and the copy, and 72.7, 72.8 and 72.7 µs at QoS 1. The same comparison in one Chromium page gave round trips of 342, 343 and 342 µs at QoS 0, and 488, 489 and 484 µs at QoS 1.
 
 ```sh
 MQTT_TEST_WS_URL=ws://127.0.0.1:18881/mqtt node bench/packed-websocket-burst.ts
