@@ -51,25 +51,39 @@ A custom factory must accept the values that the client supplies on each attempt
 
 ## Fresh credentials for each attempt
 
-A token or a signed URL can expire while the client waits for the network. Return a promise from the first argument to fetch a new one before each connection.
-
-```ts
-import { createReconnectingClient, createTcpClient } from 'durable-mqtt';
-
-declare function readToken(signal: AbortSignal): Promise<string>;
-
-const client = createReconnectingClient(
-  async (options) => createTcpClient({ ...options, password: await readToken(options.signal) }),
-  { host: 'broker.example', port: 8883, tls: {}, clientId: 'sensor-7', username: 'sensor-7' },
-  { retryLogin: [0x86, 0x87], maxAttempts: 3, subscriptions: [{ topic: 'commands/sensor-7/#', qos: 1 }] },
-);
-```
-
-By default a refused login stops the client with reason `refused`. The example gives `create` up to three attempts to fetch a working token. A broker can lock the account after repeated failures. Use `retryLogin` only when `create` can fetch fresh credentials on each attempt and set a finite `maxAttempts`. It limits all attempts since the last stable session, including failures before CONNECT.
+A token or a signed URL can expire while the client waits for the network. Return a promise from `create` to fetch a new one before each connection. By default a refused login stops the client with reason `refused`. Use `retryLogin` only when `create` can fetch fresh credentials on each attempt.
 
 List the CONNACK reasons a fresh login can fix. Choose Bad User Name or Password (0x86) or Not authorized (0x87) for a password rotation. Include Bad authentication method (0x8C) only when `create` can select another method. The client never changes the method itself. It copies your list once. An empty list keeps the default. Any other code or a value that is not an array throws `ERR_MQTT_INVALID_ARGUMENT` before the first attempt.
 
-The [usual delay and attempt limit](#retries) apply. The last refusal is the error of the `stopped` event when the limit is reached, with reason `exhausted`. A broker DISCONNECT with reason 0x87 still stops the client, as does a failed check of the broker's proof.
+A broker can lock an account after repeated refusals. By default the client waits between half and all of a ceiling that doubles from 1 second to a maximum of 30 seconds. Once the ceiling reaches 30 seconds, a broker that refuses immediately can see two to four login attempts a minute. The first few attempts come closer together.
+
+Choose a limit that fits the broker's policy. This example stops after three refused logins and keeps trying through a network outage. It counts only the selected login refusals and resets the count on `connected`.
+
+```ts
+import { createReconnectingClient, createTcpClient, isMqttError } from 'durable-mqtt';
+
+declare function readToken(signal: AbortSignal): Promise<string>;
+
+const retryLogin = [0x86, 0x87] as const;
+let refusals = 0;
+const client = createReconnectingClient(
+  async (options) => createTcpClient({ ...options, password: await readToken(options.signal) }),
+  { host: 'broker.example', port: 8883, tls: {}, clientId: 'sensor-7', username: 'sensor-7' },
+  {
+    retryLogin,
+    async onReconnect(event) {
+      if (event.kind === 'connected') refusals = 0;
+      if (event.kind !== 'retrying' || !isMqttError(event.error, 'ERR_MQTT_REFUSED')) return;
+      const { reasonCode } = event.error;
+      if (client.status().failure?.stage !== 'connect' || !retryLogin.some((code) => code === reasonCode)) return;
+      refusals++;
+      if (refusals >= 3) await client.disconnect();
+    },
+  },
+);
+```
+
+Calling `disconnect()` cancels the next attempt and reports `stopped` with reason `disconnect`. Use [`maxAttempts`](#retries) to limit all failures together, including network outages and failures to fetch credentials. A broker DISCONNECT with reason 0x87 still stops the client, as does a failed check of the broker's proof.
 
 In a browser, return `createBrowserClient({ ...options, url: await signUrl(options.signal) })` in the same way. Pass on all the other options, because the client sets some of them for each attempt.
 
