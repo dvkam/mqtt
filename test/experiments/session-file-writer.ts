@@ -1,0 +1,83 @@
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { setTimeout } from 'node:timers/promises';
+import { setEnvironmentData } from 'node:worker_threads';
+import { openSessionStore } from '../../src/sessionFile.js';
+import { MqttError } from '../../src/mqttError.js';
+import { connectionInfo } from './durable-session.js';
+
+const path = process.argv[2];
+if (path === undefined) throw new Error('Missing path');
+// The exclusive worker has no shared memory file. Leave one behind with a normal SQLite connection.
+if (process.env['CUT'] === 'shared') {
+  using db = new DatabaseSync(path);
+  db.exec('PRAGMA locking_mode=NORMAL; UPDATE session SET pending=1');
+  process.kill(process.pid, 'SIGKILL');
+}
+const timeout = process.env['CUT'] === 'timeout';
+const barrier = new Int32Array(new SharedArrayBuffer(8));
+if (timeout || process.env['CUT'] === 'full') setEnvironmentData('sessionFileBarrier', barrier.buffer);
+const store = await openSessionStore(path);
+try {
+  const lease = store.binding.claim('client');
+  if (lease instanceof MqttError) throw lease;
+  if (!timeout) await store.beginFirstConnect('client');
+  lease.resume(connectionInfo(), false);
+  const first = lease.commit?.();
+  if (timeout) {
+    await Atomics.waitAsync(barrier, 0, 0, 5000).value;
+    assert.equal(Atomics.load(barrier, 0), 1);
+    const sameBatch = lease.commit?.();
+    assert.equal(await Promise.race([first, setTimeout(5, 'expired')]), 'expired');
+    process.send?.('timed out');
+    await new Promise<void>((resolve) => {
+      process.once('message', () => {
+        resolve();
+      });
+    });
+    Atomics.store(barrier, 1, 1);
+    Atomics.notify(barrier, 1);
+    assert.equal(sameBatch, first);
+    await first;
+    process.disconnect?.();
+  } else {
+    await first;
+    const full = process.env['CUT'] === 'full';
+    const payload = new Uint8Array(full ? 1024 * 1024 : 150);
+    lease.record(
+      { topic: 'plant/7', payload, payloadBytes: payload.length, propertyBytes: 1, properties: undefined, retain: false, qos: 2 },
+      7,
+    );
+    await lease.commit?.();
+    if (process.env['CUT'] === 'ack') process.kill(process.pid, 'SIGKILL');
+    lease.received(7, 0, false);
+    await lease.commit?.();
+    lease.inbound.delivered(42, lease.inbound.begin(42));
+    await lease.commit?.();
+    lease.inbound.release(42);
+    await lease.commit?.();
+    lease.completed(7, 0, false);
+    await lease.commit?.();
+    throw new Error('The fault did not fire');
+  }
+} catch (error) {
+  if (process.env['CUT'] !== 'full') throw error;
+  if (
+    !(
+      error instanceof Error &&
+      'code' in error &&
+      error.code === 'ERR_MQTT_SESSION_STORE' &&
+      error.cause instanceof Error &&
+      error.cause.message.includes('full')
+    )
+  )
+    throw error;
+  process.stdout.write('disk full');
+} finally {
+  await store.shutdown();
+}
+if (process.env['CUT'] === 'full') {
+  assert.equal(Atomics.load(barrier, 0), 1);
+  const reopened = await openSessionStore(path);
+  await reopened.shutdown();
+}

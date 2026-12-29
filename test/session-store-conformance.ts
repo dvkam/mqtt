@@ -13,7 +13,7 @@ export interface DurableStore {
   /** How many batches the store wrote. */
   readonly batches: () => number;
   /** A new store that holds what this one made durable, as a process finds it after a restart. */
-  readonly reopen: () => SessionStore;
+  readonly reopen: () => SessionStore | Promise<SessionStore>;
   /** Make the storage fail from now on. */
   readonly fail: (error: Readonly<Error>) => void;
 }
@@ -24,7 +24,7 @@ export interface SessionStore {
   readonly durable?: DurableStore;
 }
 
-export type StoreFactory = () => SessionStore;
+export type StoreFactory = () => SessionStore | Promise<SessionStore>;
 
 const present = connectionInfo({ sessionPresent: true });
 const absent = connectionInfo();
@@ -84,7 +84,7 @@ const cases: readonly Case[] = [
   [
     'one connection holds the state at a time',
     async (create) => {
-      const store = create();
+      const store = await create();
       const first = claim(store);
       expect(store.binding.claim('client')).toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
       await disconnect(store, first);
@@ -99,7 +99,7 @@ const cases: readonly Case[] = [
   [
     'MQTT-3.1.3-2: the state belongs to the Client Identifier of its session',
     async (create) => {
-      const store = create();
+      const store = await create();
       expect(store.binding.claim('')).toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
       // A state without a session belongs to no Client Identifier.
       await disconnect(store, claim(store, 'other'));
@@ -114,7 +114,7 @@ const cases: readonly Case[] = [
   [
     'an unanswered Clean Start prevents a resume until the state starts a new session or is reset',
     async (create) => {
-      const store = create();
+      const store = await create();
       const [first] = await connect(store);
       await disconnect(store, first);
       const lost = claim(store);
@@ -143,7 +143,7 @@ const cases: readonly Case[] = [
   [
     'MQTT-3.2.2-4: Session Present true needs a session that the state holds',
     async (create) => {
-      const store = create();
+      const store = await create();
       expect(store.binding.holdsSession()).toBe(false);
       const [first, missing] = await connect(store, present);
       expect(missing).toMatchObject({ code: 'ERR_MQTT_SESSION_MISSING', reasonCode: 0 });
@@ -159,7 +159,7 @@ const cases: readonly Case[] = [
       expect(summary(resumed)).toEqual([]);
       await disconnect(store, third);
       // With `adopt`, a state without a session takes the broker's session, and it holds that session from then on.
-      const adopting = create();
+      const adopting = await create();
       const [fourth, adopted] = await connect(adopting, present, true);
       expect(summary(adopted)).toEqual([]);
       expect(adopting.binding.holdsSession()).toBe(true);
@@ -172,7 +172,7 @@ const cases: readonly Case[] = [
   [
     'the stored exchanges come back in the order to continue them',
     async (create) => {
-      const store = create();
+      const store = await create();
       const [lease] = await connect(store);
       lease.record(publication('a'), 1);
       lease.record(publication('b', { qos: 2 }), 2);
@@ -209,7 +209,7 @@ const cases: readonly Case[] = [
   [
     'a stored publication is a copy, and its Packet Identifier is taken',
     async (create) => {
-      const store = create();
+      const store = await create();
       const [lease] = await connect(store);
       const payload = Uint8Array.of(1, 2);
       const correlationData = Uint8Array.of(3, 4);
@@ -247,7 +247,7 @@ const cases: readonly Case[] = [
   [
     'a stored publication that the connection cannot carry keeps the state',
     async (create) => {
-      const store = create();
+      const store = await create();
       const [lease] = await connect(store);
       lease.record(publication('a', { retain: true }), 1);
       await disconnect(store, lease);
@@ -266,7 +266,7 @@ const cases: readonly Case[] = [
   [
     'a lease that was released changes nothing',
     async (create) => {
-      const store = create();
+      const store = await create();
       const [lease] = await connect(store);
       lease.record(publication('a'), 1);
       lease.record(publication('b', { qos: 2 }), 2);
@@ -288,18 +288,20 @@ const cases: readonly Case[] = [
       ]);
       // The same holds while a later connection has the state, also for a second release.
       lease.forget(1);
+      lease.forget(2);
       lease.received(2, 0, false);
       next.settle(1, 0, true);
       await disconnect(store, lease);
       expect(store.binding.state.inFlight).toEqual(stored.slice(1));
       await disconnect(store, next);
       expect(store.binding.state.inFlight).toEqual(stored.slice(1));
+      if (store.durable) expect((await store.durable.reopen()).binding.state.inFlight).toEqual(stored.slice(1));
     },
   ],
   [
     'Session Present false and drop start the next epoch, and a lease of an earlier epoch changes nothing',
     async (create) => {
-      const store = create();
+      const store = await create();
       let unused = 9;
       const late = (lease: SessionLease): void => {
         lease.record(publication('late'), unused++);
@@ -365,7 +367,7 @@ const cases: readonly Case[] = [
   [
     'an inbound delivery is known from the handler call to PUBREL, and its outcome reaches only its own record',
     async (create) => {
-      const store = create();
+      const store = await create();
       const [lease] = await connect(store);
       const { inbound } = lease;
       const first = inbound.begin(1);
@@ -412,7 +414,7 @@ const cases: readonly Case[] = [
   [
     'the granted QoS and the QoS of a SUBSCRIBE without a SUBACK last for the session',
     async (create) => {
-      const store = create();
+      const store = await create();
       const [lease] = await connect(store);
       expect(store.binding.deliveryQos()).toBe(0);
       lease.granted(1);
@@ -469,7 +471,7 @@ const volatileCases: readonly Case[] = [
   [
     'a store that keeps nothing durable has no commit, and its release waits for nothing',
     async (create) => {
-      const store = create();
+      const store = await create();
       const [lease] = await connect(store);
       lease.record(publication('a'), 1);
       expect(lease.commit).toBeUndefined();
@@ -483,7 +485,7 @@ const durableCases: readonly Case[] = [
   [
     'commit returns a promise while a change is not durable, and undefined once all are',
     async (create) => {
-      const store = create();
+      const store = await create();
       const lease = claim(store);
       expect(lease.commit?.()).toBeUndefined();
       // The first session of a state is a change.
@@ -546,7 +548,7 @@ const durableCases: readonly Case[] = [
   [
     'the changes of one turn share one batch',
     async (create) => {
-      const store = create();
+      const store = await create();
       const [lease] = await connect(store);
       const before = store.durable?.batches() ?? 0;
       const commits: (Promise<void> | undefined)[] = [];
@@ -563,7 +565,7 @@ const durableCases: readonly Case[] = [
   [
     'a reopened store holds every change that a commit covered, and nothing after it',
     async (create) => {
-      const store = create();
+      const store = await create();
       const [lease] = await connect(store);
       lease.record(publication('a'), 1);
       lease.record(publication('b', { qos: 2 }), 2);
@@ -591,7 +593,7 @@ const durableCases: readonly Case[] = [
       lease.record(publication('f'), 6);
       lease.settle(4, 0, false);
       lease.inbound.release(7);
-      const reopened = store.durable?.reopen();
+      const reopened = await store.durable?.reopen();
       if (reopened === undefined) throw new Error('A durable store reopens');
       expect(reopened.binding.state.inFlight).toEqual(stored);
       expect(reopened.binding.deliveryQos()).toBe(2);
@@ -611,14 +613,14 @@ const durableCases: readonly Case[] = [
       const [again] = await connect(reopened, absent);
       again.record(publication('g'), 1);
       await disconnect(reopened, again);
-      const third = reopened.durable?.reopen();
+      const third = await reopened.durable?.reopen();
       expect(third?.binding.state.inFlight).toEqual([{ topic: 'g', messageId: 1, qos: 1, acknowledged: false }]);
       expect(third?.binding.deliveryQos()).toBe(0);
       third?.binding.drop();
       const dropped = third === undefined ? undefined : claim(third, 'other');
       if (third === undefined || dropped === undefined) throw new Error('A durable store reopens');
       await disconnect(third, dropped);
-      const fourth = third.durable?.reopen();
+      const fourth = await third.durable?.reopen();
       expect(fourth?.binding.state.inFlight).toEqual([]);
       expect(fourth?.binding.holdsSession()).toBe(false);
       expect(fourth?.binding.claim('other')).not.toBeInstanceOf(MqttError);
@@ -627,7 +629,7 @@ const durableCases: readonly Case[] = [
   [
     'the release of a lease returns its last commit, and the state can be claimed at once',
     async (create) => {
-      const store = create();
+      const store = await create();
       const [lease] = await connect(store);
       lease.record(publication('a'), 1);
       const released = lease.release();
@@ -635,7 +637,9 @@ const durableCases: readonly Case[] = [
       const next = claim(store);
       await store.durable?.settle();
       await released;
-      expect(store.durable?.reopen().binding.state.inFlight).toEqual([{ topic: 'a', messageId: 1, qos: 1, acknowledged: false }]);
+      expect((await store.durable?.reopen())?.binding.state.inFlight).toEqual([
+        { topic: 'a', messageId: 1, qos: 1, acknowledged: false },
+      ]);
       await disconnect(store, next);
       expect(next.release()).toBeUndefined();
     },
@@ -643,7 +647,7 @@ const durableCases: readonly Case[] = [
   [
     'a store that failed rejects every commit and refuses the next claim',
     async (create) => {
-      const store = create();
+      const store = await create();
       const [lease] = await connect(store);
       lease.record(publication('a'), 1);
       const waiting = lease.commit?.();
@@ -656,7 +660,7 @@ const durableCases: readonly Case[] = [
       await expect(lease.release()).rejects.toBe(failure);
       expect(store.binding.claim('client')).toBeInstanceOf(MqttError);
       // What was durable before the failure is still there after a restart.
-      expect(store.durable?.reopen().binding.state.inFlight).toEqual([]);
+      expect((await store.durable?.reopen())?.binding.state.inFlight).toEqual([]);
     },
   ],
 ];
