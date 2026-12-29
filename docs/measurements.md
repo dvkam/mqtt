@@ -213,6 +213,27 @@ for window in 1 8 64; do
 done
 ```
 
+### Batches
+
+On 29 December 2026 a packed TCP client stored 2,000 QoS 1 messages in a SQLite file through [`batch()`](qos1-receive.md#batches), with one transaction for each batch. The file was on a SATA SSD with `journal_mode = WAL` and `synchronous = FULL`, so each transaction waited for the disk. A second client in the same process published through Mosquitto 2.0.22 on loopback and had at most 16 publications without an acknowledgment. `receiveMaximum` and `parallel(n)` were twice `maxItems`. The table gives all three runs, from the start of publishing until the last commit. Each run checked that the file had every message once and in order.
+
+| `maxItems` | Transactions | Messages/s |
+| ---: | ---: | ---: |
+| 1 | 2,000, 2,000, 2,000 | 365, 385, 388 |
+| 16 | 148, 140, 138 | 5,043, 3,703, 4,406 |
+| 64 | 126, 126, 126 | 5,467, 5,301, 4,934 |
+| 256 | 126, 126, 126 | 5,750, 5,266, 6,116 |
+
+The publisher's 16 open publications kept the batches at about 16 messages, so this run says nothing about larger ones. It used Node 26.13.0 on a two-core i7-7500U.
+
+A separate loop called the batch handler directly with a handler that does nothing. In batches of 16 it took 0.17 to 0.22 microseconds of CPU time for each message, against 0.08 to 0.11 for a plain `async` handler, and about 180 more bytes of short-lived memory.
+
+```sh
+mkdir -p "$consumer/bench"
+cp test/bench/batch-delivery.ts "$consumer/bench/"
+MQTT_TEST_PORT=18882 node "$consumer/bench/batch-delivery.ts"
+```
+
 ### Topic validation allocations
 
 A publish topic cannot contain `+` or `#`. The valid name path now checks string constraints without splitting the topic into levels. Any valid UTF-16 string of at most 21,845 code units fits in 65,535 UTF-8 bytes, so short values skip the temporary encoding. Longer values still check the exact byte length. The tests cover single-level and multi-level wildcards, unpaired surrogates, and the byte boundary for ASCII, two-byte, three-byte, and astral characters.

@@ -135,6 +135,17 @@ Receive Maximum controls what the broker can send. It cannot say whether applica
 
 One message occupies one place across all matching handlers until they settle. A finished delivery frees a place while its reply waits. An earlier failure ends the connection and prevents later acknowledgments. MQTT-4.6.0-2 and MQTT-4.6.0-3 require order separately by level. One writer preserves both orders and the existing order across levels. A stalled QoS 2 commit can therefore hold back a QoS 1 reply. See [parallel delivery](qos1-receive.md#parallel-delivery).
 
+## A batch is a handler, not a delivery mode
+
+Written on 29 December 2026 (UTC), for [#118](https://github.com/dvkam/mqtt/issues/118).
+
+`batch()` returns an ordinary message handler. The client does not know about batches, so it needs no new rule for acknowledgments, and every place that takes a handler takes a batch. `parallel(n)` already lets several messages wait for their handlers and sends PUBACK and PUBREC in order (MQTT-4.6.0-2 and MQTT-4.6.0-3).
+
+- **One batch at a time.** Batches that overlap could store a later message before an earlier one. The next batch fills in the meantime, so a slow store gets larger batches.
+- **A failure also fails the waiting batches.** Otherwise a later message would take effect before the failed one arrives again.
+- **No limit in bytes.** `maxItems` and `maxWaitingItems` count messages, and `maxPacketBytes` limits each one. A limit in bytes would need a second rule for a message that is larger than the limit.
+- **`maxWaitingItems` covers every QoS.** The Receive Maximum does not limit QoS 0. It limits QoS 1 and QoS 2 for one connection only, and a batch that hangs outlives its connection. The error is `ERR_MQTT_RECEIVE_LIMIT`, so a reconnecting client tries again after its delay instead of stopping.
+
 ## The caller sets the inbound Receive Maximum, and handlers still run one at a time
 
 Written on 28 December 2026 (UTC), for [#158](https://github.com/dvkam/mqtt/issues/158). The options below were not put to the owner as a question before the work. The default is a proposal that can change until the first release.

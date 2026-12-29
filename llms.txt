@@ -28,6 +28,7 @@ There is no `connect()` export. Create a factory with `createTcpClient` from `mq
 - [Publishing](docs/publishing.md): payloads, retain and the PUBLISH properties
 - [Outbound QoS 1 publishing](docs/qos1-publish.md): acknowledgments, cancellation and disconnecting
 - [Parallel delivery](docs/qos1-receive.md#parallel-delivery) explains how `parallel(n)` from `mqtt/delivery` lets handlers overlap while PUBACK and PUBREC stay in order.
+- [Batches](docs/qos1-receive.md#batches) explains how `batch()` from `mqtt/delivery` hands several messages to one handler call, for example for one transaction.
 - [Inbound QoS 1 delivery](docs/qos1-receive.md): handlers, acknowledgments and the Receive Maximum
 - [QoS 2 publishing and delivery](docs/qos2.md): both directions
 - [Handlers for one subscription](docs/subscription-handlers.md): a handler for each topic filter

@@ -1,4 +1,4 @@
-import { parallel, type DeliveryOptions, type DeliveryPolicy } from 'mqtt/delivery';
+import { batch, parallel, type BatchHandler, type BatchOptions, type DeliveryOptions, type DeliveryPolicy } from 'mqtt/delivery';
 import type { WirePacket } from 'mqtt/codec';
 import { createBrowserClient, createReconnectingClient, createSessionState } from 'mqtt/browser';
 import type { BrowserClientOptions, BrowserSession, ClientFactory, ClientSession } from 'mqtt/browser';
@@ -7,6 +7,19 @@ const policy: DeliveryPolicy = parallel(4);
 const delivery: DeliveryOptions = { delivery: policy };
 // @ts-expect-error The order comes from parallel, never a bare number.
 export const invalid: DeliveryOptions = { delivery: 4 };
+const limits: BatchOptions = { maxItems: 100, maxWaitMs: 20 };
+const store: BatchHandler = async (messages) => {
+  const first: Uint8Array | undefined = messages[0]?.payload;
+  await Promise.resolve(first);
+};
+export const batched = createBrowserClient({
+  url: 'wss://localhost/mqtt',
+  clientId: 'batches',
+  delivery: policy,
+  onMessage: batch(limits, store),
+});
+// @ts-expect-error A batch needs a size.
+export const unlimited = batch({ maxWaitMs: 20 }, store);
 const namedOptions: BrowserClientOptions = {
   url: 'wss://localhost/mqtt',
   clientId: 'named-browser-types',
