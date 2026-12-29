@@ -179,6 +179,9 @@ function identity(entry: ReadonlyDeep<Entry>, ceiling?: number): BoxLink {
 
 export function openBox(db: Pick<DatabaseSync, 'exec' | 'prepare'>) {
   const meta = db.prepare('SELECT CAST(next AS TEXT) AS sequence, items, bytes, guard FROM box WHERE slot=1');
+  const fence = db.prepare(
+    'SELECT CAST(next AS TEXT) AS boundary, CAST(COALESCE((SELECT MIN(seq) FROM entry),next) AS TEXT) AS first FROM box WHERE slot=1',
+  );
   const advance = db.prepare('UPDATE box SET next=next+1,items=items+1,bytes=bytes+? WHERE slot=1');
   const release = db.prepare('UPDATE box SET items=items-?,bytes=bytes-? WHERE slot=1');
   const fields =
@@ -439,6 +442,18 @@ export function openBox(db: Pick<DatabaseSync, 'exec' | 'prepare'>) {
         decide(stored(row), 'expired', now);
       }
       return { kind: 'done' };
+    }
+    if (command.kind === 'fence') {
+      const { boundary, first } = fence.get() ?? {};
+      if (typeof boundary !== 'string' || typeof first !== 'string') return broken();
+      return { kind: 'fence', next: boundary, first };
+    }
+    if (command.kind === 'probe') {
+      const row = byId.get(command.id);
+      if (!row) return { kind: 'missing' };
+      const old = stored(row);
+      if (Buffer.from(old.hash).toString('hex') !== command.digest) return { kind: 'conflict' };
+      return old.terminal ? { kind: 'settled', result: old.terminal } : { kind: 'receipt', receipt: old.receipt };
     }
     if (command.kind === 'lookup') {
       const row = byId.get(command.id);

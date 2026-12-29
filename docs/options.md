@@ -100,3 +100,14 @@ An entry of `subscriptions` has the same options and a `topic`.
 | --- | --- | --- | --- |
 | `checkAfterMs` | 0 | No | Skip the check when the page was away for less time than this |
 | `onReturn` | None | Yes | Receives the result of each [check](page-lifecycle.md) |
+
+## Node outbox
+
+[Outbox limits](outbox.md#bound-the-backlog) apply to each open file. The browser playground does not open files.
+
+| Call | Option | Default | Meaning |
+| --- | --- | --- | --- |
+| `openOutbox()` | `maxWaitingAdds` | 1,024 | The number of additions that can wait for room |
+| `openOutbox()` | `maxWaitingBytes` | 4 MiB | The combined charge of those additions |
+| `add()` | `wait` | false | Wait for space in call order |
+| `add()`, `drain()` | `signal` | None | Cancel a waiting addition or a [wait for collection](outbox.md#wait-for-collection) |

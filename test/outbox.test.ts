@@ -199,8 +199,12 @@ test('invalid options never reach the worker', async () => {
   await using box = await openOutbox(path, discard);
   expect(box.created).toBe(true);
   for (const id of ['', 'a\0b', 'é'.repeat(129), '\ud800']) await expect(box.add('t', 'v', { id })).rejects.toMatchObject(invalid);
-  for (const field of ['qos', 'tag', 'signal', 'wait', 'expiresAt'])
+  for (const field of ['qos', 'tag', 'signal', 'expiresAt'])
     await expect(box.add('t', 'v', { id: 'a', [field]: true })).rejects.toMatchObject(invalid);
+  // @ts-expect-error The JavaScript entry point also checks the wait flag.
+  await expect(box.add('t', 'v', { wait: 1 })).rejects.toMatchObject(invalid);
+  // @ts-expect-error A signal must have the AbortSignal brand.
+  await expect(box.drain({ signal: {} })).rejects.toMatchObject(invalid);
   await expect(box.add('t/+', 'v')).rejects.toMatchObject(invalid);
   await expect(box.add('t', 'v', { messageExpiryInterval: -1 })).rejects.toMatchObject(invalid);
   expect(box.stats()).toMatchObject({ pendingAdds: 0, pendingBytes: 0, queued: 0 });
@@ -215,9 +219,12 @@ test('opening checks counters and reading a damaged template fails closed', asyn
     using db = new DatabaseSync(path);
     db.exec('UPDATE entry SET body=zeroblob(length(body))');
   }
-  const damaged = await openOutbox(path, discard);
+  const damaged = await openOutbox(path, { ...discard, maxItems: 1 });
+  const queued = damaged.add('t', 'later', { wait: true }).catch((error: unknown) => error);
+  const drain = damaged.drain().catch((error: unknown) => error);
   await expect(damaged.lookup('a')).rejects.toMatchObject(corrupt);
   await expect(damaged.add('t', 'v')).rejects.toMatchObject(corrupt);
+  expect(await Promise.all([queued, drain])).toMatchObject([corrupt, corrupt]);
   expect(damaged.stats().sender).toBe('failed');
   await damaged.close();
   {
@@ -1368,3 +1375,161 @@ test.each(['before-1', 'after-1'])(
     }
   },
 );
+
+test('a drain waits through collection, including waiting adds, and excludes later work', async () => {
+  const gate = Promise.withResolvers<void>();
+  const observed: string[] = [];
+  await using box = await openOutbox(await location(), {
+    maxItems: 1,
+    maxPendingAdds: 1,
+    async onResults(page) {
+      observed.push(...page.map((item) => item.id));
+      await gate.promise;
+    },
+  });
+  const a = box.add('x', 'one', { id: 'a', messageExpiryInterval: 0 });
+  const b = box.add('x', 'two', { id: 'b', wait: true, messageExpiryInterval: 0 });
+  let finished = false;
+  const drain = box.drain().then(() => {
+    finished = true;
+  });
+  const c = box.add('x', 'three', { id: 'c', wait: true });
+  await a;
+  await expect.poll(() => observed).toEqual(['a']);
+  expect(box.stats()).toMatchObject({ waitingAdds: 2, results: 1 });
+  expect(finished).toBe(false);
+  gate.resolve();
+  await Promise.all([b, drain, c]);
+  expect(observed).toEqual(['a', 'b']);
+  expect(await box.lookup('b')).toBeUndefined();
+  expect(await box.lookup('c')).toMatchObject({ kind: 'queued' });
+  expect(box.stats()).toMatchObject({ waitingAdds: 0, waitingBytes: 0 });
+});
+
+test('a repeated ID checks the stored bytes even behind a full queue', async () => {
+  const path = await location();
+  const first = await openOutbox(path, { ...discard, maxItems: 1 });
+  const receipt = await first.add('x', 'a', { id: 'a' });
+  await first.close();
+  const box = await openOutbox(path, { ...discard, maxItems: 1, maxWaitingAdds: 1 });
+  const wait = box.add('x', 'b', { id: 'b', wait: true });
+  const closing = wait.catch((error: unknown) => error);
+  const drain = box.drain().catch((error: unknown) => error);
+  try {
+    await expect(box.add('x', 'a', { id: 'a', wait: true })).resolves.toEqual(receipt);
+    await expect(box.add('x', 'z', { id: 'a', wait: true })).rejects.toMatchObject(invalid);
+    await expect(box.add('x', 'c', { id: 'c', wait: true })).rejects.toMatchObject(full);
+    expect(box.stats()).toMatchObject({ waitingAdds: 1, waitingBytes: 266 });
+  } finally {
+    await box.close();
+    expect(await Promise.all([closing, drain])).toMatchObject([{ code: 'ERR_MQTT_CLOSING' }, { code: 'ERR_MQTT_CLOSING' }]);
+  }
+  await using after = await openOutbox(path, discard);
+  expect(await after.lookup('b')).toBeUndefined();
+});
+
+test('cancelling the first waiter releases the next one without letting a new small add bypass it', async () => {
+  await using box = await openOutbox(await location(), { ...discard, maxBytes: 533, maxWaitingBytes: 534 });
+  await box.add('t', 'a', { id: 'a' });
+  const controller = new AbortController();
+  const large = box.add('t', 'bbb', { wait: true, signal: controller.signal, id: 'b' });
+  const small = box.add('t', 'c', { wait: true, id: 'c' });
+  await expect(box.add('t', 'd', { id: 'd' })).rejects.toMatchObject({
+    ...full,
+    message: 'Earlier MQTT outbox additions are waiting for space',
+  });
+  await expect(box.add('t', 'd', { wait: true })).rejects.toMatchObject(full);
+  expect(box.stats()).toMatchObject({ waitingAdds: 2, waitingBytes: 534 });
+  const reason = new Error('stop waiting');
+  controller.abort(reason);
+  await expect(large).rejects.toBe(reason);
+  await expect(small).resolves.toMatchObject({ id: 'c' });
+  expect(await box.lookup('b')).toBeUndefined();
+  const stop = new AbortController();
+  const drain = box.drain({ signal: stop.signal });
+  stop.abort(reason);
+  await expect(drain).rejects.toBe(reason);
+  await expect(box.drain({ signal: stop.signal })).rejects.toBe(reason);
+  await expect(box.add('t', 'v', { signal: stop.signal, wait: true })).rejects.toBe(reason);
+  expect(box.stats()).toMatchObject({ queued: 2, waitingAdds: 0 });
+});
+
+test('the wait owns the packet, respects the pending limit and bypasses a held result for a retry', async () => {
+  const gate = Promise.withResolvers<void>();
+  await using box = await openOutbox(await location(), {
+    maxItems: 1,
+    maxPendingAdds: 1,
+    maxPendingBytes: 271,
+    async onResults() {
+      await gate.promise;
+    },
+  });
+  const expired = { id: 'a', messageExpiryInterval: 0, wait: true };
+  const a = box.add('t', 'a', expired);
+  const bytes = Buffer.from('bc');
+  const b = box.add('t', bytes, { id: 'b', wait: true });
+  bytes.fill(0);
+  await a;
+  await expect(box.add('t', 'a', expired)).rejects.toBeInstanceOf(OutboxSettledError);
+  await expect(box.add('t', 'ccccccc', { id: 'c', wait: true })).rejects.toMatchObject(full);
+  expect(box.stats()).toMatchObject({ waitingAdds: 1, results: 1 });
+  gate.resolve();
+  const receipt = await b;
+  await expect(box.add('t', 'bc', { id: 'b', wait: true })).resolves.toEqual(receipt);
+});
+
+test('a later retry of a waiting ID sees the insert even behind a blocked add', async () => {
+  const gate = Promise.withResolvers<void>();
+  await using box = await openOutbox(await location(), {
+    maxItems: 1,
+    async onResults() {
+      await gate.promise;
+    },
+  });
+  await box.add('t', '', { messageExpiryInterval: 0 });
+  const first = box.add('t', 'original', { id: 'a', wait: true });
+  const controller = new AbortController();
+  const blocked = box.add('t', 'blocked', { id: 'b', wait: true, signal: controller.signal });
+  const same = box.add('t', 'original', { id: 'a', wait: true });
+  const conflict = box.add('t', 'other', { id: 'a', wait: true }).catch((error: unknown) => error);
+  gate.resolve();
+  await expect(same).resolves.toEqual(await first);
+  expect(await conflict).toMatchObject(invalid);
+  expect(box.stats()).toMatchObject({ waitingAdds: 1, queued: 1 });
+  controller.abort();
+  await expect(blocked).rejects.toBe(controller.signal.reason);
+});
+
+test('abort cannot undo admission and a packet too large for empty storage never waits', async () => {
+  const path = await location();
+  await expect(openOutbox(path, { ...discard, maxWaitingBytes: 0 })).rejects.toMatchObject(invalid);
+  await expect(openOutbox(path, { ...discard, maxWaitingAdds: 0 })).rejects.toMatchObject(invalid);
+  await using box = await openOutbox(path, { ...discard, maxBytes: 266 });
+  await expect(box.add('t', 'aa', { id: 'a', wait: true })).rejects.toMatchObject(full);
+  const controller = new AbortController();
+  const committed = box.add('t', 'a', { id: 'a', wait: true, signal: controller.signal });
+  controller.abort();
+  await expect(committed).resolves.toMatchObject({ id: 'a' });
+  expect(box.stats()).toMatchObject({ waitingAdds: 0, queued: 1 });
+});
+
+test('a drain covers reopened rows and waits for the callback to succeed after a rejection', async () => {
+  const path = await location();
+  const box = await openOutbox(path, {
+    async onResults() {
+      await new Promise<void>(() => {});
+    },
+  });
+  await box.add('t', 'a', { id: 'a', messageExpiryInterval: 0 });
+  await box.close();
+  let calls = 0;
+  await using again = await openOutbox(path, {
+    onResults() {
+      if (++calls === 1) throw new Error('again');
+    },
+  });
+  await again.drain({ signal: AbortSignal.timeout(5000) });
+  expect(calls).toBe(2);
+  expect(again.stats()).toMatchObject({ results: 0, bytes: 0 });
+  await again.drain();
+});

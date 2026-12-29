@@ -38,6 +38,8 @@ export type BoxCommand =
       retainAvailable: boolean;
     }
   | { kind: 'reject'; sequence: string; reason: Unsendable }
+  | { kind: 'probe'; id: string; digest: string }
+  | { kind: 'fence' }
   | { kind: 'lookup'; id: string }
   | { kind: 'next' }
   | { kind: 'expire' }
@@ -45,6 +47,8 @@ export type BoxCommand =
 
 export type BoxResponse =
   | { kind: 'pick'; changed: boolean; entries: readonly BoxItem[] }
+  | { kind: 'fence'; next: string; first: string }
+  | { kind: 'missing' }
   | { kind: 'receipt'; receipt: OutboxReceipt }
   | { kind: 'lookup'; entry?: OutboxEntry }
   | { kind: 'settled'; result: OutboxResult }

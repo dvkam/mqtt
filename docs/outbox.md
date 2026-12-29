@@ -41,7 +41,6 @@ Pass the open box as `sessionState`. Choose a stable, nonempty Client Identifier
 ```ts
 import { createTcpClient } from 'durable-mqtt';
 import { openOutbox } from 'durable-mqtt/outbox';
-import { setTimeout as delay } from 'node:timers/promises';
 
 await using box = await openOutbox('./gateway.db', {
   onResults(results) {
@@ -55,9 +54,11 @@ const session = await createTcpClient({
   sessionState: box,
   sessionExpiryInterval: 3600,
 }).connect();
+const signal = AbortSignal.timeout(30_000);
 try {
-  const end = Date.now() + 30_000;
-  while (box.stats().bytes > 0 && Date.now() < end) await delay(50);
+  await box.drain({ signal });
+} catch (error) {
+  if (!signal.aborted || error !== signal.reason) throw error;
 } finally {
   await session.disconnect();
 }
@@ -120,6 +121,100 @@ A PUBACK commits the result and releases the stored payload in the same transact
 
 A crash after the callback's effect and before the deletion commits can repeat every result on that page. Make effects idempotent, as the example does with a unique ID. Closing cancels timers and flushes requested storage work. It does not await a running callback, which may call `close()` itself. A return after close cannot collect the page. The next opener may receive those results again. Repeated close and async disposal return the same promise. New operations during close reject with `ERR_MQTT_CLOSING`.
 
+## Wait for space
+
+Use `wait: true` to let a slow destination hold back the producer.
+
+```ts
+import { openOutbox } from 'durable-mqtt/outbox';
+
+await using box = await openOutbox('./readings.db', {
+  maxItems: 100,
+  onResults(results) {
+    for (const result of results) console.log(result.id, result.kind);
+  },
+});
+await box.add('meter/7', '18', { id: 'reading-812', wait: true, signal: AbortSignal.timeout(5000) });
+```
+
+A new entry needs a staging slot and enough bytes for its packet, ID and metadata. With `wait: true` it also waits for room in the file. Only the oldest waiting call can take the next place. A smaller call cannot pass it. A new entry without `wait: true` rejects with `ERR_MQTT_CAPACITY` while a call waits. A call with `wait: true` still checks a supplied [ID](#choose-an-id-and-a-deadline) against stored input. An identical retry of a live entry needs no new storage. A result awaiting collection still holds a slot and its metadata bytes.
+
+The outbox captures the packet before returning the promise. Waiting counts toward the Message Expiry Interval. An entry that cannot fit the staging limits or an empty file rejects without waiting. The [waiting limits](#bound-the-backlog) apply only when the call needs to queue. A waiting call has no durable record. A crash loses it. Closing the file rejects waiting calls with `ERR_MQTT_CLOSING` and finishes admitted storage requests.
+
+An already aborted signal rejects the call with its reason. Aborting while waiting removes the call and rejects with the same reason. Once the outbox admits the call, the storage transaction decides its outcome. Do not wait inside `onResults` for space that only collecting that page can release.
+
+## Wait for collection
+
+`await box.drain({ signal })` includes the entries in the file and every addition requested before the call, including calls waiting for space. The wait ends when the worker collects their results after `onResults` succeeds. Later additions do not extend the boundary. An addition that rejects before insertion leaves no entry to collect. Check each receipt for admission and each result for the broker's answer.
+
+An offline sender or a callback that keeps rejecting can hold the wait open. Pass `AbortSignal.timeout(ms)` to bound it. Aborting rejects the wait with the signal's reason. Closing rejects it with `ERR_MQTT_CLOSING`. A storage failure rejects it with `ERR_MQTT_SESSION_STORE`. Cancelling a drain leaves the work in the file. Never await a drain from `onResults`. That page needs the callback to return first. Call `box.drain()` before [disconnecting the sender](options.md#disconnect). The session does not wait for outbox collection.
+
+## Forward messages between two brokers
+
+Give the source a session file and the destination its own outbox. The producer must supply a unique, stable `event-id` User Property for each event. This works even for an empty retained deletion. Use the same ID only for a retry of the same event. Keep completed IDs outside the outbox because the source can retry after the worker collects a result.
+
+This example stores every destination decision for review, including refusals. It forwards the topic, payload, retain flag and event ID at QoS 1. Run it with the source on port 1883 and the destination on port 1884. Stop it with Ctrl+C.
+
+```ts
+import { once } from 'node:events';
+import { DatabaseSync } from 'node:sqlite';
+import { createReconnectingClient, createTcpClient } from 'durable-mqtt';
+import { openSessionFile } from 'durable-mqtt/session-file';
+import { openOutbox, OutboxSettledError } from 'durable-mqtt/outbox';
+
+using ledger = new DatabaseSync('./forwarded.db');
+ledger.exec('CREATE TABLE IF NOT EXISTS done (id TEXT PRIMARY KEY, result TEXT)');
+const save = ledger.prepare('INSERT OR IGNORE INTO done VALUES (?, ?)');
+const done = ledger.prepare('SELECT 1 FROM done WHERE id=?');
+await using box = await openOutbox('./destination.db', {
+  maxItems: 1000,
+  onResults(page) {
+    ledger.exec('BEGIN');
+    try {
+      for (const result of page) save.run(result.id, JSON.stringify(result));
+      ledger.exec('COMMIT');
+    } catch (error) {
+      if (ledger.isTransaction) ledger.exec('ROLLBACK');
+      throw error;
+    }
+  },
+});
+await using file = await openSessionFile('./source.db');
+const destination = createReconnectingClient(createTcpClient, {
+  host: 'localhost', port: 1884, clientId: 'forward-out',
+  sessionState: box, sessionExpiryInterval: 3600,
+}, { resume: true });
+const source = createReconnectingClient(createTcpClient, {
+  host: 'localhost', port: 1883, clientId: 'forward-in',
+  sessionState: file, sessionExpiryInterval: 3600, receiveMaximum: 1,
+  async onMessage(message) {
+    const id = message.userProperties?.find(([key]) => key === 'event-id')?.[1];
+    if (!id) throw new Error('Missing event-id');
+    if (done.get(id)) return;
+    try {
+      await box.add(message.topic, message.payload, {
+        id, retain: message.retain, userProperties: [['event-id', id]], wait: true,
+      });
+    } catch (error) {
+      if (!(error instanceof OutboxSettledError)) throw error;
+    }
+  },
+}, {
+  resume: true,
+  subscriptions: [{ topic: 'meter/#', qos: 2, retainAsPublished: true, retainHandling: 1 }],
+});
+try {
+  await once(process, 'SIGINT');
+} finally {
+  await source.disconnect();
+  await destination.disconnect();
+}
+```
+
+When the outbox fills, the receive handler waits. The source broker gets PUBACK or PUBREC only after durable admission or recognition of an earlier result. Receive Maximum 1 holds back the next QoS 1 or 2 message. If the process dies before admission, the source broker must resume the session to deliver the message again. A lost destination PUBACK can cause another delivery. Use the event ID to deduplicate effects there too.
+
+The wait runs inside the handler. A [handler timeout](qos1-receive.md) ends the source session and cannot cancel the work. To limit the admission wait, pass a signal to `add` with a shorter deadline. Let the rejection leave the handler so the source gets no acknowledgment. Watch for a [stopped client](reconnect.md#retries). An unhandled `ERR_MQTT_CAPACITY` stops automatic retries, for example when a packet is too large. A real gateway needs a policy for invalid input and a retention period for completed IDs.
+
 ## Check recovery against a broker
 
 The [gateway test](../test/packed/outbox-gateway.ts) runs a producer, a receiving application and a supervisor against the installed package on Mosquitto and EMQX. It withholds PUBACKs, interrupts both applications after their own database commits and recovers with and without the original broker session. A fresh subscriber checks the retained values before and after the interruption. The test compares receipts, outcomes and consumer effects by application ID. Duplicate deliveries and repeated result callbacks count separately.
@@ -141,11 +236,13 @@ timeout 120 node test/packed/outbox-restart.ts "$consumer/outbox-gateway.ts"
 | `maxEntryBytes` | 1 MiB | Full MQTT packet size of one new publication |
 | `maxPendingAdds` | 64 | Concurrent additions awaiting capture or commit |
 | `maxPendingBytes` | 4 MiB | Charged bytes of additions in progress |
+| `maxWaitingAdds` | 1,024 | Calls waiting for admission |
+| `maxWaitingBytes` | 4 MiB | Charged bytes of those calls |
 | `maxInFlight` | 16 | Outbox exchanges, from 1 to 65,535 |
 
-Use positive safe integers. A live row costs its full unaliased QoS 1 packet length, its UTF-8 ID length and 256 metadata bytes. A terminal row releases the packet charge. Physical SQLite files also include indexes, free space and the journal. Limit simultaneous lookups to 64. Capacity pressure rejects with `ERR_MQTT_CAPACITY`. Slow the source and retry later. Reopening with tighter limits preserves existing work.
+Use positive safe integers. A live row costs its full unaliased QoS 1 packet length, its UTF-8 ID length and 256 metadata bytes. A terminal row releases the packet charge. Physical SQLite files also include indexes, free space and the journal. The outbox allows 64 concurrent lookups and 64 concurrent drains. Up to 64 additional ID checks can identify retries when a call cannot queue. Exceeding a limit rejects with `ERR_MQTT_CAPACITY`. Reopening with tighter limits preserves existing work.
 
-`stats()` combines the latest committed worker counts with local staging reservations. It can lag a commit whose reply is in transit. `oldestAddedAt` covers live work. `reporting` lists the selected IDs and retry time. The sender moves from `detached` to `connecting` and `ready`. A reconnecting client can be `waiting` between attempts. A storage error leaves the sender `failed`.
+`stats()` combines the latest committed worker counts with local staging reservations. `waitingAdds` and `waitingBytes` cover calls waiting for admission. The snapshot can lag a commit whose reply is in transit. `oldestAddedAt` covers live work. `reporting` lists the selected IDs and retry time. The sender moves from `detached` to `connecting` and `ready`. A reconnecting client can be `waiting` between attempts. A storage error leaves the sender `failed`.
 
 ## Size the sender
 
