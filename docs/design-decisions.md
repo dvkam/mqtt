@@ -96,7 +96,7 @@ Question: does each transport get a package of its own?
 | A core package and one package for each transport | An application installs only its transport. Each fix in the core needs releases that fit together, and an install can hold two versions of the core. Two copies of `MqttError` would exist then. |
 | One entry that chooses the transport from the URL, as MQTT.js 5 does | One import for all platforms. The bundle then has to hold every transport, or the package has to load it at run time. |
 
-Reason, given by the author of this file: splitting saves disk space and nothing in a bundle. The tarball has 121 KB and unpacks to 486 KB with all platforms. The package has no runtime dependency, and `ws` is an optional peer that only `durable-mqtt/ws` loads. A browser application with `createBrowserClient` has about a quarter of the size of one with MQTT.js 5.18.1. [Packed bundle sizes](bundle-size.md)
+Reason, given by the author of this file: splitting saves disk space and nothing in a bundle. The tarball has 121 KB and unpacks to 486 KB with all platforms. The package has no runtime dependency, and `ws` is an optional peer that only `durable-mqtt/ws` loads. A browser application that reconnects has about a third of the size of one with MQTT.js 5.18.1. [Packed bundle sizes](bundle-size.md)
 
 Other clients decided this in different ways:
 
