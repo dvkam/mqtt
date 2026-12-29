@@ -58,6 +58,8 @@ So while the tab is hidden, a `timeoutMs` deadline can pass up to 1 second late.
 
 The Keep Alive timer is such a chain as well, because each run arms the next. With the default `keepAlive` of 60, a PINGREQ is due at the latest 45 seconds after the last write. If it runs 1 minute late, the gap is 105 seconds, and a broker may close the connection after 90. A page that must stay connected while hidden can set `keepAlive` to 120 or more. The PINGREQ is then due after 90 seconds and runs within 150 seconds, before the 180 seconds that the broker allows.
 
+On a phone the browser can go further and freeze the page. In [our checks on Android](#checks-on-an-android-phone) Chromium did so 60 seconds after the user left the page. Every longer absence there ended the session, because the WebSocket failed when the page resumed, also when the broker still had the connection open. A frozen page sends no PINGREQ, so with a `keepAlive` above 0 the broker closes the connection after one and a half times that interval. It then handles the Will as after any lost connection. [The Will guide](will-message.md) says when it publishes one. A longer `keepAlive` postpones that and cannot prevent the freeze.
+
 Firefox and Safari throttle the timers of hidden tabs by rules of their own. No check here measured them.
 
 ## Discarded tabs
@@ -66,7 +68,7 @@ A browser can discard a hidden tab to free memory. Chromium fires `pagehide` wit
 
 ## Pages in the back-forward cache
 
-On a `pagehide` with `persisted` true, the adapter leaves the connection open. A reconnecting client cannot connect again after a disconnect, so a disconnect on `pagehide` would leave nothing to restore. Chromium keeps such a page in the back-forward cache with its WebSocket. When the page is restored, the WebSocket fails, the session ends, and the adapter starts the next attempt at once. The cached page sends no PINGREQ, so the broker closes the connection after one and a half times the Keep Alive, 90 seconds by default, and publishes the Will if one is set. With `keepAlive: 0`, the broker counts the client as connected until the page is restored or evicted.
+On a `pagehide` with `persisted` true, the adapter leaves the connection open. A reconnecting client cannot connect again after a disconnect, so a disconnect on `pagehide` would leave nothing to restore. Chromium on a desktop keeps such a page in the back-forward cache with its WebSocket. When the page is restored, the WebSocket fails, the session ends, and the adapter starts the next attempt at once. The cached page sends no PINGREQ, so the broker closes the connection after one and a half times the Keep Alive, 90 seconds by default, and publishes the Will if one is set. With `keepAlive: 0`, the broker counts the client as connected until the page is restored or evicted.
 
 An application that must send DISCONNECT before the page enters the cache disconnects the client in its own `pagehide` handler, then creates a new reconnecting client and a new adapter in its `pageshow` handler.
 
@@ -110,6 +112,23 @@ The remaining steps dispatch `visibilitychange` with a replaced `document.visibi
 - **A frozen tab.** The DevTools command `Page.setWebLifecycleState` froze the hidden tab for 3 seconds. The page fired `freeze` and, after the command with `active`, `resume` while it was still hidden. The proxy held the connection through the freeze. On resume, the WebSocket of a healthy session fired `error`, the session ended with `ERR_MQTT_TRANSPORT`, and the adapter ran no check, because the tab was still hidden. A QoS 1 publication that was pending through the freeze rejected with `ERR_MQTT_TRANSPORT` 3,003 milliseconds after it was sent. The return to the tab then reported `retried` once, and the next session connected 114 and 115 milliseconds after it.
 - **A discarded tab.** Chromium discards no tab that has a DevTools session, and the steps above need one. So a second Chromium loads an extension with `--load-extension`, and a DevTools connection to the extension's service worker calls `chrome.tabs.discard` for the hidden tab, as a tab manager extension does. The tab posts its log to the test server. It received `pagehide` with `persisted` false, and the proxy saw its connection close 12 milliseconds after the call. It opened no connection for 1,500 milliseconds. After `Target.activateTarget`, the tab loaded again with `document.wasDiscarded` true, its log held one `connected` entry with generation 1, and it opened one connection, 130 milliseconds after the return. Opening `chrome://discards`, which can discard a tab too, crashed Chrome for Testing 159.0.8154.6.
 
+### Checks on an Android phone
+
+On 29 December 2026 the [manual checks](#manual-checks) ran on a OnePlus 2 with Android 11, a community build of /e/OS, and a development build of Chromium 162. The page and the packed library were unchanged.
+
+| Step | Runs | Page events | Outcome |
+| --- | ---: | --- | --- |
+| Another application, 30 seconds | 3 | Hidden, visible | `answered`, same session |
+| Another application, 6 minutes | 2 | Hidden, `freeze` after 60 seconds, visible, `resume` | `retried`, connected 144 and 159 milliseconds after the return |
+| Screen locked, 1 minute | 3 | Hidden, `freeze` after 60 seconds, visible, `resume` | `retried`, connected 146 to 166 milliseconds after the return |
+| Airplane mode, 10 seconds, page visible | 3 | None | The retry timer reconnected. A later switch to another application and back reported `answered` |
+| Wi-Fi off for 30 seconds, page in the background | 3 | Hidden, visible | The retry timer reconnected before the return, which reported `answered` |
+| Another page and back | 3 | A new document loaded | No return, and one new connection |
+
+In the two 6 minute runs of the table the broker closed the connection about 131 seconds after the page was hidden, because no PINGREQ came. The page noticed it when it resumed. The client had no Will. Chromium did not restore the page from the back-forward cache and hid the reason, which it reported as `masked`.
+
+A copy of the page with `resume: true` also exchanged one numbered QoS 1 message each second with a Node client in both directions, one run for each step except the last. Up to the highest number that arrived, no message was missing without an error, and none arrived twice. In the Wi-Fi run the page had 44 calls waiting for the next session. They all published at once after the outage. 32 succeeded, and `publish()` rejected 12 with `ERR_MQTT_CAPACITY`.
+
 ### Tests without a browser
 
 `test/page-lifecycle.test.ts` covers the adapter with fake timers and event targets in Node. A ten-minute freeze moves the clock with `clock.jump` of the fake timers, so no timer runs during the pause and each overdue timer runs once at its end. The freeze tests run in both orders: the return before the overdue timers, and the overdue timers before the return. The fake clock runs the overdue timers one after another in one task, while a browser runs each in its own task. Other tests cover hidden to visible, the Chromium restore order, `pageshow` with `persisted` true, repeated events, an open attempt, a client that stopped while away, a ping of the application, `checkAfterMs` and the stop function. `test/reconnect.test.ts` covers `retryNow()`.
@@ -121,11 +140,12 @@ No automated check covers these:
 - The back-forward cache of Firefox and Safari. Playwright's builds of both unload the page, as the table above shows. Whether a page with an open WebSocket enters the cache, when the socket closes and in which order `pageshow` and `visibilitychange` fire are unknown here. The adapter needs only one of the two events, and it does not need `freeze` or `resume`.
 - Timer throttling in Firefox and Safari, and a tab that Chromium freezes or discards by its own rules. The hidden tab check freezes and discards the tab on command, and it shortens the 5 minutes before one wake-up a minute to 10 seconds.
 - A device that sleeps while the page stays visible. No page event fires, so the adapter does not check. Until the browser closes the socket, a session that stopped answering ends only when an operation passes its deadline. A test cannot put the CI machine to sleep. The clock jump tests cover what the adapter and the client do with overdue timers.
-- Mobile browsers. Playwright's device emulation sets the viewport, the user agent and touch input of a desktop browser. It does not background the application, lock the screen or suspend the process, so it shows nothing about a phone's page lifecycle.
+- Safari on iOS and Firefox on Android. Nobody has run the manual checks there. The [checks on Android](#checks-on-an-android-phone) used an old phone, a community build of the system and a development build of Chromium, and no change between two networks. A current phone can freeze and discard pages by other rules.
+- Mobile browsers in CI. Playwright's device emulation sets the viewport, the user agent and touch input of a desktop browser. It does not background the application, lock the screen or suspend the process, so it shows nothing about a phone's page lifecycle.
 
 ## Manual checks
 
-These steps cover the gaps on a real device. Nobody has run them yet, and the expected results follow from the adapter's rules above, not from a measurement.
+These steps cover the gaps on a real device. [All but the change of network ran on Android](#checks-on-an-android-phone) and matched the expected results below. Switching Wi-Fi off and on replaced that step. They have not run on iOS.
 
 Build and pack the package, install the tarball in an empty directory as the `browsers` job does, and start a Mosquitto with a WebSocket listener. Then run `node test/packed/page-lifecycle-manual.ts <directory> ws://127.0.0.1:<port>/mqtt`. It prints a URL for each network address of the machine and each change of the connections the proxy holds. Open the URL that the device can reach. The page shows its log with the milliseconds of `performance.now()`. Its client has a `timeoutMs` of 1,000, a retry delay of 10 to 20 seconds and a `maxAttempts` of 5.
 
@@ -136,7 +156,7 @@ Run each step in Safari on iOS and in Chrome on Android. Before each step, wait 
 | Step | Expected |
 | --- | --- |
 | Switch to another application for 30 seconds and come back | One `return` entry with one of the outcomes below |
-| Switch to another application for 6 minutes and come back | One `return` entry with one of the outcomes below. A `retrying` entry before it means the browser closed the WebSocket while the page was away |
+| Switch to another application for 6 minutes and come back | One `return` entry with one of the outcomes below. A `retrying` entry before it means that the connection ended while the page was away, or failed when a frozen page resumed |
 | Lock the screen for 1 minute and unlock it | One `return` entry with one of the outcomes below |
 | Turn airplane mode on for 10 seconds while the page is visible, then off | No `return` entry, because no page event fires. When the browser closes the WebSocket, a `retrying` entry appears, and a `connected` entry follows after the retry delay of 10 to 20 seconds, once the network is back. When the browser keeps the WebSocket, the log and the proxy show no change. Switch to another application and back then, and expect one `return` entry with `answered` or `retried` |
 | Switch the device to another network while the browser is in the background, and come back. This step needs a machine that both networks reach | One `return` entry with one of the outcomes below. `answered` after a `retrying` and a `connected` entry means the retry timer reconnected over the new network before the return |
