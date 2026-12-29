@@ -303,7 +303,7 @@ test('one stalled callback leaves expiry, lookup and insertion available and rel
     const { expiresAt } = await first.add('t', new Uint8Array(16384), { messageExpiryInterval: 2, id: 'b' });
     expect(first.stats().queued).toBe(1);
     expect(first.stats().bytes).toBeGreaterThan(16384);
-    await expect.poll(async () => (await first.lookup('b'))?.kind, { interval: 10, timeout: 4000 }).toBe('expired');
+    await expect.poll(async () => (await first.lookup('b'))?.kind, { interval: 10 }).toBe('expired');
     expect(first.stats()).toMatchObject({ results: 2, bytes: 514, queued: 0, reporting: { ids: ['a'] } });
     expect(await first.lookup('b')).toMatchObject({ expiresAt, kind: 'expired' });
   } finally {
@@ -376,7 +376,7 @@ test('the callback can look up its own result, try the same ID and retry without
     },
   });
   await box.add('t', 'v', options);
-  await expect.poll(() => box.stats().results, { timeout: 4000 }).toBe(0);
+  await expect.poll(() => box.stats().results).toBe(0);
   expect(calls).toEqual(['a', 'a', 'b']);
   expect(repeated).toMatchObject([
     { id: 'a', kind: 'expired' },
@@ -434,7 +434,7 @@ test('retry preserves every member of a rejected page even if the callback chang
   await Promise.all(['a', 'b'].map(async (id) => box.add('q', 'v', { id, messageExpiryInterval: 0 })));
   await expect.poll(() => box.stats().reporting?.failures).toBe(1);
   expect(box.stats()).toMatchObject({ results: 3, reporting: { ids: ['a', 'b'] } });
-  await expect.poll(() => box.stats().results, { timeout: 4000 }).toBe(0);
+  await expect.poll(() => box.stats().results).toBe(0);
   expect(pages).toEqual([['a', 'b'], ['a', 'b'], ['later']]);
 });
 const settings = { clientId: 'gateway', sessionExpiryInterval: 60 };
