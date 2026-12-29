@@ -221,6 +221,71 @@ acknowledged by the broker
 
 A successful PUBACK says that the broker accepted the message. It does not say that a subscriber exists or that the message is on disk.
 
+## Answer a request
+
+A broker can forward a reply and lose the connection before its PUBACK reaches the responder. The retry loop above then sends a second copy. Match the Correlation Data and accept only one reply for each request. If the request changes something, give the operation a stable ID and record its result before replying.
+
+Each example below uses one client to send and answer a request. In an application the requester and responder usually run separately. Check the Response Topic against the topics that the responder may publish to. Copy the Correlation Data unchanged.
+
+With MQTT.js:
+
+```js
+import mqtt from 'mqtt';
+
+const client = await mqtt.connectAsync('mqtt://localhost:1883', { protocolVersion: 5 });
+const responseTopic = 'guide/answers';
+const correlationData = Buffer.from('reading-7');
+const answer = Promise.withResolvers();
+client.on('message', (topic, body, packet) => {
+  const properties = packet.properties ?? {};
+  const token = properties.correlationData;
+  if (!token) return;
+  if (topic === responseTopic && correlationData.equals(token)) answer.resolve(body);
+  if (topic === 'guide/read' && properties.responseTopic === responseTopic) {
+    client.publishAsync(responseTopic, '18', { qos: 1, properties: { correlationData: token } }).catch(answer.reject);
+  }
+});
+await client.subscribeAsync(['guide/read', responseTopic], { qos: 1 });
+await client.publishAsync('guide/read', 'meter/7', { qos: 1, properties: { responseTopic, correlationData } });
+console.log(String(await answer.promise));
+await client.endAsync();
+```
+
+With this client, call [`currentSession()`](reconnect.md#sessions) at handler entry, before the first `await`. It selects the connection that delivered the request. A call to `session()` can wait for a later connection, by which time the request may have expired.
+
+```js
+import { createReconnectingClient, createTcpClient } from 'durable-mqtt';
+
+const responseTopic = 'guide/answers';
+const correlationData = Buffer.from('reading-7');
+const answer = Promise.withResolvers();
+const client = createReconnectingClient(createTcpClient, {
+  host: 'localhost', port: 1883, clientId: 'guide-responder',
+  async onMessage(message) {
+    const session = await client.currentSession();
+    const token = message.correlationData;
+    if (!token) return;
+    if (message.topic === responseTopic && correlationData.equals(token)) answer.resolve(message.payload);
+    if (message.topic === 'guide/read' && message.responseTopic === responseTopic) {
+      await session.publish(responseTopic, '18', { qos: 1, correlationData: token });
+    }
+  },
+}, { subscriptions: [{ topic: 'guide/read', qos: 1 }, { topic: responseTopic, qos: 1 }] });
+const session = await client.session();
+await session.publish('guide/read', 'meter/7', { qos: 1, responseTopic, correlationData });
+console.log(String(await answer.promise));
+await session.ping();
+await client.disconnect();
+```
+
+Both print:
+
+```text
+18
+```
+
+For several requests in flight, the [requester](request-response.md) matches replies and limits the wait.
+
 ## Options
 
 | MQTT.js | This client |
