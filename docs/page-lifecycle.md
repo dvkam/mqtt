@@ -133,13 +133,19 @@ A copy of the page with `resume: true` also exchanged one numbered QoS 1 message
 
 `test/page-lifecycle.test.ts` covers the adapter with fake timers and event targets in Node. A ten-minute freeze moves the clock with `clock.jump` of the fake timers, so no timer runs during the pause and each overdue timer runs once at its end. The freeze tests run in both orders: the return before the overdue timers, and the overdue timers before the return. The fake clock runs the overdue timers one after another in one task, while a browser runs each in its own task. Other tests cover hidden to visible, the Chromium restore order, `pageshow` with `persisted` true, repeated events, an open attempt, a client that stopped while away, a ping of the application, `checkAfterMs` and the stop function. `test/reconnect.test.ts` covers `retryNow()`.
 
+## System sleep
+
+A visible page can sleep with the machine without a change of visibility, a `freeze` or a DOM `resume`. In a [Linux guest](system-sleep.md) the visible Electron renderer reported `retrying` with `ERR_MQTT_TRANSPORT` during suspend, even for the short sleep that the TCP connections survived. The page stayed visible. The adapter saw no return. After wake the retry timer continued, and `connected` followed. Forwarding [the main process notification](recipes/electron.md#wake-after-sleep) let the renderer start that retry sooner.
+
+A browser can also keep a socket that no longer gets answers. Until a page event or an explicit check, the client relies on socket errors, operation deadlines and [Keep Alive](deadlines.md#keep-alive). A timer on a clock that stops in sleep can have most of its delay left at wake.
+
 ## Gaps
 
 No automated check covers these:
 
 - The back-forward cache of Firefox and Safari. Playwright's builds of both unload the page, as the table above shows. Whether a page with an open WebSocket enters the cache, when the socket closes and in which order `pageshow` and `visibilitychange` fire are unknown here. The adapter needs only one of the two events, and it does not need `freeze` or `resume`.
 - Timer throttling in Firefox and Safari, and a tab that Chromium freezes or discards by its own rules. The hidden tab check freezes and discards the tab on command, and it shortens the 5 minutes before one wake-up a minute to 10 seconds.
-- A device that sleeps while the page stays visible. No page event fires, so the adapter does not check. Until the browser closes the socket, a session that stopped answering ends only when an operation passes its deadline. A test cannot put the CI machine to sleep. The clock jump tests cover what the adapter and the client do with overdue timers.
+- System sleep in a standalone browser. The guest check covers Electron on Linux. CI uses fake clocks and page events only for this case.
 - Safari on iOS and Firefox on Android. Nobody has run the manual checks there. The [checks on Android](#checks-on-an-android-phone) used an old phone, a community build of the system and a development build of Chromium, and no change between two networks. A current phone can freeze and discard pages by other rules.
 - Mobile browsers in CI. Playwright's device emulation sets the viewport, the user agent and touch input of a desktop browser. It does not background the application, lock the screen or suspend the process, so it shows nothing about a phone's page lifecycle.
 

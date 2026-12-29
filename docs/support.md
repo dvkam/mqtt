@@ -19,6 +19,10 @@ The last column says what CI checks. Other versions may work, but nobody checks 
 | Bundler | Any that reads `exports` in `package.json` | Vite 8 for browsers and for server-side rendering |
 | Module format | ES modules | A static import, and `import('durable-mqtt')` from CommonJS code. `require('durable-mqtt')` fails. |
 
+## System sleep
+
+[The Linux sleep check](system-sleep.md) ran Node, Electron main and a visible renderer through suspend and resume in a KVM guest. It needs KVM and runs outside CI. A reconnecting client can keep a live session through a short sleep, or it can need a new connection. Use a wake notification to [check it promptly](recipes/electron.md#wake-after-sleep).
+
 ## Bun and Deno
 
 The package has no code for these two runtimes. They work because they offer the Node modules that it uses. The programs cover TCP, reconnecting, resuming a session, QoS 2, requests, the Will, and the [session file](session-file.md) and the [outbox](outbox.md) after a SIGKILL. A failure there blocks a merge, as it does in Node. "Not promised" means that a new version of Bun or Deno can break the client, and that only the version above is tested.
