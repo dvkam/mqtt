@@ -751,6 +751,25 @@ describe('the core and shared subscriptions', () => {
   });
 });
 
+test('reads absent CONNECT options once and opens a clean session', async () => {
+  const { peer, writer } = memoryPeer();
+  const writes = vi.spyOn(writer, 'write');
+  const reads: string[] = [];
+  const options = { clientId: 'defaults' };
+  for (const name of ['password', 'will', 'cleanStart', 'sessionExpiryInterval', 'sessionState']) {
+    Object.defineProperty(options, name, {
+      get() {
+        reads.push(name);
+        return undefined;
+      },
+    });
+  }
+  const client = await nodeClient(peer.transport, options).connect();
+  expect(reads.toSorted()).toEqual(['cleanStart', 'password', 'sessionExpiryInterval', 'sessionState', 'will']);
+  expect(writes.mock.calls[0]?.[0][9]).toBe(0x02);
+  await client.disconnect();
+});
+
 describe('the core and passwords', () => {
   test('sends no password for a transport that does not support one', async () => {
     const { peer, writer } = memoryPeer();

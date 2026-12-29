@@ -7,8 +7,7 @@ function tooLong(): MqttError {
   return new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT password exceeds 65,535 bytes');
 }
 
-export function capturePassword(value: unknown): Uint8Array<ArrayBuffer> | undefined {
-  if (value === undefined) return undefined;
+export function capturePassword(value: unknown): Uint8Array<ArrayBuffer> {
   if (typeof value === 'string') {
     if (value.length > maxBinaryBytes) throw tooLong();
     const bytes = passwordEncoder.encode(value);
