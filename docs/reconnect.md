@@ -7,7 +7,7 @@ import { createReconnectingClient, createTcpClient } from 'mqtt';
 
 const client = createReconnectingClient(
   createTcpClient,
-  { host: 'broker.example', clientId: 'sensor-7', onMessage: (message) => console.log(message.topic) },
+  { host: 'broker.example', clientId: 'reconnect-tcp', onMessage: (message) => console.log(message.topic) },
   {
     subscriptions: [{ topic: 'commands/sensor-7/#', qos: 0 }],
     onReconnect(event) {
@@ -34,7 +34,7 @@ declare const transport: ByteTransport;
 const client = createReconnectingClient(
   (options: ByteClientOptions) => createTransportClient(transport, options),
   {
-    clientId: 'sensor-7',
+    clientId: 'reconnect-transport',
     onMessage(message) {
       console.log(message.topic, message.payload.at(0));
     },
@@ -49,7 +49,9 @@ A custom factory must accept the values that the client supplies on each attempt
 
 ## Try a reconnect
 
-Start the [local broker](running-the-sample.md). Save this as `reconnect.mjs` in the ESM project where you installed the tarball and run `node reconnect.mjs`. When it prints `Subscribed on connection 1`, stop the broker and start it again with the same configuration. The client prints `Retrying` at least once, then `Subscribed on connection 2` and disconnects.
+Start the [local broker](running-the-sample.md). Save this as `reconnect.mjs` in the ESM project where you installed the tarball and run `node reconnect.mjs`. When it prints `Subscribed on connection 1`, stop the broker and start it again with the same configuration. The client prints `Retrying after` and the error code at least once, then `Subscribed on connection 2` and disconnects.
+
+The client retries temporary failures without limit, even if the first connection fails. If you see `Retrying after ECONNREFUSED`, check that the broker is listening on port 1883. Press Ctrl+C to stop the example. In an application, set `maxAttempts` beside `subscriptions` to [limit attempts](#retries) or pass an `AbortSignal` as `signal` beside `host` and abort it to stop the client.
 
 ```js
 import { createReconnectingClient, createTcpClient } from 'mqtt';
@@ -61,7 +63,7 @@ const client = createReconnectingClient(
   {
     subscriptions: [{ topic: 'example/echo' }],
     onReconnect(event) {
-      if (event.kind === 'retrying') console.log('Retrying');
+      if (event.kind === 'retrying') console.log('Retrying after', event.error.code ?? event.error.name);
       if (event.kind === 'stopped') restored.reject(new Error('Client stopped before reconnecting'));
       if (event.kind !== 'connected') return;
       const [grant] = event.subscriptions;
@@ -120,7 +122,7 @@ import { createReconnectingClient, createTcpClient } from 'mqtt';
 
 const client = createReconnectingClient(
   createTcpClient,
-  { host: 'broker.example', clientId: 'sensor-7', sessionExpiryInterval: 3600, onMessage: handle },
+  { host: 'broker.example', clientId: 'reconnect-resume', sessionExpiryInterval: 3600, onMessage: handle },
   {
     resume: true,
     subscriptions: [{ topic: 'commands/sensor-7/#', qos: 1 }],

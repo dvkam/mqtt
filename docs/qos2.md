@@ -72,7 +72,7 @@ import { createTcpClient } from 'mqtt';
 
 const client = await createTcpClient({
   host: 'localhost',
-  clientId: 'reader',
+  clientId: 'qos2-reader',
   async onMessage(message) {
     await saveOrder(message.topic, message.payload);
   },

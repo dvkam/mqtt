@@ -2,6 +2,8 @@
 
 On Node, open a session file once and pass it as `sessionState`. Use a separate file for each broker, tenant and Client Identifier. The client checks the identifier. It cannot tell which broker or account owns the file.
 
+Start the [local broker](running-the-sample.md). Save this as `session.ts` in the project where you installed the tarball. Run `node session.ts` twice within an hour without restarting the broker. With a fresh file and broker, the first run prints `Session present false` and the second prints `Session present true`.
+
 The worker keeps Node running until you close the file. Disconnect the client first. Here `finally` disconnects the session even if the publish fails, then `await using` closes the file.
 
 ```ts
@@ -20,6 +22,7 @@ const session = await createTcpClient({
 }).connect();
 
 try {
+  console.log('Session present', session.connection.sessionPresent);
   await session.publish('plant/7/temperature', '21', { qos: 2 });
 } finally {
   await session.disconnect();

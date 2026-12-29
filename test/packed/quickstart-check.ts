@@ -40,6 +40,10 @@ for (const [file, types, lib] of [
 }
 
 if (!process.argv.includes('--browser-only')) {
+  const memoryTest = resolve(root, 'transport.test.mjs');
+  writeFileSync(memoryTest, readExample('docs/recipes/using-custom-transports.md', '## Test without a broker', 'js'));
+  execFileSync(process.execPath, ['--test', memoryTest], { stdio: 'inherit', timeout: 10_000 });
+
   for (const [example, output] of [
     ['echo.mjs', expected],
     ['echo-node.ts', expected],

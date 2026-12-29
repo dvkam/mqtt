@@ -9,7 +9,7 @@ import { pino } from 'pino';
 const logger = pino({ level: 'debug' });
 const client = await createTcpClient({
   host: 'localhost',
-  clientId: 'example',
+  clientId: 'diagnostics-example',
   onDiagnostic(event) {
     logger.debug(event);
   },

@@ -5,7 +5,7 @@ Every error that the client creates is an `MqttError`. [Errors from outside the 
 ```ts
 import { createTcpClient, isMqttError } from 'mqtt';
 
-const session = await createTcpClient({ host: 'localhost', clientId: 'sensor-7' }).connect();
+const session = await createTcpClient({ host: 'localhost', clientId: 'error-example' }).connect();
 try {
   await session.publish('sensor/reading', '24.1');
 } catch (error) {

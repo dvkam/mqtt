@@ -56,7 +56,7 @@ const socket = createConnection({
 });
 try {
   await once(socket, 'connect', { signal: AbortSignal.timeout(3000) });
-  const session = await createTransportClient(useDuplex(socket), { clientId: 'sensor-7' }).connect();
+  const session = await createTransportClient(useDuplex(socket), { clientId: 'duplex-example' }).connect();
   try {
     await session.publish('sensor/reading', '24.1', { qos: 1 });
   } finally {
@@ -69,3 +69,51 @@ console.log('Broker acknowledged the sensor/reading publication');
 ```
 
 Use a new connection and a new factory for a retry. See [Public client types](../public-types.md#custom-transport-contract) for the transport contract and migration table. [`test/types/byte-transport.ts`](../../test/types/byte-transport.ts) compiles the same `useDuplex` adapter against the built declarations. [`test/packed/custom-transport.mjs`](../../test/packed/custom-transport.mjs) runs an equivalent JavaScript adapter against Mosquitto and checks an echoed publication.
+
+## Test without a broker
+
+Save this as `transport.test.mjs` in the project where you installed the tarball and run `node --test transport.test.mjs`. The writer decodes the client's packets and answers CONNECT with a successful CONNACK. A QoS 0 publication needs no reply.
+
+```js
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { encodePacket, PacketDecoder } from 'mqtt/codec';
+import { createTransportClient } from 'mqtt/portable';
+
+test('publish over an in-memory transport', async () => {
+  const decoder = new PacketDecoder();
+  const packets = [];
+  let closed = false;
+  const transport = {
+    name: 'memory',
+    async open(inbound) {
+      return {
+        bufferedBytes: 0,
+        async write(bytes) {
+          if (closed) throw new Error('Transport closed');
+          for (const packet of decoder.push(bytes)) {
+            packets.push(packet);
+            if (packet.cmd === 'connect') {
+              inbound.bytes(encodePacket({ cmd: 'connack', sessionPresent: false, reasonCode: 0 }));
+            }
+          }
+        },
+        async close() {
+          closed = true;
+        },
+      };
+    },
+  };
+
+  const session = await createTransportClient(transport, { clientId: 'memory-test' }).connect();
+  try {
+    await session.publish('sensor/reading', '24.1');
+  } finally {
+    await session.disconnect();
+  }
+  assert.deepEqual(packets.map((packet) => packet.cmd), ['connect', 'publish', 'disconnect']);
+  assert.equal(packets[1].topic, 'sensor/reading');
+  assert.equal(new TextDecoder().decode(packets[1].payload), '24.1');
+  assert.ok(closed);
+});
+```

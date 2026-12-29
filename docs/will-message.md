@@ -7,7 +7,7 @@ import { createTcpClient } from 'mqtt';
 
 const factory = createTcpClient({
   host: '127.0.0.1',
-  clientId: 'sensor-7',
+  clientId: 'will-example',
   will: { topic: 'sensors/7/status', payload: 'offline', qos: 1, retain: true },
 });
 
