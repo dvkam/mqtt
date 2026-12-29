@@ -256,7 +256,7 @@ async function sampledBytes(work: () => Promise<number>): Promise<number> {
 /** One client at one QoS in this process. The allocation comes last, because the profiler slows the client. */
 async function measure(open: OpenPeer, qos: Qos, noDelay: boolean): Promise<Result> {
   const workload = await Workload.open(open, qos, noDelay);
-  await workload.repeat(burst, 300);
+  await workload.repeat(burst, 700);
   await workload.repeat(1, 100);
   const cpu = process.cpuUsage();
   const bursts = await workload.repeat(burst, 500);
@@ -295,6 +295,18 @@ function median(values: readonly number[]): number {
   return summarizeLatencies(values).p50;
 }
 
+/** The fixed seed gives every pass with the same number of rounds the same orders. */
+let seed = 1;
+function shuffled<Item>(items: readonly Item[]): Item[] {
+  return items
+    .map((item) => {
+      seed = (seed * 48_271) % 2_147_483_647;
+      return { item, key: seed };
+    })
+    .toSorted((one, other) => one.key - other.key)
+    .map(({ item }) => item);
+}
+
 function compare(): void {
   const lines = [
     '| QoS | Client | Messages per second | CPU time per message | p50 | p99 | Sampled bytes per message |',
@@ -305,7 +317,8 @@ function compare(): void {
       .filter(({ highestQos }) => qos <= highestQos)
       .flatMap(({ name, noDelay }) => noDelay.map((option) => ({ name, noDelay: option, results: [] })));
     for (let round = 0; round < rounds; round++)
-      for (const { name, noDelay, results } of round % 2 === 0 ? runs : runs.toReversed()) {
+      // A fixed order can give one client the slow state of the machine in every round.
+      for (const { name, noDelay, results } of shuffled(runs)) {
         // Three runs are enough for the rows with Nagle's algorithm on. At QoS 1 and QoS 2 they are about 30 times slower.
         if (!noDelay && round >= 3) continue;
         const parameters = [fileURLToPath(import.meta.url), name, String(qos), String(noDelay)];

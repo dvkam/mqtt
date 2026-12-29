@@ -22,6 +22,22 @@ Both `0` and `0x10` mean the broker accepted the message. A broker may report `0
 
 The [`PublishResult`](public-types.md#broker-acknowledgment-results) also carries `reasonString` and `userProperties` when the broker supplied them. Repeated keys keep their wire order. A refusal still rejects with `ERR_MQTT_REFUSED` and the broker's reason. A resumed exchange belongs to an earlier call that already rejected. Use [reconnect events](reconnect.md) to follow it.
 
+## When a QoS 0 publish settles
+
+The promise fulfills once the socket took the bytes of the PUBLISH, and it rejects when that write fails. In a browser it fulfills after the browser's `send()` accepted them. The broker may still never see the message. Use QoS 1 when you need to know that it arrived.
+
+A loop that awaits one publish at a time therefore gives each message its own write. The client can combine small publications that you send in the same turn, so send many messages in groups. The default limit is 32 pending publications.
+
+```ts
+const readings = Array.from({ length: 1_000 }, (_, index) => `${index}`);
+for (let start = 0; start < readings.length; start += 32) {
+  const group = readings.slice(start, start + 32);
+  await Promise.all(group.map((reading) => session.publish('sensor/7/reading', reading)));
+}
+```
+
+On a laptop with an i7-7500U, a message of 64 bytes took about 18 µs of CPU time when each publish was awaited and about 4 µs in groups of 32. [Measurements](measurements.md#awaited-qos-0-publishes)
+
 ## Options
 
 `PublishOptions` holds the QoS, the admission policy, a cancellation signal, the retain flag and the MQTT 5 PUBLISH properties. An omitted property is not sent.
