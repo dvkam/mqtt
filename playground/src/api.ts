@@ -16,6 +16,7 @@ import {
   type SubscribeOptions,
 } from 'mqtt/browser';
 import { createTransportClient, type ReadonlyBytes } from 'mqtt/portable';
+import { createRequester, respond, type Requester } from 'mqtt/request';
 import { recovery, urlProblem } from './recovery.ts';
 import { scriptedBroker } from './scripted.ts';
 
@@ -161,6 +162,9 @@ export type PublishOutcome =
   | { readonly ok: true; readonly topic: string; readonly qos: PlaygroundQos }
   | { readonly ok: false; readonly topic: string; readonly error: string };
 
+/** Result returned by `request()`. */
+export type RequestOutcome = { readonly ok: true; readonly reply: string } | { readonly ok: false; readonly error: string };
+
 /** Optional overrides passed to `disconnect()`. */
 export interface DisconnectInput {
   readonly drain?: boolean;
@@ -220,6 +224,8 @@ export interface PlaygroundApi {
   /** Ends the subscription of `filter`, or of the filter in the field. */
   unsubscribe(filter?: string): Promise<UnsubscribeOutcome>;
   publish(options?: Readonly<PublishInput>): Promise<PublishOutcome>;
+  /** Sends a request to `playground/echo`, which the page answers itself, and waits for the answer. */
+  request(payload?: string): Promise<RequestOutcome>;
   disconnect(options?: Readonly<DisconnectInput>): Promise<DisconnectOutcome>;
   /** Exchange demonstration data with the scripted broker without reconnecting. */
   reauthenticate(): Promise<boolean>;
@@ -323,6 +329,12 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
   const securePage = options.securePage ?? false;
   const initialDelayMs = options.initialDelayMs ?? 5000;
   const onFocusUrl = options.onFocusUrl;
+
+  const echoTopic = 'playground/echo';
+  const repliesTopic = 'playground/replies/';
+  // One requester for each client, and the session on which the page answers requests.
+  let requester: Requester | undefined;
+  let answering: ClientSession | undefined;
 
   const scripted = scriptedBroker();
   const decoder = new TextDecoder();
@@ -598,6 +610,8 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
         stopWatching = undefined;
         client = undefined;
         session = undefined;
+        requester = undefined;
+        answering = undefined;
         scriptedSession = false;
         subscribed.clear();
         snapshot = undefined;
@@ -999,6 +1013,47 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
       return firstFailure === undefined
         ? { ok: true, topic: currentTopic, qos: level }
         : { ok: false, topic: currentTopic, error: firstFailure };
+    },
+    async request(newPayload) {
+      if (newPayload !== undefined) setFields({ payload: newPayload });
+      const { payload } = fields;
+      const owner = client;
+      const active = session;
+      if (owner === undefined || active === undefined) {
+        appendLog('results', `request ${echoTopic} failed: Not connected.`, 'error');
+        emit();
+        return { ok: false, error: 'Not connected.' };
+      }
+      try {
+        if (answering !== active) {
+          await active.subscribe(echoTopic, {
+            qos: 1,
+            onMessage: respond(
+              () => owner,
+              (message) => ({ payload: 'Echo: ' + decoder.decode(message.payload), contentType: 'text/plain' }),
+              {
+                allow: (replyTo) => replyTo.startsWith(repliesTopic),
+                onReplyError(error) {
+                  appendLog('results', `reply failed: ${describeError(error)}`, 'error');
+                  emit();
+                },
+              },
+            ),
+          });
+          if (session === active) answering = active;
+        }
+        // The client identifier can hold a character that a topic name must not have.
+        requester ??= createRequester(owner, { replyTopic: repliesTopic + encodeURIComponent(active.connection.clientId) });
+        const reply = decoder.decode((await requester.request(echoTopic, payload)).payload);
+        appendLog('results', `request ${echoTopic} answered: ${reply}`, 'ok');
+        emit();
+        return { ok: true, reply };
+      } catch (error) {
+        const described = describeError(error);
+        appendLog('results', `request ${echoTopic} failed: ${described}`, 'error');
+        emit();
+        return { ok: false, error: described };
+      }
     },
     async disconnect(disconnectOptions) {
       if (disconnectOptions !== undefined)

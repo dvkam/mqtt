@@ -43,6 +43,12 @@ export interface Requester<Bytes extends Uint8Array = Uint8Array> {
   request(this: void, topic: string, payload: string | ReadonlyBytes, options?: RequestOptions): Promise<ReceivedMessage<Bytes>>;
 }
 
+/** What `respond` publishes with: a reconnecting client, a session, or the promise of `connect()`. */
+export type ReplyClient<Bytes extends Uint8Array = Uint8Array> =
+  | Readonly<ReconnectingClient<Bytes>>
+  | Readonly<ClientSession<Bytes>>
+  | Readonly<Promise<Readonly<ClientSession<Bytes>>>>;
+
 type Source<Bytes extends Uint8Array> = Readonly<ClientSession<Bytes>> | Promise<Readonly<ClientSession<Bytes>>>;
 
 interface Call<Bytes extends Uint8Array> {
@@ -106,7 +112,7 @@ export function createRequester<Bytes extends Uint8Array>(
   let ready: Readonly<ClientSession<Bytes>> | undefined;
   let preparing = false;
 
-  /** The same value until the connection changes. A reconnecting client returns one promise for each session. */
+  /** The same value until the connection ends. A reconnecting client returns one promise for each session. */
   function current(): Source<Bytes> {
     return 'session' in client ? client.session() : client;
   }
@@ -144,6 +150,8 @@ export function createRequester<Bytes extends Uint8Array>(
           if (isSameConnection()) throw error;
           continue;
         }
+        // The connection can end between the SUBACK and this line.
+        if (!isSameConnection()) continue;
         ready = session;
         for (const call of queued) call.send(session);
         return;
@@ -172,6 +180,8 @@ export function createRequester<Bytes extends Uint8Array>(
     const outcome = Promise.withResolvers<ReceivedMessage<Bytes>>();
     const withdraw = new AbortController();
     const deadline = performance.now() + timeoutMs;
+    // A listener of the caller can stop the event of its own signal, so this one listens to another.
+    const observed = signal === undefined ? undefined : AbortSignal.any([signal]);
     const token = crypto.getRandomValues(new Uint8Array(tokenBytes));
     const key = tokenKey(token);
 
@@ -182,11 +192,20 @@ export function createRequester<Bytes extends Uint8Array>(
       queued.delete(call);
       sent.delete(key);
       clearTimeout(timer);
-      signal?.removeEventListener('abort', onAbort);
+      observed?.removeEventListener('abort', onAbort);
       return true;
     };
+    const expire = (): void => {
+      call.fail(noResponse('No MQTT reply in time. The receiver can have handled the request.'));
+    };
+    // A busy event loop runs the timer late.
+    const isLate = (): boolean => performance.now() >= deadline;
     const call: Call<Bytes> = {
       send(session) {
+        if (isLate()) {
+          expire();
+          return;
+        }
         queued.delete(call);
         sent.set(key, call);
         const messageExpiryInterval = Math.max(1, Math.ceil((deadline - performance.now()) / 1000));
@@ -205,7 +224,8 @@ export function createRequester<Bytes extends Uint8Array>(
           }, call.fail);
       },
       reply(message) {
-        if (finish()) outcome.resolve(message);
+        if (isLate()) expire();
+        else if (finish()) outcome.resolve(message);
       },
       fail(error) {
         if (finish()) outcome.reject(error);
@@ -214,10 +234,8 @@ export function createRequester<Bytes extends Uint8Array>(
     const onAbort = (): void => {
       call.fail(signal?.reason);
     };
-    const timer = setTimeout(() => {
-      call.fail(noResponse('No MQTT reply in time. The receiver can have handled the request.'));
-    }, timeoutMs);
-    signal?.addEventListener('abort', onAbort, { once: true });
+    const timer = setTimeout(expire, timeoutMs);
+    observed?.addEventListener('abort', onAbort, { once: true });
     pending++;
     queued.add(call);
     if (!preparing) {
@@ -256,28 +274,44 @@ export interface RespondOptions<Bytes extends Uint8Array = Uint8Array> {
 }
 
 /**
+ * The session of the connection that is open at the call. A reconnecting client also delivers while it subscribes, and then
+ * gives one promise to that attempt and to all that follow until one connects.
+ */
+async function receivingSession<Bytes extends Uint8Array>(client: ReplyClient<Bytes>): Promise<Readonly<ClientSession<Bytes>>> {
+  if (!('session' in client)) return client;
+  const { state, attempt } = client.status();
+  if (state === 'connecting' || state === 'connected') {
+    const session = await client.session();
+    // The number grows with each attempt until one connects.
+    if (client.status().attempt === attempt) return session;
+  }
+  throw new MqttError('ERR_MQTT_TRANSPORT', 'The connection of the MQTT request ended before its reply');
+}
+
+/**
  * Make a message handler that publishes what `handler` returns to the Response Topic of the message, with its Correlation
  * Data. The client acknowledges a QoS 1 or QoS 2 request after the broker accepted the reply. After a lost connection the
  * same request can arrive again, so `handler` has to accept that.
  *
- * `session` returns the session for the reply. Use `() => client.session()` with a reconnecting client.
+ * `client` returns the client that receives the requests. For a reconnecting client return the client itself, because the
+ * promise of its `session()` can belong to a later connection, which must not get the reply.
  */
 export function respond<Bytes extends Uint8Array>(
-  session: (this: void) => Readonly<ClientSession<Bytes>> | Promise<Readonly<ClientSession<Bytes>>>,
+  client: (this: void) => ReplyClient<Bytes>,
   handler: RequestHandler<Bytes>,
   options: RespondOptions<Bytes>,
 ): MessageHandler<Bytes> {
   const { allow, onReplyError, qos = 1 } = options;
-  for (const callback of [session, handler, allow, onReplyError])
-    if (typeof callback !== 'function') throw invalid('MQTT respond needs a session function, a handler, allow and onReplyError');
+  for (const callback of [client, handler, allow, onReplyError])
+    if (typeof callback !== 'function') throw invalid('MQTT respond needs a client function, a handler, allow and onReplyError');
 
   const answer: MessageHandler<Bytes> = async (message) => {
     // The handler may change the message.
     const { responseTopic, correlationData } = message;
     const token = correlationData === undefined ? undefined : new Uint8Array(correlationData);
     const allowed = responseTopic !== undefined && allow(responseTopic, message);
-    // The session that is open now. After slow work it would be another one, whose broker session may not know the request.
-    const target = allowed ? Promise.resolve(session()) : undefined;
+    // Taken before the handler runs. After slow work another connection can be open.
+    const target = allowed ? receivingSession(client()) : undefined;
     target?.catch(() => {});
     const reply = await handler(message);
     if (reply === undefined || target === undefined || responseTopic === undefined) return;

@@ -1,10 +1,13 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { encodePacket, type ClientPacket } from '../src/codec.js';
+import { MqttError } from '../src/mqttError.js';
 import {
   createReconnectingClient,
   createTransportClient,
   type MessageHandler,
   type ReceivedMessage,
+  type ReconnectingClient,
+  type ReconnectOptions,
 } from '../src/portableClient.js';
 import { createRequester, respond, type Reply, type RequestHandler } from '../src/request.js';
 import type { ByteClientOptions } from '../src/transportCore.js';
@@ -252,6 +255,132 @@ test('a connection that ends during the reply subscription hands the request to 
   const wire = peer.connection(1);
   send(wire, 'done', { correlationData: Uint8Array.from(published(wire)[0]?.correlationData ?? []) });
   expect(text(await reply)).toBe('done');
+  await client.disconnect();
+});
+
+function reconnecting(script: Readonly<ExchangeScript>, options: ReadonlyDeep<ReconnectOptions> = {}) {
+  const peer = exchangeBroker(script);
+  const client: ReconnectingClient = createReconnectingClient(
+    (given: ReadonlyDeep<ByteClientOptions>) => createTransportClient(peer.transport, given),
+    { clientId: 'a', keepAlive: 0 },
+    { initialDelayMs: 100, ...options },
+  );
+  return { peer, client };
+}
+
+/** The grant of QoS 0 for the first SUBSCRIBE. */
+const suback = [0x90, 0x04, 0x00, 0x01, 0x00, 0x00];
+
+test('a connection that ends at any moment around the SUBACK sends the request once', async () => {
+  for (let turns = 0; turns < 12; turns++) {
+    let withhold = true;
+    const { peer, client } = reconnecting({ answer: acknowledge, withholdSuback: () => withhold });
+    await client.session();
+    const outcome = createRequester(client, { replyTopic })
+      .request('t', 'x')
+      .then(text, (error: unknown) => (error instanceof MqttError ? error.code : error));
+    await settle();
+    withhold = false;
+    const first = peer.connection(0);
+    first.deliverBytes(suback);
+    for (let turn = 0; turn < turns; turn++) await Promise.resolve();
+    first.end();
+    await vi.advanceTimersByTimeAsync(100);
+    await settle();
+    const next = peer.connection(1);
+    expect(published(first).length + published(next).length).toBe(1);
+    const [sent] = published(next);
+    if (sent !== undefined) send(next, 'done', { correlationData: Uint8Array.from(sent.correlationData ?? []) });
+    // The first connection had the request already, so the client cannot know what became of it.
+    expect(await outcome).toBe(sent === undefined ? 'ERR_MQTT_TRANSPORT' : 'done');
+    await client.disconnect();
+  }
+});
+
+test('a request right after the end of a connection waits for the next one', async () => {
+  const { peer, client } = reconnecting({ answer: acknowledge });
+  const { request: ask } = createRequester(client, { replyTopic });
+  const first = ask('t', '1');
+  await settle();
+  await settle();
+  const wire = peer.connection(0);
+  send(wire, 'r1', { correlationData: Uint8Array.from(published(wire)[0]?.correlationData ?? []) });
+  await first;
+  wire.end();
+  const second = ask('t', '2');
+  await vi.advanceTimersByTimeAsync(100);
+  await settle();
+  const next = peer.connection(1);
+  send(next, 'r2', { correlationData: Uint8Array.from(published(next)[0]?.correlationData ?? []) });
+  expect(text(await second)).toBe('r2');
+  await client.disconnect();
+});
+
+test('an abort counts although another listener stops its event', async () => {
+  const { session, wire } = await connect();
+  const controller = new AbortController();
+  controller.signal.addEventListener('abort', (event: Pick<Event, 'stopImmediatePropagation'>) => {
+    event.stopImmediatePropagation();
+  });
+  const outcome = createRequester(session, { replyTopic }).request('t', 'x', { signal: controller.signal });
+  const reason = new Error('enough');
+  controller.abort(reason);
+  await expect(outcome).rejects.toBe(reason);
+  await settle();
+  expect(published(wire)).toEqual([]);
+  await session.disconnect();
+});
+
+test.each(['before the request leaves', 'before the reply'])('a late timer does not extend the deadline %s', async (moment) => {
+  const { session, wire } = await connect({ answer: acknowledge, withholdSuback: () => true });
+  const outcome = createRequester(session, { replyTopic, timeoutMs: 50 })
+    .request('t', 'x')
+    .catch((error: unknown) => error);
+  await settle();
+  if (moment === 'before the reply') {
+    wire.deliverBytes(suback);
+    await settle();
+  }
+  // The event loop was busy, so the timer has not run yet.
+  const now = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 50);
+  if (moment === 'before the reply')
+    send(wire, 'late', { correlationData: Uint8Array.from(published(wire)[0]?.correlationData ?? []) });
+  else wire.deliverBytes(suback);
+  await settle();
+  now.mockRestore();
+  expect(await outcome).toMatchObject({ code: 'ERR_MQTT_NO_RESPONSE' });
+  expect(published(wire)).toHaveLength(moment === 'before the reply' ? 1 : 0);
+  await session.disconnect();
+});
+
+test('a reply never leaves on a later connection than the one of its request', async () => {
+  let withhold = true;
+  const handler = vi.fn<() => Reply>(() => 'old');
+  const onReplyError = vi.fn<() => void>();
+  const { peer, client } = reconnecting(
+    { answer: acknowledge, withholdSuback: () => withhold },
+    { subscriptions: [{ topic: 'lamp', qos: 1, onMessage: respond(() => client, handler, { allow: () => true, onReplyError }) }] },
+  );
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await settle();
+    await settle();
+    // The broker delivers for the new subscription before its SUBACK.
+    peer.connection(attempt).deliverBytes(request({ responseTopic: 'back/1', subscriptionIdentifiers: [1] }));
+    await settle();
+    expect(handler).toHaveBeenCalledTimes(attempt + 1);
+    if (attempt === 2) withhold = false;
+    peer.connection(attempt).end();
+    await vi.advanceTimersByTimeAsync(400);
+  }
+  await client.session();
+  await settle();
+  expect(published(peer.connection(3))).toEqual([]);
+  // A request on the connection that succeeded gets its reply.
+  peer.connection(3).deliverBytes(request({ responseTopic: 'back/1', subscriptionIdentifiers: [1] }));
+  await settle();
+  await settle();
+  expect(published(peer.connection(3)).map(({ topic }) => topic)).toEqual(['back/1']);
+  expect(onReplyError).not.toHaveBeenCalled();
   await client.disconnect();
 });
 

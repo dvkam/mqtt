@@ -567,6 +567,8 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
   // The number of attempts since the last stable session.
   let attempt = 0;
   let next = waiter<Bytes>();
+  // Whether `next` still belongs to the session that connected last.
+  let taken = false;
   let current: Readonly<ClientSession<Bytes>> | undefined;
   let sessionState: SessionState | undefined;
   let assignedClientId: string | undefined;
@@ -591,6 +593,13 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
 
   const report = (event: ReconnectEvent<Bytes>): void => {
     if (onReconnect !== undefined) void notifyObserver(onReconnect, event);
+  };
+
+  /** Give the next session a promise of its own, once for each session that connected. */
+  const renew = (): void => {
+    if (!taken) return;
+    taken = false;
+    next = waiter();
   };
 
   const release = (): void => {
@@ -673,7 +682,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       stop('exhausted', error);
       return;
     }
-    if (state === 'connected') next = waiter();
+    if (state === 'connected') renew();
     // The application's function runs before the state changes, so a call from it cannot start a second attempt.
     let share: number;
     try {
@@ -807,6 +816,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       state = 'connected';
       failure = undefined;
       generation++;
+      taken = true;
       next.resolve(session);
       report({
         kind: 'connected',
@@ -833,6 +843,8 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
   return {
     // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost developer experience. `session` returns the one stored promise until that session ends, and the test 'returns the same session promise until that session ends' in test/reconnect.test.ts compares the promises with `toBe`. An async method would return a new promise on each call.
     session() {
+      // The session tells its observer one microtask after its end. A caller in between must not get the ended session.
+      if (state === 'connected' && current?.status().state === 'ended') renew();
       return stopError === undefined ? next.promise : Promise.reject(stopError);
     },
     get sessionState() {

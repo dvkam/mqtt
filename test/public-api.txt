@@ -207,6 +207,7 @@ mqtt/portable createSessionState
 mqtt/portable createTransportClient
 mqtt/portable isMqttError
 mqtt/request Reply
+mqtt/request ReplyClient
 mqtt/request RequestHandler
 mqtt/request RequestOptions
 mqtt/request RequestProperties
@@ -910,6 +911,7 @@ export interface RequestOptions extends RequestProperties {
 export interface Requester<Bytes extends Uint8Array = Uint8Array> {
     request(this: void, topic: string, payload: string | ReadonlyBytes, options?: RequestOptions): Promise<ReceivedMessage<Bytes>>;
 }
+export type ReplyClient<Bytes extends Uint8Array = Uint8Array> = Readonly<ReconnectingClient<Bytes>> | Readonly<ClientSession<Bytes>> | Readonly<Promise<Readonly<ClientSession<Bytes>>>>;
 export declare function createRequester<Bytes extends Uint8Array>(client: Readonly<ClientSession<Bytes>> | Readonly<ReconnectingClient<Bytes>>, options: RequesterOptions): Requester<Bytes>;
 export type Reply = string | ReadonlyBytes | (RequestProperties & {
     readonly payload: string | ReadonlyBytes;
@@ -920,7 +922,7 @@ export interface RespondOptions<Bytes extends Uint8Array = Uint8Array> {
     readonly onReplyError: (this: void, error: unknown, message: ReceivedMessage<Bytes>) => void | Promise<void>;
     readonly qos?: 0 | 1 | 2;
 }
-export declare function respond<Bytes extends Uint8Array>(session: (this: void) => Readonly<ClientSession<Bytes>> | Promise<Readonly<ClientSession<Bytes>>>, handler: RequestHandler<Bytes>, options: RespondOptions<Bytes>): MessageHandler<Bytes>;
+export declare function respond<Bytes extends Uint8Array>(client: (this: void) => ReplyClient<Bytes>, handler: RequestHandler<Bytes>, options: RespondOptions<Bytes>): MessageHandler<Bytes>;
 
 ## session.d.ts
 import type { ReauthenticateOptions } from './authBinding.js';

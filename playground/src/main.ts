@@ -50,6 +50,7 @@ const tag = element('tag', HTMLInputElement);
 const copies = element('copies', HTMLInputElement);
 const wait = element('wait', HTMLInputElement);
 const publishButton = element('publish', HTMLButtonElement);
+const requestButton = element('request', HTMLButtonElement);
 const drain = element('drain', HTMLInputElement);
 const sendWill = element('send-will', HTMLInputElement);
 const disconnectButton = element('disconnect', HTMLButtonElement);
@@ -141,6 +142,7 @@ function render(state: Readonly<PlaygroundState>): void {
   subscribeButton.disabled = controls.subscribeDisabled;
   unsubscribeButton.disabled = controls.subscribeDisabled;
   publishButton.disabled = controls.publishDisabled;
+  requestButton.disabled = controls.publishDisabled;
   disconnectButton.disabled = controls.disconnectDisabled;
   dropButton.disabled = controls.dropDisabled;
   reauthenticateButton.disabled = controls.dropDisabled;
@@ -283,6 +285,9 @@ unsubscribeButton.addEventListener('click', () => {
 });
 publishButton.addEventListener('click', () => {
   void playground.publish();
+});
+requestButton.addEventListener('click', () => {
+  void playground.request();
 });
 disconnectButton.addEventListener('click', () => {
   void playground.disconnect();

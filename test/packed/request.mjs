@@ -21,7 +21,7 @@ const responder = createReconnectingClient(
         topic: `${base}/square/+`,
         qos: 2,
         onMessage: respond(
-          async () => responder.session(),
+          () => responder,
           async ({ topic, payload }) => {
             running++;
             const value = Number(payload.toString());

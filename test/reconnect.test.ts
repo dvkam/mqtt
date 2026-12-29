@@ -69,7 +69,15 @@ test('returns the same session promise until that session ends', async () => {
   expect(client.session()).toBe(pending);
   await pending;
   expect(client.session()).toBe(pending);
+  // The client learns of the end one microtask later.
+  peer.connections[0]?.end();
+  const following = client.session();
+  expect(following).not.toBe(pending);
+  expect(client.session()).toBe(following);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(client.session()).toBe(following);
   await client.disconnect();
+  await expect(following).rejects.toMatchObject({ code: 'ERR_MQTT_CLOSING' });
 });
 
 test('doubles the delay up to maxDelayMs and spreads it with jitter', async () => {

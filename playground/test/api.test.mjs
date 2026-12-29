@@ -172,6 +172,7 @@ await test('every scripted broker interaction works end to end through Playgroun
     willTopic: 'api/e2e/status',
   });
 
+  assert.deepEqual(await playground.request('x'), { ok: false, error: 'Not connected.' });
   assert.equal(playground.connect(), true);
   assert.equal(playground.connect(), false, 'connect() is a no-op while not idle');
   const connected = await waitForState(playground, (state) => state.connectionState === 'connected');
@@ -204,6 +205,11 @@ await test('every scripted broker interaction works end to end through Playgroun
   assert.match(badPub.error, /ERR_MQTT_INVALID_ARGUMENT/u);
   assert.equal(playground.getState().connectionState, 'connected');
 
+  // The page answers its own request, and a second call reuses the subscriptions.
+  assert.deepEqual(await playground.request('one'), { ok: true, reply: 'Echo: one' });
+  assert.deepEqual(await playground.request('two'), { ok: true, reply: 'Echo: two' });
+  assert.ok(playground.getState().logs.results.some(({ text }) => text === 'request playground/echo answered: Echo: two'));
+
   assert.equal(playground.retryNow(), false, 'retryNow() returns false while connected');
 
   // Drop with an unacknowledged QoS 1 publish, recover immediately, and observe resubscription and retained Will.
@@ -233,6 +239,8 @@ await test('every scripted broker interaction works end to end through Playgroun
   );
 
   assert.ok(playground.getState().logs.reconnects.some(({ text }) => /playground\/unacknowledged #\d+ tag order-7$/u.test(text)));
+
+  assert.deepEqual(await playground.request('three'), { ok: true, reply: 'Echo: three' }, 'on the new connection');
 
   const disc = await playground.disconnect({ drain: true, sendWill: false });
   assert.deepEqual(disc, { ok: true });
