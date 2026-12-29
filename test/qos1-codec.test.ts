@@ -44,6 +44,19 @@ test('accepts legal PUBACK abbreviations and emits the shortest encoding', () =>
   expect(new PacketDecoder().push(Uint8Array.of(0x40, 3, 1, 2, 0x97))).toEqual([{ ...acknowledgment, reasonCode: 0x97 }]);
 });
 
+test('sends the reason code of an acknowledgment that it checked', () => {
+  let reads = 0;
+  const packet = {
+    cmd: 'puback',
+    messageId: 258,
+    get reasonCode() {
+      return reads++ === 0 ? 0x97 : 0xff;
+    },
+  } as const;
+  expect(encodePacket(packet)).toEqual(Uint8Array.of(0x40, 3, 1, 2, 0x97));
+  expect(reads).toBe(1);
+});
+
 test('preserves a PUBACK reason string and ordered repeated user properties', () => {
   const packet = {
     ...acknowledgment,

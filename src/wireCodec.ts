@@ -609,12 +609,14 @@ export function encodePacket(
     case 'pubrel':
     case 'pubcomp': {
       const { cmd, reasonCode } = packet;
-      const identifier = uint16(integer(packet.messageId, 65_535, 1));
+      const messageId = integer(packet.messageId, 65_535, 1);
       if (!isAcknowledgmentReason(cmd, reasonCode)) throw new Error('Invalid ' + cmd.toUpperCase() + ' reason code');
       header = cmd === 'puback' ? 0x40 : cmd === 'pubrec' ? 0x50 : cmd === 'pubrel' ? 0x62 : 0x70;
       const encodedProperties = properties(packet);
-      if (encodedProperties.length > 1) body = join([identifier, Uint8Array.of(packet.reasonCode), encodedProperties]);
-      else body = packet.reasonCode === 0 ? identifier : join([identifier, Uint8Array.of(packet.reasonCode)]);
+      // The common case, written in one piece. MQTT 5 section 3.4.2.1 lets it leave out the reason code.
+      if (reasonCode === 0 && encodedProperties.length === 1) return Uint8Array.of(header, 2, messageId >> 8, messageId & 255);
+      const start = Uint8Array.of(messageId >> 8, messageId & 255, reasonCode);
+      body = encodedProperties.length > 1 ? join([start, encodedProperties]) : start;
       break;
     }
     case 'subscribe':
