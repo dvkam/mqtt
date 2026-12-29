@@ -101,7 +101,7 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `WillOptions` | `mqtt`, `mqtt/ws`, `mqtt/browser`, `mqtt/portable` | Will topic, string or byte payload, QoS 0, 1, or 2, retain, and Will properties |
 | `PublishResult` | `mqtt`, `mqtt/ws`, `mqtt/browser`, `mqtt/portable` | The broker's answer to a successful QoS 1 or QoS 2 publication. |
 | `ConnectionInfo`, `SubscribeResult`, `UnsubscribeResult` | `mqtt`, `mqtt/ws`, `mqtt/browser`, `mqtt/portable` | Negotiated connection snapshot and successful subscription outcomes |
-| `openSessionFile`, `SessionFile` | `mqtt/session-file` | A [session file](session-file.md) for Node that holds QoS 1 and QoS 2 exchanges across restarts. |
+| `openSessionFile`, `SessionFile`, `SessionFileOptions`, `SessionFileHandler` | `mqtt/session-file` | A [session file](session-file.md) for Node that holds QoS 1 and QoS 2 exchanges across restarts, and the handlers of its subscriptions. |
 | `SessionOptions`, `SessionState`, `createSessionState` | `mqtt`, `mqtt/browser`, `mqtt/portable` | Clean Start, Session Expiry Interval and the state, held in memory, that keeps unfinished QoS 1 and QoS 2 exchanges for the next connection. A file from `openSessionFile` is also a `SessionState`. See [resuming the session](reconnect.md#resuming-the-session). |
 | `ByteClientOptions`, `ByteTransport`, `ByteInbound`, `ByteWriter`, `OpenContext` | `mqtt`, `mqtt/portable` | Session options and the [custom transport contract](#custom-transport-contract) |
 | `ReadonlyBytes` | `mqtt`, `mqtt/portable`, `mqtt/codec` | The parameter of `ByteInbound.bytes` and of `PacketDecoder.push`: a `Uint8Array` that the receiver only reads. Every `Uint8Array` is assignable to it. |
@@ -114,7 +114,7 @@ Check `isMqttError(error, 'ERR_MQTT_RECEIVE_LIMIT')` for a packet or WebSocket m
 
 The client calls message handlers and observers without a receiver. If a method uses `this`, bind it first, for example `onMessage: inbox.receive.bind(inbox)`.
 
-`onMessage` receives each message that no subscription handler takes, at every QoS. A subscription at QoS 1 or QoS 2 needs it. A throw or a rejected promise ends the session.
+`onMessage` receives each message that no subscription handler takes, at every QoS. A subscription at QoS 1 or QoS 2 needs it or a handler of its own. A throw or a rejected promise ends the session.
 
 | QoS | When the client goes on |
 | --- | --- |
@@ -122,7 +122,7 @@ The client calls message handlers and observers without a receiver. If a method 
 | 1 | It sends PUBACK after the handler returned or its promise fulfilled. See [inbound QoS 1 delivery](qos1-receive.md). |
 | 2 | It sends PUBREC after the handler returned or its promise fulfilled. A duplicate PUBLISH of the same exchange calls the handler again only when the earlier call failed. See [QoS 2](qos2.md#receive-at-qos-2). |
 
-`MessageHandler` also accepts a function that returns another value, such as `message => list.push(message)`, whose numeric result the client ignores. A message that [no handler takes](qos1-receive.md#a-message-without-a-handler) is refused at QoS 1 and dropped at QoS 2, and `ClientDiagnostic` has a `refused` and a `dropped` event for the two cases.
+`MessageHandler` also accepts a function that returns another value, such as `message => list.push(message)`, whose numeric result the client ignores. A message that [no handler takes](qos1-receive.md#a-message-without-a-handler) is refused at QoS 1 and dropped at QoS 0 and QoS 2. `ClientDiagnostic` has a `refused` and a `dropped` event for these cases.
 
 Node and browser factories share a session interface. Repeated `connect()` calls return the same promise. Browser declarations compile using DOM libraries with no Node ambient types. Factory options hold the requested client identifier. `session.connection.clientId` exposes the identifier accepted for that connection. `createReconnectingClient` builds a new factory for each attempt, so this promise identity holds for each factory. A one-shot factory resumes a session when it gets `cleanStart: false` and the `SessionState` an earlier factory used. After [an unanswered Clean Start](connack-agreement.md#an-unanswered-clean-start) for a state that held a session, the next connection needs `cleanStart: true`. On Node a [session file](session-file.md) survives a process restart. Identity continuity remains under #19.
 

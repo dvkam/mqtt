@@ -177,8 +177,8 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
       if (!ended) log.push(change);
     };
     let mine = generation;
-    const noteSubscribe = (kind: 'requested' | 'answered' | 'granted', qos: 0 | 1 | 2): void => {
-      inner[kind](qos);
+    const noteSubscribe = (kind: 'requested' | 'answered' | 'granted', qos: 0 | 1 | 2, handled?: boolean): void => {
+      inner[kind](qos, handled);
       if (mine === generation) log.push({ kind, qos });
     };
     const { inbound } = inner;
@@ -232,14 +232,14 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
           return released;
         },
       },
-      requested(qos) {
-        noteSubscribe('requested', qos);
+      requested(qos, handled) {
+        noteSubscribe('requested', qos, handled);
       },
-      answered(qos) {
-        noteSubscribe('answered', qos);
+      answered(qos, handled) {
+        noteSubscribe('answered', qos, handled);
       },
-      granted(qos) {
-        noteSubscribe('granted', qos);
+      granted(qos, handled) {
+        noteSubscribe('granted', qos, handled);
       },
       commit(): Promise<void> | undefined {
         commitCalls += 1;
@@ -257,6 +257,7 @@ export function durableSession({ mode, fault, recovered = [] }: ReadonlyDeep<Dur
     state: memory.state,
     claim,
     deliveryQos: memory.deliveryQos,
+    fallbackQos: memory.fallbackQos,
     holdsSession: memory.holdsSession,
     requiresCleanStart: memory.requiresCleanStart,
     drop() {

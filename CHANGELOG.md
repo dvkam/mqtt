@@ -21,7 +21,9 @@ Nothing is on npm yet. The first release will contain the following.
 - One `onMessage` handler in the client options for the messages of every QoS. The client acknowledges a QoS 1 or QoS 2 message after the handler's promise fulfilled. A rejected promise ends the session at every QoS.
 - The client calls handlers and observers without a receiver. Bind any method that needs `this` before passing it to the client.
 - A handler for each subscription, with the subscription options of MQTT 5. `onMessage` in the client options receives every message that no subscription handler takes.
-- Without a handler the client refuses a QoS 1 message with reason code 0x83, and accepts and drops a QoS 2 message. `onDiagnostic` reports both.
+- A QoS 1 or QoS 2 subscription with its own handler no longer needs `onMessage` in the client options. Pass the handlers of an earlier process to `openSessionFile(path, { handlers })`. A reconnecting client takes them from `subscriptions`.
+- A message goes to the handlers that its subscriptions had when it arrived. A handler can therefore run after `unsubscribe()` fulfilled. Before, a waiting message went to `onMessage` in the client options.
+- Without a handler the client refuses a QoS 1 message with reason code 0x83, accepts and drops a QoS 2 message, and drops a QoS 0 message. `onDiagnostic` reports all three.
 - Until the client writes DISCONNECT it still acknowledges completed deliveries and answers QoS 2 exchanges. Calling `disconnect()` stops new deliveries and does not wait for running handlers.
 - A protocol error during the drain replaces the requested DISCONNECT reason with the error code. Before CONNACK the client tries to report the error without delaying the rejection of `connect()`.
 - Over WebSocket, the packets of one turn share a message of up to 16 KiB. A broker that accepts only one packet for each message does not follow MQTT 5.

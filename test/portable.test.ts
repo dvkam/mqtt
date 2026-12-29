@@ -297,6 +297,7 @@ test('opt-in diagnostics include only connection state and packet commands', asy
     { kind: 'packet', direction: 'inbound', command: 'connack' },
     { kind: 'packet', direction: 'outbound', command: 'connect' },
     { kind: 'connection', state: 'active' },
+    { kind: 'dropped', qos: 0 },
     { kind: 'packet', direction: 'inbound', command: 'publish' },
     { kind: 'packet', direction: 'outbound', command: 'publish' },
     { kind: 'connection', state: 'retired' },

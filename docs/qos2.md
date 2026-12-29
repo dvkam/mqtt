@@ -81,7 +81,7 @@ const client = await createTcpClient({
 const { grantedQos } = await client.subscribe('orders/#', { qos: 2 });
 ```
 
-A QoS 2 subscription needs `onMessage` in the client options. Otherwise `subscribe` rejects with `ERR_MQTT_INVALID_ARGUMENT` before it writes. The broker delivers each publication at the lower of its own QoS and the granted QoS (MQTT 5 section 3.8.4), so the handler can also receive messages at QoS 1 and QoS 0. `message.qos` says which one it was. `grantedQos` is 0, 1 or 2, because the broker may grant less than you asked for.
+A QoS 2 subscription needs `onMessage` in the client options or in its own options. Otherwise `subscribe` rejects with `ERR_MQTT_INVALID_ARGUMENT` before it writes. The broker delivers each publication at the lower of its own QoS and the granted QoS (MQTT 5 section 3.8.4), so the handler can also receive messages at QoS 1 and QoS 0. `message.qos` says which one it was. `grantedQos` is 0, 1 or 2, because the broker may grant less than you asked for.
 
 The handler receives the [flat message fields](public-types.md#received-message-fields). At QoS 2 `messageId` is a number and `dup` is a boolean. `QosTwoMessage` names that member of the message type. [A message without a handler](qos1-receive.md#a-message-without-a-handler) says what the client does without `onMessage`.
 

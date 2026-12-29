@@ -27,7 +27,15 @@ export type Delivery =
       userProperties?: readonly UserProperty[];
     }>
   | Readonly<{ cmd: 'publish'; topic: string; payload: string; qos?: 0 }>
-  | Readonly<{ cmd: 'publish'; topic: string; payload: string; qos: 1 | 2; messageId: number; dup?: boolean }>;
+  | Readonly<{
+      cmd: 'publish';
+      topic: string;
+      payload: string;
+      qos: 1 | 2;
+      messageId: number;
+      dup?: boolean;
+      subscriptionIdentifiers?: readonly number[];
+    }>;
 
 export interface ExchangeConnection {
   /** Every packet the broker read, in order. */
@@ -79,8 +87,16 @@ function encode(delivery: Delivery): Uint8Array {
   const { topic } = delivery;
   const payload = encoder.encode(delivery.payload);
   if (delivery.qos === 1 || delivery.qos === 2) {
-    const { qos, messageId, dup = false } = delivery;
-    return encodePacket({ cmd: 'publish', topic, payload, qos, messageId, dup });
+    const { qos, messageId, dup = false, subscriptionIdentifiers } = delivery;
+    return encodePacket({
+      cmd: 'publish',
+      topic,
+      payload,
+      qos,
+      messageId,
+      dup,
+      ...(subscriptionIdentifiers === undefined ? {} : { subscriptionIdentifiers }),
+    });
   }
   return encodePacket({ cmd: 'publish', topic, payload });
 }

@@ -456,10 +456,33 @@ Reason given: the QoS is a promise between the client and the broker, and most a
 
 Consequences, added by the pull request author:
 
-- A subscription at QoS 1 or QoS 2 needs `onMessage` in the client options. This stays true for a subscription with its own handler, because the broker can send a message before SUBACK and after UNSUBSCRIBE (MQTT 5 sections 3.8.4 and 3.10.4).
+- A subscription at QoS 1 or QoS 2 needs `onMessage` in the client options. This stays true for a subscription with its own handler, because the broker can send a message before SUBACK and after UNSUBSCRIBE (MQTT 5 sections 3.8.4 and 3.10.4). Update, 29 December 2026: a handler of its own is enough now, see [the entry about subscriptions with a handler of their own](#a-subscription-needs-only-its-own-handler).
 - The client awaits the handler before the acknowledgment at QoS 1 and QoS 2, and it does not wait at QoS 0, as before. At QoS 0 the broker expects no answer, and the client has no way to slow the broker down.
 - `SubscriptionHandler` and `SubscriptionMessage` are now `MessageHandler` and `ReceivedMessage`. `NodeMessage` and `BrowserMessage` name a received message of any QoS. The four types for one QoS on one platform are gone.
 - `MessageHandler` is a union of two function types, one that returns `void` and one that returns a promise. TypeScript then accepts `message => list.push(message)`, which the return type `void | Promise<void>` would refuse.
+
+## A subscription needs only its own handler
+
+Decided on 29 December 2026 (UTC). The owner asked for the change after a developer who built a gateway from the documentation alone found the old rule surprising.
+
+Question: may a QoS 1 or QoS 2 subscription that has its own handler do without `onMessage` in the client options?
+
+| Option | Trade-off |
+| --- | --- |
+| Yes, and the client reports what still finds no handler (chosen, recommended) | An application writes only the handlers that it needs. The client loses a message that the broker sends after UNSUBACK, or for a filter that a restarted process did not name, unless it has `onMessage`. |
+| No, as before | No message can miss a handler. Every application writes a second handler that almost never runs, and has to decide what it does. |
+| End the connection when a message finds no handler | The loss cannot go unnoticed. One late message would stop a gateway for a reason that its author cannot prevent. |
+
+Reason given: MQTT.js delivers every message to one event and leaves the choice to the application. Paho and the HiveMQ client for Java accept a handler for one subscription and need no other one. MQTT 5 lets the broker send a message before SUBACK and after UNSUBSCRIBE (sections 3.8.4 and 3.10.4), and the client can cover all of these cases except a message after UNSUBACK.
+
+Consequences, added by the pull request author:
+
+- A message goes to the handlers that its subscriptions had when it arrived, also when it waited while one of them ended.
+- A filter keeps its Subscription Identifier when it gets another handler, and the handler of a new filter stays when the connection ends before the SUBACK.
+- A session file takes the handlers of the earlier process in `openSessionFile()`, because the broker can deliver before any `subscribe()` call. The option is not part of the client factories, because a session in memory already has its handlers.
+- A connection that can resume a session needs `onMessage` only if a QoS 1 or QoS 2 subscription without a handler of its own exists. After a restart the client cannot check that every filter is named, because the file does not record them.
+- The identifier of a filter in a file is a hash of 28 bits. The alternative was a record of the numbers in the file, which needs a commit before each SUBSCRIBE at QoS 0 too. Two filters with the same hash that both match a topic can get a message twice.
+- The `dropped` event also reports QoS 0.
 
 ## The session journal is a segment of checksummed commit frames
 

@@ -1,1 +1,1 @@
-export { openSessionFile, type SessionFile } from './sessionFile.js';
+export { openSessionFile, type SessionFile, type SessionFileHandler, type SessionFileOptions } from './sessionFile.js';

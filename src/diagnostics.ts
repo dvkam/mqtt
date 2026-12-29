@@ -25,8 +25,8 @@ export type ClientDiagnostic =
   | Readonly<{ kind: 'connection'; state: 'active' | 'retired' }>
   /** The client refused a message with reason code 0x83, because no handler took it. */
   | Readonly<{ kind: 'refused'; qos: 1 }>
-  /** The client accepted a message and dropped it, because no handler took it. */
-  | Readonly<{ kind: 'dropped'; qos: 2 }>;
+  /** The client dropped a message, because no handler took it. At QoS 2 it accepted the message first. */
+  | Readonly<{ kind: 'dropped'; qos: 0 | 2 }>;
 
 export type DiagnosticObserver = (this: void, event: ClientDiagnostic) => void | Promise<void>;
 

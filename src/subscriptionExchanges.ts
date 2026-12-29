@@ -36,10 +36,17 @@ interface Entry {
   kind: SubscriptionAckKind;
   requestedQos: 0 | 1 | 2;
   accepted: boolean;
+  /** Whether the write of the command started, so that the broker can have it. */
+  written: boolean;
+  /** Called right before the write of the command. */
+  sent: RouteChange['sent'] | undefined;
   /** Called once the broker answered or the command ended without an answer. */
-  settled: ((accepted: boolean) => void) | undefined;
-  /** Called with the reason code of a valid acknowledgment, even when the write of the command never completes. */
-  answered: ((reasonCode: number) => void) | undefined;
+  settled: RouteChange['settle'] | undefined;
+  /**
+   * Called with the reason code of a valid acknowledgment, even when the write of the command never completes, or with
+   * undefined when the command ended before its write started.
+   */
+  answered: ((reasonCode: number | undefined) => void) | undefined;
   resolve: (acknowledgment: Acknowledgment) => void;
   reject: (reason: Readonly<Error>) => void;
 }
@@ -77,7 +84,7 @@ export class SubscriptionExchanges {
     kind: SubscriptionAckKind = 'suback',
     requestedQos: 0 | 1 | 2 = 0,
     change?: Readonly<RouteChange>,
-    answered?: (reasonCode: number) => void,
+    answered?: (reasonCode: number | undefined) => void,
   ) {
     if (this.failure) throw this.failure;
     // Validation has already established valid Unicode and the MQTT string limit of 65,535 bytes.
@@ -97,6 +104,8 @@ export class SubscriptionExchanges {
       kind,
       requestedQos,
       accepted: false,
+      written: false,
+      sent: change?.sent,
       settled: change?.settle,
       answered,
       resolve,
@@ -113,8 +122,17 @@ export class SubscriptionExchanges {
         this.bytes -= entry.bytes;
         identifier.release();
         entry.settled?.(false);
+        if (!entry.written && !entry.accepted) entry.answered?.(undefined);
       },
     };
+  }
+
+  /** The write of the command starts. */
+  sent(messageId: number): void {
+    const entry = this.entries.get(messageId);
+    if (entry === undefined) return;
+    entry.written = true;
+    entry.sent?.();
   }
 
   accept(packet: Receipt): 0x81 | 0x82 | undefined {
@@ -154,7 +172,8 @@ export class SubscriptionExchanges {
     for (const entry of this.entries.values()) {
       entry.reject(this.failure);
       entry.identifier.release();
-      entry.settled?.(false);
+      entry.settled?.(entry.written ? undefined : false);
+      if (!entry.written && !entry.accepted) entry.answered?.(undefined);
     }
     this.entries.clear();
     this.bytes = 0;

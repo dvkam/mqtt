@@ -91,3 +91,48 @@ test('retirement rejects pending ownership with its first cause and fences reser
   ]);
   expect(() => registry.reserve('a')).toThrow(failure);
 });
+
+test('a command that ends before its write settles as refused, and one that was written without an answer', async () => {
+  const registry = new SubscriptionExchanges({});
+  // Only the first outcome of a command counts.
+  const outcomes = new Map<string, boolean | undefined>();
+  const answers: unknown[] = [];
+  const reserve = (name: string) =>
+    registry.reserve(
+      name,
+      'suback',
+      0,
+      {
+        identifier: 0,
+        sent() {},
+        settle(accepted) {
+          if (!outcomes.has(name)) outcomes.set(name, accepted);
+        },
+      },
+      (reasonCode) => {
+        answers.push([name, reasonCode]);
+      },
+    );
+  const [waiting, written, answered, released] = [reserve('waiting'), reserve('written'), reserve('answered'), reserve('released')];
+  registry.sent(written.messageId);
+  released.release();
+  // A broker can guess the identifier of a SUBSCRIBE that it never got.
+  expect(registry.accept({ cmd: 'suback', messageId: answered.messageId, granted: [0] })).toBeUndefined();
+  const ended = [waiting, written].map(async ({ acknowledged }) => acknowledged.catch((reason: unknown) => reason));
+  registry.retire(new Error('ended'));
+  await expect(Promise.all(ended)).resolves.toEqual([new Error('ended'), new Error('ended')]);
+  expect(outcomes).toEqual(
+    new Map([
+      ['released', false],
+      ['answered', true],
+      ['waiting', false],
+      ['written', undefined],
+    ]),
+  );
+  // Without an answer the client keeps the requested QoS of the written command only.
+  expect(answers).toEqual([
+    ['released', undefined],
+    ['answered', 0],
+    ['waiting', undefined],
+  ]);
+});

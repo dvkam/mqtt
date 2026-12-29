@@ -75,6 +75,11 @@ export interface PacketTransport<Bytes extends Uint8Array = Uint8Array> {
   /** Write `packet`. The built-in adapters record a write-budget refusal against this same object. */
   send(packet: ClientPacket, wait?: boolean): Promise<void>;
   readonly nativeDrain?: Pick<NativeDrain, 'ready' | 'watch' | 'stop'>;
+  /**
+   * Call `onWrite` when the write of a SUBSCRIBE starts, after the write budget admitted it. The broker cannot have a
+   * SUBSCRIBE before that, so its handler gets no message. Without this method the client assumes that `send` writes.
+   */
+  watchSubscribe?(onWrite: (messageId: number) => void): void;
   listen(
     onPacket: (packet: ReceivedPacket<Bytes>) => void,
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. A transport's close listener receives `error` as its own and may write its message (`PacketErrorMessageIsWritable` in test/types/mutable-contracts.ts). A read-only parameter type in this public declaration would be false.
@@ -137,14 +142,14 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
   onDiagnostic?: DiagnosticObserver;
   onSessionEnd?: SessionEndObserver;
   /**
-   * Receives each message that no subscription handler takes, at every QoS. A subscription at QoS 1 or QoS 2 needs it. At
-   * those levels the client acknowledges the message after the handler returned or its promise fulfilled, and it calls the
-   * handler for one message at a time. It does not wait for the handler at QoS 0. A handler that throws or rejects ends
-   * the session at every QoS.
+   * Receives each message that no subscription handler takes, at every QoS. A subscription at QoS 1 or QoS 2 needs it or
+   * a handler of its own. At those levels the client acknowledges the message after the handler returned or its promise
+   * fulfilled, and it calls the handler for one message at a time. It does not wait for the handler at QoS 0. A handler
+   * that throws or rejects ends the session at every QoS.
    *
-   * Without the handler, the client refuses a QoS 1 message with reason code 0x83 in PUBACK, and it accepts and drops a
-   * QoS 2 message. `onDiagnostic` reports both, the session goes on, and the broker does not send the message again. A
-   * QoS 0 message is dropped too.
+   * Without any handler for a message, the client refuses it at QoS 1 with reason code 0x83 in PUBACK, accepts and drops
+   * it at QoS 2, and drops it at QoS 0. `onDiagnostic` reports all three. The session goes on, and the broker does not
+   * send the message again.
    */
   onMessage?: MessageHandler<Bytes>;
 }
@@ -326,10 +331,20 @@ class PortableClient<Bytes extends Uint8Array> {
         void this.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT message handler timed out')).catch(ignore);
       });
     this.subscriptions = new SubscriptionExchanges(options, this.identifiers);
+    transport.watchSubscribe?.((messageId) => {
+      this.subscriptions.sent(messageId);
+    });
     this.transport = transport;
     this.onDiagnostic = options.onDiagnostic;
     this.onSessionEnd = options.onSessionEnd;
-    this.sendPacket = packetSender(transport, this.onDiagnostic);
+    const send = packetSender(transport, this.onDiagnostic);
+    this.sendPacket =
+      transport.watchSubscribe === undefined
+        ? async (packet, wait) => {
+            if (packet.cmd === 'subscribe') this.subscriptions.sent(packet.messageId);
+            await send(packet, wait);
+          }
+        : send;
     this.options = options;
     this.clientId = options.clientId;
     this.will = options.will;
@@ -480,8 +495,12 @@ class PortableClient<Bytes extends Uint8Array> {
   }
 
   private routeQosZero(packet: PublishMessage<Bytes>): void {
-    const routes = this.routes.empty ? undefined : this.routes.match(packet, this.subscriptionIdentifiers);
     const handler = this.onMessage;
+    const routes = this.matchRoutes(packet);
+    if (routes === undefined && handler === undefined) {
+      this.reportUnhandled({ kind: 'dropped', qos: 0 });
+      return;
+    }
     // A void callback can return a value such as the length from list.push(message). Observe rejected promises without
     // making the next QoS 0 message wait or allocating a promise for the usual undefined result.
     const delivery: unknown = routes === undefined ? handler?.(packet) : deliverTo(routes, packet);
@@ -757,10 +776,11 @@ class PortableClient<Bytes extends Uint8Array> {
     if (this.transport.supportsSharedSubscriptions === false && topic.startsWith('$share/'))
       throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported shared subscription');
     if (qos !== 0 && qos !== 1 && qos !== 2) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported MQTT subscription QoS');
-    // `onMessage` of the subscription does not replace the one of the client. The broker can send a message before SUBACK
-    // or while UNSUBSCRIBE is on its way (MQTT 5 sections 3.8.4 and 3.10.4), when no subscription handler takes it.
-    if (qos > 0 && this.onMessage === undefined)
-      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', `QoS ${String(qos)} subscription requires onMessage in the client options`);
+    if (qos > 0 && this.onMessage === undefined && onMessage === undefined)
+      throw new MqttError(
+        'ERR_MQTT_INVALID_ARGUMENT',
+        `QoS ${String(qos)} subscription requires onMessage in its options or in the client options`,
+      );
     const problem = subscriptionFlagsProblem(topic, { noLocal, retainAsPublished, retainHandling });
     if (problem !== undefined) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', problem);
     const subscribing = command === 'subscribe';
@@ -770,6 +790,7 @@ class PortableClient<Bytes extends Uint8Array> {
     if (subscribing && !this.wildcardSubscriptions && /[+#]/.test(topic))
       throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Broker does not support wildcard subscriptions');
     const target = onMessage === undefined ? undefined : this.target(onMessage);
+    const handled = target !== undefined;
     const change = subscribing
       ? this.routes.subscribe(topic, target, this.subscriptionIdentifiers)
       : this.routes.unsubscribe(topic);
@@ -777,13 +798,14 @@ class PortableClient<Bytes extends Uint8Array> {
     try {
       reservation = this.subscriptions.reserve(topic, subscribing ? 'suback' : 'unsuback', qos, change, (reasonCode) => {
         if (!subscribing) return;
-        this.subscriptionQos?.answered(qos);
-        if (reasonCode === 0 || reasonCode === 1 || reasonCode === 2) this.subscriptionQos?.granted(reasonCode);
+        this.subscriptionQos?.answered(qos, handled);
+        if (reasonCode === 0 || reasonCode === 1 || reasonCode === 2) this.subscriptionQos?.granted(reasonCode, handled);
       });
     } catch (error) {
       change?.settle(false);
       throw error;
     }
+    if (subscribing) this.subscriptionQos?.requested(qos, handled);
     const { messageId } = reservation;
     const packet: ClientPacket = subscribing
       ? { cmd: 'subscribe', messageId, topics: [topic], qos }
@@ -795,7 +817,6 @@ class PortableClient<Bytes extends Uint8Array> {
       if (retainHandling !== undefined) packet.retainHandling = retainHandling;
     }
     return this.operations.run(async () => {
-      if (subscribing) this.subscriptionQos?.requested(qos);
       try {
         const sent = this.sendIdentified(packet, subscribing ? 'MQTT subscription send failed' : 'MQTT unsubscribe send failed');
         const [{ reasonCode, reasonString, userProperties }] = await Promise.all([reservation.acknowledged, sent]);
@@ -810,10 +831,6 @@ class PortableClient<Bytes extends Uint8Array> {
           reasonString,
           userProperties,
         });
-      } catch (reason) {
-        // The write budget refused the SUBSCRIBE before its write, so the broker holds nothing for it.
-        if (subscribing && takeNativeBudgetFailure(packet, reason) !== undefined) this.subscriptionQos?.answered(qos);
-        throw reason;
       } finally {
         reservation.release();
       }
@@ -827,13 +844,15 @@ class PortableClient<Bytes extends Uint8Array> {
     return routeTarget(onMessage, toBytes);
   }
 
-  /** The active routes that `packet` got when it arrived. Undefined leaves it to the handler in the options. */
+  private matchRoutes(packet: Readonly<Pick<PublishMessage, 'topic' | 'subscriptionIdentifiers'>>): readonly Route[] | undefined {
+    return this.routes.empty ? undefined : this.routes.match(packet, this.subscriptionIdentifiers, this.onMessage !== undefined);
+  }
+
+  /** The routes that `packet` got when it arrived. Undefined leaves it to the handler in the options. */
   private takeRoutes(packet: object): readonly Route[] | undefined {
     const routes = this.inboundRoutes.get(packet);
-    if (routes === undefined) return undefined;
     this.inboundRoutes.delete(packet);
-    const active = routes.filter(({ active: current }: Readonly<Pick<Route, 'active'>>) => current);
-    return active.length === 0 ? undefined : active;
+    return routes;
   }
 
   /** Take a QoS 1 or QoS 2 PUBLISH within the Receive Maximum. The name is from its first use. */
@@ -860,11 +879,10 @@ class PortableClient<Bytes extends Uint8Array> {
     }
     this.inboundOutstanding += 1;
     if (packet.qos === 2) this.inboundExchanges.set(packet.messageId, 'received');
-    if (!this.routes.empty) {
-      // Chosen now, because a route that starts while the message waits must not get it.
-      const routes = this.routes.match(packet, this.subscriptionIdentifiers);
-      if (routes !== undefined) this.inboundRoutes.set(packet, routes);
-    }
+    // Chosen now. The message goes to the subscriptions of this moment, also when one ends or gets another handler while
+    // the message waits.
+    const routes = this.matchRoutes(packet);
+    if (routes !== undefined) this.inboundRoutes.set(packet, routes);
     if (this.activation === 'active' && this.inboundUnsettled === 0) this.deliver(packet);
     else this.inboundQueue.push(packet);
   }
@@ -1759,6 +1777,8 @@ class PortableClient<Bytes extends Uint8Array> {
     this.failure = error;
     this.authentication?.retire(error);
     this.publications.stop(error);
+    // A SUBSCRIBE that was never written leaves the session, and the last commit has to include that.
+    this.subscriptions.retire(error);
     const released = this.session?.release();
     // `end` waits for the last commit. After an error nothing waits for it, and that error stays the outcome.
     released?.catch(ignore);
@@ -1769,7 +1789,6 @@ class PortableClient<Bytes extends Uint8Array> {
     this.stopKeepAlive();
     this.inboundQueue.clear();
     this.inboundRoutes.clear();
-    this.subscriptions.retire(error);
     const uncertain = this.outbound?.retire(error, uncertainPublication);
     this.qosZeroWrites.retire(error);
     this.operations.retire(error);

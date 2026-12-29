@@ -91,14 +91,14 @@ export type MessageHandler<Bytes extends Uint8Array = Uint8Array> =
 /** Subscribe options. */
 export type SubscribeOptions<Bytes extends Uint8Array = Uint8Array> = SubscriptionFlags & {
   /**
-   * The highest QoS the broker may deliver at. 1 and 2 need `onMessage` in the client options, also when this subscription
-   * has its own handler, because the broker can send a message before SUBACK or after UNSUBSCRIBE. Defaults to 0.
+   * The highest QoS the broker may deliver at. 1 and 2 need `onMessage` here or in the client options. Defaults to 0.
    */
   qos?: 0 | 1 | 2;
   /**
-   * Receives the messages of this subscription instead of `onMessage` in the client options, from the SUBACK until the
-   * UNSUBACK. That one receives every message that no subscription handler takes. A later `subscribe()` with the
-   * same filter replaces the handler, or removes it when it names none.
+   * Receives the messages of this subscription instead of `onMessage` in the client options. That one receives every
+   * message that no subscription handler takes. The client chooses the handler when a message arrives, so a message that
+   * arrived before the UNSUBACK can reach it later. A later `subscribe()` with the same filter replaces the handler, or
+   * removes it when it names none.
    */
   onMessage?: MessageHandler<Bytes>;
 };

@@ -177,6 +177,8 @@ mqtt/portable createSessionState
 mqtt/portable createTransportClient
 mqtt/portable isMqttError
 mqtt/session-file SessionFile
+mqtt/session-file SessionFileHandler
+mqtt/session-file SessionFileOptions
 mqtt/session-file openSessionFile
 mqtt/ws ConnectionInfo
 mqtt/ws MessageHandler
@@ -373,7 +375,7 @@ export type ClientDiagnostic = Readonly<{
     qos: 1;
 }> | Readonly<{
     kind: 'dropped';
-    qos: 2;
+    qos: 0 | 2;
 }>;
 export type DiagnosticObserver = (this: void, event: ClientDiagnostic) => void | Promise<void>;
 
@@ -831,16 +833,26 @@ export interface UnsubscribeResult {
 
 ## sessionFile.d.ts
 import { type SessionState } from './sessionState.js';
+import type { MessageHandler } from './session.js';
 export interface SessionFile extends SessionState, AsyncDisposable {
     readonly created: boolean;
     readonly firstConnectPending: string | undefined;
     close(): Promise<void>;
 }
-export declare function openSessionFile(path: string): Promise<SessionFile>;
+export interface SessionFileHandler {
+    readonly topic: string;
+    readonly onMessage: MessageHandler<Buffer>;
+}
+export interface SessionFileOptions {
+    readonly handlers?: readonly SessionFileHandler[];
+}
+export declare function openSessionFile(path: string, options?: Readonly<SessionFileOptions>): Promise<SessionFile>;
 
 ## sessionFileEntry.d.ts
 export { openSessionFile } from './sessionFile.js';
 export { type SessionFile } from './sessionFile.js';
+export { type SessionFileHandler } from './sessionFile.js';
+export { type SessionFileOptions } from './sessionFile.js';
 
 ## sessionState.d.ts
 import type { UncertainPublication } from './session.js';

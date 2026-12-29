@@ -37,24 +37,24 @@ const entries = [
     source:
       'import {createBrowserClient} from "mqtt/browser"; export const open = (url, clientId) => createBrowserClient({url, clientId}).connect();',
     module: 'browserClient.js',
-    minifiedLimit: 106_950,
-    gzipLimit: 29_900,
+    minifiedLimit: 107_700,
+    gzipLimit: 30_150,
   },
   {
     name: 'Browser with authentication',
     source:
       'import {createBrowserClient} from "mqtt/browser"; import {enhancedAuthentication} from "mqtt/auth"; export const open = (url, clientId, provider) => createBrowserClient({url, clientId, authentication: enhancedAuthentication(provider)}).connect();',
     module: 'auth.js',
-    minifiedLimit: 111_300,
-    gzipLimit: 31_300,
+    minifiedLimit: 112_000,
+    gzipLimit: 31_500,
   },
   {
     name: 'Reconnecting browser',
     source:
       'import {createBrowserClient, createReconnectingClient} from "mqtt/browser"; export const open = (url, clientId) => createReconnectingClient(createBrowserClient, {url, clientId});',
     module: 'reconnect.js',
-    minifiedLimit: 112_850,
-    gzipLimit: 31_800,
+    minifiedLimit: 113_600,
+    gzipLimit: 32_000,
   },
   {
     name: 'Codec',
@@ -68,8 +68,8 @@ const entries = [
     source: 'export {createTcpClient} from "mqtt";',
     module: 'tcpClient.js',
     node: true,
-    minifiedLimit: 106_200,
-    gzipLimit: 29_900,
+    minifiedLimit: 106_950,
+    gzipLimit: 30_150,
   },
 ];
 

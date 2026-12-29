@@ -508,9 +508,11 @@ const cases: readonly Case[] = [
       expect(store.binding.deliveryQos()).toBe(0);
       fresh.granted(1);
       await disconnect(store, fresh);
-      // A SUBACK can settle its subscribe() after the connection ended. It still belongs to the session.
+      // A connection that ended reports nothing more.
       fresh.granted(2);
-      expect(store.binding.deliveryQos()).toBe(2);
+      fresh.requested(2);
+      fresh.answered(1);
+      expect(store.binding.deliveryQos()).toBe(1);
       store.binding.drop();
       expect(store.binding.deliveryQos()).toBe(0);
 
@@ -532,6 +534,30 @@ const cases: readonly Case[] = [
       const [renewed] = await connect(store, absent);
       expect(store.binding.deliveryQos()).toBe(0);
       await disconnect(store, renewed);
+    },
+  ],
+  [
+    'only a subscription without a handler of its own needs the handler of the client options',
+    async (create) => {
+      const store = await create();
+      const [lease] = await connect(store);
+      lease.requested(2, true);
+      lease.granted(2, true);
+      expect([store.binding.deliveryQos(), store.binding.fallbackQos()]).toEqual([2, 0]);
+      lease.requested(1);
+      expect(store.binding.fallbackQos()).toBe(1);
+      lease.answered(1);
+      lease.answered(2, true);
+      expect([store.binding.deliveryQos(), store.binding.fallbackQos()]).toEqual([2, 0]);
+      lease.granted(1);
+      await disconnect(store, lease);
+      expect(store.binding.fallbackQos()).toBe(1);
+      const [fresh] = await connect(store, absent);
+      expect(store.binding.fallbackQos()).toBe(0);
+      fresh.granted(1);
+      await disconnect(store, fresh);
+      store.binding.drop();
+      expect(store.binding.fallbackQos()).toBe(0);
     },
   ],
 ];

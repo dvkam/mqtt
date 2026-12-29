@@ -1,3 +1,4 @@
+import { encodePacket } from '../src/codec.js';
 import { expect, test, vi } from 'vitest';
 import { createBrowserClient } from '../src/browser.js';
 import { createTcpClient } from '../src/index.js';
@@ -295,7 +296,12 @@ test.each(adapters.flatMap((adapter) => ([1, 2] as const).map((qos) => ({ adapte
       await client.ping();
       expect(publishes).toBe(2);
       // The event of a refusal follows the write of its PUBACK.
-      await expect.poll(() => unhandled).toEqual([{ kind: qos === 1 ? 'refused' : 'dropped', qos }]);
+      await expect
+        .poll(() => unhandled)
+        .toEqual([
+          { kind: 'dropped', qos: 0 },
+          { kind: qos === 1 ? 'refused' : 'dropped', qos },
+        ]);
       await client.disconnect();
       // The peer can read the DISCONNECT after the client closed its side.
       await expect.poll(() => peer.disconnectReasons).toEqual([0]);
@@ -306,6 +312,7 @@ test.each(adapters.flatMap((adapter) => ([1, 2] as const).map((qos) => ({ adapte
 );
 
 const handler: Handlers = { onMessage: noop };
+const needsHandler = 'which needs a handler. Set onMessage, or name the subscriptions in the handlers of openSessionFile()';
 
 /**
  * Connect with a new session state, subscribe at QoS 2 with a handler and disconnect. The broker grants `granted`, and
@@ -333,7 +340,7 @@ test.each([1, 2] as const)(
       name: 'MqttError',
       code: 'ERR_MQTT_INVALID_ARGUMENT',
       fatal: false,
-      message: `MQTT session can hold a QoS ${String(granted)} subscription, which needs onMessage`,
+      message: `MQTT session can hold a QoS ${String(granted)} subscription, ${needsHandler}`,
     });
     expect(peer.connections).toHaveLength(1);
     // The rejected attempt did not claim the state.
@@ -394,7 +401,7 @@ test('a later grant of a lower QoS does not lower what the session state was gra
   await first.disconnect();
   await expect(createTransportClient(peer.transport, { ...options, cleanStart: false }).connect()).rejects.toMatchObject({
     code: 'ERR_MQTT_INVALID_ARGUMENT',
-    message: 'MQTT session can hold a QoS 2 subscription, which needs onMessage',
+    message: `MQTT session can hold a QoS 2 subscription, ${needsHandler}`,
   });
 });
 
@@ -431,7 +438,7 @@ test.each([1, 2] as const)('a SUBSCRIBE at QoS %i whose SUBACK never arrived cou
   // The broker can hold the subscription, because it answered a SUBSCRIBE that it got (MQTT-3.8.4-1).
   await expect(createTransportClient(peer.transport, { ...options, cleanStart: false }).connect()).rejects.toMatchObject({
     code: 'ERR_MQTT_INVALID_ARGUMENT',
-    message: `MQTT session can hold a QoS ${String(qos)} subscription, which needs onMessage`,
+    message: `MQTT session can hold a QoS ${String(qos)} subscription, ${needsHandler}`,
   });
   expect(peer.connections).toHaveLength(1);
 });
@@ -486,6 +493,88 @@ test('a SUBSCRIBE that the write budget refused counts for no later connection',
   buffered = 64;
   await expect(first.subscribe('a', { qos: 2 })).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
   expect(peer.sent(0)).not.toContain('subscribe');
+  buffered = 0;
+  await (await createTransportClient(peer.transport, { ...options, cleanStart: false }).connect()).disconnect();
+});
+
+test('a SUBSCRIBE that the write budget refused leaves no handler to the session', async () => {
+  let buffered = 0;
+  const peer = exchangeBroker({
+    connack: (index) => ({ sessionPresent: index > 1, subscriptionIdentifiersAvailable: false }),
+    buffered: () => buffered,
+  });
+  const calls: string[] = [];
+  const subscription = (name: string) => ({
+    qos: 1 as const,
+    onMessage() {
+      calls.push(name);
+    },
+  });
+  const options = { clientId: 'resume', sessionExpiryInterval: 60, sessionState: createSessionState(), maxBufferedBytes: 64 };
+  const first = await createTransportClient(peer.transport, options).connect();
+  await first.subscribe('a/#', subscription('wide'));
+  buffered = 64;
+  // The first refusal ends the session before the rejection of the second one arrives.
+  const refused = ['a/+', 'a/b'].map(async (topic) => first.subscribe(topic, subscription('never written')));
+  await expect(Promise.allSettled(refused)).resolves.toMatchObject([
+    { reason: { code: 'ERR_MQTT_TRANSPORT' } },
+    { reason: { code: 'ERR_MQTT_TRANSPORT' } },
+  ]);
+  expect(peer.sent(0)).toEqual(['subscribe']);
+  buffered = 0;
+  const second = await createTransportClient(peer.transport, { ...options, cleanStart: false }).connect();
+  try {
+    peer.connection(1).deliver({ cmd: 'publish', topic: 'a/b', payload: '', qos: 1, messageId: 1 });
+    await expect.poll(() => peer.sent(1)).toContain('puback 1');
+    expect(calls).toEqual(['wide']);
+  } finally {
+    await second.disconnect();
+  }
+});
+
+test('a handler whose SUBSCRIBE the write budget refused gets no message from the same read', async () => {
+  let buffered = 0;
+  const peer = exchangeBroker({ connack: () => ({ subscriptionIdentifiersAvailable: false }), buffered: () => buffered });
+  const calls: string[] = [];
+  const session = await createTransportClient(peer.transport, { clientId: 'refused', maxBufferedBytes: 64 }).connect();
+  let refused: Promise<unknown> | undefined;
+  await session.subscribe('a/#', {
+    onMessage({ topic }) {
+      calls.push(topic);
+      refused ??= session
+        .subscribe('a/b', {
+          onMessage() {
+            calls.push('never written');
+          },
+        })
+        .catch((reason: unknown) => reason);
+    },
+  });
+  buffered = 64;
+  const publications = ['a/start', 'a/b'].map((topic) =>
+    encodePacket({ cmd: 'publish', topic, payload: new Uint8Array(), qos: 0 }),
+  );
+  peer.connection(0).deliverBytes(publications.flatMap((bytes) => [...bytes]));
+  await settle();
+  await expect(refused).resolves.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+  expect(calls).toEqual(['a/start', 'a/b']);
+});
+
+test('an abort from the diagnostic of a refused SUBSCRIBE leaves nothing to the session', async () => {
+  let buffered = 0;
+  const peer = exchangeBroker({ connack: (index) => ({ sessionPresent: index > 1 }), buffered: () => buffered });
+  const controller = new AbortController();
+  const options = { clientId: 'resume', sessionExpiryInterval: 60, sessionState: createSessionState(), maxBufferedBytes: 64 };
+  const first = await createTransportClient(peer.transport, {
+    ...options,
+    ...handler,
+    signal: controller.signal,
+    onDiagnostic(event) {
+      if (event.kind === 'packet' && event.command === 'subscribe') controller.abort();
+    },
+  }).connect();
+  buffered = 64;
+  await expect(first.subscribe('a', { qos: 2 })).rejects.toMatchObject({ name: 'AbortError' });
   buffered = 0;
   await (await createTransportClient(peer.transport, { ...options, cleanStart: false }).connect()).disconnect();
 });

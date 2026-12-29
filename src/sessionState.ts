@@ -71,8 +71,8 @@ export type StoredExchange = readonly [messageId: number, publication: OutgoingP
  * later, and `commit` says when they are durable.
  *
  * A lease ends with `release`, and also when `drop` of its binding runs. After that `record`, `settle`, `received`,
- * `completed` and `forget` change nothing. `granted` and `answered` still count after `release` until the session
- * epoch changes, because a SUBSCRIBE that the write budget refused ends the connection before `answered` runs.
+ * `completed`, `forget`, `requested`, `answered` and `granted` change nothing. The connection reports every SUBSCRIBE that
+ * it never wrote before `release`, so the last commit includes it.
  */
 export interface SessionLease {
   /** A file records an attempt before the broker can see CONNECT. */
@@ -126,13 +126,14 @@ export interface SessionLease {
   readonly routes: SessionRoutes;
   /**
    * The client writes a SUBSCRIBE at `qos` next. The broker can hold that subscription from then on, also when its SUBACK
-   * never arrives. The QoS therefore counts until `answered`.
+   * never arrives. The QoS therefore counts until `answered`. `handled` says whether the subscription has a handler of its
+   * own.
    */
-  readonly requested: (qos: 0 | 1 | 2) => void;
+  readonly requested: (qos: 0 | 1 | 2, handled?: boolean) => void;
   /** The SUBSCRIBE at `qos` got its SUBACK, or the client refused it before its write. */
-  readonly answered: (qos: 0 | 1 | 2) => void;
+  readonly answered: (qos: 0 | 1 | 2, handled?: boolean) => void;
   /** A SUBACK of this session granted `qos`. */
-  readonly granted: (qos: 0 | 1 | 2) => void;
+  readonly granted: (qos: 0 | 1 | 2, handled?: boolean) => void;
   readonly deliveryQos: SessionBinding['deliveryQos'];
   /**
    * Absent on a store that keeps nothing durable, such as the state in memory. Returns undefined when every change made
@@ -153,13 +154,21 @@ export interface SessionLease {
   readonly release: () => Promise<void> | undefined;
 }
 
+/** A subscription of the reconnecting client. A file binds its handler before the first connection of this process. */
+export type SessionFileSubscription = Readonly<{ topic: string; onMessage?: unknown }>;
+
 /**
  * The session state as the core uses it. A store that survives a process restart provides the same members
  * and registers them with `registerSessionBinding`.
  */
 export interface SessionBinding {
-  /** A session file defaults to Clean Start false and can report resends to a reconnecting client. */
-  readonly file?: { readonly attach: (events: Readonly<SessionEvents>) => void };
+  /**
+   * A session file defaults to Clean Start false and can report resends to a reconnecting client. `attach` returns the
+   * binding for the attempts of that client. Until `detach`, no other connection can claim the file.
+   */
+  readonly file?: {
+    readonly attach: (events: Readonly<SessionEvents>, subscriptions: readonly SessionFileSubscription[]) => SessionBinding;
+  };
   readonly state: SessionState;
   /**
    * Reserve the state for the connection that will send `clientId`. Returns the lease. Returns the error that
@@ -175,6 +184,11 @@ export interface SessionBinding {
    * false and `drop` reset it to 0.
    */
   readonly deliveryQos: () => 0 | 1 | 2;
+  /**
+   * The same for the subscriptions without a handler of their own. Above 0, a connection that can resume the session needs
+   * `onMessage` in the client options. The routes hold the handlers of the other subscriptions.
+   */
+  readonly fallbackQos: () => 0 | 1 | 2;
   /** Whether the state holds a session: a connection with it accepted a CONNACK, and no `drop` followed. */
   readonly holdsSession: () => boolean;
   /** An unanswered Clean Start may have replaced the session that the state holds. */
@@ -348,15 +362,18 @@ function named(
 }
 
 /** Bind a new in-memory store, with `events` for a reconnecting client. */
-export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBinding {
+export function bindSessionState(
+  observer?: Readonly<SessionEvents>,
+  routes: SessionRoutes = new SubscriptionRoutes(),
+): SessionBinding {
   let events = observer;
   // What the state stores: the maps of the lease that is held, and copies of them once it was released. `drop` puts new
   // maps here. A call through a lease that ended therefore reaches maps that nothing reads.
   let publications: Stored = new Map();
   let releases: Stored = new Map();
   const inbound = inboundQosTwo();
-  const routes = new SubscriptionRoutes();
   const subscriptions = subscriptionQos();
+  const unhandled = subscriptionQos();
   let epoch = 0;
   const inFlight = (): UncertainPublication[] => {
     const list: UncertainPublication[] = [];
@@ -431,6 +448,7 @@ export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBin
             inbound.clear();
             routes.clear();
             subscriptions.clear();
+            unhandled.clear();
             // MQTT-3.2.2-5: the broker replaced the session that the state held, so the next epoch starts. A state that
             // held none gets its first session in the epoch it has.
             if (owner !== undefined) leaseEpoch = epoch += 1;
@@ -470,14 +488,20 @@ export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBin
         inbound,
         routes,
         deliveryQos: subscriptions.deliveryQos,
-        requested(qos) {
-          if (leaseEpoch === epoch) subscriptions.requested(qos);
+        requested(qos, handled = false) {
+          if (released || leaseEpoch !== epoch) return;
+          subscriptions.requested(qos);
+          if (!handled) unhandled.requested(qos);
         },
-        answered(qos) {
-          if (leaseEpoch === epoch) subscriptions.answered(qos);
+        answered(qos, handled = false) {
+          if (released || leaseEpoch !== epoch) return;
+          subscriptions.answered(qos);
+          if (!handled) unhandled.answered(qos);
         },
-        granted(qos) {
-          if (leaseEpoch === epoch) subscriptions.granted(qos);
+        granted(qos, handled = false) {
+          if (released || leaseEpoch !== epoch) return;
+          subscriptions.granted(qos);
+          if (!handled) unhandled.granted(qos);
         },
         release() {
           if (released) return undefined;
@@ -498,6 +522,7 @@ export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBin
       };
     },
     deliveryQos: subscriptions.deliveryQos,
+    fallbackQos: unhandled.deliveryQos,
     holdsSession: () => owner !== undefined,
     requiresCleanStart: () => requiresCleanStart,
     drop() {
@@ -507,6 +532,7 @@ export function bindSessionState(observer?: Readonly<SessionEvents>): SessionBin
       inbound.clear();
       routes.clear();
       subscriptions.clear();
+      unhandled.clear();
       owner = undefined;
       requiresCleanStart = false;
       epoch += 1;
