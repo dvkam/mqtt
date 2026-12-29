@@ -7,6 +7,8 @@ Every place where the client can hold data for a peer or an application that is 
 | What waits | Limit in items | Limit in bytes | When the limit is reached |
 | --- | --- | --- | --- |
 | Publications that the client accepted and that are not finished, and those that a resumed session continues | `maxPendingPublishes`, 32 | `maxPendingPublishBytes`, 1 MiB | `publish()` rejects with `ERR_MQTT_CAPACITY`. With `wait: true` it waits, unless the publication is larger than the limit. |
+| [Node outbox](outbox.md#bound-the-backlog) additions being committed | `maxPendingAdds`, 64 | `maxPendingBytes`, 4 MiB | `add()` rejects with `ERR_MQTT_CAPACITY` or waits with `wait: true`. |
+| Node outbox additions waiting for space | `maxWaitingAdds`, 1,024 | `maxWaitingBytes`, 4 MiB | A new entry rejects with `ERR_MQTT_CAPACITY`. |
 | Calls of `publish()` with `wait: true` | `maxWaitingPublishes`, 1,024 | `maxWaitingPublishBytes`, 1 MiB | `publish()` rejects with `ERR_MQTT_CAPACITY`. |
 | QoS 1 and QoS 2 publications that the broker has not acknowledged | The smaller of `maxPendingPublishes` and the broker's Receive Maximum | Part of `maxPendingPublishBytes` | The next publication waits for an acknowledgment (MQTT-3.3.4-7). |
 | `subscribe()` and `unsubscribe()` calls without an answer | `maxPendingSubscriptions`, 32 | `maxPendingSubscriptionBytes`, 1 MiB | The call rejects with `ERR_MQTT_CAPACITY`. |

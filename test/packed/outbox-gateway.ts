@@ -139,7 +139,7 @@ async function produce(root: string, mode: string) {
       await save(item);
       await hold(db, 'away');
     }
-    await until('outbox collection', () => box.stats().bytes === 0);
+    await box.drain({ signal: AbortSignal.timeout(10_000) });
     assert.equal(mode, 'drain');
     assert.equal(rejectOnce, false);
   } finally {

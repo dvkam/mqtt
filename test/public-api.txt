@@ -585,8 +585,12 @@ export interface OutboxOptions extends SessionFileOptions {
     maxEntryBytes?: number;
     maxPendingAdds?: number;
     maxPendingBytes?: number;
+    maxWaitingAdds?: number;
+    maxWaitingBytes?: number;
 }
 export interface OutboxAddOptions extends Omit<PublishProperties, 'correlationData' | 'retain'> {
+    wait?: boolean;
+    signal?: AbortSignal;
     correlationData?: ReadonlyBytes;
     retain?: boolean;
     id?: string;
@@ -630,6 +634,8 @@ export interface OutboxStats {
     readonly bytes: number;
     readonly pendingAdds: number;
     readonly pendingBytes: number;
+    readonly waitingAdds: number;
+    readonly waitingBytes: number;
     readonly oldestAddedAt?: number;
     readonly sender: 'detached' | 'connecting' | 'ready' | 'waiting' | 'failed';
     readonly reporting?: {
@@ -640,6 +646,9 @@ export interface OutboxStats {
 }
 export interface Outbox extends SessionFile {
     add(topic: string, payload: string | ReadonlyBytes, options?: Readonly<OutboxAddOptions>): Promise<OutboxReceipt>;
+    drain(options?: Readonly<{
+        signal?: AbortSignal;
+    }>): Promise<void>;
     lookup(id: string): Promise<OutboxEntry | undefined>;
     stats(): OutboxStats;
 }
