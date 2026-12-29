@@ -47,9 +47,18 @@ export async function openMeter({ host, port, tls, clientId, username, password,
     { resume: true },
   );
 
-  function wake() {
-    if (client.retryNow() || client.status().state !== 'connected') return;
-    void client.currentSession().then((session) => session.ping()).catch(() => {});
+  let checking = false;
+  async function wake() {
+    if (checking || client.retryNow() || client.status().state !== 'connected') return;
+    checking = true;
+    try {
+      const session = await client.currentSession();
+      await session.ping();
+    } catch {
+      // The reconnecting client handles a lost connection.
+    } finally {
+      checking = false;
+    }
   }
 
   async function close() {
@@ -130,7 +139,43 @@ Supply `loadPassword()` in your own `credentials.mjs`. Start the main module wit
 
 A result of `true` means the broker accepted the QoS 1 publication. It includes PUBACK 16, which means there were no matching subscribers. A result of `false` can mean invalid input, no connection or an interrupted publish. The last of these can still reach a subscriber after the session resumes. Give each reading an application identifier if you need to repeat it safely. To accept readings while offline, use an [outbox](../outbox.md) in place of the session file. It needs a new file.
 
-On [resume](https://www.electronjs.org/docs/latest/api/power-monitor#event-resume), the program tries a pending reconnect immediately. If it has an open session, it sends a PINGREQ. If the ping times out, the session ends and the reconnect policy takes over. A successful ping tells you the broker answered. It cannot recover readings that expired during sleep. During a planned quit, disconnect before closing the session file so that the last changes reach the file.
+## Wake after sleep
+
+On [resume](https://www.electronjs.org/docs/latest/api/power-monitor#event-resume), `wake()` starts a pending retry immediately. An attempt that is already opening keeps its own deadline. A connected session sends PINGREQ. If the ping times out, the session ends and the reconnect policy takes over. A successful ping tells you the broker answered. It cannot recover readings that expired during sleep.
+
+Electron can deliver two notifications for the same wake. The example ignores another one while the first check is running. A notification after PINGRESP can start a new check. During a planned quit, disconnect before closing the session file.
+
+If the renderer owns a WebSocket, the page can stay visible through system sleep. In the [Linux guest](../system-sleep.md), the renderer lost its connection on suspend and scheduled a retry. The retry timer continued after wake. [Page events](../page-lifecycle.md#system-sleep) alone can miss the return.
+
+To skip the rest of that delay, forward the notification from the main process after creating the window.
+
+```js
+function forwardWake() {
+  if (!window.isDestroyed() && !window.webContents.isDestroyed()) {
+    window.webContents.send('mqtt:wake');
+  }
+}
+powerMonitor.on('resume', forwardWake);
+window.once('closed', () => powerMonitor.off('resume', forwardWake));
+```
+
+In `preload.cjs`, use the [context bridge](https://www.electronjs.org/docs/latest/api/context-bridge) to expose only a callback and a way to remove it. The wrapper keeps the IPC event in the preload.
+
+```js
+contextBridge.exposeInMainWorld('mqttPower', {
+  onWake(callback) {
+    const listener = () => { callback(); };
+    ipcRenderer.on('mqtt:wake', listener);
+    return () => { ipcRenderer.off('mqtt:wake', listener); };
+  },
+});
+```
+
+In the renderer, define `wake()` and `checking` as in [the main process example](#own-the-session-in-the-main-process), using the renderer's own reconnecting client. Register once and call `stopWatching()` when you dispose of that client.
+
+```js
+const stopWatching = window.mqttPower.onWake(wake);
+```
 
 ## Package the application
 

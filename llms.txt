@@ -56,6 +56,7 @@ There is no `connect()` export. Create a factory with `createTcpClient` from `du
 - [WebSocket comparison](docs/websocket-comparison.md): TLS and proxy checks in Node and browsers
 - [Browser MQTT client preview](docs/browser-client.md): options and limits in a browser
 - [Page lifecycle in the browser](docs/page-lifecycle.md): hidden, frozen and restored pages
+- [MQTT connections after system sleep](docs/system-sleep.md) compares wake checks and timers in Node and Electron on Linux.
 - [Using a custom transport](docs/recipes/using-custom-transports.md): a complete adapter for a Node stream
 - [Byte transport and transport core](docs/byte-transport.md) describes the custom transport contract in `durable-mqtt/portable`.
 - [Portable MQTT 5 codec preview](docs/codec.md) describes encoding and decoding packets with `durable-mqtt/codec`.
