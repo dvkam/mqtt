@@ -147,6 +147,7 @@ const models: readonly VerificationCase[] = [
   ['NodeInputLifecycle', 'NodeInputLifecycleRepeat', 'FinishAtMostOnce'],
   ['NodeInputLifecycle', 'NodeInputLifecycleOverwrite', 'PreserveInputCause'],
   ['NodeInputLifecycle', 'NodeInputLifecycleLeak', 'NoSyntheticLeak'],
+  ['NodeInputLifecycle', 'NodeInputLifecycleDetach', 'DetachHasNoCause'],
   ['ConnectRefusal', 'ConnectRefusal'],
   ['ConnectRefusal', 'ConnectRefusalDefer', 'FirstTerminalReason'],
   ['ConnectRefusal', 'ConnectRefusalOverwrite', 'FirstTerminalReason'],
