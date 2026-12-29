@@ -69,8 +69,8 @@ const entries = [
     source:
       'import {createBrowserClient} from "mqtt/browser"; import {scram} from "mqtt/scram"; export const open = (url, clientId, username, password) => createBrowserClient({url, clientId, username, authentication: scram({username, password})}).connect();',
     module: 'scram.js',
-    minifiedLimit: 116_700,
-    gzipLimit: 33_350,
+    minifiedLimit: 117_000,
+    gzipLimit: 33_450,
   },
   {
     name: 'Browser with authentication',

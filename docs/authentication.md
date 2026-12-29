@@ -28,7 +28,7 @@ Use one name in both places. The broker checks the name inside the exchange. EMQ
 - **Keep TLS.** SCRAM protects the password, not the messages. Somebody who reads the exchange can also try out passwords on it, so a weak password stays weak.
 - **Reuse the result.** One `scram()` value can serve all clients with these credentials. Deriving the key from the password is the slow part, so it keeps the key of the last successful login. The next login skips the derivation if the broker sends the same salt and iteration count, which is normal for one user. `reauthenticate()` works too.
 - **It needs Web Crypto.** Node has it. A browser offers it only to a page from `https:` or from the local machine. Elsewhere `scram` throws `ERR_MQTT_INVALID_ARGUMENT`.
-- **Errors.** A wrong password normally ends with `ERR_MQTT_REFUSED` from the broker. `ERR_MQTT_AUTHENTICATION` means that the exchange failed on this side. If the broker broke the exchange or could not prove itself, the message says which. The message `MQTT authentication failed` means that Web Crypto failed.
+- **Errors.** A wrong password normally ends with `ERR_MQTT_REFUSED` from the broker. `ERR_MQTT_AUTHENTICATION` means that the client ended the exchange. If the broker broke the exchange or could not prove itself, the message says which. Any other failure, for example in Web Crypto, gives the general message `MQTT authentication failed`.
 - **A comma or an equals sign in the user name** is sent as the RFC demands, but EMQX 6.1.1 does not decode it and refuses the login.
 - Channel binding (the `-PLUS` methods) and SCRAM-SHA-1 are not supported.
 

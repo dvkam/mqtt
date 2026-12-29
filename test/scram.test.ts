@@ -297,9 +297,13 @@ test('an application cannot pass a changed failure through the client', async ()
   const failure: unknown = await connect({ change: () => '' }).catch((error: unknown) => error);
   const provider = enhancedAuthentication({
     method: 'SCRAM-SHA-256',
-    start() {
-      throw Object.assign(failure instanceof Error ? failure : new Error(), { message: 'secret' });
-    },
+    start: () => ({
+      initial: {},
+      challenge() {
+        throw Object.assign(failure instanceof Error ? failure : new Error(), { message: 'secret' });
+      },
+      verify() {},
+    }),
   });
   const { transport } = scramBroker();
   const second = createTransportClient(transport, { clientId: 'c', keepAlive: 0, authentication: provider }).connect();
