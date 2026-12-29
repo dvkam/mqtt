@@ -7,7 +7,7 @@ import { createTcpClient } from 'mqtt';
 
 const client = await createTcpClient({
   host: 'localhost',
-  clientId: 'dashboard',
+  clientId: 'concurrent-dashboard',
   maxPendingSubscriptions: 8,
   maxPendingSubscriptionBytes: 65536,
 }).connect();

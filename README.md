@@ -24,6 +24,8 @@ npm pkg set type=module
 npm install /absolute/path/to/artifacts/mqtt-0.1.0.tgz
 ```
 
+npm can flag [GHSA-hg78-c92r-hvwr](https://github.com/advisories/GHSA-hg78-c92r-hvwr) because the preview identifies itself as `mqtt@0.1.0`, within the advisory's range of `mqtt` versions through 0.3.13. The advisory describes a crash in the old MQTT.js parser, which this tarball does not include.
+
 ## TypeScript
 
 For a Node project, run `npm install -D typescript @types/node`. Use TypeScript 7.0.2 or later. Include `"node"` in `compilerOptions.types` in your `tsconfig.json`. Keep any other entries your project uses. Without the Node types, TypeScript 7 reports missing names such as `Buffer` and `node:tls`.
@@ -167,6 +169,7 @@ See the [browser client profile](https://github.com/dvkam/mqtt/blob/main/docs/br
 
 - [Restart the local broker](https://github.com/dvkam/mqtt/blob/main/docs/reconnect.md#try-a-reconnect) and see the client restore its subscription.
 - [Adapt a Node stream](https://github.com/dvkam/mqtt/blob/main/docs/recipes/using-custom-transports.md) to the public byte transport.
+- [Test a publication without a broker](https://github.com/dvkam/mqtt/blob/main/docs/recipes/using-custom-transports.md#test-without-a-broker) with an in-memory transport.
 - [Recover from a failure](https://github.com/dvkam/mqtt/blob/main/docs/recipes/first-connection.md) without repeating a publication whose outcome is unknown.
 
 ## Supported profile and limits

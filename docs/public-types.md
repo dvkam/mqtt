@@ -34,7 +34,7 @@ import { createReconnectingClient, createTcpClient } from 'mqtt';
 
 export const client = createReconnectingClient(
   createTcpClient,
-  { host: 'localhost', clientId: 'sensor-7' },
+  { host: 'localhost', clientId: 'event-example' },
   {
     onReconnect(event) {
       switch (event.kind) {

@@ -84,7 +84,7 @@ BASH
   wait "$example"
   unset example
   cat "$log"
-  grep -Fxq 'Retrying' "$log"
+  grep -Eq '^Retrying after .+' "$log"
   grep -Fxq 'Subscribed on connection 2' "$log"
 fi
 run_session() {
