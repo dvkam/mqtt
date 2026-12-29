@@ -220,12 +220,14 @@ export const reconnectingWebSocketWithName = createReconnectingClient(createWebS
   clientId: 'reconnecting',
   tls: { servername: 'broker.example' },
 });
+interface OwnOptions {
+  readonly clientId: string;
+  readonly tls: boolean;
+  readonly will: string;
+}
 export const reconnectingWithOwnFactory = createReconnectingClient(
-  (options) => {
-    if (options.will !== undefined) options.will.retain = false;
-    return createTcpClient({ clientId: options.clientId, host: options.tls ? 'secure' : 'plain' });
-  },
-  { clientId: 'reconnecting', tls: true, will: { topic: 'status', payload: 'offline', retain: true } },
+  ({ clientId, tls, will }: OwnOptions) => createTcpClient({ host: tls ? 'secure' : will, clientId }),
+  { clientId: 'reconnecting', tls: true, will: 'plain' },
 );
 const invalidWill = { topic: 'status', payload: 'offline', qos: 3 } as const;
 // @ts-expect-error A Will has QoS 0, 1 or 2.

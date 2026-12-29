@@ -549,7 +549,6 @@ export interface PublicationLimits {
 }
 
 ## reconnect.d.ts
-import type { WillOptions } from './will.js';
 import type { ClientFactory } from './session.js';
 import type { ClientSession } from './session.js';
 import type { DisconnectOptions } from './session.js';
@@ -568,13 +567,17 @@ export interface Reconnectable {
     onSessionEnd?: SessionEndObserver;
     signal?: AbortSignal;
 }
-interface InlineOptions {
-    will?: Readonly<WillOptions>;
+type InlineOptions = {
+    will?: {
+        readonly qos?: 0 | 1 | 2;
+        readonly payloadFormatIndicator?: 0 | 1;
+        readonly userProperties?: readonly (readonly [string, string])[];
+    };
     tls?: {
         readonly minVersion?: TlsVersion;
         readonly maxVersion?: TlsVersion;
     };
-}
+} | object;
 type TlsVersion = 'TLSv1' | 'TLSv1.1' | 'TLSv1.2' | 'TLSv1.3';
 export interface SubscriptionIntent<Bytes extends Uint8Array = Uint8Array> extends Readonly<SubscriptionFlags> {
     readonly topic: string;
