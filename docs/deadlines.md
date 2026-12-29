@@ -20,7 +20,7 @@ The TimeoutAdmission model abstracts valid and invalid configuration, resource a
 
 An operation timeout retires the session in its timer callback. Pending publication, subscription and ping calls reject with the first timeout error. Create a new client factory for another connection attempt. A timed-out QoS 0 write may already have reached the broker.
 
-Once disconnect starts, `drainTimeoutMs` bounds the wait for active QoS 1 publications. The DISCONNECT write then has its own operation deadline. The outgoing publications' original timers no longer govern shutdown. [Drain and delivery outcomes](qos1-publish.md#disconnect-with-active-publications)
+Once disconnect starts, `drainTimeoutMs` bounds the wait for active QoS 1 and QoS 2 publications. The DISCONNECT write then has its own operation deadline. The outgoing publications' original timers no longer govern shutdown. [Drain and delivery outcomes](qos1-publish.md#disconnect-with-active-publications)
 
 A connection attempt has a timer of its own. An operation can start while the CONNECT write is still pending, for example the PUBCOMP for a PUBREL that arrives with CONNACK, and it keeps the shorter `timeoutMs`.
 
@@ -30,7 +30,7 @@ QoS 0 writes share a timer, with an expiry recorded for each write. A write that
 
 Retirement creates one forced-close request. The transport close call runs in a later microtask. A throwing transport listener cleanup does not prevent the request, and a rejected close promise is observed. Pending publish, subscribe and ping failures do not wait for that promise. Opening and disconnect still await forced cleanup. A custom byte transport must settle its forced close promptly. An adapter that leaves this promise pending indefinitely can also leave opening or disconnect pending.
 
-Byte and operation admission before the deadline remains part of #11. This retirement policy prevents repeated timed-out retries on one session; it does not bound a burst of concurrent writes before expiry. Incoming packet limits do not bound outgoing work. See [the tracked work](https://github.com/dvkam/mqtt/issues/11) before treating the preview as a fully bounded outgoing client.
+A deadline does not limit how many writes can be pending before it expires. The [publication limits](outgoing-admission.md) and the [native write budget](native-write-reserve.md) do that. [Memory limits](memory-limits.md) lists every queue with its limit.
 
 ## Keep Alive
 

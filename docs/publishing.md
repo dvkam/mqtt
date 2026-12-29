@@ -71,6 +71,25 @@ await session.publish('commands/calibrate', JSON.stringify({ offset: 0.2 }), {
 });
 ```
 
+The responder answers in its handler or queues the answer. It uses the topic and the bytes of the request.
+
+```ts
+import { createTcpClient } from 'mqtt';
+
+const responder = await createTcpClient({
+  host: 'localhost',
+  clientId: 'sensor-7',
+  onMessage(message) {
+    const { responseTopic, correlationData } = message;
+    if (responseTopic === undefined) return;
+    responder.publish(responseTopic, '{"ok":true}', { qos: 1, correlationData }).catch(report);
+  },
+}).connect();
+await responder.subscribe('commands/calibrate', { qos: 1 });
+```
+
+The requester compares the `correlationData` of each reply and gives up after a time of its own choice. A missing reply does not mean that the command had no effect. The [reliable service recipe](recipes/reliable-service.md) has a complete requester, and a responder that answers a repeated command without a second effect.
+
 ## Validation
 
 Each check runs before the publication is admitted or written. A failed check rejects with `ERR_MQTT_INVALID_ARGUMENT`, and the session stays usable.

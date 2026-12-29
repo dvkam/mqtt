@@ -3,7 +3,9 @@ import { MqttError } from './mqttError.js';
 export type WriteTraffic = 'publication' | 'control';
 
 export interface NativeWriteLimits {
+  /** Maximum bytes that the socket has not sent, a positive integer. Defaults to 1 MiB. */
   maxBufferedBytes?: number;
+  /** The part of `maxBufferedBytes` that publications cannot use. Defaults to 128 KiB or a quarter of `maxBufferedBytes`. */
   reservedControlBytes?: number;
 }
 

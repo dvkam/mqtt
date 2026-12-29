@@ -33,10 +33,15 @@ const tlsKeys = [
 type NoTopLevelTls = { [K in keyof TcpTlsOptions]?: never };
 
 export interface WebSocketClientOptions extends ByteClientOptions<Buffer>, NoTopLevelTls {
+  /** TLS settings for a `wss:` URL. */
   tls?: TcpTlsOptions;
+  /** A `ws:` or `wss:` URL. */
   url: string | URL;
+  /** The Node HTTP agent of the handshake, for example for a proxy. */
   agent?: Agent;
+  /** Extra HTTP headers of the handshake. */
   headers?: Record<string, string>;
+  /** The largest incoming WebSocket message in bytes. Defaults to twice `maxPacketBytes`. */
   maxWebSocketMessageBytes?: number;
 }
 

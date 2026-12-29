@@ -75,9 +75,9 @@ export interface SessionOptions {
   cleanStart?: boolean;
   /**
    * The CONNECT Session Expiry Interval: how many seconds the broker keeps the session after the connection closes. An
-   * integer from 0 to 4,294,967,295, where 4,294,967,295 means the session does not expire. When absent, the interval
-   * defaults to zero. The broker can change it in CONNACK, and
-   * `connection.sessionExpiryInterval` holds the value in effect.
+   * integer from 0 to 4,294,967,295, where 4,294,967,295 means the session does not expire. Defaults to 0, so
+   * the session ends with the connection. The broker can change it in CONNACK, and `connection.sessionExpiryInterval`
+   * holds the value in effect.
    */
   sessionExpiryInterval?: number;
   /**

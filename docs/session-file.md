@@ -31,11 +31,11 @@ try {
 
 The example publishes a new reading on every run. When the broker resumes the session, the client continues the old exchanges before it sends that reading. A new call to `publish` always starts another publication, even with the same topic and payload.
 
-Use a nonempty identifier and a positive Session Expiry Interval. Here the broker can keep the session for an hour after disconnect. It can change that interval in CONNACK. An expired session or a CONNACK with Session Present false starts a fresh session and clears the previous exchanges. Read `file.inFlight` before connecting if you need to reconcile those publications. A file cannot restore a session that the broker has lost.
+Use a nonempty identifier and a positive Session Expiry Interval. Here the broker can keep the session for an hour after disconnect. It can change that interval in CONNACK. An expired session or a CONNACK with Session Present false starts a fresh session and clears the previous exchanges. `file.inFlight` lists the topic, Packet Identifier and QoS of those publications, and not their payloads. A file cannot restore a session that the broker has lost, and the client then drops the unfinished publications. Keep your own copy of a message until its publish fulfills if you must be able to send it again. The [reliable service recipe](recipes/reliable-service.md) does that with an outbox.
 
 ## First connection and reset
 
-The file defaults to `cleanStart: false`, even when `file.created` is true. That flag means this open created the local database. The broker could already hold a session under that identifier.
+The client defaults to `cleanStart: false` with a file, also with a new one. The first connection of a new file therefore fails with `ERR_MQTT_SESSION_MISSING` when the broker already holds a session under that identifier. `file.created` says only that this open created the local database.
 
 Before the first CONNECT, the client records its Client Identifier. If the process dies before it accepts CONNACK, the next open reports that identifier in `file.firstConnectPending`. A different identifier cannot use the file. This record proves an attempt only. Session Present true still fails with `ERR_MQTT_SESSION_MISSING` when the file holds no established session. A successful CONNACK clears the record on disk. Both `firstConnectPending` and `created` describe the instant the file opened. The `clientId` and `inFlight` getters reflect the current state.
 

@@ -3,7 +3,9 @@ import { MqttError } from './mqttError.js';
 import { utf8Length } from './util/utf8.js';
 
 export interface PublicationLimits {
+  /** Maximum publications that are accepted and not finished. Defaults to 32. */
   maxPendingPublishes?: number;
+  /** Maximum sum of their PUBLISH wire sizes. Defaults to 1 MiB. */
   maxPendingPublishBytes?: number;
   /** Maximum calls waiting for publication capacity. Defaults to 1,024. */
   maxWaitingPublishes?: number;
