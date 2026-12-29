@@ -1,3 +1,4 @@
+import { RetryableOpeningError } from './authBinding.js';
 import { notifyObserver } from './diagnostics.js';
 import { checkConnectionSignal } from './util/signal.js';
 import { validateTopic } from './util/validateTopic.js';
@@ -283,6 +284,7 @@ const retryCodes: ReadonlySet<MqttErrorCode> = new Set([
 type StopReason = Extract<ReconnectEvent, { kind: 'stopped' }>['reason'];
 
 function stopReason(error: Readonly<Error>): 'refused' | 'fatal' | undefined {
+  if (error instanceof RetryableOpeningError) return undefined;
   if (error instanceof MqttError) {
     if (error.code === 'ERR_MQTT_REFUSED') return retryRefusals.has(error.reasonCode) ? undefined : 'refused';
     if (error.code === 'ERR_MQTT_BROKER_DISCONNECT') return stopDisconnects.has(error.reasonCode) ? 'fatal' : undefined;

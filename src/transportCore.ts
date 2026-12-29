@@ -70,7 +70,7 @@ export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array>
   inboundTopicAliasMaximum?: number;
 }
 
-/** The CONNECT fields and the client state that decide which MQTT session a connection opens or resumes. */
+/** The credentials, CONNECT fields and state used to authenticate, open or resume an MQTT session. */
 export interface SessionOptions {
   /** A provider created by enhancedAuthentication from mqtt/auth. */
   authentication?: Authentication;

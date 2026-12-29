@@ -1,7 +1,7 @@
 --------------------------- MODULE ConnackAgreement ---------------------------
-\* Rule: Without an enhanced authentication provider, CONNECT carries the Client Identifier that the client captured. A CONNACK with authentication properties,
-\* with an Assigned Client Identifier that disagrees with the request, or for a session that the state refuses ends
-\* the session before acceptance. An AUTH packet ends the session in every phase.
+\* Rule: Without a provider, CONNECT carries the Client Identifier that the client captured. A CONNACK with
+\* authentication properties, with a mismatched Assigned Client Identifier or for a session that the state
+\* refuses ends the session before acceptance. An AUTH packet ends the session in every phase.
 \* Source: src/portable.ts (PortableClient, receiveConnack, open, rejectProtocolInput)
 \* Source: src/inboundPackets.ts (inboundPacketListener)
 \* Source: src/transportCore.ts (connectOverBytes)

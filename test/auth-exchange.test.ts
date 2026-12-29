@@ -8,11 +8,12 @@ import {
 } from '../src/auth.js';
 import { encodePacket, PacketDecoder, type WirePacket } from '../src/codec.js';
 import {
+  createReconnectingClient,
   createSessionState,
   createTransportClient,
   type ByteInbound,
   type ByteTransport,
-  type SessionEnd,
+  type ReconnectEvent,
 } from '../src/portableClient.js';
 import type { ReadonlyBytes, ReadonlyDeep } from '../src/util/bytes.js';
 
@@ -314,32 +315,175 @@ test('an aborted provider start cannot write a late CONNECT', async () => {
   expect(broker.sent).toEqual([]);
 });
 
-test('holding traffic for asynchronous verification has a hard packet bound', async () => {
+test('a burst of small QoS 0 publications waits for verification in arrival order regardless of Receive Maximum', async () => {
   const broker = peer();
+  const proof = Promise.withResolvers<void>();
+  const received: number[] = [];
   const authentication = enhancedAuthentication({
     method,
-    start: () => ({ challenge: () => ({}), verify: async () => new Promise<void>(() => {}) }),
+    start: () => ({ challenge: () => ({}), verify: async () => proof.promise }),
   });
-  const opening = createTransportClient(broker.transport, { clientId: 'c', authentication, receiveMaximum: 1 }).connect();
-  await turn();
-  broker.send(success, ...Array.from({ length: 18 }, () => publish));
-  await expect(opening).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY', fatal: true });
-});
-
-test('oversized renewal fails before the AUTH write and retires the connection', async () => {
-  const broker = peer();
-  const ended = Promise.withResolvers<SessionEnd>();
   const opening = createTransportClient(broker.transport, {
     clientId: 'c',
-    authentication: provider,
-    onSessionEnd: ended.resolve,
+    authentication,
+    receiveMaximum: 1,
+    onMessage(message) {
+      received.push(message.payload[0] ?? -1);
+      if (received.length === 1) broker.send({ ...publish, payload: Uint8Array.of(40) });
+    },
   }).connect();
+  await turn();
+  broker.send(success, ...Array.from({ length: 40 }, (_, i) => ({ ...publish, payload: new Uint8Array(10).fill(i) })));
+  expect(received).toEqual([]);
+  proof.resolve();
+  const session = await opening;
+  expect(received).toEqual(Array.from({ length: 41 }, (_, i) => i));
+  await session.disconnect();
+});
+
+test.each(['token', 'overflow'])('reconnect retries a transient opening failure from %s', async (failure) => {
+  const broker = peer();
+  const events: ReconnectEvent[] = [];
+  const onMessage = vi.fn<() => void>();
+  let starts = 0;
+  const authentication = enhancedAuthentication({
+    method,
+    async start() {
+      starts++;
+      if (starts === 1 && failure === 'token') throw new Error('HTTP 503 with private data');
+      return Promise.resolve({ challenge: () => ({}), verify: async () => Promise.resolve() });
+    },
+  });
+  broker.write.mockImplementation((packet) => {
+    if (packet.cmd !== 'connect') return;
+    if (starts === 1) {
+      // Four frames fit the wire budget alone, but their replay closures and packet objects also cost space.
+      const large = { ...publish, payload: new Uint8Array(1024 * 1024 - 128) };
+      broker.send(success, large, large, large, large);
+    } else broker.send(success);
+  });
+  const client = createReconnectingClient(
+    (options) => createTransportClient(broker.transport, options),
+    { clientId: 'c', authentication, onMessage },
+    {
+      initialDelayMs: 1,
+      maxAttempts: 2,
+      onReconnect(event) {
+        events.push(event);
+      },
+    },
+  );
+  await client.session();
+  expect(starts).toBe(2);
+  expect(events).toMatchObject([
+    { kind: 'retrying', attempt: 2, error: { code: failure === 'token' ? 'ERR_MQTT_AUTHENTICATION' : 'ERR_MQTT_CAPACITY' } },
+    { kind: 'connected' },
+  ]);
+  expect(events[0]).not.toHaveProperty('error.cause');
+  expect(onMessage).not.toHaveBeenCalled();
+  expect(broker.sent.filter((packet) => packet.cmd === 'connect')).toHaveLength(failure === 'token' ? 1 : 2);
+  await client.disconnect();
+});
+
+test.each(['token', 'invalid', 'challenge', 'verify'])('reconnect respects the retry boundary for %s', async (failure) => {
+  const broker = peer();
+  const events: ReconnectEvent[] = [];
+  let starts = 0;
+  const authentication = enhancedAuthentication({
+    method,
+    start() {
+      starts++;
+      if (failure === 'token') throw new Error('private');
+      return {
+        initial: failure === 'invalid' ? { reasonString: 'invalid' } : {},
+        challenge() {
+          throw new Error('private');
+        },
+        verify() {
+          throw new Error('private');
+        },
+      };
+    },
+  });
+  broker.write.mockImplementation((packet) => {
+    if (packet.cmd === 'connect') broker.send(failure === 'challenge' ? challenge : success);
+  });
+  const client = createReconnectingClient(
+    (options) => createTransportClient(broker.transport, options),
+    { clientId: 'c', authentication },
+    {
+      initialDelayMs: 1,
+      maxAttempts: 2,
+      onReconnect(event) {
+        events.push(event);
+      },
+    },
+  );
+  await expect(client.session()).rejects.toMatchObject({ code: 'ERR_MQTT_AUTHENTICATION', fatal: true });
+  expect(starts).toBe(failure === 'token' ? 2 : 1);
+  expect(events.at(-1)).toMatchObject({ kind: 'stopped', reason: failure === 'token' ? 'exhausted' : 'fatal' });
+});
+
+test.each(['token', 'invalid'])('renewal preparation failure from %s leaves the connection usable', async (failure) => {
+  const broker = peer();
+  let starts = 0;
+  const authentication = enhancedAuthentication({
+    method,
+    async start() {
+      starts++;
+      if (starts === 2 && failure === 'token') throw new Error('private');
+      return Promise.resolve({
+        initial: starts === 2 ? { authenticationData: new Uint8Array(65_536) } : {},
+        challenge: () => ({}),
+        verify: () => {},
+      });
+    },
+  });
+  broker.write.mockImplementation((packet) => {
+    if (packet.cmd === 'connect') broker.send(success);
+    if (packet.cmd === 'auth') broker.send(verified);
+  });
+  const session = await createTransportClient(broker.transport, { clientId: 'c', authentication }).connect();
+  await expect(session.reauthenticate()).rejects.toMatchObject({ code: 'ERR_MQTT_AUTHENTICATION', fatal: false });
+  expect(broker.sent).toHaveLength(1);
+  expect(broker.close).not.toHaveBeenCalled();
+  await session.reauthenticate();
+  expect(broker.sent[1]).toMatchObject({ cmd: 'auth', reasonCode: 0x19 });
+  await session.disconnect();
+});
+
+test('oversized initial AUTH fails before renewal starts and leaves the connection usable', async () => {
+  const broker = peer();
+  const opening = createTransportClient(broker.transport, { clientId: 'c', authentication: provider }).connect();
   await turn();
   broker.send({ ...success, maximumPacketSize: 6 });
   const session = await opening;
-  await expect(session.reauthenticate()).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY', fatal: true });
-  expect(await ended.promise).toMatchObject({ kind: 'error' });
-  expect(broker.sent.slice(1)).toEqual([{ cmd: 'disconnect', reasonCode: 0x83 }]);
+  await expect(session.reauthenticate()).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY', fatal: false });
+  expect(broker.sent).toHaveLength(1);
+  expect(broker.close).not.toHaveBeenCalled();
+  await session.disconnect();
+});
+
+test('an oversized continuation after the renewal started ends the session', async () => {
+  const broker = peer();
+  const authentication = enhancedAuthentication({
+    method,
+    start: () => ({ challenge: () => ({ reasonString: 'a reply over the broker limit' }), verify: () => {} }),
+  });
+  const opening = createTransportClient(broker.transport, { clientId: 'c', authentication }).connect();
+  await turn();
+  broker.send({ ...success, maximumPacketSize: 16 });
+  const session = await opening;
+  const renewal = session.reauthenticate();
+  await turn();
+  broker.send(challenge);
+  await expect(renewal).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY', fatal: true });
+  await turn();
+  expect(broker.sent.slice(1)).toEqual([
+    { ...challenge, reasonCode: 0x19 },
+    { cmd: 'disconnect', reasonCode: 0x83 },
+  ]);
+  expect(broker.close).toHaveBeenCalledOnce();
 });
 
 test('the client refuses an unnegotiated renewal without closing the connection', async () => {

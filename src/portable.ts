@@ -341,7 +341,6 @@ class PortableClient<Bytes extends Uint8Array> {
     this.authentication = options.createAuthentication?.({
       clientId: this.clientId,
       timeoutMs: this.timeoutMs,
-      receiveMaximum: this.receiveMaximum,
       maxPacketBytes: options.maximumPacketSize ?? 1024 * 1024,
       send: this.sendPacket,
       writing: () => {

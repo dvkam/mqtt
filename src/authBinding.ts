@@ -5,6 +5,13 @@ import { MqttError } from './mqttError.js';
 
 const brand = Symbol('Authentication');
 
+/** Reconnect can retry these two failures without retrying a rejected proof or an invalid provider result. */
+export class RetryableOpeningError extends MqttError {
+  constructor(code: 'ERR_MQTT_AUTHENTICATION' | 'ERR_MQTT_CAPACITY', message: string) {
+    super(code, message, { fatal: true });
+  }
+}
+
 /** One reusable provider configuration. Each connection and each renewal has a fresh exchange. */
 export interface Authentication {
   readonly [brand]: true;
@@ -24,7 +31,6 @@ type First = Pick<Extract<ClientPacket, { cmd: 'connect' }>, 'authenticationMeth
 export interface AuthHost {
   readonly clientId: string;
   readonly timeoutMs: number;
-  readonly receiveMaximum: number;
   readonly maxPacketBytes: number;
   readonly send: PacketTransport['send'];
   readonly writing: () => void;

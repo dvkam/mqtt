@@ -18,7 +18,10 @@ export async function connectWithToken(
   const authentication = enhancedAuthentication({
     method: 'OAUTH2-JWT',
     async start({ signal }) {
-      const token = await readToken(signal);
+      const token = await readToken(signal).catch((error: unknown) => {
+        console.warn('Could not fetch the MQTT token');
+        throw error;
+      });
       return {
         initial: { authenticationData: new TextEncoder().encode(token) },
         challenge() {
@@ -53,8 +56,12 @@ The connection exposes `session.connection.authenticationMethod` after verificat
 
 Before successful CONNACK the client writes only AUTH or DISCONNECT after CONNECT. The connection deadline includes preparing credentials, challenges and verification. Sending AUTH refreshes the Keep Alive interval. It never extends `connectTimeoutMs`. If a ping would become necessary before acceptance the connection closes.
 
-The client waits for the final proof and all opening writes before accepting session state, resending stored messages, delivering a publication or acknowledging it. A broker can send traffic in the same chunk as CONNACK. During verification the client holds up to `receiveMaximum + 16` packets and up to 4 MiB of packet data, or one maximum-size packet when `maxPacketBytes` is larger. The first limit reached ends the attempt with a fatal `ERR_MQTT_CAPACITY`. A broker refusal or close ends the attempt immediately. See [Clean Start after an unanswered CONNECT](connack-agreement.md#an-unanswered-clean-start).
+The client waits for the final proof and all opening writes before accepting session state, resending stored messages, delivering a publication or acknowledging it. A broker can send traffic in the same chunk as CONNACK. During verification the client charges each held packet its retained bytes plus 256 bytes for the packet and its queued work. The budget is 4 MiB or `maxPacketBytes + 256`, whichever is larger. Receive Maximum limits unacknowledged QoS 1 and 2 publications. It does not bound QoS 0 traffic. If the budget would overflow, the client ends the attempt with `ERR_MQTT_CAPACITY`. A reconnecting client can retry. A broker refusal or close ends the attempt immediately. See [Clean Start after an unanswered CONNECT](connack-agreement.md#an-unanswered-clean-start).
 
-Only the client starts renewal. It continues normal deliveries, ping and publish exchanges under the current identity. A second renewal rejects with nonfatal `ERR_MQTT_SESSION_IN_USE`. Without a negotiated method the call rejects with `ERR_MQTT_INVALID_ARGUMENT`. The [renewal options](options.md#reauthenticate) apply to the entire exchange. An abort or timeout before the first AUTH leaves the connection usable. Once renewal is on the wire, any failure ends the connection. The client checks the complete AUTH against the broker's Maximum Packet Size and never truncates provider data.
+Only the client starts renewal. It continues normal deliveries, ping and publish exchanges under the current identity. A second renewal rejects with nonfatal `ERR_MQTT_SESSION_IN_USE`. Without a negotiated method the call rejects with `ERR_MQTT_INVALID_ARGUMENT`. The [renewal options](options.md#reauthenticate) apply to the entire exchange. Before the first AUTH, an abort, timeout, failed token request, invalid provider result or oversized initial reply leaves the connection usable. Check `error.fatal` and retry renewal before the old token expires. Once renewal is on the wire, any failure ends the connection. The client checks the complete AUTH against the broker's Maximum Packet Size and never truncates provider data.
 
-A provider failure ends the connection with `ERR_MQTT_AUTHENTICATION`. The error omits the provider's text and cause because they may contain credentials. An invalid sequence or method gives protocol error 0x82. When it can, the client reports a local authentication failure with DISCONNECT 0x83. A reconnecting client stops on provider or protocol errors. A retryable transport failure uses a fresh exchange. See [errors](errors.md).
+## Failures and retries
+
+A provider failure gives `ERR_MQTT_AUTHENTICATION`. The client omits the provider's text and cause because they may contain credentials. Record the operation that failed inside the provider, as in the token example above. Avoid logging tokens or raw errors.
+
+If `start` throws or rejects while opening, the client has sent no CONNECT. A reconnecting client retries with its [usual delays and attempt limit](reconnect.md#retries). If credentials are permanently unavailable, abort the client signal or call `client.disconnect()` to stop retries. A malformed result during opening, a failed challenge or a failed final proof ends the connection and stops automatic retries. An invalid sequence or method gives protocol error 0x82. When it can, the client reports a local authentication failure during the exchange with DISCONNECT 0x83. See [errors](errors.md).

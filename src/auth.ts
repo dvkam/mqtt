@@ -1,4 +1,10 @@
-import { bindAuthentication, type Authentication, type AuthHost, type AuthenticationFlow } from './authBinding.js';
+import {
+  bindAuthentication,
+  RetryableOpeningError,
+  type Authentication,
+  type AuthHost,
+  type AuthenticationFlow,
+} from './authBinding.js';
 import { MqttError, endingFailure, transportFailure } from './mqttError.js';
 import { ProtocolInputError } from './protocolInputError.js';
 import { optionalUserProperties } from './publication.js';
@@ -46,8 +52,8 @@ function invalid(): MqttError {
 }
 
 // Never put arbitrary provider error text, keys or proof bytes into errors or diagnostics.
-function authenticationError(): MqttError {
-  return new MqttError('ERR_MQTT_AUTHENTICATION', 'MQTT authentication failed');
+function authenticationError(fatal = true): MqttError {
+  return new MqttError('ERR_MQTT_AUTHENTICATION', 'MQTT authentication failed', { fatal });
 }
 
 function isRecord(value: unknown): boolean {
@@ -109,6 +115,15 @@ function createFlow(host: AuthHost, method: string, start: AuthenticationProvide
   const failed = (): void => {
     host.fail(authenticationError(), 0x83);
   };
+  // The old identity is still active until the first AUTH starts the renewal on the wire.
+  const rejectPreparation = (error: Readonly<MqttError>): void => {
+    const active = current;
+    if (!active?.renewal) return;
+    current = undefined;
+    active.cleanup?.();
+    active.controller.abort();
+    active.renewal.reject(error);
+  };
   const finish = (): void => {
     const active = current;
     if (active?.phase !== 'verified' || active.writes !== 0) return;
@@ -136,7 +151,9 @@ function createFlow(host: AuthHost, method: string, start: AuthenticationProvide
     const packet = { cmd: 'auth', reasonCode, authenticationMethod: method, ...capture(fields) } as const;
     if (current !== active) return;
     if (maximum !== undefined && encodePacket(packet).byteLength > maximum) {
-      host.fail(new MqttError('ERR_MQTT_CAPACITY', 'MQTT AUTH exceeds Maximum Packet Size', { fatal: true }), 0x83);
+      const error = new MqttError('ERR_MQTT_CAPACITY', 'MQTT AUTH exceeds Maximum Packet Size', { fatal: reasonCode !== 0x19 });
+      if (reasonCode === 0x19) rejectPreparation(error);
+      else host.fail(error, 0x83);
       return;
     }
     // A peer can answer synchronously. An early success cannot hide a write failure.
@@ -156,7 +173,13 @@ function createFlow(host: AuthHost, method: string, start: AuthenticationProvide
   const prepare = async (phase: AuthenticationStart['phase']): Promise<Captured> => {
     const active = current;
     if (!active) throw authenticationError();
-    const exchange = await start({ phase, clientId, signal: active.controller.signal });
+    let exchange: AuthenticationExchange;
+    try {
+      exchange = await start({ phase, clientId, signal: active.controller.signal });
+    } catch {
+      if (phase === 'connect') throw new RetryableOpeningError('ERR_MQTT_AUTHENTICATION', 'MQTT authentication failed');
+      throw authenticationError(false);
+    }
     if (current !== active) throw authenticationError();
     const { initial, challenge, verify } = exchange;
     if (typeof challenge !== 'function' || typeof verify !== 'function') throw authenticationError();
@@ -218,8 +241,8 @@ function createFlow(host: AuthHost, method: string, start: AuthenticationProvide
         const first = await prepare('connect');
         if (current !== active) throw authenticationError();
         return { authenticationMethod: method, ...first };
-      } catch {
-        throw ended ?? authenticationError();
+      } catch (error) {
+        throw ended ?? (error instanceof RetryableOpeningError ? error : authenticationError());
       }
     },
     connecting() {
@@ -254,9 +277,11 @@ function createFlow(host: AuthHost, method: string, start: AuthenticationProvide
       flow.hold = (input, deliver) => {
         // Framed PUBLISH payloads retain the complete allocation, including properties. Other control packets have
         // no payload and the encoder can measure them while the proof is pending.
-        const bytes = input.cmd === 'publish' ? input.payload.buffer.byteLength : encodePacket(input).length;
-        if (held.length >= host.receiveMaximum + 16 || heldBytes + bytes > Math.max(4 * 1024 * 1024, host.maxPacketBytes)) {
-          host.fail(new MqttError('ERR_MQTT_CAPACITY', 'Too much MQTT input during authentication', { fatal: true }), 0x83);
+        // Charge for the packet and replay closure even on tiny frames. Receive Maximum does not cover QoS 0.
+        const overhead = 256;
+        const bytes = overhead + (input.cmd === 'publish' ? input.payload.buffer.byteLength : encodePacket(input).length);
+        if (heldBytes + bytes > Math.max(4 * 1024 * 1024, host.maxPacketBytes + overhead)) {
+          host.fail(new RetryableOpeningError('ERR_MQTT_CAPACITY', 'Too much MQTT input during authentication'), 0x83);
           return;
         }
         heldBytes += bytes;
@@ -283,10 +308,7 @@ function createFlow(host: AuthHost, method: string, start: AuthenticationProvide
           host.fail(error, 0x83);
           return;
         }
-        current = undefined;
-        active.cleanup?.();
-        active.controller.abort();
-        renewal.reject(error);
+        rejectPreparation(error);
       };
       const abort = (): void => {
         cancel(false);
@@ -306,7 +328,7 @@ function createFlow(host: AuthHost, method: string, start: AuthenticationProvide
             if (current === active) await send(0x19, fields);
           })
           .catch(() => {
-            if (current === active) failed();
+            if (current === active) rejectPreparation(authenticationError(false));
           });
       }
       return renewal.promise;
