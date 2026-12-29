@@ -16,7 +16,8 @@ export type MqttErrorCode =
   | 'ERR_MQTT_SESSION_CONFLICT'
   | 'ERR_MQTT_SESSION_MISSING'
   | 'ERR_MQTT_SESSION_IN_USE'
-  | 'ERR_MQTT_SESSION_STORE';
+  | 'ERR_MQTT_SESSION_STORE'
+  | 'ERR_MQTT_NO_RESPONSE';
 
 export interface MqttErrorDetails {
   /**

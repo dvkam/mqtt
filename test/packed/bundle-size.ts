@@ -57,6 +57,14 @@ const entries = [
     gzipLimit: 31_500,
   },
   {
+    name: 'Browser with requests',
+    source:
+      'import {createBrowserClient, createReconnectingClient} from "mqtt/browser"; import {createRequester} from "mqtt/request"; export const open = (url, clientId, replyTopic) => createRequester(createReconnectingClient(createBrowserClient, {url, clientId}), {replyTopic});',
+    module: 'request.js',
+    minifiedLimit: 119_500,
+    gzipLimit: 34_000,
+  },
+  {
     name: 'Browser with authentication',
     source:
       'import {createBrowserClient} from "mqtt/browser"; import {enhancedAuthentication} from "mqtt/auth"; export const open = (url, clientId, provider) => createBrowserClient({url, clientId, authentication: enhancedAuthentication(provider)}).connect();',
@@ -120,7 +128,8 @@ async function measure(root: string, entry: Readonly<(typeof entries)[number]>) 
   assert.equal(modules.includes(dist + 'delivery.js'), entry.module === 'delivery.js' || entry.module === 'batch.js');
   assert.equal(modules.includes(dist + 'batch.js'), entry.module === 'batch.js');
   assert.equal(modules.includes(dist + 'auth.js'), entry.module === 'auth.js');
-  assert.equal(modules.includes(dist + 'reconnect.js'), entry.module === 'reconnect.js');
+  assert.equal(modules.includes(dist + 'request.js'), entry.module === 'request.js');
+  assert.equal(modules.includes(dist + 'reconnect.js'), entry.module === 'reconnect.js' || entry.module === 'request.js');
   assert.deepEqual(dynamicImports, []);
   if (entry.node === true) {
     assert.ok(imports.every(isBuiltin) && imports.includes('node:net'));

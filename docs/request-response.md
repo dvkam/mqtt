@@ -1,0 +1,90 @@
+# Request and response
+
+`mqtt/request` sends a command and waits for its answer in one call. MQTT 5 has the parts for it: a Response Topic, which says where the answer goes, and Correlation Data, which ties the answer to its request ([section 4.10](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). The broker does not know that the two messages belong together, so the client has to match them.
+
+## Send a request
+
+```ts
+import { createReconnectingClient, createTcpClient, isMqttError } from 'mqtt';
+import { createRequester } from 'mqtt/request';
+
+const client = createReconnectingClient(createTcpClient, { host: 'localhost', clientId: 'control-room' });
+const requester = createRequester(client, { replyTopic: 'replies/control-room' });
+
+try {
+  const reply = await requester.request('plant/7/valve', '{"open":true}', { contentType: 'application/json', timeoutMs: 2000 });
+  console.log(reply.payload.toString());
+} catch (error) {
+  if (isMqttError(error, 'ERR_MQTT_NO_RESPONSE')) console.log('No answer. The valve can have moved.');
+  else throw error;
+}
+```
+
+Create one requester for each client and reuse it. All its requests share one subscription to `replyTopic`, which it makes before the first request on each connection. It works with a session and with a reconnecting client.
+
+- **The deadline** covers everything: the wait for a connection, the subscription, the publication and the answer. The broker discards the request when it is still undelivered at that time, unless you set `messageExpiryInterval` yourself.
+- **`ERR_MQTT_NO_RESPONSE`** means that no answer came in time. The receiver can still have handled the request, and its answer can have been lost. Send a command again only if a second run does no harm. With `reasonCode` 0x10 the broker reported that nobody subscribes to the topic, and the call ends at once. A broker does not have to report that, and it cannot at QoS 0.
+- **`signal`** stops the wait and rejects with its reason. Like the deadline, it withdraws a request that has not left yet. It cannot stop one that has.
+- **The first answer counts.** The requester drops later ones, retained messages and messages with an unknown token.
+
+| Option of `createRequester` | Default | Meaning |
+| --- | --- | --- |
+| `replyTopic` | Required | The topic for the answers, without wildcards |
+| `maxPending` | 32 | The most requests that wait at the same time. One more rejects with `ERR_MQTT_CAPACITY`. |
+| `timeoutMs` | 5,000 | The deadline of a request that sets none |
+
+Give each requester a topic of its own, and let the broker allow only this client to read it. The token matches an answer to its request. It does not prove who sent the answer, so also restrict who may publish to the topic.
+
+## Answer a request
+
+`respond` makes a message handler that publishes what your function returns.
+
+```ts
+import { createReconnectingClient, createTcpClient, type ReconnectingClient } from 'mqtt';
+import { respond } from 'mqtt/request';
+
+let valveOpen = false;
+const client: ReconnectingClient<Buffer> = createReconnectingClient(
+  createTcpClient,
+  { host: 'localhost', clientId: 'plant-7' },
+  {
+    subscriptions: [
+      {
+        topic: 'plant/7/valve',
+        qos: 1,
+        onMessage: respond(
+          () => client.session(),
+          (message) => {
+            const { open } = JSON.parse(message.payload.toString());
+            valveOpen = open === true;
+            return { payload: JSON.stringify({ valveOpen }), contentType: 'application/json' };
+          },
+          {
+            allow: (topic) => topic.startsWith('replies/'),
+            onReplyError: (error) => console.error('Reply not sent', error),
+          },
+        ),
+      },
+    ],
+  },
+);
+```
+
+The function can be `async`. Return a string, bytes, an object with `payload` and properties, or `undefined` for no answer. MQTT has no field for an error, so put a failure into the payload or a User Property. An exception from your function ends the session, as with [any handler](qos1-receive.md#failure-and-close).
+
+- **`allow` is required**, because the sender of a request chooses the topic of the answer. Without a check, anybody who may send a request could make your client publish to every topic that it may write. Your function runs in any case. To refuse the command itself, check the sender in your function and with the access rules of the broker.
+- **`onReplyError` is required**, because a refused answer does not end the session. The client acknowledges the request afterwards, and the requester runs into its deadline.
+- **A request can arrive twice.** The client acknowledges a QoS 1 or QoS 2 request after the broker accepted the answer. If the connection ends before that and the session resumes, the broker can send a QoS 1 request again. The [reliable service recipe](recipes/reliable-service.md) shows how to answer it without a second effect.
+- Do not send a command with `retain`. Every new subscriber would run it again.
+
+## A request inside a handler
+
+A handler for a QoS 1 or QoS 2 message can wait for a request, but the answer may not get through on the same connection. MQTT 5 allows a broker to hold back QoS 0 messages while the client has `receiveMaximum` messages without an acknowledgment ([section 4.9](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)). The handler then waits for an answer that waits for the handler, until the deadline. An answer can also wait behind the handler when another subscription of the client, such as `replies/#`, matches the reply topic at QoS 1 or QoS 2.
+
+A larger `receiveMaximum` with [parallel delivery](qos1-receive.md#parallel-delivery) makes this rarer. To rule it out, create the requester with a second client that has its own Client Identifier, or return from the handler first and send the request afterwards.
+
+## Reconnect and restart
+
+A request that waits for a connection goes out on the next one. A request that has already left keeps waiting for its answer. The answer arrives only if the broker resumed the session, so set a [Session Expiry Interval](reconnect.md#resuming-the-session) if you need that. A restarted process has lost its requests. With a [session file](session-file.md), an answer to one of them goes to the `onMessage` handler of the client options until the first new request subscribes.
+
+Do not subscribe to the reply topic yourself. A second subscription to the same filter replaces the handler of the requester.

@@ -214,6 +214,7 @@ The [native write reserve](https://github.com/dvkam/mqtt/blob/main/docs/native-w
 | `mqtt/browser`   | Browser MQTT client                                               |
 | `mqtt/codec`     | Portable `Uint8Array` encoder and incremental decoder             |
 | `mqtt/outbox` | [Store QoS 1 publications offline on Node](https://github.com/dvkam/mqtt/blob/main/docs/outbox.md) |
+| `mqtt/request` | [Send a request and wait for its answer, or answer one](https://github.com/dvkam/mqtt/blob/main/docs/request-response.md) |
 | `mqtt/session-file` | [Resume a session after a process restart on Node](https://github.com/dvkam/mqtt/blob/main/docs/session-file.md) |
 | `mqtt/portable`  | Custom byte transport client with Uint8Array payloads              |
 

@@ -337,6 +337,7 @@ const retries: Readonly<Record<MqttErrorCode, boolean>> = {
   ERR_MQTT_SESSION_MISSING: false,
   ERR_MQTT_SESSION_IN_USE: false,
   ERR_MQTT_SESSION_STORE: false,
+  ERR_MQTT_NO_RESPONSE: false,
 };
 
 type StopReason = Extract<ReconnectEvent, { kind: 'stopped' }>['reason'];
