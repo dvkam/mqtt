@@ -1434,7 +1434,10 @@ test('cancelling the first waiter releases the next one without letting a new sm
   const controller = new AbortController();
   const large = box.add('t', 'bbb', { wait: true, signal: controller.signal, id: 'b' });
   const small = box.add('t', 'c', { wait: true, id: 'c' });
-  await expect(box.add('t', 'd')).rejects.toMatchObject(full);
+  await expect(box.add('t', 'd', { id: 'd' })).rejects.toMatchObject({
+    ...full,
+    message: 'Earlier MQTT outbox additions are waiting for space',
+  });
   await expect(box.add('t', 'd', { wait: true })).rejects.toMatchObject(full);
   expect(box.stats()).toMatchObject({ waitingAdds: 2, waitingBytes: 534 });
   const reason = new Error('stop waiting');

@@ -54,8 +54,11 @@ const session = await createTcpClient({
   sessionState: box,
   sessionExpiryInterval: 3600,
 }).connect();
+const signal = AbortSignal.timeout(30_000);
 try {
-  await box.drain({ signal: AbortSignal.timeout(30_000) });
+  await box.drain({ signal });
+} catch (error) {
+  if (!signal.aborted || error !== signal.reason) throw error;
 } finally {
   await session.disconnect();
 }

@@ -269,11 +269,11 @@ export async function openOutbox(path: string, options: Readonly<OutboxOptions>)
   }
 
   // Even a full wait queue can answer an existing ID. Only the digest crosses the worker boundary.
-  async function existing(query: ReturnType<typeof probe>, limit: string): Promise<OutboxReceipt> {
+  async function existing(query: ReturnType<typeof probe>, error: Readonly<Error>): Promise<OutboxReceipt> {
     checking++;
     try {
       const reply = await request(() => query);
-      if (reply.kind === 'missing') throw capacity(limit);
+      if (reply.kind === 'missing') throw error;
       return receipt(reply);
     } finally {
       checking--;
@@ -422,17 +422,14 @@ export async function openOutbox(path: string, options: Readonly<OutboxOptions>)
   ): Promise<OutboxReceipt> {
     const { command, size, stored, signal, wait } = capture(topic, payload, given);
     if (!waitingAdds && (!wait || (space(size) && fits(stored)))) return commit(command, size);
-    const limit =
-      stored > maxBytes
-        ? 'maxBytes'
-        : !wait || waitingAdds >= maxWaitingAdds
-          ? 'maxWaitingAdds'
-          : size > maxWaitingBytes - waitingBytes
-            ? 'maxWaitingBytes'
-            : undefined;
-    if (limit) {
-      if (command.generated || checking >= 64) throw capacity(limit);
-      return existing(probe(command), limit);
+    let error: MqttError | undefined;
+    if (stored > maxBytes) error = capacity('maxBytes');
+    else if (!wait) error = new MqttError('ERR_MQTT_CAPACITY', 'Earlier MQTT outbox additions are waiting for space');
+    else if (waitingAdds >= maxWaitingAdds) error = capacity('maxWaitingAdds');
+    else if (size > maxWaitingBytes - waitingBytes) error = capacity('maxWaitingBytes');
+    if (error) {
+      if (command.generated || checking >= 64) throw error;
+      return existing(probe(command), error);
     }
     // Aborting a call releases its queue slot before the worker can finish its ID check.
     if (!command.generated && probes >= maxWaitingAdds + 64) throw capacity('concurrent ID checks');
