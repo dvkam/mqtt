@@ -21,7 +21,7 @@ On 29 December 2026 the agents kept the moment at which the promise of a QoS 0 p
 | Settle once the packet is in the client's buffer. | A loop can share writes. The promise does not report a write that fails later. A service that forwards a QoS 1 message at QoS 0 can acknowledge it while the forwarded copy is only in memory. A loop can also run without returning to the event loop, which delays received messages and timers. |
 | Add an option for the earlier promise. | Both are possible, with one more setting to explain. It can come after 1.0 without a breaking change. |
 
-[MQTT 5 section 4.3.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html) defines no acknowledgment for QoS 0 and does not say when a client reports success. The delivery callbacks of Paho C, Paho Java and HiveMQ follow the write. MQTT.js and Opifex can settle earlier, and wait for the socket when its buffer is full. The [publishing guide](publishing.md#when-a-qos-0-publish-settles) shows how to send groups.
+[MQTT 5 section 4.3.1](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html) defines no acknowledgment for QoS 0 and does not say when a client reports success. The `onSuccess` callback of `MQTTAsync` in Paho C and the delivery callbacks of Paho Java and HiveMQ follow the write. MQTT.js and Opifex can report success as soon as the stream accepts the packet. The [publishing guide](publishing.md#when-a-qos-0-publish-settles) shows how to send groups.
 
 ## One write for the acknowledgments of a burst
 

@@ -4,11 +4,11 @@ This page compares the speed and memory use of four JavaScript clients over TCP:
 
 ## Results
 
-With Nagle's algorithm off, this client, MQTT.js and Opifex sent about equally many messages per second. Their ranges overlap at every QoS, so none of the three is clearly the fastest. At QoS 1 the medians of MQTT.js and Opifex are higher than the median of this client, and at QoS 0 the median of Opifex is. u8-mqtt had the lowest median at QoS 0 and QoS 1.
+With Nagle's algorithm off, the messages per second of this client, MQTT.js and Opifex have ranges that overlap at every QoS, so none of the three is clearly the fastest. At QoS 1 the medians of MQTT.js and Opifex are higher than the median of this client, and at QoS 0 the median of Opifex is. u8-mqtt had the lowest median at QoS 0 and QoS 1.
 
 This client had the lowest sampled bytes per message at every QoS, and its highest run stayed below the lowest run of each other client. It also had the lowest median latency for a single message at every QoS.
 
-The next table counts the rounds in which this client did better than the other one. A count near 8 of 16 means that neither was better.
+The next table counts the rounds in which this client did better than the other one. A count near 8 of 16 means that the two clients split the rounds about evenly. The counts do not show how large the differences were.
 
 | QoS | Other client | More messages per second | Less CPU time | Lower p50 | Lower p99 |
 | --- | --- | ---: | ---: | ---: | ---: |
