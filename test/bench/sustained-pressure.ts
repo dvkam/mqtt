@@ -257,7 +257,7 @@ async function measure(): Promise<void> {
   };
   assert.ok(scenario === 'link' || scenario === 'reader' || scenario === 'cut', 'MQTT_TEST_SCENARIO must be link, reader or cut');
   const result = await scenarios[scenario]();
-  console.log(JSON.stringify({ client: upstreamPath === undefined ? 'mqtt' : 'MQTT.js', scenario, qos, wait, ...result }));
+  console.log(JSON.stringify({ client: upstreamPath === undefined ? 'durable-mqtt' : 'MQTT.js', scenario, qos, wait, ...result }));
   process.exit(0);
 }
 

@@ -216,7 +216,7 @@ const firstAfter = Math.min(...[...arrivals.values()].filter((time) => time >= r
 const missing = offered - arrivals.size;
 console.log(
   JSON.stringify({
-    client: upstreamPath === undefined ? 'mqtt' : 'MQTT.js',
+    client: upstreamPath === undefined ? 'durable-mqtt' : 'MQTT.js',
     outage,
     outageMs,
     ...(upstreamPath === undefined ? { isTuned } : {}),

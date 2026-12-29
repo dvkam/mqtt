@@ -215,9 +215,9 @@ See [Using a custom transport](recipes/using-custom-transports.md) for a Node `D
 
 | Previous API | Replacement |
 | --- | --- |
-| `connectPortable` and `PortableOptions` from `durable-mqtt/portable` | Call `createTransportClient(transport, options).connect()`. Use `ByteClientOptions<Buffer>` in Node or `ByteClientOptions` for `Uint8Array` callbacks. |
-| `PacketTransport` from `durable-mqtt/portable` | Implement `ByteTransport`. Pass bytes, end, and error events through `ByteInbound`. Move packet encoding, decoding, and validation out of the adapter. |
-| `openBrowserTransport`, `BrowserTransport`, `BrowserTransportOptions`, `BrowserCloseKind`, and `WriteTraffic` from `durable-mqtt/browser` | Use `createBrowserClient` for a standard MQTT WebSocket session or implement `ByteTransport` for your own connection. |
+| `connectPortable` and `PortableOptions` from `mqtt/portable` | Call `createTransportClient(transport, options).connect()`. Use `ByteClientOptions<Buffer>` in Node or `ByteClientOptions` for `Uint8Array` callbacks. |
+| `PacketTransport` from `mqtt/portable` | Implement `ByteTransport`. Pass bytes, end, and error events through `ByteInbound`. Move packet encoding, decoding, and validation out of the adapter. |
+| `openBrowserTransport`, `BrowserTransport`, `BrowserTransportOptions`, `BrowserCloseKind`, and `WriteTraffic` from `mqtt/browser` | Use `createBrowserClient` for a standard MQTT WebSocket session or implement `ByteTransport` for your own connection. |
 | `openMqttWebSocket` from `mqtt/websocket` | Use `createBrowserClient` for a session on a native WebSocket. For raw frames, open a native `WebSocket` with the `mqtt` subprotocol and set `binaryType` to `arraybuffer`. |
 | `WebSocketOptions` from `mqtt/websocket` | Remove the import. No function accepted this type any more, and the entry `mqtt/websocket` is gone. |
 

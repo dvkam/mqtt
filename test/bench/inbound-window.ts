@@ -118,7 +118,7 @@ async function measure(): Promise<void> {
   assert.ok(ordered, 'The client delivered the messages out of order');
   console.log(
     JSON.stringify({
-      client: upstreamPath === undefined ? 'mqtt' : 'MQTT.js',
+      client: upstreamPath === undefined ? 'durable-mqtt' : 'MQTT.js',
       qos,
       receiveMaximum,
       roundTripMs,
