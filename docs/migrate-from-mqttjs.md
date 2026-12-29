@@ -8,10 +8,12 @@ Stay with MQTT.js if one of these applies.
 
 - Your broker speaks only MQTT 3.1.1. This client speaks only MQTT 5. MQTT.js uses 3.1.1 unless you set `protocolVersion: 5`, so check the broker first.
 - You need to read an existing MQTT.js store or persist a session across browser restarts. On Node you can start a new [session file](session-file.md).
-- You need enhanced authentication, a SOCKS proxy or a mini program platform.
+- You need a SOCKS proxy or a mini program platform.
 - Your project runs on another Node version than 24.x from 24.24.0 or 26.x from 26.13.0.
 
 The package is ESM only and has no default export. Import a factory for your transport.
+
+For MQTT 5 [enhanced authentication](authentication.md), supply a provider from `mqtt/auth`. It handles each challenge and verifies the final proof. Call `session.reauthenticate()` to refresh credentials on the same connection.
 
 | URL in MQTT.js | Factory | Entry |
 | --- | --- | --- |

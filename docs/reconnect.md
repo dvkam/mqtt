@@ -268,6 +268,8 @@ The count includes failed connection attempts and sessions that end before `stab
 | Outcome | Next step |
 | --- | --- |
 | `ERR_MQTT_TRANSPORT`, `ERR_MQTT_TIMEOUT`, `ERR_MQTT_RECEIVE_LIMIT` or `ERR_MQTT_SESSION_CONFLICT` | Retry |
+| The [authentication provider](authentication.md#failures-and-retries) throws or rejects in `start` before CONNECT, or pending verification exceeds its input budget | Retry |
+| The provider returns a malformed result while opening, fails a challenge or rejects the final proof | Stop with reason `fatal` |
 | An error that is neither an `MqttError` nor a `RangeError` | Retry |
 | CONNACK Server unavailable (0x88), Server busy (0x89), Quota exceeded (0x97) or Connection rate exceeded (0x9F) | Retry |
 | Any other CONNACK refusal | Stop with reason `refused` |

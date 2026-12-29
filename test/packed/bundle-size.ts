@@ -37,16 +37,24 @@ const entries = [
     source:
       'import {createBrowserClient} from "mqtt/browser"; export const open = (url, clientId) => createBrowserClient({url, clientId}).connect();',
     module: 'browserClient.js',
-    minifiedLimit: 105_000,
-    gzipLimit: 29_400,
+    minifiedLimit: 106_950,
+    gzipLimit: 29_900,
+  },
+  {
+    name: 'Browser with authentication',
+    source:
+      'import {createBrowserClient} from "mqtt/browser"; import {enhancedAuthentication} from "mqtt/auth"; export const open = (url, clientId, provider) => createBrowserClient({url, clientId, authentication: enhancedAuthentication(provider)}).connect();',
+    module: 'auth.js',
+    minifiedLimit: 111_300,
+    gzipLimit: 31_300,
   },
   {
     name: 'Reconnecting browser',
     source:
       'import {createBrowserClient, createReconnectingClient} from "mqtt/browser"; export const open = (url, clientId) => createReconnectingClient(createBrowserClient, {url, clientId});',
     module: 'reconnect.js',
-    minifiedLimit: 110_700,
-    gzipLimit: 31_250,
+    minifiedLimit: 112_850,
+    gzipLimit: 31_800,
   },
   {
     name: 'Codec',
@@ -60,8 +68,8 @@ const entries = [
     source: 'export {createTcpClient} from "mqtt";',
     module: 'tcpClient.js',
     node: true,
-    minifiedLimit: 104_250,
-    gzipLimit: 29_350,
+    minifiedLimit: 106_200,
+    gzipLimit: 29_900,
   },
 ];
 
@@ -93,6 +101,7 @@ async function measure(root: string, entry: Readonly<(typeof entries)[number]>) 
   const dist = normalizePath(resolve(root, 'node_modules/mqtt/dist')) + '/';
   const modules = moduleIds.map(normalizePath);
   assert.ok(modules.includes(dist + entry.module), entry.name + ' must include the packed ' + entry.module);
+  assert.equal(modules.includes(dist + 'auth.js'), entry.module === 'auth.js');
   assert.equal(modules.includes(dist + 'reconnect.js'), entry.module === 'reconnect.js');
   assert.deepEqual(dynamicImports, []);
   if (entry.node === true) {

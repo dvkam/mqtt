@@ -74,6 +74,7 @@ export default defineConfig({
           { from: 'package', package: 'ws', name: ['WebSocket'] },
           { from: 'package', package: 'mqtt-packet', name: ['Packet'] },
           { from: 'lib', name: ['AbortSignal', 'MessageEvent'] },
+          { from: 'file', path: 'src/auth.ts', name: 'AuthenticationInput' },
           { from: 'file', path: 'src/byteTransport.ts', name: ['ByteInbound', 'ByteWriter'] },
           { from: 'file', path: 'src/portable.ts', name: ['PacketTransport', 'ReceivedPacket'] },
           { from: 'file', path: 'src/wireCodec.ts', name: ['ClientPacket', 'FramedPacket'] },

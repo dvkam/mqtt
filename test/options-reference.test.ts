@@ -48,7 +48,7 @@ function rows(page: string, heading: string): Map<string, readonly string[]> {
   return table;
 }
 
-const internal = ['session', 'onSessionState', 'maximumPacketSize', 'toBytes'];
+const internal = ['createAuthentication', 'session', 'onSessionState', 'maximumPacketSize', 'toBytes'];
 const limits = ['PublicationLimits', 'SubscriptionLimits', 'NativeWriteLimits', 'SessionOptions'];
 const byteClient = ['PortableOptions', ...limits, 'ByteClientOptions'];
 const factories = {
@@ -86,6 +86,7 @@ for (const [heading, sources] of [
   ['## Client factories', Object.values(factories)],
   ['## Reconnecting client', [['ReconnectOptions']]],
   ['## `subscribe()`', [['SubscriptionFlags', 'SubscribeOptions']]],
+  ['## `reauthenticate()`', [['ReauthenticateOptions']]],
   ['## `disconnect()`', [['DisconnectOptions']]],
   ['## `watchPageLifecycle()`', [['PageLifecycleOptions']]],
 ] as const) {

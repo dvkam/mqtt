@@ -16,10 +16,12 @@ export interface MixedTrafficOptions {
   deadlineMs?: number;
   echoFault?: 'duplicate' | 'corrupt' | 'missing';
 }
-// The packed benchmark passes the factories of the installed package. Its SessionState brand is a different unique
-// symbol from the one in src/sessionState.ts, so the probe omits the state from both the options and the result.
+// The packed benchmark passes the factories of the installed package. Its SessionState and Authentication brands differ
+// from those in the source, so the probe omits both.
 type ProbeSession = Pick<ClientSession, 'subscribe' | 'publish' | 'ping' | 'disconnect'>;
-type ProbeFactory<Options> = (options: Readonly<Omit<Options, 'sessionState'>>) => { connect(): Promise<ProbeSession> };
+type ProbeFactory<Options> = (options: Readonly<Omit<Options, 'sessionState' | 'authentication'>>) => {
+  connect(): Promise<ProbeSession>;
+};
 export interface MixedTrafficFactories {
   readonly createTcpClient: ProbeFactory<TcpClientOptions>;
   readonly createWebSocketClient: ProbeFactory<WebSocketClientOptions>;

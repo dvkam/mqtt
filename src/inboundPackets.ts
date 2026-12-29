@@ -26,7 +26,9 @@ export function inboundPacketListener<Bytes extends Uint8Array>(
         } else onPacket(publishMessage(packet, toBytes));
         break;
       case 'auth':
-        throw new ProtocolInputError('Unexpected MQTT AUTH', 0x82);
+        if (packet.reasonCode === 0x19) throw new ProtocolInputError('Unexpected MQTT AUTH', 0x82);
+        onPacket(packet);
+        break;
       case 'connect':
       case 'subscribe':
       case 'unsubscribe':

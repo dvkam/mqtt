@@ -1,6 +1,6 @@
 # Packed bundle sizes
 
-The `packed-consumer` job builds each application separately against the installed tarball. Its summary gives the minified and gzip sizes in bytes, with a limit for each. The job fails if either size exceeds its limit.
+The `packed-consumer` job builds each application separately against the installed tarball. The browser builds with and without [enhanced authentication](authentication.md) check that only a consumer of `mqtt/auth` includes the provider implementation. Its summary gives the minified and gzip sizes in bytes, with a limit for each. The job fails if either size exceeds its limit.
 
 ## Baseline
 
