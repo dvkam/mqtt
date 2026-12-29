@@ -1,7 +1,7 @@
 {
   "name": "durable-mqtt",
   "version": "0.1.0",
-  "description": "MQTT client preview for Node and browsers",
+  "description": "MQTT 5 client for Node and browsers",
   "keywords": [
     "mqtt",
     "publish",

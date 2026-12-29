@@ -35,6 +35,6 @@ Compare installed baseline and candidate packages with the same workload, as [Pa
 
 Add an entry to [CHANGELOG.md](../CHANGELOG.md) under Unreleased when an application can notice your change. Update [the supported platforms](../docs/support.md) when CI starts or stops checking a version. CI runs `npm publish --dry-run` on the tarball of each change.
 
-The package is called `durable-mqtt`. Nobody has published it yet, and [#24](https://github.com/dvkam/mqtt/issues/24) prepares the first release. A tarball artifact is a testable preview, not an npm release.
+The package is called `durable-mqtt`. Nobody has published it yet, and [#24](https://github.com/dvkam/mqtt/issues/24) prepares the first release. [Releasing the package](../docs/releasing.md) describes the steps. A tarball artifact is a testable preview, not an npm release.
 
 The project has no code of conduct yet. The inherited one named a contact of another project, so nobody here would have received a report. A new one follows once a contact address exists.
