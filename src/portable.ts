@@ -1,4 +1,4 @@
-import type { CreateDelivery, DeliveryOrder, Ready } from './deliveryBinding.js';
+import { handlerFailures, type CreateDelivery, type DeliveryOrder, type Ready } from './deliveryBinding.js';
 import type { AuthenticationFlow, AuthHost, ReauthenticateOptions } from './authBinding.js';
 import { notifyObserver, packetReceiver, packetSender, type ClientDiagnostic, type DiagnosticObserver } from './diagnostics.js';
 import { endingFailure, invalidOption, MqttError, transportFailure } from './mqttError.js';
@@ -212,7 +212,7 @@ function connackRefusal(
   }: Readonly<Pick<Connack, 'reasonCode' | 'reasonString' | 'userProperties' | 'serverReference'>>,
   hasWill: boolean,
 ): MqttError {
-  let message = 'MQTT acknowledgment refused';
+  let message = 'MQTT connection refused with reason code ' + String(reasonCode);
   if (hasWill && reasonCode === 0x9a) message = 'MQTT broker does not support a retained Will';
   if (hasWill && reasonCode === 0x9b) message = 'MQTT broker does not support the requested Will QoS';
   return new MqttError('ERR_MQTT_REFUSED', message, { reasonCode, reasonString, userProperties, serverReference });
@@ -510,9 +510,15 @@ class PortableClient<Bytes extends Uint8Array> {
     }
     // A void callback can return a value such as the length from list.push(message). Observe rejected promises without
     // making the next QoS 0 message wait or allocating a promise for the usual undefined result.
-    const delivery: unknown = routes === undefined ? handler?.(packet) : deliverTo(routes, packet);
-    if (delivery !== null && (typeof delivery === 'object' || typeof delivery === 'function'))
-      void Promise.resolve(delivery).catch(this.failInbound.bind(this));
+    try {
+      const delivery: unknown = routes === undefined ? handler?.(packet) : deliverTo(routes, packet);
+      if (delivery !== null && (typeof delivery === 'object' || typeof delivery === 'function'))
+        void Promise.resolve(delivery).catch(this.failHandler.bind(this));
+    } catch (reason) {
+      this.failHandler(reason);
+      // Stop the decoder before diagnostics or another packet in the same input.
+      throw reason;
+    }
   }
 
   private receiveConnack(packet: ReadonlyDeep<Connack>): void {
@@ -912,6 +918,7 @@ class PortableClient<Bytes extends Uint8Array> {
   private async deliverQosOne(packet: QosOneMessage<PublishMessage<Bytes>>, ready?: Ready): Promise<void> {
     const { messageId } = packet;
     const routes = this.inboundRoutes.size === 0 ? undefined : this.takeRoutes(packet);
+    let handling = true;
     try {
       const handler = this.onMessage;
       const handled = routes === undefined ? handler?.(packet) : deliverTo(routes, packet);
@@ -919,6 +926,7 @@ class PortableClient<Bytes extends Uint8Array> {
       await (this.handlers === undefined || handled === undefined || this.failure !== undefined
         ? handled
         : this.handlers.run(async () => handled, 'inbound-publish'));
+      handling = false;
       if (this.writesEnded) return;
       const accepted = routes !== undefined || handler !== undefined;
       const write = async (): Promise<void> => {
@@ -930,7 +938,8 @@ class PortableClient<Bytes extends Uint8Array> {
       if (ready) ready(write);
       else await this.operations.run(write, 'inbound-publish');
     } catch (reason) {
-      this.failInbound(reason);
+      if (handling) this.failHandler(reason);
+      else this.failInbound(reason);
       if (this.closing) ready?.();
     } finally {
       if (!ready) this.advanceInbound();
@@ -954,6 +963,7 @@ class PortableClient<Bytes extends Uint8Array> {
     const earlier = packet.dup ? inbound.phase(messageId) : undefined;
     // Declared outside the try block. A closure that captured a variable of the block would make each delivery allocate a
     // context for it.
+    let handling = false;
     let deliver = earlier !== 'delivered';
     try {
       if (earlier === 'handling') {
@@ -968,10 +978,12 @@ class PortableClient<Bytes extends Uint8Array> {
           ready?.();
           return;
         }
+        handling = true;
         const handled = this.handleQosTwo(packet, inbound);
         await (this.handlers === undefined || this.failure !== undefined
           ? handled
           : this.handlers.run(async () => handled, 'inbound-publish'));
+        handling = false;
       } else {
         this.inboundRoutes.delete(packet);
         // `answer` says why a write does not start while the client handles the packet that causes it.
@@ -986,7 +998,8 @@ class PortableClient<Bytes extends Uint8Array> {
       if (ready) ready(write, this.session?.commit !== undefined);
       else await this.operations.run(write, 'inbound-publish');
     } catch (reason) {
-      this.failInbound(reason);
+      if (handling) this.failHandler(reason);
+      else this.failInbound(reason);
       if (this.closing) ready?.();
     } finally {
       if (!ready) this.advanceInbound();
@@ -1020,11 +1033,17 @@ class PortableClient<Bytes extends Uint8Array> {
     if (this.onDiagnostic !== undefined) void notifyObserver(this.onDiagnostic, event);
   }
 
-  /** A handler that failed, or an acknowledgment that could not be written, ends the session. */
-  failInbound(reason: unknown): void {
+  private failHandler(reason: unknown): void {
+    this.failInbound(reason, 'handler');
+  }
+
+  /** An earlier failure already owns the session, even when a handler rethrows it. */
+  failInbound(reason: unknown, origin?: 'handler'): void {
     if (!this.failure && !this.closing)
       void this.abort(
         reason instanceof Error ? endingFailure(reason) : new Error('MQTT inbound delivery failed', { cause: reason }),
+        undefined,
+        origin,
       ).catch(() => {});
   }
 
@@ -1684,13 +1703,13 @@ class PortableClient<Bytes extends Uint8Array> {
     });
   }
 
-  async abort(error: Readonly<Error>, disconnectReason?: number): Promise<void> {
+  async abort(error: Readonly<Error>, disconnectReason?: number, origin?: 'handler'): Promise<void> {
     this.forcedClose ??= Promise.resolve().then(async () => {
       if (disconnectReason !== undefined) await this.reportProtocolError(disconnectReason);
       await this.transport.close(true);
     });
     try {
-      this.fail(error);
+      this.fail(error, origin);
     } finally {
       await this.forcedClose;
     }
@@ -1818,7 +1837,7 @@ class PortableClient<Bytes extends Uint8Array> {
     void this.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT operation timed out')).catch(ignore);
   }
 
-  private fail(error: Readonly<Error>, kind: 'error' | 'disconnect' = 'error'): void {
+  private fail(error: Readonly<Error>, kind: 'error' | 'disconnect' | 'handler' = 'error'): void {
     if (this.failure) return;
     this.failure = error;
     this.authentication?.retire(error);
@@ -1847,7 +1866,9 @@ class PortableClient<Bytes extends Uint8Array> {
       const observer = this.onSessionEnd;
       if (observer !== undefined) {
         queueMicrotask(() => {
-          void notifyObserver(observer, kind === 'disconnect' ? { kind } : sessionError(error, uncertain));
+          const event: SessionEnd = kind === 'disconnect' ? { kind } : sessionError(error, uncertain);
+          if (kind === 'handler') handlerFailures.add(event);
+          void notifyObserver(observer, event);
         });
       }
     }

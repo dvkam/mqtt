@@ -133,6 +133,8 @@ When the handler throws or rejects, the session ends as with [any handler](#fail
 
 ## Failure and close
 
+A [reconnecting client](reconnect.md#retries) retries when a handler throws or rejects, whatever the error. A failed QoS 1 or QoS 2 message can arrive again on resume. If one bad message will always fail, record it for inspection before you let the handler fulfill. Otherwise each delivery can end another connection.
+
 A handler rejection, inbound deadline, or failed PUBACK write retires the connection and preserves its first failure. An excess publication triggers a bounded attempt to send DISCONNECT with reason 0x93 before forcing transport closure. The public error keeps code 0x93 if that report cannot be written. Calling `disconnect()` stops new deliveries. A handler that fulfills during the drain can still get PUBACK if its turn comes before DISCONNECT. Nothing follows DISCONNECT (MQTT-3.14.4-1). The client does not wait for a running handler, which may itself await `disconnect()`.
 
 ### Known limit

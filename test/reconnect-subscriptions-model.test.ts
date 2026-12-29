@@ -119,10 +119,7 @@ interface Connection {
   connected: boolean;
   /** The Session Present flag the broker chose. Undefined when it processed no CONNECT. */
   sessionPresent: boolean | undefined;
-  /**
-   * Whether the client has to stop on this connection: its CONNACK continues a session that the state does not hold, or
-   * its handler throws an `ERR_MQTT_SESSION_MISSING` error.
-   */
+  /** Whether CONNACK continues a session that the state does not hold. */
   stops: boolean;
   subscribeWrites: number;
 }
@@ -220,7 +217,6 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
                 else holds = true;
               }
               if (kind === 'handlerEarly' || kind === 'handlerMissingEarly') publish();
-              if (kind === 'handlerMissingEarly') connection.stops = true;
             } else if (packet.cmd === 'subscribe') {
               const index = connection.subscribeWrites;
               connection.subscribeWrites += 1;
@@ -237,7 +233,6 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
                 granted: [topic === refusedByBroker ? 0x87 : (packet.qos ?? 0)],
               });
               if (here && (kind === 'handlerLate' || kind === 'handlerMissingLate')) publish();
-              if (here && kind === 'handlerMissingLate') connection.stops = true;
             } else if (packet.cmd === 'publish' && packet.messageId !== undefined) {
               reply({ cmd: 'puback', messageId: packet.messageId, reasonCode: kind === 'birthRefused' ? 0x97 : 0 });
             }
@@ -268,8 +263,7 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
       found.push(`connection ${String(connections.length)}: ${what}`);
     };
     const outcomes = event.subscriptions;
-    if (connection.stops && connection.plan.kind !== 'handlerMissingLate')
-      say('a connected event for a session that the state does not hold');
+    if (connection.stops) say('a connected event for a session that the state does not hold');
     if (event.resumed !== connection.sessionPresent) say('resumed differs from the Session Present flag of the broker');
     if (outcomes.length !== 0 && outcomes.length !== intents.length) say('an outcome list that covers only some intents');
     if (knows && event.resumed && connection.subscribeWrites > 0)
@@ -544,7 +538,7 @@ test.each(modes)(
 );
 
 test.each(modes)(
-  'an ERR_MQTT_SESSION_MISSING error from a handler stops the client at every place in three connections, with %s',
+  'an ERR_MQTT_SESSION_MISSING error from a handler retries at every place in three connections, with %s',
   async (mode) => {
     // The client must not take that error for the answer to its own CONNECT. It would start a new session and discard
     // the one it holds.

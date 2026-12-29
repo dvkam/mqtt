@@ -1,6 +1,10 @@
 import type { AcknowledgedMessage } from './portable.js';
 import type { Operations } from './operations.js';
 import { MqttError } from './mqttError.js';
+import type { SessionEnd } from './session.js';
+
+// A handler can throw the same frozen Error that elsewhere stops another client. Only this session end belongs to it.
+export const handlerFailures = new WeakSet<SessionEnd>();
 
 const brand = Symbol();
 

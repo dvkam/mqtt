@@ -18,6 +18,8 @@ A retry helps when other publications filled the limit. A single publication tha
 
 `error.fatal` says whether the session ended. When it is `true`, later calls reject with the same error, except that each call after `disconnect()` gets a new `ERR_MQTT_CLOSING` error. Create a new client factory to connect again. If a message handler rethrows a non-fatal rejection, the session ends with a fatal copy. The copy keeps the code and sets `cause` to the original. A connection or publish abort passes an Error from the signal through unchanged, so an `MqttError` reason keeps the `fatal` value its creator gave it.
 
+A [reconnecting client](reconnect.md#retries) retries when a message handler ends the session, even for a `RangeError` or `ERR_MQTT_CAPACITY`. The `retrying` event and `onSessionEnd` report the same error. The first failure wins. For example, if the broker sent an invalid packet and the handler rethrows the resulting `ERR_MQTT_PROTOCOL`, the client stops for that protocol error.
+
 After a [reconnecting client](reconnect.md) stops, its `session()` rejects with `ERR_MQTT_CLOSING` after a disconnect. Otherwise it rejects with the error of the `stopped` event. That error is the session error that stopped the client, the abort reason, or one of the `ERR_MQTT_ABORTED` and `ERR_MQTT_TRANSPORT` errors in the table.
 
 Pass the code as the second argument of `isMqttError` to narrow `error.code`. If you omit the argument or its type includes `undefined`, TypeScript keeps the full `MqttErrorCode` union. An `undefined` argument accepts every `MqttError`.
@@ -25,6 +27,8 @@ Pass the code as the second argument of `isMqttError` to narrow `error.code`. If
 A later release can add a code. Check for the codes you handle, as `isMqttError(error, 'ERR_MQTT_CAPACITY')` does, and treat any other code as unhandled. A `switch` on `error.code` needs a `default` branch.
 
 MQTT reason codes are in `error.reasonCode`, not `error.code`. `ProtocolInputError` extends `MqttError`. Before, its numeric `code` held the reason code. Read `reasonCode` instead. `PacketDecoder` from `durable-mqtt/codec` reports `ProtocolInputError` too. `durable-mqtt/codec` does not export the class, so import it from `durable-mqtt/portable` to narrow the error. When the broker sent them, the error also carries `reasonString` and `userProperties`. That holds for a broker DISCONNECT and for a refused CONNACK, SUBACK, UNSUBACK, PUBACK or PUBREC.
+
+A refused login includes the numeric reason in the message, for example `MQTT connection refused with reason code 135` for Not authorized (0x87). Use `reasonCode` in your code. The broker's own text stays in `reasonString`.
 
 A broker DISCONNECT and a refused CONNACK can name one or more other servers. The error has that text unchanged in `serverReference`, with a space between two references, usually with reason 0x9C (Use another server) or 0x9D (Server moved). The client never connects to it, and a [reconnecting client](reconnect.md) stops for both reasons. The value is broker input. Compare it with the servers you trust before you connect to it, because your credentials go to the server you choose.
 

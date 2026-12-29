@@ -383,7 +383,7 @@ test('preserves the CONNACK refusal ahead of a malformed acknowledgment', async 
   try {
     const opening = createBrowserClient({ url: broker.url, clientId: 'refusal-order' }).connect();
     await expect(opening).rejects.toMatchObject({
-      message: 'MQTT acknowledgment refused',
+      message: 'MQTT connection refused with reason code 135',
       code: 'ERR_MQTT_REFUSED',
       reasonCode: 0x87,
     });
@@ -425,7 +425,7 @@ test.each([
     order: 'after a refused CONNACK',
     replies: [[0x20, 3, 0, 0x87, 0, ...brokerPingreq]],
     code: 0x87,
-    message: 'MQTT acknowledgment refused',
+    message: 'MQTT connection refused with reason code 135',
     notice: false,
   },
 ])(
@@ -444,7 +444,7 @@ test.each([
     const broker = await peer(0, false, undefined, undefined, replies);
     try {
       const opening = createBrowserClient({ url: broker.url, clientId: 'direction-order' }).connect();
-      const refused = message === 'MQTT acknowledgment refused';
+      const refused = message === 'MQTT connection refused with reason code 135';
       await expect(opening).rejects.toMatchObject(
         refused
           ? { code: 'ERR_MQTT_REFUSED', reasonCode: code, message }
@@ -466,7 +466,7 @@ test('preserves a CONNACK refusal ahead of a generic decoder failure', async () 
     await expect(opening).rejects.toMatchObject({
       code: 'ERR_MQTT_REFUSED',
       reasonCode: 0x87,
-      message: 'MQTT acknowledgment refused',
+      message: 'MQTT connection refused with reason code 135',
     });
     await expect.poll(() => broker.closed).toBe(true);
     expect(broker.packets).toHaveLength(1);
