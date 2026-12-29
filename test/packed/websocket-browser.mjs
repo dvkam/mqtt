@@ -21,7 +21,6 @@ export async function exchange(url) {
       const options = { once: true, signal: listeners.signal };
       socket.addEventListener(
         'message',
-        // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `event` is typed `MessageEvent<any>`, and `Readonly<MessageEvent<any>>` still fails the rule, so the accepted type would be a hand-written list of the members used here, which has to change with every new use of `event`. The deep read-only type in `src/util/bytes.ts` is not part of the published package, which is all this file imports. `MessageEvent` is declared in `the DOM library`.
         (event) => {
           resolve(Array.from(new Uint8Array(checkedArrayBuffer(event.data))));
         },

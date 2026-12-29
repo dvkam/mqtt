@@ -29,7 +29,6 @@ function broker(
   let buffered = 0;
   const transport: ByteTransport = {
     name: 'alias peer',
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The fixture is a ByteTransport, and calls inbound.end to end a connection before testing its replacement. A read-only parameter would be false.
     async open(inbound: ByteInbound) {
       const index = connections.length;
       const captured: (typeof connections)[number] = {

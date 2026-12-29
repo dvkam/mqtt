@@ -278,7 +278,6 @@ async function probeStalledQosOne(url: string) {
     url,
     clientId: 'stream-stalled-qos-one',
     onSessionEnd: bindQueueEnd(queue),
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The queue takes ownership of `packet`, whose payload is a writable byte view. A read-only parameter type would be false.
     async onMessage(packet) {
       if (packet.qos === 0) {
         queue.push(packet);

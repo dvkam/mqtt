@@ -107,7 +107,6 @@ async function broker(connack: readonly number[]) {
   await once(server, 'listening');
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('Expected TCP address');
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler calls `send` on `socket`, which is how this scripted peer answers, stalls or cuts off the client under test. The rule accepts only a read-only type, and that would be false for this parameter.
   server.on('connection', (socket) => {
     const decoder = parser({ protocolVersion: 5 });
     socket.on('message', (bytes: ReadonlyDeep<RawData>) => {
@@ -120,7 +119,6 @@ async function broker(connack: readonly number[]) {
   });
   return {
     url: 'ws://127.0.0.1:' + address.port,
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `packet` is handed to `generate` of mqtt-packet, which declares the writable `Packet`. `ReadonlyDeep<Packet>` is not assignable to it (TS2345), so the fixture would have to copy the packet first.
     send(packet: Packet) {
       for (const socket of server.clients) socket.send(generate(packet, { protocolVersion: 5 }));
     },

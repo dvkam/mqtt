@@ -12,7 +12,6 @@ async function peer(earlyPublish = false, subscriptionReply?: readonly number[])
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('Expected a TCP address');
   const packets: ReadonlyDeep<Packet>[] = [];
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler calls `send` and `terminate` on `socket`, which is how this scripted peer answers, stalls or cuts off the client under test. The rule accepts only a read-only type, and that would be false for this parameter.
   server.on('connection', (socket) => {
     const codec = { protocolVersion: 5 };
     const decoder = parser(codec);

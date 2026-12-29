@@ -73,6 +73,5 @@ export interface ByteTransport {
    * Open one connection. Settle only once the connection is usable, or once it is released. When the open rejects, the
    * core reports the first failure the transport delivered to `inbound`, and otherwise the rejection.
    */
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `OpenReceivesInbound` and `OpenReceivesContext` in test/types/byte-transport.ts pin these parameters to `ByteInbound` and `OpenContext`, so that a transport author reads the public names in the signature. An opener may still declare `Readonly<ByteInbound>` for its own parameter, as the adapters in src/tcpClient.ts do.
   open(inbound: ByteInbound, context: OpenContext): Promise<ByteWriter>;
 }

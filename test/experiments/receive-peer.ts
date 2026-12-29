@@ -12,7 +12,6 @@ export async function startReceivePeer() {
   await once(server, 'listening');
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('Expected TCP address');
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler calls `send` and `pause` on `socket`, which is how this scripted peer answers, stalls or cuts off the client under test. The rule accepts only a read-only type, and that would be false for this parameter.
   server.on('connection', (socket, request: ReadonlyDeep<IncomingMessage>) => {
     const mode = new URL(request.url ?? '/', 'http://localhost').searchParams.get('mode');
     const decoder = parser({ protocolVersion: 5 });

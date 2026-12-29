@@ -126,7 +126,6 @@ async function broker() {
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('Expected a TCP address');
   const messages: string[][] = [];
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler calls `send` on `socket`, which is how this scripted peer answers CONNECT. `Readonly<WebSocket>` fails the rule, and a hand-written type would repeat the members of the `ws` class.
   server.on('connection', (socket) => {
     const decoder = parser({ protocolVersion: 5 });
     let packets: string[] = [];

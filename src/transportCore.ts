@@ -254,7 +254,6 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   const release = () => {
     signal?.removeEventListener('abort', abort);
   };
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `forceClose` calls `close(true)` on `opened`, which releases the transport's connection. The rule accepts only a read-only type, and that would be false for this parameter.
   const forceClose = async (opened: ByteWriter): Promise<void> => {
     if (forcedClose) return forcedClose;
     let start = () => {};

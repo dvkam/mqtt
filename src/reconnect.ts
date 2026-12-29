@@ -380,7 +380,6 @@ type AttemptOptions<Options> = {
  * invalid, or when `resume` is set and `options` has no `sessionExpiryInterval` from 1 to 4,294,967,295.
  */
 export function createReconnectingClient<Options extends Reconnectable & InlineOptions, Bytes extends Uint8Array = Uint8Array>(
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The factory owns a fresh copy on every attempt. Read-only options would force a factory that sets `clientId` to copy the options again. See `AttemptClientIdIsWritable` in `test/types/mutable-contracts.ts`.
   create: (options: AttemptOptions<Options>) => ClientFactory<Bytes>,
   options: Options,
   reconnect: Readonly<ReconnectOptions<Bytes>> = {},

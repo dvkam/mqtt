@@ -28,7 +28,6 @@ export function streamTransport(url: string): ByteTransport {
   return {
     name: 'WebSocketStream',
     supportsSharedSubscriptions: false,
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The rule accepts only a deep read-only type for the AbortSignal, and the package does not export one.
     async open(inbound: Readonly<ByteInbound>, { signal, timeoutMs, maxPacketBytes = 1_048_576 }: Readonly<OpenContext>) {
       const timeout = AbortSignal.timeout(timeoutMs);
       const socket = new WebSocketStream(url, { protocols: ['mqtt'], signal: AbortSignal.any([signal, timeout]) });

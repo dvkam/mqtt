@@ -138,7 +138,6 @@ else {
   assert.ok(typeof settings === 'object' && settings !== null && 'roundTripMs' in settings && 'brokerPort' in settings);
   const delayMs = Number(settings.roundTripMs) / 2;
   const target = Number(settings.brokerPort);
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `forward` writes to `client` and ends it, so the read-only type that the rule accepts would be false.
   const server = createServer({ noDelay: true }, (client) => {
     const broker = connect({ host: '127.0.0.1', port: target, noDelay: true });
     forward(client, broker, delayMs);

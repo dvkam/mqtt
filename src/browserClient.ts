@@ -87,7 +87,6 @@ export function createBrowserClient(options: BrowserClientOptions): ClientFactor
     {
       name: 'WebSocket',
       supportsSharedSubscriptions: false,
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The opener hands `inbound` to `openBrowserSocket`, which calls `end` and `fail` on it to end the session's input. The rule accepts only a read-only type, and that would be false for this parameter.
       async open(inbound: ByteInbound, context: ReadonlyDeep<OpenContext>) {
         return openBrowserSocket(options, inbound, context);
       },
@@ -100,7 +99,6 @@ export function createBrowserClient(options: BrowserClientOptions): ClientFactor
 /** Open a native WebSocket with the `mqtt` subprotocol and adapt it to the byte transport contract. */
 async function openBrowserSocket(
   options: ReadonlyDeep<BrowserClientOptions>,
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This function calls `end` and `fail` on `inbound`, which end the session's input. The rule accepts only a read-only type, and that would be false for this parameter.
   inbound: ByteInbound,
   context: ReadonlyDeep<OpenContext>,
 ): Promise<ByteWriter> {

@@ -24,11 +24,9 @@ type Same<Left, Right> =
 
 declare function openMyTunnel(): Promise<Duplex>;
 
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This code calls `destroy`, `end` and `write` on `stream`, which is how it answers or ends the connection it scripts. The rule accepts only a read-only type, and that would be false for this parameter.
 function useDuplex(stream: Duplex): ByteTransport {
   return {
     name: 'Duplex',
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This fixture calls `end` and `fail` on `inbound`, which ends the session's input, as the transport it scripts would. The rule accepts only a read-only type, and that would be false for this parameter.
     async open(inbound: ByteInbound, { timeoutMs }: Readonly<Pick<OpenContext, 'timeoutMs'>>) {
       stream.on('data', inbound.bytes).on('end', inbound.end).on('error', inbound.fail);
       const closed = new Promise<void>((resolve) => {

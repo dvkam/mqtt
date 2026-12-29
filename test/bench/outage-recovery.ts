@@ -91,7 +91,6 @@ async function sleep(milliseconds: number): Promise<void> {
 class Link {
   private works = true;
   private readonly pairs = new Set<readonly [Socket, Socket]>();
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The link pauses and ends `client`, so the read-only type that the rule accepts would be false.
   private readonly server = createServer({ noDelay: true }, (client) => {
     if (!this.works && outage === 'cut') {
       client.destroy();

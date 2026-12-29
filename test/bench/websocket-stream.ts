@@ -52,7 +52,6 @@ const scripts = new WebSocketServer({
   },
 });
 await once(scripts, 'listening');
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The script sends on `socket` and closes it, so the read-only type that the rule accepts would be false.
 scripts.on('connection', (socket, { url }: Readonly<{ url?: string }>) => {
   if (url === '/flood') {
     const flood = floods.push(0) - 1;
@@ -87,7 +86,6 @@ const address = scripts.address();
 assert.ok(typeof address === 'object' && address !== null);
 const server = `ws://127.0.0.1:${String(address.port)}`;
 
-// oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The listener writes `response`, so the read-only type that the rule accepts would be false.
 const pages = createServer(({ url }: Readonly<{ url?: string }>, response) => {
   // An isolated page gets timers with a finer resolution.
   response.setHeader('Cross-Origin-Opener-Policy', 'same-origin');

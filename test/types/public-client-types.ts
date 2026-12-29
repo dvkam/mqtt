@@ -62,7 +62,6 @@ export type SessionIsNamed = RequireTrue<Awaited<ReturnType<ClientFactory['conne
 const tcpOptions: TcpClientOptions = {
   host: '127.0.0.1',
   clientId: 'named-tcp-types',
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler assigns the payload to a `Buffer` constant and the QoS to `0 | 1 | 2` to pin the types the TCP client delivers. A parameter type written here would replace the delivered type, and the assignments would check nothing.
   onMessage(message) {
     const payload: Buffer = message.payload;
     const qualityOfService: 0 | 1 | 2 = message.qos;
@@ -73,7 +72,6 @@ const websocketOptions: WebSocketClientOptions = {
   url: 'wss://localhost/mqtt',
   clientId: 'named-ws-types',
   tls: { ca: Buffer.from('CA') },
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler fills the delivered payload on purpose, to check that the published types keep the consumer's bytes writable. A read-only parameter type would be false and would remove that check.
   onMessage(message) {
     message.payload.subarray(0, 1).fill(0);
   },
@@ -149,7 +147,6 @@ export async function subscribeWithHandler(): Promise<void> {
   const session = await createTcpClient(tcpOptions).connect();
   await session.subscribe('sensor/+', {
     qos: 1,
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler writes the message and assigns its payload to a `Buffer` constant to pin the types the TCP client delivers. A parameter type written here would replace the delivered type, and the assignments would check nothing.
     onMessage(message) {
       const payload: Buffer = message.payload;
       payload.fill(0);
@@ -177,7 +174,6 @@ export const reconnectingWithHandler = createReconnectingClient(
     subscriptions: [
       {
         topic: 'sensor/+',
-        // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler fills the delivered payload on purpose, to check that the published types give a Node consumer writable `Buffer` bytes. A read-only parameter type would be false and would remove that check.
         onMessage(message) {
           const payload: Buffer = message.payload;
           payload.fill(0);

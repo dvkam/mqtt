@@ -39,7 +39,9 @@ test('enables every type-aware rule supplied by the pinned linter', () => {
     if (typeof entry !== 'object' || entry === null || !('type_aware' in entry) || entry.type_aware !== true) continue;
     if (!('scope' in entry) || typeof entry.scope !== 'string' || !('value' in entry) || typeof entry.value !== 'string')
       throw new Error('Invalid Oxlint rule metadata');
-    expect(rules[entry.scope + '/' + entry.value]).toBe('error');
+    const setting = rules[entry.scope + '/' + entry.value];
+    // A rule with options is a list that starts with its severity.
+    expect(Array.isArray(setting) ? setting[0] : setting).toBe('error');
     typeAwareCount++;
   }
   expect(typeAwareCount).toBeGreaterThan(0);

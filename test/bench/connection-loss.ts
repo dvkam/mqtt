@@ -25,7 +25,6 @@ class BreakingLink {
   cuts = 0;
   private breaks = true;
   private readonly pairs = new Set<readonly [Socket, Socket]>();
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The link writes to and ends `client`, so the read-only type that the rule accepts would be false.
   private readonly server = createServer({ noDelay: true }, (client) => {
     const broker = connect({ host: '127.0.0.1', port: brokerPort, noDelay: true });
     const pair = [client, broker] as const;
@@ -62,14 +61,12 @@ class BreakingLink {
     this.server.close();
   }
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The link destroys `socket`, so the read-only type that the rule accepts would be false.
   private cut(socket: Socket): void {
     this.cuts++;
     socket.destroy();
   }
 
   /** Every second direction ends after a random number of bytes, which can split a packet. */
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The link pauses `from` and writes to `to`, so the read-only types that the rule accepts would be false.
   private forward(from: Socket, to: Socket): void {
     let left = next() < 0.5 ? Infinity : 200 + Math.floor(next() * 60_000);
     from.on('data', (chunk: Readonly<Buffer<Readonly<ArrayBufferLike>>>) => {

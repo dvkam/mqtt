@@ -270,7 +270,6 @@ describe('a message for several handlers', () => {
 
   test('no handler sees what another one wrote', async () => {
     const seen: unknown[] = [];
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler writes `received` on purpose, to check that no other handler sees the change. A read-only parameter type would be false and would remove that check.
     const change: MessageHandler = (received) => {
       seen.push([received.topic, [...received.payload], [...(received.correlationData ?? [])]]);
       received.topic = 'changed';

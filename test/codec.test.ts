@@ -119,7 +119,6 @@ test('matches pinned mqtt-packet for the MQTT 5 preview operations', () => {
   for (const [packet, bytes] of vectors) {
     const decoded: Packet[] = [];
     const decoder = parser({ protocolVersion: 5 });
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The test hands the decoded packet back to `generate` of mqtt-packet, which declares the writable `Packet`. `ReadonlyDeep<Packet>` is not assignable to it (TS2345), so the test would have to copy the packet first.
     decoder.on('packet', (value) => {
       decoded.push(value);
     });

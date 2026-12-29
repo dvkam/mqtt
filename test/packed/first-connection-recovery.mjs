@@ -91,10 +91,8 @@ try {
   await once(broker, 'listening');
   const address = broker.address();
   assert.ok(address !== null && typeof address !== 'string');
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler calls `send` on `socket`, which is how this scripted broker answers the client under test. The rule accepts only a read-only type, and that would be false for this parameter.
   broker.on('connection', (socket) => {
     const decoder = new PacketDecoder();
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `bytes` is typed `RawData`, and `Readonly<import('ws').RawData>` still fails the rule, so the accepted type would be a hand-written list of the members used here, which has to change with every new use of `bytes`. The deep read-only type in `src/util/bytes.ts` is not part of the published package, which is all this file imports. `RawData` is declared in `ws`.
     socket.on('message', (bytes) => {
       assert.ok(Buffer.isBuffer(bytes));
       for (const packet of decoder.push(bytes)) {

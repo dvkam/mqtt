@@ -162,7 +162,6 @@ test('a handler that changes messageId does not change the PUBREC', async () => 
   const { session, connection } = await receiver(
     {},
     {
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This function writes to `message` (Cannot assign to 'messageId' because it is a read-only property), and the rule accepts no parameter that is written, so the code would have to copy the value first. `QosTwoMessage` is declared in `src/session.ts`.
       onMessage(message) {
         if (message.qos === 2) message.messageId = 99;
       },

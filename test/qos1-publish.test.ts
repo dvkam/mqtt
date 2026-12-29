@@ -639,7 +639,6 @@ test.each([
 );
 
 test('snapshots broker limits before the transport can mutate the CONNACK object', async () => {
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This function writes to `reply` (Cannot assign to 'receiveMaximum' because it is a read-only property), and the rule accepts no parameter that is written, so the code would have to copy the value first.
   const broker = await peer({ receiveMaximum: 1, maximumQoS: 1 }, undefined, (reply) => {
     reply.receiveMaximum = 2;
     reply.maximumQoS = 0;

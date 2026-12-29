@@ -38,7 +38,6 @@ async function tcpBroker(certificate: Certificate, address: string) {
   const arrivals: Arrival[] = [];
   const { identity, ca } = certificates[certificate];
   const server = tls.createServer(identity);
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler calls `write` on `socket`, which is how this scripted peer answers the client under test. The rule accepts only a read-only type, and that would be false for this parameter.
   server.on('secureConnection', (socket) => {
     arrivals.push(describeArrival(socket));
     socket.on('error', () => {});
@@ -67,7 +66,6 @@ async function webSocketBroker(certificate: Certificate, address: string) {
   server.on('secureConnection', (socket: Readonly<Pick<tls.TLSSocket, 'remoteAddress'>>) => {
     arrivals.push(describeArrival(socket));
   });
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler calls `send` on `socket`, which is how this scripted peer answers the client under test. The rule accepts only a read-only type, and that would be false for this parameter.
   new WebSocketServer({ server }).on('connection', (socket) => {
     socket.once('message', () => {
       socket.send(connack);

@@ -341,7 +341,6 @@ test('delivers the accepted prefix and fences input when the pending CONNECT wri
   const factory = createTransportClient(
     {
       name: 'opening write peer',
-      // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The fixture keeps `input` and delivers the broker's bytes to the session through it later, so it does not only read it. The rule accepts only a read-only type, and that would be false for this parameter.
       async open(input) {
         inbound = input;
         return Promise.resolve({

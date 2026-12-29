@@ -108,7 +108,6 @@ export async function checkTcpDeclarations(signal: Readonly<AbortSignal>) {
     maxPendingSubscriptions: 4,
     maxPendingSubscriptionBytes: 4096,
     signal,
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This consumer writes into the delivered payload on purpose, to check that the published types keep the consumer's `Buffer` writable. A read-only parameter type would be false and would remove that check.
     onMessage(packet) {
       const payload: Buffer = packet.payload;
       payload[0] = packet.qos;
@@ -136,7 +135,6 @@ export async function checkWebSocketDeclarations(signal: Readonly<AbortSignal>) 
     maxWebSocketMessageBytes: 4096,
     maxPacketBytes: 4096,
     signal,
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. This consumer writes into the delivered payload on purpose, to check that the published types keep the consumer's `Buffer` writable. A read-only parameter type would be false and would remove that check.
     onMessage(packet) {
       const payload: Buffer = packet.payload;
       payload[0] = packet.qos;
@@ -156,7 +154,6 @@ export async function checkBrowserClientDeclarations(signal: Readonly<AbortSigna
     maxPendingSubscriptionBytes: 4096,
     maxWebSocketMessageBytes: 4096,
     signal,
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The handler assigns the payload to a `Uint8Array` constant to pin the type the browser client delivers. A parameter type written here would replace the delivered type, and the assignment would check nothing.
     onMessage(message) {
       const bytes: Uint8Array = message.payload;
       bytes.byteLength.toFixed();
