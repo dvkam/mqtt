@@ -2,10 +2,11 @@ import { joinedBytes } from './nativeWriteBudget.js';
 import type { ReadonlyBytes } from './util/bytes.js';
 
 /**
- * MQTT 5 allows several packets in one WebSocket message [MQTT-6.0.0-2]. A chunk is one packet or a group of
- * acknowledgments. The first chunk leaves at once unless the previous turn wrote several chunks. In that case
- * we expect another burst and join the first chunk too. A chunk limit lets the broker start work before a long
- * burst ends. The last partial write leaves at the end of the turn.
+ * Joins the chunks of a synchronous burst because a socket write costs far more than a small packet. MQTT 5 allows
+ * several packets in one WebSocket message [MQTT-6.0.0-2]. A chunk is one packet or a group of acknowledgments.
+ * The first chunk leaves at once unless the previous turn wrote several chunks. In that case we expect another burst
+ * and join the first chunk too. A chunk limit lets the broker start work before a long burst ends. The last partial
+ * write leaves at the end of the turn.
  *
  * A socket from a custom agent can run application code inside `send`, and that code can publish. Every function
  * therefore updates the state before it sends, so such a packet follows the ones written before it.
