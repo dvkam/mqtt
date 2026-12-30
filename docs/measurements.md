@@ -698,7 +698,7 @@ We then compared [commit df41ef1](https://github.com/dvkam/mqtt/tree/df41ef10085
 
 The parentheses count the rounds in which the wrapper was faster. The columns for one kind of core use only the rounds in which both runs had that kind. The widest control ranges come from rounds in which the two copies ran on different kinds. For echoes of 8,192 bytes the small and big cores disagree, so we claim no gain there.
 
-An earlier version sent the whole burst in one group. In a trace of QoS 1 bursts on the big cores the broker then had nothing to do until all 32 messages were encoded, and a burst took 12.1 ms in two runs against 8.4 ms without the wrapper in four. With a group after every eight messages it took 6.1 ms in five runs.
+An earlier version sent the whole burst in one group. In a trace of QoS 1 bursts on the big cores the broker then had nothing to do until all 32 messages were encoded, and a burst took 12.1 ms in two runs against 8.4 ms without the wrapper in four. In the earlier prototype that sent every eight messages, the median was 6.1 ms over five runs.
 
 ### Forwarded and async promises
 

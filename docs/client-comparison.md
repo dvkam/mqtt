@@ -176,9 +176,9 @@ Pairing starts at the same QoS in the same round gives these changes in time to 
 
 ## In React Native
 
-On an Android phone, durable-mqtt handled more messages per second than MQTT.js in all 12 rounds of every test except one round at QoS 2. The smallest lead was 3.2%, when both sent QoS 0 bursts on a timer over the same native socket. The other median leads ranged from 61% to more than tenfold.
+On an Android phone, durable-mqtt handled more messages per second than MQTT.js in all 12 rounds of every test except one round at QoS 2. The smallest median lead was 3.2%, when both sent QoS 0 bursts on a timer over the same native socket. The other median leads ranged from 61% to more than tenfold.
 
-We compared whole integrations, each with its client, transport and settings. durable-mqtt used [the transport from our guide](recipes/react-native.md#add-the-transport) over `react-native-nitro-websockets` 1.5.0. MQTT.js 5.18.1 ran once over the WebSocket that React Native brings, as an application gets it without extra work, and once over the same Nitro socket. durable-mqtt [cannot use the built-in WebSocket](support.md#react-native).
+We compared whole integrations, each with its client, transport and settings. durable-mqtt used [the transport from our guide](recipes/react-native.md#add-the-transport) over `react-native-nitro-websockets` 1.5.0. We tested MQTT.js 5.18.1 with React Native's built-in WebSocket and with the same Nitro module. durable-mqtt [cannot use the built-in WebSocket](support.md#react-native).
 
 ### Messages per second in React Native
 
@@ -216,7 +216,7 @@ After each burst of 32, the paced test waits for a zero-delay timer. React Nativ
 
 ### Delay, start and memory
 
-Every cell is a median over the 12 rounds.
+Every cell is a median over the 12 rounds. For each startup time we first took the median of the seven tests in each round.
 
 | Measurement | durable-mqtt | MQTT.js, built-in WebSocket | MQTT.js, Nitro |
 | --- | ---: | ---: | ---: |
@@ -233,7 +233,7 @@ durable-mqtt had the better value in all 12 rounds of each row, with one excepti
 
 The two rows about loading start inside a running application and do not include the start of the application itself. Process memory is one reading of the proportional set size at the end of a run.
 
-We compare CPU time only for rounds in which both clients ran on the small cores, because the counter of this phone is wrong on the big ones. For QoS 1 echoes the process then used 74.5% less CPU time per message than MQTT.js on the built-in WebSocket in seven rounds, and 58.2% less than on Nitro in eight.
+We compare CPU time only for rounds in which both clients ran on the small cores, because the counter of this phone is wrong on the big ones. For QoS 1 echoes, the median reduction in process CPU time per message was 74.5% against MQTT.js on the built-in WebSocket (seven pairs) and 58.2% against MQTT.js on Nitro (eight pairs).
 
 ### How the React Native test works
 
