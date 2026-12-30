@@ -577,9 +577,22 @@ A fresh comparison on the same phone with its local broker ran all three ways of
 
 At QoS 0 the earlier build and its copy often ran below 3,000 echoes per second. Sending the first group early lost the first four pairs and won the last four. The mean over the eight rounds was 2,898 for the earlier build, 2,976 for its copy, 4,053 for the first group and 4,593 for every group.
 
-The split at 4,000 echoes per second was chosen after seeing the results. All four builds fell below it in the second round. In the other seven rounds, both ways of sending a group early exceeded 4,000 every time. The earlier build and its copy did so in five of 14 runs. In those five comparisons, sending only the first group early was 13.2% slower in the paired median and sending every group early was 12.5% faster. A pause before the first echo might let the phone move the page to a slower core. The core samples do not show where the page ran.
+The split at 4,000 echoes per second was chosen after seeing the results. All four builds fell below it in the second round. In the other seven rounds, both ways of sending a group early exceeded 4,000 every time. The earlier build and its copy did so in five of 14 runs. In those five comparisons, sending only the first group early was 13.2% slower in the paired median and sending every group early was 12.5% faster. A pause before the first echo might let the phone move the page to a slower core. This series recorded which cores were online, so it cannot tell us which core ran the page.
 
 At QoS 1, sending the first group early won all seven pairs where the faster cores were in the same state. At QoS 0 with bursts of 256, the paired median rate changed by +1.6% for the first group alone, -0.2% for every group and +0.1% for the identical copy in eight more rounds.
+
+Eight more rounds on the phone compared sending only the first group early with a growing limit. The growing limit doubled the group size from 8 to 16 to 32 chunks and so on, up to 16 KiB. Before measuring, we required the growing limit to beat the first group alone in at least seven of eight QoS 0 echo rounds at 32 messages, stay within 5% of the earlier send rate at both burst sizes and keep up with the first group at QoS 1.
+
+| QoS | Comparison at 32 | Echoes/s | Reference echoes/s | Median change | Each round, % |
+| ---: | --- | ---: | ---: | ---: | --- |
+| 0 | First group against earlier build | 4,350 | 2,787 | +37.4% | +249.0, +36.7, +4.6, +105.7, +9.6, +34.7, +38.1, +67.9 |
+| 0 | Growing limit against first group | 4,817 | 4,350 | +8.6% | -10.6, +12.4, +2.6, +18.6, -5.9, +17.7, +4.8, +12.7 |
+| 1 | First group against earlier build | 2,430 | 2,213 | +6.5% | +205.7, +18.1, +5.8, +7.3, +11.0, +4.5, +2.4, +5.3 |
+| 1 | Growing limit against first group | 2,404 | 2,430 | -0.5% | -68.5, -69.8, -6.6, -1.5, +0.5, +2.7, +1.2, +1.9 |
+
+Sending the first group early beat the earlier build in all eight rounds at each QoS. The growing limit won only six of the eight QoS 0 pairs against it, below the required seven. At QoS 0 the page’s main thread ran on a faster core in a median of 71% of samples for the earlier build and 93% for both alternatives, though the samples cannot explain the scheduler’s choice.
+
+Without a subscription at QoS 1, sending the first group early won all eight rounds at 32 messages. Median throughput rose from 2,115 to 5,076 messages per second. The paired changes were +69.9%, +20.8%, +151.8%, +36.9%, +153.1%, +175.9%, +118.3% and +160.5%. The paired median was +135.1%, but even the identical copy gained 39.1%. In the five comparisons against the earlier build or its copy where both runs exceeded 4,000 messages per second, the median gain was 26.5%. At 256 messages the paired median was +1.5%.
 
 On the i7-7500U, Chromium 161 ran six rounds of 2,048 echoes at each QoS against Mosquitto 2.0.22 on the same laptop. The differences between eight chunks and the earlier rule fell within the variation of an identical copy. With a limit of eight, always sending the first chunk at once changed the rate by -5.0%, +1.5% and -5.9% at QoS 0, 1 and 2. It took an extra write in repeated bursts of 32. The client keeps the [rule for the first chunk](#one-write-for-the-packets-of-one-turn).
 
