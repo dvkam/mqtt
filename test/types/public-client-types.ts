@@ -1,5 +1,5 @@
 import { createReconnectingClient, createSessionState, createTcpClient, type ReconnectEvent } from '../../dist/index.js';
-import { createWebSocketClient, type WebSocketClientOptions } from '../../dist/ws.js';
+import { createWebSocketClient, type WebSocketClientOptions, type WebSocketCompressionOptions } from '../../dist/ws.js';
 import type {
   MessageHandler,
   ClientFactory,
@@ -74,10 +74,31 @@ const websocketOptions: WebSocketClientOptions = {
   url: 'wss://localhost/mqtt',
   clientId: 'named-ws-types',
   tls: { ca: Buffer.from('CA') },
+  perMessageDeflate: true,
   onMessage(message) {
     message.payload.subarray(0, 1).fill(0);
   },
 };
+const websocketCompression: WebSocketCompressionOptions = {
+  threshold: 64,
+  clientNoContextTakeover: false,
+  serverNoContextTakeover: false,
+  clientMaxWindowBits: 12,
+  serverMaxWindowBits: 12,
+  concurrencyLimit: 10,
+};
+export const compressedWebsocketFactory: ClientFactory = createWebSocketClient({
+  url: 'wss://localhost/mqtt',
+  clientId: 'compressed-ws-types',
+  perMessageDeflate: websocketCompression,
+});
+export type WebSocketCompressionExposesNoZlibOptions = RequireFalse<
+  'zlibDeflateOptions' extends keyof WebSocketCompressionOptions ? true : false
+>;
+// @ts-expect-error perMessageDeflate accepts only boolean or WebSocketCompressionOptions.
+createWebSocketClient({ url: 'wss://localhost/mqtt', clientId: 'bad-deflate', perMessageDeflate: 'true' });
+// @ts-expect-error Raw zlib options are not part of WebSocketCompressionOptions.
+createWebSocketClient({ url: 'wss://localhost/mqtt', clientId: 'bad-zlib', perMessageDeflate: { zlibDeflateOptions: {} } });
 
 export type WebSocketTlsMatchesTcp = RequireTrue<Same<WebSocketClientOptions['tls'], TcpClientOptions['tls']>>;
 export type ExposesNoVerificationSetting = RequireFalse<
