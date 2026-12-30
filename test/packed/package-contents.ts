@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build, parseSync, Visitor } from 'vite';
@@ -35,7 +35,8 @@ assert.deepEqual(Object.keys(entries).sort(), Object.keys(modules).sort());
 // These need a file, a Node worker thread or the ws package, so a bundler for Cloudflare Workers or React Native has to
 // refuse them.
 const needsNode = new Set(['./ws', './outbox', './session-file']);
-const consumerRequire = createRequire(resolve(root, 'package.json'));
+const probe = resolve(root, 'module-identity.mjs');
+copyFileSync(new URL('./module-identity.mjs', import.meta.url), probe);
 for (const [path, name] of Object.entries(modules)) {
   const conditions: unknown = Reflect.get(entries, path);
   assert.ok(typeof conditions === 'object' && conditions !== null, path);
@@ -44,18 +45,19 @@ for (const [path, name] of Object.entries(modules)) {
     ...(needsNode.has(path) ? { workerd: null, 'react-native': null } : {}),
     ...(path === '.'
       ? {
-          workerd: { types: './dist/workerd.d.ts', import: './dist/workerd.js' },
+          workerd: { types: './dist/workerd.d.ts', default: './dist/workerd.js' },
           // Before `browser`, because Metro selects both conditions when it builds for the web.
           'react-native': { types: './dist/portableClient.d.ts', default: './dist/portableClient.js' },
           browser: './dist/browserRoot.js',
         }
       : {}),
     types: './dist/' + name + '.d.ts',
-    import: './dist/' + name + '.js',
+    default: './dist/' + name + '.js',
   };
   assert.deepEqual(Object.entries(conditions), Object.entries(expected), path);
   const specifier = 'durable-mqtt' + path.slice(1);
-  assert.throws(() => consumerRequire.resolve(specifier), { code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' }, specifier);
+  // A fresh process for each order keeps the module cache from hiding a failure on the first load.
+  for (const first of ['require', 'import']) execFileSync(process.execPath, [probe, specifier, first], { stdio: 'inherit' });
 }
 
 // Each source module ships its JavaScript and its declaration. A source map would name a file in src/ that
@@ -91,7 +93,9 @@ for (const file of files) {
   }).visit(parsed.program);
 }
 console.log(
-  'The packed client has all ' + String(Object.keys(modules).length) + ' ESM entries and contains only the expected files.',
+  'The packed client has all ' +
+    String(Object.keys(modules).length) +
+    ' ESM entries. Each loads once with import and require in either order.',
 );
 
 async function bundle(name: string, source: string, node = false) {

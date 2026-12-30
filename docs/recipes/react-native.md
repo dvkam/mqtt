@@ -10,7 +10,7 @@ The WebSocket of React Native cannot carry this client. It does not say how many
 npm install react-native-tcp-socket
 ```
 
-Build the application again afterwards, because [react-native-tcp-socket](https://github.com/Rapsssito/react-native-tcp-socket) contains native code. The client needs no polyfill for publishing and subscribing.
+Build the application again afterwards, because [react-native-tcp-socket](https://github.com/Rapsssito/react-native-tcp-socket) contains native code. Use version 6.4.5 or later. Older versions pass a text instead of an `Error` to the `error` event. The client needs no polyfill for publishing and subscribing.
 
 ## Add the transport
 
@@ -83,15 +83,20 @@ export function tcpTransport(host: string, port: number): ByteTransport {
           const written = new Promise<void>((resolve, reject) => {
             bufferedBytes += bytes.length;
             waiting.add(reject);
-            // The module copies the bytes before `write` returns, and calls back once the system took them.
-            socket.write(bytes, undefined, (error) => {
+            // The broker must not get a packet without the packets before it, so a failed write stops the later ones.
+            const settle = (error?: Error) => {
               bufferedBytes -= bytes.length;
-              // The broker must not get a packet without the packets before it, so a failed write stops the later ones.
               if (error) stop(error);
               waiting.delete(reject);
               resolve();
               wake();
-            });
+            };
+            try {
+              // The module copies the bytes before `write` returns, and calls back once the system took them.
+              socket.write(bytes, undefined, settle);
+            } catch (error) {
+              settle(error instanceof Error ? error : new Error('The socket refused a write', { cause: error }));
+            }
           });
           lastWrite = written.catch(() => {});
           return written;
@@ -118,6 +123,11 @@ export function tcpTransport(host: string, port: number): ByteTransport {
   };
 }
 ```
+
+The module has two traps on Android that this code avoids. Keep the lines when you change it.
+
+- `destroy()` ends the whole application with `No socket with id` if the native socket does not exist yet. This happened on our phone when we aborted a connection attempt at once.
+- All sockets share two threads for connecting and closing. An attempt that hangs keeps one of them, and a second one would block every later connection. `connectTimeout` ends it after 10 seconds, also when your `connectTimeoutMs` is longer.
 
 The connection has no encryption, so everyone on the network path can read the password and the messages. The module also has a `connectTLS` function. We have not tested it with this transport.
 
@@ -189,3 +199,14 @@ The session state of the client is in memory. If the system ends the application
 | `durable-mqtt/auth`, `durable-mqtt/delivery`, `durable-mqtt/codec` | Load. We tested nothing else there. |
 | `durable-mqtt/browser` | Loads, but `connect()` rejects. |
 | `durable-mqtt/ws`, `durable-mqtt/outbox`, `durable-mqtt/session-file` | Not available, because they need Node. Metro names the import when it builds. |
+
+## What we checked
+
+On 30 December 2026 we ran both examples in a release build on a OnePlus 2 with Android 11. It used React Native 0.89.1 with Hermes, react-native-tcp-socket 6.4.5 and Mosquitto 2.0.22 over Wi-Fi. Each outage below ran once, with a Keep Alive of 10 seconds.
+
+- **Sessions.** Messages with 0, 5 and 200,000 bytes went both ways at QoS 0, 1 and 2.
+- **Closing.** A host name that does not exist, a refused port and a host that does not answer reject the attempt. We aborted 20 attempts at once and more after 1 to 32 milliseconds. A normal close delivered all bytes that waited.
+OUTAGES
+[A test](../../test/react-native-transport.test.ts) in CI runs the transport against a stand-in for the module with the same behavior on Android.
+
+Nobody has tried iOS, TLS, Expo, a debug build, hours in the background or an application that Android ended.

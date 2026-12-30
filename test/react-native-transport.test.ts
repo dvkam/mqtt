@@ -149,3 +149,24 @@ test('a forced close rejects the writes that wait, also during a graceful close'
   await Promise.all([expect(write).rejects.toThrow('The transport is closed'), writer.close(true), graceful]);
   expect(socket.released).toBe(true);
 });
+
+test('a write that throws stops the later writes and leaves no bytes behind', async () => {
+  const { socket, transport } = await guide();
+  const opening = transport.open(inbound(), context());
+  socket.connected();
+  const writer = await opening;
+  const refused = new Error('Socket is closed.');
+  const write = vi.spyOn(socket, 'write').mockImplementationOnce(() => {
+    throw refused;
+  });
+  // The core does not wait for the first write, so the second one follows in the same turn.
+  const writes = await Promise.allSettled([writer.write(new Uint8Array(20)), writer.write(new Uint8Array(5))]);
+  expect(writes).toEqual([
+    { status: 'rejected', reason: refused },
+    { status: 'rejected', reason: refused },
+  ]);
+  expect(write).toHaveBeenCalledOnce();
+  expect(writer.bufferedBytes).toBe(0);
+  await writer.close(true);
+  expect(socket.released).toBe(true);
+});

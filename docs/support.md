@@ -17,7 +17,7 @@ The last column says what CI checks. Other versions may work, but nobody checks 
 | Broker | Any MQTT 5 broker | Eclipse Mosquitto 2.0.22 and EMQX 6.1.1. [Packed broker checks](packed-broker.md) |
 | TypeScript | 7.0.2 or later | 7.0.2 and 7.1.2 |
 | Bundler | Any that reads `exports` in `package.json` | Vite 8 for browsers and for server-side rendering |
-| Module format | ES modules | A static import, and `import('durable-mqtt')` from CommonJS code. `require('durable-mqtt')` fails. |
+| Module format | ES modules. CommonJS can use `require()` on every supported Node version. | The packed test loads each entry with `require()` and `import()` in both orders and checks that they return the same module. |
 
 ## Older browsers
 

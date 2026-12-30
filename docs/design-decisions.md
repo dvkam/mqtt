@@ -141,10 +141,10 @@ The parts of the contract, with the reason for each:
 
 | Part of `package.json` | Reason |
 | --- | --- |
-| `type: module`, and no `require` condition | There is one build, so one installation cannot load the client twice, once as an ES module and once as CommonJS. Two separate installations still can. `require('durable-mqtt')` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`. CommonJS code loads the client with `await import('durable-mqtt')`. |
+| `type: module` and `default` last | With only an `import` condition, TypeScript in `nodenext` mode accepted a CommonJS import that failed at run time. Both `require()` and `import()` now reach the same ES module in one installation. Every supported Node version can [load it synchronously](https://nodejs.org/api/modules.html#loading-ecmascript-modules-using-require), so the entry and its static dependencies must stay free of top-level `await`. The session file worker runs in a separate thread and can still use it. |
 | `exports` names the entries and nothing else | A path inside `dist` fails with `ERR_PACKAGE_PATH_NOT_EXPORTED`, so files can move without breaking an application. No deep import is public. MQTT.js and u8-mqtt export their build directories. |
-| `browser` before `types` and `import` in the root entry | Conditions match in order. A bundler for browsers gets a module that throws and names `durable-mqtt/browser`, instead of an error about `node:net`. Node's documentation recommends `types` first. Here `browser` comes before it, so that TypeScript with the `browser` condition reads the declarations of that module and not those of the Node entry. |
-| `types` before `import` in every entry | TypeScript uses the first condition that matches. |
+| `browser` before `types` and `default` in the root entry | Conditions match in order. A bundler for browsers gets a module that throws and names `durable-mqtt/browser`, instead of an error about `node:net`. Node's documentation recommends `types` first. Here `browser` comes before it, so that TypeScript with the `browser` condition reads the declarations of that module and not those of the Node entry. |
+| `types` before `default` in every entry | TypeScript uses the first condition that matches. |
 | `workerd` first in the root entry | Wrangler selects `workerd`, `worker` and `browser`, so a Cloudflare Worker would get the module that throws. [The decision](#cloudflare-workers-get-a-tcp-client-of-their-own) explains the module it gets instead. |
 | `workerd: null` in `ws`, `outbox` and `session-file` | These entries cannot work in a Worker. Wrangler names the import when it builds, and not when a request arrives. |
 | `react-native` before `browser` in the root entry | Metro selects `react-native`, and for the web `browser` too. An application for both then gets one client. [The decision](#react-native-gets-the-portable-client) explains which. |
@@ -198,7 +198,7 @@ What follows: [a packed check](../test/packed/cloudflare.ts) runs the program of
 
 Written on 30 December 2026. The author of this file chose the options below. The owner can still change them.
 
-Metro 0.88.2, the version in React Native 0.89.1, selects the conditions `import` and `react-native`. Before this change `import 'durable-mqtt'` led to the Node entry, and Metro failed on `node:tls`.
+Metro 0.88.2, the version in React Native 0.89.1, selects the condition `react-native`, and `import` or `require` for the kind of import. Before this change `import 'durable-mqtt'` led to the Node entry, and Metro failed on `node:tls`.
 
 | Option | Trade-off |
 | --- | --- |
