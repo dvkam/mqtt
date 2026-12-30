@@ -1,3 +1,12 @@
+import type { MqttError } from './mqttError.js';
+import type { SubscribeResult } from './session.js';
+
+/** Per-filter outcomes attached to a non-fatal refusal from `subscribeMany` for reconnect restoration. */
+export type BatchSubscribeOutcome = Readonly<{ result: SubscribeResult } | { error: MqttError }>;
+
+/** Internal map from a partial `subscribeMany` refusal to its per-filter outcomes. */
+export const batchSubscribeOutcomes = new WeakMap<Error, readonly BatchSubscribeOutcome[]>();
+
 /** The options of a SUBSCRIBE beside its QoS (MQTT 5 section 3.8.3.1). */
 export interface SubscriptionFlags {
   /** The broker does not send back what this client publishes itself. Not for a shared subscription. Defaults to false. */

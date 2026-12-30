@@ -81,7 +81,9 @@ export async function checkDeclarations(transport: Readonly<ByteTransport>) {
   const portable = await createTransportClient(transport, { clientId: 'consumer', will }).connect();
   const connection: ConnectionInfo = portable.connection;
   const subscribed: SubscribeResult = await portable.subscribe('consumer/test');
+  const subscribedMany: SubscribeResult[] = await portable.subscribeMany(['consumer/a', 'consumer/b']);
   const unsubscribed: UnsubscribeResult = await portable.unsubscribe('consumer/test');
+  const unsubscribedMany: UnsubscribeResult[] = await portable.unsubscribeMany(['consumer/a', 'consumer/b']);
   await portable.publish('consumer/test', 'hello');
   // @ts-expect-error The client accepts a string or a Uint8Array payload.
   await portable.publish('consumer/test', 42);
@@ -89,7 +91,13 @@ export async function checkDeclarations(transport: Readonly<ByteTransport>) {
   await portable.disconnect(options);
   // @ts-expect-error The client only sends normal disconnection or disconnection with Will.
   await portable.disconnect({ reasonCode: 1 });
-  return { connection, grantedQos: subscribed.grantedQos, reasonCode: unsubscribed.reasonCode };
+  return {
+    connection,
+    grantedQos: subscribed.grantedQos,
+    manyGranted: subscribedMany.length,
+    reasonCode: unsubscribed.reasonCode,
+    manyRemoved: unsubscribedMany.length,
+  };
 }
 
 export function checkWillOptionTypes() {

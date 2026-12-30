@@ -942,6 +942,7 @@ export interface RequesterOptions {
     readonly replyTopic: string;
     readonly maxPending?: number;
     readonly timeoutMs?: number;
+    readonly correlationBytes?: number;
 }
 export interface RequestOptions extends RequestProperties {
     readonly qos?: 0 | 1 | 2;
@@ -1057,7 +1058,9 @@ export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
     readonly connection: ConnectionInfo;
     readonly sessionState?: SessionState | undefined;
     subscribe(topic: string, options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeResult>;
+    subscribeMany(topics: readonly string[], options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeResult[]>;
     unsubscribe(topic: string): Promise<UnsubscribeResult>;
+    unsubscribeMany(topics: readonly string[]): Promise<UnsubscribeResult[]>;
     publish(topic: string, payload: string | Uint8Array, options?: Readonly<PublishOptions & {
         qos?: 0;
     }>): Promise<void>;

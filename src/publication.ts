@@ -157,11 +157,16 @@ function validatedProperties(
   responseTopic: unknown,
   correlationData: unknown,
   userProperties: unknown,
-): { properties: PublicationProperties; propertyBytes: number } {
+): { properties: PublicationProperties | undefined; propertyBytes: number } {
   let size = 0;
+  let format: 1 | undefined;
   if (payloadFormatIndicator !== undefined) {
     if (payloadFormatIndicator !== 0 && payloadFormatIndicator !== 1) throw invalid('Invalid MQTT Payload Format Indicator');
-    size += 2;
+    // MQTT 5 section 3.3.2.3.2: 0 is equivalent to omitting the property.
+    if (payloadFormatIndicator === 1) {
+      format = 1;
+      size += 2;
+    }
   }
   if (messageExpiryInterval !== undefined) {
     if (
@@ -187,9 +192,10 @@ function validatedProperties(
   }
   const pairs = optionalUserProperties(userProperties);
   for (const [key, value] of pairs ?? []) size += 5 + utf8Length(key) + utf8Length(value);
+  if (size === 0) return emptyProperties;
   return {
     properties: {
-      payloadFormatIndicator,
+      payloadFormatIndicator: format,
       messageExpiryInterval,
       contentType: content,
       responseTopic,

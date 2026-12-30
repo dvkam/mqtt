@@ -98,10 +98,15 @@ test.each([
   [undefined, 16],
   [1, 1],
   [8, 8],
-  [65_535, 65_535],
 ])('receiveMaximum %s is sent as CONNECT Receive Maximum %i', async (receiveMaximum, sent) => {
   const { connection } = await receiver(receiveMaximum === undefined ? {} : { receiveMaximum });
   expect(connection.packets[0]).toMatchObject({ cmd: 'connect', receiveMaximum: sent });
+});
+
+test('receiveMaximum 65535 omits the CONNECT Receive Maximum property because it is the MQTT 5 default', async () => {
+  const { connection } = await receiver({ receiveMaximum: 65_535 });
+  expect(connection.packets[0]).toMatchObject({ cmd: 'connect' });
+  expect(connection.packets[0]).not.toHaveProperty('receiveMaximum');
 });
 
 test('a client without onMessage sends its Receive Maximum, because it still acknowledges', async () => {

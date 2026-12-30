@@ -39,7 +39,7 @@ import { capturePublication, type OutgoingPublication } from './publication.js';
 import type { NativeDrain } from './nativeDrain.js';
 import { PublicationAdmission, type PublicationLimits } from './publicationAdmission.js';
 import { SubscriptionExchanges, type SubscriptionLimits } from './subscriptionExchanges.js';
-import { subscriptionFlagsProblem } from './subscriptionFlags.js';
+import { batchSubscribeOutcomes, subscriptionFlagsProblem, type BatchSubscribeOutcome } from './subscriptionFlags.js';
 import { PacketIdentifiers } from './packetIdentifiers.js';
 import { OutboundQosOne, type Resumed } from './outboundQosOne.js';
 import { FifoQueue } from './fifoQueue.js';
@@ -56,6 +56,7 @@ import {
   routeTarget,
   SubscriptionRoutes,
   type Route,
+  type RouteChange,
   type RouteTarget,
   type SessionRoutes,
 } from './subscriptionRoutes.js';
@@ -742,6 +743,15 @@ class PortableClient<Bytes extends Uint8Array> {
       this.refreshAuthentication();
       auth.connecting();
     }
+    // Omit MQTT 5 default property values on CONNECT and Will (sections 3.1.2.11.2, 3.1.2.11.3, 3.1.3.2.2 and 3.1.3.2.3).
+    const will =
+      this.will !== undefined && (this.will.delayInterval === 0 || this.will.payloadFormatIndicator === 0)
+        ? {
+            ...this.will,
+            delayInterval: this.will.delayInterval === 0 ? undefined : this.will.delayInterval,
+            payloadFormatIndicator: this.will.payloadFormatIndicator === 0 ? undefined : this.will.payloadFormatIndicator,
+          }
+        : this.will;
     const reply = await this.exchange(
       {
         cmd: 'connect',
@@ -749,11 +759,13 @@ class PortableClient<Bytes extends Uint8Array> {
         clientId: this.clientId,
         cleanStart: this.cleanStart,
         keepAlive: this.keepAliveSeconds,
-        ...(this.options.sessionExpiryInterval === undefined ? {} : { sessionExpiryInterval: this.options.sessionExpiryInterval }),
+        ...(this.options.sessionExpiryInterval === undefined || this.options.sessionExpiryInterval === 0
+          ? {}
+          : { sessionExpiryInterval: this.options.sessionExpiryInterval }),
         username: this.options.username,
         password: this.options.password,
-        ...(this.will === undefined ? {} : { will: this.will }),
-        receiveMaximum: this.receiveMaximum,
+        ...(will === undefined ? {} : { will }),
+        ...(this.receiveMaximum === 65_535 ? {} : { receiveMaximum: this.receiveMaximum }),
         ...(this.options.maximumPacketSize === undefined ? {} : { maximumPacketSize: this.options.maximumPacketSize }),
       },
       (ack) => {
@@ -823,70 +835,178 @@ class PortableClient<Bytes extends Uint8Array> {
     command: 'subscribe' | 'unsubscribe',
     options?: Readonly<SubscribeOptions<Bytes>>,
   ): Promise<SubscribeResult | UnsubscribeResult> {
+    const results =
+      command === 'subscribe'
+        ? await this.changeSubscriptions([topic], 'subscribe', options)
+        : await this.changeSubscriptions([topic], 'unsubscribe');
+    const [first] = results;
+    if (first === undefined) throw new MqttError('ERR_MQTT_PROTOCOL', 'Invalid MQTT subscription acknowledgment');
+    return first;
+  }
+
+  changeSubscriptions(
+    topics: readonly string[],
+    command: 'subscribe',
+    options?: Readonly<SubscribeOptions<Bytes>>,
+  ): Promise<SubscribeResult[]>;
+  changeSubscriptions(topics: readonly string[], command: 'unsubscribe'): Promise<UnsubscribeResult[]>;
+  async changeSubscriptions(
+    topics: readonly string[],
+    command: 'subscribe' | 'unsubscribe',
+    options?: Readonly<SubscribeOptions<Bytes>>,
+  ): Promise<SubscribeResult[] | UnsubscribeResult[]> {
     const { onMessage, noLocal, retainAsPublished, retainHandling } = options ?? {};
     // A JavaScript caller can pass any value. Only a missing QoS means 0.
     const { qos = 0 }: Readonly<{ qos?: number }> = options ?? {};
     if (this.closing) throw closingError();
     if (this.failure) throw this.failure;
-    if (!validateTopic(topic)) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT topic filter');
-    if (this.transport.supportsSharedSubscriptions === false && topic.startsWith('$share/'))
-      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported shared subscription');
+    const given: unknown = topics;
+    if (!Array.isArray(given) || given.length === 0)
+      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT topic filter list must be a non-empty array');
+    const filters: string[] = [];
+    for (const topic of topics) {
+      if (!validateTopic(topic)) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT topic filter');
+      if (this.transport.supportsSharedSubscriptions === false && topic.startsWith('$share/'))
+        throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported shared subscription');
+      filters.push(topic);
+    }
     if (qos !== 0 && qos !== 1 && qos !== 2) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported MQTT subscription QoS');
     if (qos > 0 && this.onMessage === undefined && onMessage === undefined)
       throw new MqttError(
         'ERR_MQTT_INVALID_ARGUMENT',
         `QoS ${String(qos)} subscription requires onMessage in its options or in the client options`,
       );
-    const problem = subscriptionFlagsProblem(topic, { noLocal, retainAsPublished, retainHandling });
-    if (problem !== undefined) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', problem);
     const subscribing = command === 'subscribe';
-    // The broker would answer with a DISCONNECT or a refusal (MQTT 5 sections 3.2.2.3.11 and 3.2.2.3.13).
-    if (subscribing && !this.sharedSubscriptions && topic.startsWith('$share/'))
-      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Broker does not support shared subscriptions');
-    if (subscribing && !this.wildcardSubscriptions && /[+#]/.test(topic))
-      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Broker does not support wildcard subscriptions');
+    for (const topic of filters) {
+      const problem = subscriptionFlagsProblem(topic, { noLocal, retainAsPublished, retainHandling });
+      if (problem !== undefined) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', problem);
+      // The broker would answer with a DISCONNECT or a refusal (MQTT 5 sections 3.2.2.3.11 and 3.2.2.3.13).
+      if (subscribing && !this.sharedSubscriptions && topic.startsWith('$share/'))
+        throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Broker does not support shared subscriptions');
+      if (subscribing && !this.wildcardSubscriptions && /[+#]/.test(topic))
+        throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Broker does not support wildcard subscriptions');
+    }
     const target = onMessage === undefined ? undefined : this.target(onMessage);
-    const handled = target !== undefined;
-    const change = subscribing
-      ? this.routes.subscribe(topic, target, this.subscriptionIdentifiers)
-      : this.routes.unsubscribe(topic);
-    let reservation: ReturnType<SubscriptionExchanges['reserve']>;
+    if (!subscribing) {
+      const changes = filters.map((filter) => this.routes.unsubscribe(filter));
+      return this.executeSubscriptions(filters, 'unsubscribe', 0, undefined, false, changes);
+    }
+    const changes = this.routes.subscribeMany(filters, target, this.subscriptionIdentifiers);
+    if (changes !== undefined) return this.executeSubscriptions(filters, 'subscribe', qos, options, target !== undefined, changes);
+    const results: SubscribeResult[] = [];
+    const outcomes: BatchSubscribeOutcome[] = [];
+    let firstRefusal: MqttError | undefined;
+    for (const filter of filters) {
+      const change = this.routes.subscribe(filter, target, this.subscriptionIdentifiers);
+      try {
+        const [result] = await this.executeSubscriptions([filter], 'subscribe', qos, options, target !== undefined, [change]);
+        if (result !== undefined) {
+          results.push(result);
+          outcomes.push({ result });
+        }
+      } catch (error) {
+        if (!(error instanceof MqttError) || error.fatal || error.code !== 'ERR_MQTT_REFUSED') throw error;
+        firstRefusal ??= error;
+        outcomes.push({ error });
+      }
+    }
+    if (firstRefusal !== undefined) {
+      batchSubscribeOutcomes.set(firstRefusal, outcomes);
+      throw firstRefusal;
+    }
+    return results;
+  }
+
+  private executeSubscriptions(
+    filters: readonly string[],
+    command: 'subscribe',
+    qos: 0 | 1 | 2,
+    options: Readonly<SubscribeOptions<Bytes>> | undefined,
+    handled: boolean,
+    changes: readonly (Readonly<RouteChange> | undefined)[],
+  ): Promise<SubscribeResult[]>;
+  private executeSubscriptions(
+    filters: readonly string[],
+    command: 'unsubscribe',
+    qos: 0,
+    options: undefined,
+    handled: false,
+    changes: readonly (Readonly<RouteChange> | undefined)[],
+  ): Promise<UnsubscribeResult[]>;
+  private async executeSubscriptions(
+    filters: readonly string[],
+    command: 'subscribe' | 'unsubscribe',
+    qos: 0 | 1 | 2,
+    options: Readonly<SubscribeOptions<Bytes>> | undefined,
+    handled: boolean,
+    changes: readonly (Readonly<RouteChange> | undefined)[],
+  ): Promise<SubscribeResult[] | UnsubscribeResult[]> {
+    const subscribing = command === 'subscribe';
+    let reservation: ReturnType<SubscriptionExchanges['reserveMany']>;
     try {
-      reservation = this.subscriptions.reserve(topic, subscribing ? 'suback' : 'unsuback', qos, change, (reasonCode) => {
-        if (!subscribing) return;
-        this.subscriptionQos?.answered(qos, handled);
-        if (reasonCode === 0 || reasonCode === 1 || reasonCode === 2) this.subscriptionQos?.granted(reasonCode, handled);
-      });
+      reservation = this.subscriptions.reserveMany(
+        filters,
+        subscribing ? 'suback' : 'unsuback',
+        qos,
+        changes,
+        subscribing
+          ? (reasonCodes) => {
+              this.subscriptionQos?.answered(qos, handled);
+              if (reasonCodes === undefined) return;
+              for (const code of reasonCodes)
+                if (code === 0 || code === 1 || code === 2) this.subscriptionQos?.granted(code, handled);
+            }
+          : undefined,
+      );
     } catch (error) {
-      change?.settle(false);
+      for (const change of changes) change?.settle(false);
       throw error;
     }
     if (subscribing) this.subscriptionQos?.requested(qos, handled);
     const { messageId } = reservation;
     const packet: ClientPacket = subscribing
-      ? { cmd: 'subscribe', messageId, topics: [topic], qos }
-      : { cmd: 'unsubscribe', messageId, topics: [topic] };
+      ? { cmd: 'subscribe', messageId, topics: filters, qos }
+      : { cmd: 'unsubscribe', messageId, topics: filters };
     if (packet.cmd === 'subscribe') {
-      if (change !== undefined && change.identifier !== 0) packet.subscriptionIdentifier = change.identifier;
-      if (noLocal === true) packet.noLocal = true;
-      if (retainAsPublished === true) packet.retainAsPublished = true;
-      if (retainHandling !== undefined) packet.retainHandling = retainHandling;
+      const subId = changes.find((change) => change !== undefined && change.identifier !== 0)?.identifier;
+      if (subId !== undefined) packet.subscriptionIdentifier = subId;
+      if (options?.noLocal === true) packet.noLocal = true;
+      if (options?.retainAsPublished === true) packet.retainAsPublished = true;
+      if (options?.retainHandling !== undefined) packet.retainHandling = options.retainHandling;
     }
     return this.operations.run(async () => {
       try {
         const sent = this.sendIdentified(packet, subscribing ? 'MQTT subscription send failed' : 'MQTT unsubscribe send failed');
-        const [{ reasonCode, reasonString, userProperties }] = await Promise.all([reservation.acknowledged, sent]);
+        const [{ reasonCodes, reasonString, userProperties }] = await Promise.all([reservation.acknowledged, sent]);
         const details = reasonString === undefined ? {} : { reasonString };
-        if (subscribing && (reasonCode === 0 || reasonCode === 1 || reasonCode === 2) && reasonCode <= qos) {
-          return { grantedQos: reasonCode, reasonCode, ...details, ...(userProperties === undefined ? {} : { userProperties }) };
+        const props = userProperties === undefined ? {} : { userProperties };
+        const subscribed: SubscribeResult[] = [];
+        const unsubscribed: UnsubscribeResult[] = [];
+        const outcomes: BatchSubscribeOutcome[] = [];
+        let firstRefusal: MqttError | undefined;
+        for (const reasonCode of reasonCodes) {
+          if (subscribing && (reasonCode === 0 || reasonCode === 1 || reasonCode === 2) && reasonCode <= qos) {
+            const result: SubscribeResult = { grantedQos: reasonCode, reasonCode, ...details, ...props };
+            subscribed.push(result);
+            outcomes.push({ result });
+          } else if (!subscribing && (reasonCode === 0 || reasonCode === 17)) {
+            unsubscribed.push({ reasonCode, ...details });
+          } else {
+            const error = new MqttError('ERR_MQTT_REFUSED', 'MQTT acknowledgment refused', {
+              fatal: false,
+              reasonCode,
+              reasonString,
+              userProperties,
+            });
+            firstRefusal ??= error;
+            if (subscribing) outcomes.push({ error });
+          }
         }
-        if (!subscribing && (reasonCode === 0 || reasonCode === 17)) return { reasonCode, ...details };
-        throw new MqttError('ERR_MQTT_REFUSED', 'MQTT acknowledgment refused', {
-          fatal: false,
-          reasonCode,
-          reasonString,
-          userProperties,
-        });
+        if (firstRefusal !== undefined) {
+          if (subscribing && filters.length > 1) batchSubscribeOutcomes.set(firstRefusal, outcomes);
+          throw firstRefusal;
+        }
+        return subscribing ? subscribed : unsubscribed;
       } finally {
         reservation.release();
       }
@@ -2117,7 +2237,10 @@ export async function connectPortable<Bytes extends Uint8Array = Uint8Array>(
     sessionState: client.sessionState,
     subscribe: async (topic: string, options?: Readonly<SubscribeOptions<Bytes>>) =>
       client.changeSubscription(topic, 'subscribe', options),
+    subscribeMany: async (topics: readonly string[], options?: Readonly<SubscribeOptions<Bytes>>) =>
+      client.changeSubscriptions(topics, 'subscribe', options),
     unsubscribe: async (topic: string) => client.changeSubscription(topic, 'unsubscribe'),
+    unsubscribeMany: async (topics: readonly string[]) => client.changeSubscriptions(topics, 'unsubscribe'),
     publish: client.publish.bind(client),
     reauthenticate: client.reauthenticate.bind(client),
     ping: client.ping.bind(client),

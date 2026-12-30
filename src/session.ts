@@ -178,7 +178,11 @@ export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
   /** The supplied state, or the state the client made for a positive effective Session Expiry Interval. */
   readonly sessionState?: SessionState | undefined;
   subscribe(topic: string, options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeResult>;
+  /** Subscribe to several topic filters with shared options in one SUBSCRIBE packet when possible. */
+  subscribeMany(topics: readonly string[], options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeResult[]>;
   unsubscribe(topic: string): Promise<UnsubscribeResult>;
+  /** Unsubscribe from several topic filters in one UNSUBSCRIBE packet. */
+  unsubscribeMany(topics: readonly string[]): Promise<UnsubscribeResult[]>;
   /**
    * Send a PUBLISH. A string payload is sent as UTF-8. A Uint8Array payload and Correlation Data are written as given, so
    * do not change their bytes before the returned promise settles. QoS 0 returns no value. QoS 1 and 2 return the broker's answer.

@@ -92,9 +92,17 @@ export function broker(script: Readonly<Script> = {}) {
                 });
               if (reasonCode !== undefined) for (const next of script.afterConnack?.(index) ?? []) reply(next);
             } else if (packet.cmd === 'subscribe') {
-              const [topic = ''] = packet.topics;
-              const granted = script.suback === undefined ? 0 : script.suback(topic, index);
-              if (granted !== undefined) reply({ cmd: 'suback', messageId: packet.messageId, granted: [granted] });
+              const granted: number[] = [];
+              let withhold = false;
+              for (const topic of packet.topics) {
+                const code = script.suback === undefined ? 0 : script.suback(topic, index);
+                if (code === undefined) {
+                  withhold = true;
+                  break;
+                }
+                granted.push(code);
+              }
+              if (!withhold) reply({ cmd: 'suback', messageId: packet.messageId, granted });
             } else if (packet.cmd === 'pingreq') {
               reply({ cmd: 'pingresp' });
             } else if (packet.cmd === 'publish' && packet.qos === 1 && script.puback !== false) {

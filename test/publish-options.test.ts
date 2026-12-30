@@ -39,7 +39,7 @@ async function connected(limits: Readonly<{ maxPendingPublishBytes?: number }> =
 
 const properties = {
   retain: true,
-  payloadFormatIndicator: 0,
+  payloadFormatIndicator: 1,
   messageExpiryInterval: 60,
   contentType: 'application/octet-stream',
   responseTopic: 'reply/7',
@@ -49,6 +49,8 @@ const properties = {
     ['k', '2'],
   ],
 } as const;
+
+const wireProperties = { ...properties, payloadFormatIndicator: 0 } as const;
 
 test('publishes a byte payload unchanged', async () => {
   const { session, lastPublish } = await connected();
@@ -90,8 +92,17 @@ test('a PUBLISH property getter supplies the same value for validation, sizing a
   expect(lastPublish()).toMatchObject({ responseTopic: 'reply/7' });
 });
 
+test('omits payloadFormatIndicator 0 on session PUBLISH because 0 is the MQTT 5 default', async () => {
+  const { session, lastPublish } = await connected();
+  await session.publish('plain', 'hello', { payloadFormatIndicator: 0 });
+  expect(lastPublish()).toEqual({ cmd: 'publish', topic: 'plain', payload: new TextEncoder().encode('hello'), retain: false });
+  await session.publish('typed', 'hello', { payloadFormatIndicator: 0, contentType: 'application/octet-stream' });
+  expect(lastPublish().payloadFormatIndicator).toBeUndefined();
+  expect(lastPublish()).toMatchObject({ contentType: 'application/octet-stream' });
+});
+
 test('encodes and decodes each PUBLISH property, a byte payload and retain on the wire', () => {
-  const packet: ClientPacket = { cmd: 'publish', topic: 't', payload: Uint8Array.of(0, 255), ...properties };
+  const packet: ClientPacket = { cmd: 'publish', topic: 't', payload: Uint8Array.of(0, 255), ...wireProperties };
   // The encoder writes User Properties first, then the other properties in identifier order.
   const propertyBytes = [
     0x26,
@@ -133,7 +144,7 @@ test('encodes and decodes each PUBLISH property, a byte payload and retain on th
   const bytes = encodePacket(packet);
   expect([...bytes]).toEqual([0x31, 3 + 1 + propertyBytes.length + 2, 0, 1, 0x74, propertyBytes.length, ...propertyBytes, 0, 255]);
   const [decoded] = new PacketDecoder().push(bytes);
-  expect(decoded).toMatchObject({ cmd: 'publish', topic: 't', payload: Uint8Array.of(0, 255), ...properties });
+  expect(decoded).toMatchObject({ cmd: 'publish', topic: 't', payload: Uint8Array.of(0, 255), ...wireProperties });
 });
 
 test.each([

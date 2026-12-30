@@ -159,6 +159,45 @@ export class SubscriptionRoutes {
     return this.change(filter, state, { ...target, identified: identifiers });
   }
 
+  /**
+   * Several filters share one SUBSCRIBE packet. Returns undefined only when `target` needs Subscription Identifiers and
+   * the filters cannot share one identifier, such as a session file with per-filter hashes or conflicting existing ones.
+   */
+  subscribeMany(
+    filters: readonly string[],
+    target: Readonly<RouteTarget> | undefined,
+    identifiers: boolean,
+  ): readonly (RouteChange | undefined)[] | undefined {
+    if (target === undefined || !identifiers) return filters.map((filter) => this.subscribe(filter, target, identifiers));
+    let shared = 0;
+    let distinct = 0;
+    const seen = new Set<string>();
+    for (const filter of filters) {
+      if (!seen.has(filter)) {
+        seen.add(filter);
+        distinct += 1;
+      }
+      const existing = this.filters.get(filter)?.identifier ?? 0;
+      if (existing === 0) continue;
+      if (shared === 0) shared = existing;
+      else if (shared !== existing) return undefined;
+    }
+    if (distinct > 1 && !this.sharesIdentifier()) return undefined;
+    if (shared === 0) shared = this.chooseIdentifier(filters[0] ?? '');
+    const changes: RouteChange[] = [];
+    for (const filter of filters) {
+      const state = this.filter(filter);
+      this.name(filter, state, shared);
+      changes.push(this.change(filter, state, { ...target, identified: true }));
+    }
+    return changes;
+  }
+
+  /** Whether distinct filters in one SUBSCRIBE packet may share one Subscription Identifier. */
+  protected sharesIdentifier(): boolean {
+    return true;
+  }
+
   /** An UNSUBSCRIBE is about to be sent. */
   unsubscribe(filter: string): RouteChange | undefined {
     const state = this.filters.get(filter);
@@ -227,9 +266,9 @@ export class SubscriptionRoutes {
   }
 
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `name` gives `state` its identifier. The rule accepts only a read-only type, and that would be false for this parameter.
-  protected name(filter: string, state: FilterState): void {
+  protected name(filter: string, state: FilterState, shared?: number): void {
     if (state.identifier !== 0) return;
-    const identifier = this.chooseIdentifier(filter);
+    const identifier = shared ?? this.chooseIdentifier(filter);
     state.identifier = identifier;
     const others = this.identified.get(identifier);
     if (others === undefined) this.identified.set(identifier, [state]);

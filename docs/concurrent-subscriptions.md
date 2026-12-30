@@ -21,6 +21,17 @@ try {
 
 Import `createTcpClient` from `durable-mqtt`. Use the same limits with `createWebSocketClient` from `durable-mqtt/ws`, `createBrowserClient` from `durable-mqtt/browser` or `createTransportClient` from `durable-mqtt` or `durable-mqtt/portable`.
 
+## Multi-topic subscribe and unsubscribe
+
+Use `subscribeMany(topics, options)` and `unsubscribeMany(topics)` to subscribe or unsubscribe a non-empty list of filters in one packet instead of one packet per filter. Combining filters saves per-packet framing and reduces multiple round trips to one.
+
+```ts
+const grants = await client.subscribeMany(['sensors/+/temperature', 'sensors/+/humidity'], { qos: 1 });
+const removed = await client.unsubscribeMany(['sensors/+/temperature', 'sensors/+/humidity']);
+```
+
+`subscribeMany()` applies the same `qos`, subscription flags and optional `onMessage` handler to every filter in `topics`, and returns one `SubscribeResult` per filter in wire order. `unsubscribeMany()` returns one `UnsubscribeResult` per filter in wire order. When the broker refuses one or more filters in a batch, the client still settles each accepted filter's route and delivery QoS, rolls back each refused filter and rejects the call with `ERR_MQTT_REFUSED` carrying the first refusal reason code. An empty list rejects with `ERR_MQTT_INVALID_ARGUMENT` before writing anything.
+
 ## Subscription options
 
 `subscribe()` accepts these options beside `qos` and [`onMessage`](subscription-handlers.md). An entry of `subscriptions` in the reconnecting client accepts them too.
@@ -50,7 +61,7 @@ An excess request rejects with an `MqttError` whose code is `ERR_MQTT_CAPACITY` 
 
 Ordinary filter validation runs first. An established terminal failure or an already-started disconnect retains its existing precedence. Validation can allocate temporary encoded strings and filter levels. These limits describe retained encoded request bytes and exchange count, not JavaScript heap usage or total allocation.
 
-For the one-filter SUBSCRIBE profile, Remaining Length is six plus the filter's UTF-8 byte length. For UNSUBSCRIBE it is five plus the filter's UTF-8 byte length because it has no subscription options byte. The complete charge adds the first header byte and Remaining Length encoding. It includes the packet identifier, Property Length, Topic Filter length and subscription options byte. A subscription with a [handler](subscription-handlers.md) adds a Subscription Identifier of two to five bytes. The accounting excludes TLS/WS framing, broker properties, native queues and application-held data. Those resources have separate limits.
+For a one-filter SUBSCRIBE packet, Remaining Length is six plus the filter's UTF-8 byte length. For UNSUBSCRIBE it is five plus the filter's UTF-8 byte length because it has no subscription options byte. Multi-filter packets start with three bytes (two for the packet identifier and one for Property Length) plus three bytes and the UTF-8 length for each SUBSCRIBE filter, or two bytes and the UTF-8 length for each UNSUBSCRIBE filter. The complete charge adds the first header byte and Remaining Length encoding. A subscription with a [handler](subscription-handlers.md) adds a Subscription Identifier of two to five bytes. The accounting excludes TLS/WS framing, broker properties, native queues and application-held data. Those resources have separate limits.
 
 ## Completion and failure
 
@@ -60,7 +71,7 @@ With a [session file](session-file.md), a QoS 1 or 2 SUBSCRIBE waits for the fil
 
 A subscription change retains its identifier and byte charge until both its actual send and matching acknowledgment settle. Neither an early acknowledgment nor an early write callback releases capacity alone. A legal refusal rejects only that request after send settlement and exposes its numeric reason. A QoS 0 request accepts grant 0. A QoS 1 request with an [inbound handler](qos1-receive.md) accepts grant 0 or 1. UNSUBACK reason 0 or 17 succeeds.
 
-An invalid first matching SUBACK or UNSUBACK retires the session before admitting more work. An absent identifier or unreadable result shape uses Malformed Packet 0x81. A zero or out-of-range identifier, a nonempty result count other than one, a disallowed reason byte or a grant above the requested QoS uses Protocol Error 0x82. Identifier validation runs before matching. Unknown valid IDs, wrong ACK kinds and duplicate results for an already accepted lease do not complete a request. [MQTT 5 sections 2.2.1, 3.8–3.11 and 4.13](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)
+An invalid first matching SUBACK or UNSUBACK retires the session before admitting more work. An absent identifier or unreadable result shape uses Malformed Packet 0x81. A zero or out-of-range identifier, a nonempty result count that does not match the number of filters sent in that packet, a disallowed reason byte or a grant above the requested QoS uses Protocol Error 0x82. Identifier validation runs before matching. Unknown valid IDs, wrong ACK kinds and duplicate results for an already accepted lease do not complete a request. [MQTT 5 sections 2.2.1, 3.8–3.11 and 4.13](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)
 
 After accepting CONNACK, the client tries to write one reasoned DISCONNECT within the operation deadline before forced closure. While waiting for CONNACK it submits the notice and closes immediately. During the drain it can still report an error until it writes DISCONNECT. Pending callers retain the first Error instance.
 

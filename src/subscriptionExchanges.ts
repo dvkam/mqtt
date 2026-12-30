@@ -35,19 +35,18 @@ interface Entry {
   identifier: IdentifierLease;
   kind: SubscriptionAckKind;
   requestedQos: 0 | 1 | 2;
+  expectedCount: number;
   accepted: boolean;
   /** Whether the write of the command started, so that the broker can have it. */
   written: boolean;
-  /** Called right before the write of the command. */
-  sent: RouteChange['sent'] | undefined;
-  /** Called once the broker answered or the command ended without an answer. */
-  settled: RouteChange['settle'] | undefined;
+  /** The route changes of each filter in wire order. */
+  changes: readonly (Readonly<RouteChange> | undefined)[] | undefined;
   /**
-   * Called with the reason code of a valid acknowledgment, even when the write of the command never completes, or with
+   * Called with the reason codes of a valid acknowledgment, even when the write of the command never completes, or with
    * undefined when the command ended before its write started.
    */
-  answered: ((reasonCode: number | undefined) => void) | undefined;
-  resolve: (acknowledgment: Acknowledgment) => void;
+  answered: ((reasonCodes: readonly number[] | undefined) => void) | undefined;
+  resolve: (acknowledgment: BatchAcknowledgment) => void;
   reject: (reason: Readonly<Error>) => void;
 }
 
@@ -59,6 +58,7 @@ function identifierBytes(identifier: number): number {
 
 type Metadata = Readonly<{ reasonString?: string; userProperties?: readonly UserProperty[] }>;
 type Acknowledgment = Readonly<{ reasonCode: number }> & Metadata;
+type BatchAcknowledgment = Readonly<{ reasonCodes: readonly number[] }> & Metadata;
 type Receipt = Readonly<{ cmd: SubscriptionAckKind; messageId?: number; granted: unknown }> & Metadata;
 
 export class SubscriptionExchanges {
@@ -86,9 +86,49 @@ export class SubscriptionExchanges {
     change?: Readonly<RouteChange>,
     answered?: (reasonCode: number | undefined) => void,
   ) {
+    const reservation = this.reserveMany(
+      [topic],
+      kind,
+      requestedQos,
+      change === undefined ? undefined : [change],
+      answered === undefined
+        ? undefined
+        : (reasonCodes) => {
+            answered(reasonCodes?.[0]);
+          },
+    );
+    const acknowledged: Promise<Acknowledgment> = reservation.acknowledged.then(
+      ({ reasonCodes, reasonString, userProperties }) => ({
+        reasonCode: reasonCodes[0] ?? 0,
+        reasonString,
+        userProperties,
+      }),
+    );
+    return { messageId: reservation.messageId, acknowledged, release: reservation.release };
+  }
+
+  /** Reserve capacity and a Packet Identifier for a single- or multi-filter SUBSCRIBE or UNSUBSCRIBE packet. */
+  reserveMany(
+    topics: readonly string[],
+    kind: SubscriptionAckKind = 'suback',
+    requestedQos: 0 | 1 | 2 = 0,
+    changes?: readonly (Readonly<RouteChange> | undefined)[],
+    answered?: (reasonCodes: readonly number[] | undefined) => void,
+  ) {
     if (this.failure) throw this.failure;
+    let subscriptionIdentifier = 0;
+    if (changes !== undefined) {
+      for (const change of changes) {
+        if (change !== undefined && change.identifier !== 0) {
+          subscriptionIdentifier = change.identifier;
+          break;
+        }
+      }
+    }
     // Validation has already established valid Unicode and the MQTT string limit of 65,535 bytes.
-    const remaining = (kind === 'suback' ? 6 : 5) + utf8Length(topic) + identifierBytes(change?.identifier ?? 0);
+    const perTopic = kind === 'suback' ? 3 : 2;
+    let remaining = 3 + identifierBytes(subscriptionIdentifier);
+    for (const topic of topics) remaining += perTopic + utf8Length(topic);
     let lengthBytes = 1;
     for (let value = remaining; value >= 128; value = Math.floor(value / 128)) lengthBytes++;
     const bytes = 1 + lengthBytes + remaining;
@@ -97,16 +137,16 @@ export class SubscriptionExchanges {
       throw new MqttError('ERR_MQTT_CAPACITY', 'MQTT subscription capacity exceeded');
     const identifier = this.identifiers.reserve();
     const { messageId } = identifier;
-    const { promise: acknowledged, resolve, reject } = Promise.withResolvers<Acknowledgment>();
+    const { promise: acknowledged, resolve, reject } = Promise.withResolvers<BatchAcknowledgment>();
     const entry: Entry = {
       bytes,
       identifier,
       kind,
       requestedQos,
+      expectedCount: topics.length,
       accepted: false,
       written: false,
-      sent: change?.sent,
-      settled: change?.settle,
+      changes,
       answered,
       resolve,
       reject,
@@ -121,7 +161,7 @@ export class SubscriptionExchanges {
         this.entries.delete(messageId);
         this.bytes -= entry.bytes;
         identifier.release();
-        entry.settled?.(false);
+        if (entry.changes !== undefined) for (const change of entry.changes) change?.settle(false);
         if (!entry.written && !entry.accepted) entry.answered?.(undefined);
       },
     };
@@ -132,7 +172,7 @@ export class SubscriptionExchanges {
     const entry = this.entries.get(messageId);
     if (entry === undefined) return;
     entry.written = true;
-    entry.sent?.();
+    if (entry.changes !== undefined) for (const change of entry.changes) change?.sent();
   }
 
   accept(packet: Receipt): 0x81 | 0x82 | undefined {
@@ -144,25 +184,27 @@ export class SubscriptionExchanges {
     entry.accepted = true;
     const { granted } = packet;
     if (!Array.isArray(granted) || granted.length === 0) return 0x81;
-    if (granted.length !== 1) return 0x82;
-    const code: unknown = granted[0];
-    if (typeof code !== 'number' || !Number.isInteger(code) || code < 0 || code > 255) return 0x81;
-    if (!isSubscriptionReason(kind, code) || (kind === 'suback' && code <= 2 && code > entry.requestedQos)) return 0x82;
-    entry.answered?.(code);
-    if (code >= 128) {
-      entry.settled?.(false);
-      entry.resolve({
-        reasonCode: code,
-        reasonString: packet.reasonString,
-        userProperties: copyUserProperties(packet.userProperties),
-      });
-      return undefined;
+    if (granted.length !== entry.expectedCount) return 0x82;
+    const reasonCodes: number[] = [];
+    let refused = false;
+    for (let index = 0; index < entry.expectedCount; index += 1) {
+      const code: unknown = granted[index];
+      if (typeof code !== 'number' || !Number.isInteger(code) || code < 0 || code > 255) return 0x81;
+      if (!isSubscriptionReason(kind, code) || (kind === 'suback' && code <= 2 && code > entry.requestedQos)) return 0x82;
+      if (code >= 128) refused = true;
+      reasonCodes.push(code);
     }
-    entry.settled?.(true);
+    entry.answered?.(reasonCodes);
+    if (entry.changes !== undefined) {
+      for (let index = 0; index < reasonCodes.length; index += 1) {
+        const code = reasonCodes[index];
+        if (code !== undefined) entry.changes[index]?.settle(code < 128);
+      }
+    }
     entry.resolve({
-      reasonCode: code,
+      reasonCodes,
       reasonString: packet.reasonString,
-      userProperties: kind === 'suback' ? copyUserProperties(packet.userProperties) : undefined,
+      userProperties: kind === 'suback' || refused ? copyUserProperties(packet.userProperties) : undefined,
     });
     return undefined;
   }
@@ -172,7 +214,8 @@ export class SubscriptionExchanges {
     for (const entry of this.entries.values()) {
       entry.reject(this.failure);
       entry.identifier.release();
-      entry.settled?.(entry.written ? undefined : false);
+      const outcome = entry.written ? undefined : false;
+      if (entry.changes !== undefined) for (const change of entry.changes) change?.settle(outcome);
       if (!entry.written && !entry.accepted) entry.answered?.(undefined);
     }
     this.entries.clear();

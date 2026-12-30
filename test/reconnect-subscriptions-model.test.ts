@@ -223,14 +223,17 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
               const here = 'index' in connection.plan && connection.plan.index === index;
               if (here && kind === 'writeFails') throw new MqttError('ERR_MQTT_TRANSPORT', 'write EPIPE');
               if (here && kind === 'subscribeLost') continue;
-              const [topic = ''] = packet.topics;
-              connection.subscribed.push(topic);
-              if (topic !== refusedByBroker) session?.add(topic);
+              const granted: number[] = [];
+              for (const topic of packet.topics) {
+                connection.subscribed.push(topic);
+                if (topic !== refusedByBroker) session?.add(topic);
+                granted.push(topic === refusedByBroker ? 0x87 : (packet.qos ?? 0));
+              }
               if (here && kind === 'subackLost') continue;
               reply({
                 cmd: 'suback',
                 messageId: packet.messageId,
-                granted: [topic === refusedByBroker ? 0x87 : (packet.qos ?? 0)],
+                granted,
               });
               if (here && (kind === 'handlerLate' || kind === 'handlerMissingLate')) publish();
             } else if (packet.cmd === 'publish' && packet.messageId !== undefined) {
@@ -304,6 +307,16 @@ async function violations(scenario: ReadonlyDeep<Scenario>): Promise<string[]> {
               if (calls < intents.length) return opened.subscribe(topic, subscribeOptions);
               try {
                 return await opened.subscribe(topic, subscribeOptions);
+              } finally {
+                connection.end();
+                await connection.sessionEnd.promise;
+              }
+            },
+            async subscribeMany(topics, subscribeOptions) {
+              calls += topics.length;
+              if (calls < intents.length) return opened.subscribeMany(topics, subscribeOptions);
+              try {
+                return await opened.subscribeMany(topics, subscribeOptions);
               } finally {
                 connection.end();
                 await connection.sessionEnd.promise;

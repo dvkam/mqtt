@@ -3,6 +3,8 @@ import { handlerFailures } from './deliveryBinding.js';
 import { notifyObserver } from './diagnostics.js';
 import { checkConnectionSignal } from './util/signal.js';
 import { ownOptions } from './util/ownOptions.js';
+import { variableByteIntegerSize } from './util/bytes.js';
+import { utf8Length } from './util/utf8.js';
 import { validateTopic } from './util/validateTopic.js';
 import { MqttError, transportFailure, type MqttErrorCode } from './mqttError.js';
 import { resolveConnectTimeout } from './timeout.js';
@@ -18,7 +20,7 @@ import type {
   DroppedPublication,
   UncertainPublication,
 } from './session.js';
-import { subscriptionFlagsProblem, type SubscriptionFlags } from './subscriptionFlags.js';
+import { batchSubscribeOutcomes, subscriptionFlagsProblem, type SubscriptionFlags } from './subscriptionFlags.js';
 import {
   bindSessionState,
   isSessionExpiryInterval,
@@ -756,16 +758,89 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     report({ kind: 'retrying', attempt: attempt + 1, delayMs, error });
   };
 
+  const restoreOne = async (
+    session: Readonly<ClientSession<Bytes>>,
+    { topic, qos = 0, ...rest }: Readonly<SubscriptionIntent<Bytes>>,
+  ): Promise<SubscriptionRestore> => {
+    try {
+      return { topic, qos, result: await session.subscribe(topic, { ...rest, qos }) };
+    } catch (error) {
+      // A fatal MqttError, or an error of another class such as a failed SUBSCRIBE write, ended the session, and
+      // onSessionEnd schedules the next attempt.
+      if (!(error instanceof MqttError) || error.fatal) throw error;
+      return { topic, qos, error };
+    }
+  };
+
   const restore = async (session: Readonly<ClientSession<Bytes>>): Promise<SubscriptionRestore[]> => {
     const results: SubscriptionRestore[] = [];
-    for (const { topic, qos = 0, ...rest } of intents) {
+    const { maximumPacketSize, sharedSubscriptionAvailable, wildcardSubscriptionAvailable, subscriptionIdentifiersAvailable } =
+      session.connection;
+    const unsupported = (topic: string): boolean =>
+      (!sharedSubscriptionAvailable && topic.startsWith('$share/')) || (!wildcardSubscriptionAvailable && /[+#]/.test(topic));
+    const canShare = (first: Readonly<SubscriptionIntent<Bytes>>, next: Readonly<SubscriptionIntent<Bytes>>): boolean =>
+      (first.qos ?? 0) === (next.qos ?? 0) &&
+      (first.noLocal === true) === (next.noLocal === true) &&
+      (first.retainAsPublished === true) === (next.retainAsPublished === true) &&
+      (first.retainHandling ?? 0) === (next.retainHandling ?? 0) &&
+      first.onMessage === next.onMessage &&
+      !(first.onMessage !== undefined && subscriptionIdentifiersAvailable && supplied?.file !== undefined);
+    const fitsPacket = (remaining: number): boolean =>
+      maximumPacketSize === undefined || 1 + variableByteIntegerSize(remaining) + remaining <= maximumPacketSize;
+    let index = 0;
+    while (index < intents.length) {
+      const first = intents[index];
+      if (first === undefined) break;
+      const group: SubscriptionIntent<Bytes>[] = [first];
+      index += 1;
+      if (!unsupported(first.topic)) {
+        // Reserve 5 bytes for the largest Subscription Identifier when a handler needs one.
+        let remaining =
+          3 + (first.onMessage !== undefined && subscriptionIdentifiersAvailable ? 5 : 0) + 3 + utf8Length(first.topic);
+        while (index < intents.length) {
+          const next = intents[index];
+          if (next === undefined || unsupported(next.topic) || !canShare(first, next)) break;
+          const added = remaining + 3 + utf8Length(next.topic);
+          if (!fitsPacket(added)) break;
+          remaining = added;
+          group.push(next);
+          index += 1;
+        }
+      }
+      if (group.length === 1) {
+        results.push(await restoreOne(session, first));
+        continue;
+      }
+      const { qos = 0, noLocal, retainAsPublished, retainHandling, onMessage } = first;
+      const subscribeOptions = {
+        qos,
+        ...(noLocal === undefined ? {} : { noLocal }),
+        ...(retainAsPublished === undefined ? {} : { retainAsPublished }),
+        ...(retainHandling === undefined ? {} : { retainHandling }),
+        ...(onMessage === undefined ? {} : { onMessage }),
+      };
       try {
-        results.push({ topic, qos, result: await session.subscribe(topic, { ...rest, qos }) });
+        const granted = await session.subscribeMany(
+          group.map(({ topic }) => topic),
+          subscribeOptions,
+        );
+        for (let offset = 0; offset < group.length; offset += 1) {
+          const intent = group[offset];
+          const result = granted[offset];
+          if (intent !== undefined && result !== undefined) results.push({ topic: intent.topic, qos, result });
+        }
       } catch (error) {
-        // A fatal MqttError, or an error of another class such as a failed SUBSCRIBE write, ended the session, and
-        // onSessionEnd schedules the next attempt.
         if (!(error instanceof MqttError) || error.fatal) throw error;
-        results.push({ topic, qos, error });
+        const outcomes = batchSubscribeOutcomes.get(error);
+        if (outcomes !== undefined && outcomes.length === group.length) {
+          for (let offset = 0; offset < group.length; offset += 1) {
+            const intent = group[offset];
+            const outcome = outcomes[offset];
+            if (intent !== undefined && outcome !== undefined) results.push({ topic: intent.topic, qos, ...outcome });
+          }
+        } else {
+          for (const intent of group) results.push(await restoreOne(session, intent));
+        }
       }
     }
     return results;

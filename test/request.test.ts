@@ -96,13 +96,13 @@ test('sends the request with a token and resolves with the matching reply only',
   });
   expect(one && text(one)).toBe('on');
   expect(two).toMatchObject({ topic: 'lamp/2', messageExpiryInterval: 2 });
-  expect(one?.correlationData).toHaveLength(16);
+  expect(one?.correlationData).toHaveLength(8);
   expect(one?.correlationData).not.toEqual(two?.correlationData);
   const mine = { correlationData: Uint8Array.from(two?.correlationData ?? []) };
   send(wire, 'retained', { ...mine, retain: true });
   send(wire, 'a request', { ...mine, responseTopic: 'x' });
   send(wire, 'no token', {});
-  send(wire, 'other token', { correlationData: new Uint8Array(16) });
+  send(wire, 'other token', { correlationData: new Uint8Array(8) });
   send(wire, 'short token', { correlationData: mine.correlationData.subarray(1) });
   send(wire, 'second', mine);
   send(wire, 'repeated', mine);
@@ -184,6 +184,20 @@ test('an abort passes its reason on and withdraws only its own request', async (
   await session.disconnect();
 });
 
+test.each([4, 8, 16, 64])('uses correlationBytes %i for request tokens and reply matching', async (correlationBytes) => {
+  const { session, wire } = await connect();
+  const { request } = createRequester(session, { replyTopic, correlationBytes });
+  const pending = request('lamp/1', 'on');
+  await settle();
+  const [sent] = published(wire);
+  expect(sent?.correlationData).toHaveLength(correlationBytes);
+  const token = Uint8Array.from(sent?.correlationData ?? []);
+  send(wire, 'wrong length', { correlationData: new Uint8Array(correlationBytes + 1) });
+  send(wire, 'matched', { correlationData: token });
+  expect(text(await pending)).toBe('matched');
+  await session.disconnect();
+});
+
 test('refuses invalid options and a second requester for the same topic', async () => {
   const { session } = await connect();
   const invalid = { code: 'ERR_MQTT_INVALID_ARGUMENT' };
@@ -193,6 +207,10 @@ test('refuses invalid options and a second requester for the same topic', async 
     { replyTopic: '$share/g/replies' },
     { replyTopic, maxPending: 0 },
     { replyTopic, timeoutMs: 0 },
+    { replyTopic, correlationBytes: 3 },
+    { replyTopic, correlationBytes: 65 },
+    { replyTopic, correlationBytes: 8.5 },
+    { replyTopic, correlationBytes: Number.NaN },
   ])
     expect(() => createRequester(session, options)).toThrow(expect.objectContaining(invalid));
   const { request } = createRequester(session, { replyTopic });

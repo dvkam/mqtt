@@ -33,10 +33,11 @@ Create one requester for each client and reuse it. All its requests share one su
 | `replyTopic` | Required | The topic for the answers, without wildcards |
 | `maxPending` | 32 | The most requests that wait at the same time. One more rejects with `ERR_MQTT_CAPACITY`. |
 | `timeoutMs` | 5,000 | The deadline of a request that sets none |
+| `correlationBytes` | 8 | Byte length of each random Correlation Data token, an integer from 4 to 64. 8 bytes provides 64 bits of entropy and saves 16 bytes per request and reply compared to 16-byte tokens. Set 16 for 128-bit tokens. |
 
 `createRequester` needs `crypto.getRandomValues` for the tokens and throws `ERR_MQTT_INVALID_ARGUMENT` without it. Only [React Native](recipes/react-native.md#which-entries-work) lacks it among the platforms we tried.
 
-Give each requester a topic of its own, and let the broker allow only this client to read it. The token matches an answer to its request. It does not prove who sent the answer, so also restrict who may publish to the topic.
+Give each requester a topic of its own, and let the broker allow only this client to read it. The token matches an answer to its request. With the default `correlationBytes` of 8 (64 bits), the chance of a collision among 32 concurrent requests is below $3 \times 10^{-17}$, and guessing an active token has probability at most $32 / 2^{64}$ per attempt. Set `correlationBytes: 16` if your policy requires 128-bit tokens. The token does not prove who sent the answer, so also restrict who may publish to the topic.
 
 ## Answer a request
 

@@ -156,6 +156,14 @@ export async function subscribeWithHandler(): Promise<void> {
       if (message.qos !== 0) message.messageId = 0;
     },
   });
+  await session.subscribeMany(['sensor/a', 'sensor/b'], {
+    qos: 1,
+    onMessage(message) {
+      const payload: Buffer = message.payload;
+      payload.fill(0);
+    },
+  });
+  await session.unsubscribeMany(['sensor/a', 'sensor/b']);
   // @ts-expect-error A handler is a function.
   await session.subscribe('sensor/+', { onMessage: 'handler' });
 }

@@ -186,11 +186,10 @@ export function exchangeBroker(script: Readonly<ExchangeScript> = {}) {
               continue;
             }
             if (packet.cmd === 'subscribe') {
-              const [topic = ''] = packet.topics;
               const requested = packet.qos ?? 0;
-              const granted = script.suback?.(topic, requested) ?? requested;
-              if (script.withholdSuback?.(topic) !== true)
-                reply(encodePacket({ cmd: 'suback', messageId: packet.messageId, granted: [granted] }));
+              const granted = packet.topics.map((topic) => script.suback?.(topic, requested) ?? requested);
+              if (!packet.topics.some((topic) => script.withholdSuback?.(topic) === true))
+                reply(encodePacket({ cmd: 'suback', messageId: packet.messageId, granted }));
             }
             if (packet.cmd === 'pingreq') reply(encodePacket({ cmd: 'pingresp' }));
             for (const answer of answers) reply(encode(answer));

@@ -54,6 +54,10 @@ export class StoredRoutes extends SubscriptionRoutes {
     return filterIdentifier(filter);
   }
 
+  protected override sharesIdentifier(): boolean {
+    return false;
+  }
+
   private restore(handlers: readonly FilterTarget[]): void {
     this.adopted = handlers.length === 0 ? 'unnamed' : undefined;
     for (const [filter, target] of handlers) {

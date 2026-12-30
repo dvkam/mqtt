@@ -23,6 +23,11 @@ export interface RequesterOptions {
   readonly maxPending?: number;
   /** The default of `timeoutMs` for each request. Defaults to 5,000. */
   readonly timeoutMs?: number;
+  /**
+   * The byte length of each random Correlation Data token, an integer from 4 to 64. Defaults to 8 (64 bits of entropy).
+   * Increase to 16 for 128-bit tokens.
+   */
+  readonly correlationBytes?: number;
 }
 
 /** The options of one request. */
@@ -57,7 +62,7 @@ interface Call<Bytes extends Uint8Array> {
   readonly fail: (error: unknown) => void;
 }
 
-const tokenBytes = 16;
+const defaultCorrelationBytes = 8;
 
 /** A string for the bytes, so that a Map compares their values. */
 function tokenKey(token: ReadonlyBytes): string {
@@ -97,11 +102,13 @@ export function createRequester<Bytes extends Uint8Array>(
   client: Readonly<ClientSession<Bytes>> | Readonly<ReconnectingClient<Bytes>>,
   options: RequesterOptions,
 ): Requester<Bytes> {
-  const { replyTopic, maxPending = 32 } = options;
+  const { replyTopic, maxPending = 32, correlationBytes = defaultCorrelationBytes } = options;
   const defaultTimeoutMs = resolveTimeout(options.timeoutMs ?? 5000);
   if (!validateTopicName(replyTopic) || replyTopic.startsWith('$share/')) throw invalid('Invalid MQTT reply topic');
   if (!Number.isInteger(maxPending) || maxPending < 1 || maxPending > 65_535)
     throw invalid('MQTT maxPending must be an integer from 1 to 65535');
+  if (!Number.isInteger(correlationBytes) || correlationBytes < 4 || correlationBytes > 64)
+    throw invalid('MQTT correlationBytes must be an integer from 4 to 64');
   // Every request needs a token that nobody can guess, so a missing source must not show up at the first request only.
   if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function')
     throw invalid('MQTT requests need crypto.getRandomValues');
@@ -134,7 +141,7 @@ export function createRequester<Bytes extends Uint8Array>(
   const onMessage: MessageHandler<Bytes> = (message) => {
     const { retain, responseTopic, correlationData } = message;
     // A reply never asks for a reply. A message with a Response Topic is a request that came to the wrong topic.
-    if (retain || responseTopic !== undefined || correlationData?.length !== tokenBytes) return;
+    if (retain || responseTopic !== undefined || correlationData?.length !== correlationBytes) return;
     sent.get(tokenKey(correlationData))?.reply(message);
   };
 
@@ -188,7 +195,7 @@ export function createRequester<Bytes extends Uint8Array>(
     const deadline = performance.now() + timeoutMs;
     // A listener of the caller can stop the event of its own signal, so this one listens to another.
     const observed = signal === undefined ? undefined : AbortSignal.any([signal]);
-    const token = crypto.getRandomValues(new Uint8Array(tokenBytes));
+    const token = crypto.getRandomValues(new Uint8Array(correlationBytes));
     const key = tokenKey(token);
 
     const finish = (): boolean => {

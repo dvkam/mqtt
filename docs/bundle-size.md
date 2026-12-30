@@ -21,17 +21,19 @@ Sending the [first group of eight chunks](measurements.md#when-the-browser-sends
 
 The basic browser client omits the encoders for CONNACK, SUBACK, UNSUBACK and PINGRESP. This saves 1,939 minified bytes and 347 gzip bytes. With enhanced authentication the client still uses the last three to measure queued packets while it verifies the broker proof. The public codec can encode every packet. Its separate entry points into the shared encoder cost 191 minified bytes and 93 gzip bytes.
 
+Adding `subscribeMany()`, `unsubscribeMany()`, multi-filter subscription exchanges, shared Subscription Identifier routing and session-level default property omissions adds about 2,930 minified bytes (830 to 842 gzip bytes) to each client entry. Batched subscription restoration in `createReconnectingClient` adds about 1,400 minified bytes (470 gzip bytes) to the reconnecting entries, and `correlationBytes` validation adds 121 minified bytes (10 gzip bytes) to `Browser with requests`. The Codec entry is unchanged.
+
 | Application | Minified bytes | Gzip bytes |
 | --- | ---: | ---: |
-| Browser | 110,553 | 31,430 |
-| Browser with parallel delivery | 112,131 | 31,901 |
-| Browser with batches | 113,503 | 32,321 |
-| Browser with requests | 121,883 | 35,119 |
-| Browser with SCRAM | 118,675 | 34,325 |
-| Browser with authentication | 115,504 | 32,992 |
-| Reconnecting browser | 118,965 | 34,166 |
+| Browser | 113,482 | 32,272 |
+| Browser with parallel delivery | 115,066 | 32,735 |
+| Browser with batches | 116,438 | 33,156 |
+| Browser with requests | 126,336 | 36,441 |
+| Browser with SCRAM | 121,608 | 35,164 |
+| Browser with authentication | 118,435 | 33,814 |
+| Reconnecting browser | 123,297 | 35,478 |
 | Codec | 27,267 | 7,987 |
-| Node TCP | 110,566 | 31,719 |
+| Node TCP | 113,492 | 32,547 |
 
 In a separate build, an application that re-exports `createTransportClient` from `durable-mqtt/portable` took 107,513 minified bytes and 30,527 gzip bytes. Re-exporting [`withJoinedWrites`](byte-transport.md#join-writes) alongside it added 1,434 minified bytes and 512 gzip bytes. The nine applications above omit the helper.
 

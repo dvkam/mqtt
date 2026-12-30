@@ -104,7 +104,7 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `SessionStatus`, `ReconnectStatus`, `ReconnectFailure` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | What `status()` of a session and of a reconnecting client returns. See [read the current state](reconnect.md#read-the-current-state). |
 | `watchPageLifecycle`, `PageLifecycleOptions`, `PageReturn` | `durable-mqtt/browser` | Checks a reconnecting client each time the page comes back. See [page lifecycle](page-lifecycle.md). |
 | `ClientFactory` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | One cached connection attempt through `connect()` |
-| `ClientSession` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | Subscribe, unsubscribe, text and byte publish, ping and disconnect promises |
+| `ClientSession` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | Subscribe, multi-topic subscribe, unsubscribe, multi-topic unsubscribe, text and byte publish, ping and disconnect promises |
 | `BrowserSession` | `durable-mqtt/browser` | Alias for `ClientSession` |
 | `PublishOptions`, `PublishProperties`, `SubscribeOptions` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | QoS, cancellation, retain and the MQTT 5 PUBLISH properties. See [publishing](publishing.md). |
 | `DisconnectOptions` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | QoS 1 and QoS 2 drain, drain timeout, and normal or Will disconnection reason |
@@ -152,7 +152,7 @@ Each acknowledgment in `ReconnectEvent` has its own `kind`. For example, `Extrac
 
 Set `outboundTopicAliasMaximum` on the client factory options to opt in to [outbound Topic Aliases](outbound-topic-aliases.md) for repeated publication topics. `session.connection.topicAliasMaximum` still reports the broker's limit, not the local cap.
 
-`subscribe()` returns the granted QoS and reason code, with Reason String and ordered User Properties when supplied. The broker can grant less than the request, so a QoS 2 request can succeed with `grantedQos` 0, 1 or 2. `unsubscribe()` returns reason `0` for success or `17` for no subscription, with an optional Reason String. Both results wait for the matching broker acknowledgment and native write settlement. A refusal rejects with `ERR_MQTT_REFUSED` and carries the broker's numeric `reasonCode`. [Error codes](errors.md)
+`subscribe()` returns the granted QoS and reason code, with Reason String and ordered User Properties when supplied. The broker can grant less than the request, so a QoS 2 request can succeed with `grantedQos` 0, 1 or 2. `subscribeMany()` sends several topic filters with shared options in one SUBSCRIBE packet when possible and returns one `SubscribeResult` per filter in order. `unsubscribe()` returns reason `0` for success or `17` for no subscription, with an optional Reason String. `unsubscribeMany()` sends several filters in one UNSUBSCRIBE packet and returns one `UnsubscribeResult` per filter in order. All four wait for the matching broker acknowledgment and native write settlement. A refusal rejects with `ERR_MQTT_REFUSED` and carries the broker's numeric `reasonCode`. [Error codes](errors.md)
 
 The Promise types change from `Promise<void>` to `Promise<SubscribeResult>` and `Promise<UnsubscribeResult>`. Calls that await and ignore the result keep working. A callback that requires `Promise<void>` can await the operation without returning its value. Code that constructs a `ClientSession` test double supplies `connection` and the result objects.
 
