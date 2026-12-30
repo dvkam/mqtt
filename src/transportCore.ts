@@ -31,7 +31,13 @@ import { invalidOption, MqttError, transportFailure } from './mqttError.js';
 import { capturePassword } from './password.js';
 import { captureWill, type WillMessage, type WillOptions } from './will.js';
 import { isSessionExpiryInterval, sessionBinding, type SessionLease, type SessionState } from './sessionState.js';
-import { encodeFrame, encodeWithInboundTopicAliasMaximum, type ClientPacket } from './wireCodec.js';
+import {
+  encodeFrame,
+  encodePublishBinding,
+  encodePublishWithBoundAlias,
+  encodeWithInboundTopicAliasMaximum,
+  type ClientPacket,
+} from './wireCodec.js';
 import type { ReadonlyDeep } from './util/bytes.js';
 import { rejected } from './util/rejected.js';
 import { checkConnectionSignal } from './util/signal.js';
@@ -69,9 +75,9 @@ export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array>
    */
   maxPacketBytes?: number;
   will?: WillOptions;
-  /** Maximum automatic outbound Topic Aliases per connection, from 0 to 65,535. Defaults to 0 (disabled). */
+  /** Maximum automatic outbound Topic Aliases per connection, from 0 to 65,535. Defaults to 32. Pass 0 to disable. */
   outboundTopicAliasMaximum?: number;
-  /** Maximum inbound Topic Alias per connection, from 0 to 65,535. Defaults to 0 (disabled). */
+  /** Maximum inbound Topic Alias per connection, from 0 to 65,535. Defaults to 32. Pass 0 to disable. */
   inboundTopicAliasMaximum?: number;
 }
 
@@ -514,29 +520,45 @@ async function connectOverBytes<Bytes extends Uint8Array>(
             const maximum = Math.min(connection.topicAliasMaximum, aliasMaximum);
             encodePacket = encodeFrame;
             if (maximum === 0) return;
-            const aliases = new OutboundTopicAliases(maximum, connection.maximumPacketSize);
+            const aliases = new OutboundTopicAliases(maximum);
             const send = packets.send;
-            packets.send = async (packet, wait) => {
-              if (packet.cmd !== 'publish') return send(packet);
+            // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every packet. docs/measurements.md#fewer-objects-per-publish records the cost.
+            packets.send = (packet, wait, topicBytes) => {
+              if (packet.cmd !== 'publish') return send(packet, wait, topicBytes);
               try {
-                let bytes = aliases.encode(packet);
-                if (!fits(bytes.length, 'publication') || nativeDrain.busy) {
-                  const fallback = aliases.fallbackAfterRefusal(packet);
-                  if (fallback !== undefined) bytes = fallback;
-                  if (nativeDrain.busy || fallback === undefined || !fits(bytes.length, 'publication')) {
-                    if (wait !== true) throw recordNativeBudgetFailure(packet, writeBudgetExceeded(name, 'publication'));
-                    const delayed = bytes;
-                    await nativeDrain.defer(delayed.length, packet, async () => opened.write(delayed));
-                    return undefined;
+                const bound = aliases.lookup(packet.topic);
+                let bytes: Uint8Array<ArrayBuffer>;
+                if (bound !== undefined) {
+                  bytes = encodePublishWithBoundAlias(packet, bound, allocate);
+                } else {
+                  if (!nativeDrain.busy) {
+                    const aliasId = aliases.nextBindingId(packet.topic, topicBytes);
+                    if (aliasId !== 0) {
+                      const binding = encodePublishBinding(packet, aliasId, connection.maximumPacketSize, allocate, topicBytes);
+                      if (binding !== undefined && fits(binding.length, 'publication')) {
+                        const evicted = aliases.commitBinding(packet.topic, aliasId);
+                        try {
+                          return Promise.resolve(opened.write(binding));
+                        } catch (cause) {
+                          aliases.rollbackBinding(packet.topic, aliasId, evicted);
+                          throw cause;
+                        }
+                      }
+                    }
                   }
+                  bytes = encodeFrame(packet, false, allocate, topicBytes);
                 }
-                await opened.write(bytes);
-              } catch (cause) {
-                aliases.settle(packet, false);
-                throw cause;
+                if (!fits(bytes.length, 'publication') || nativeDrain.busy) {
+                  if (wait === true) {
+                    const delayed = bytes;
+                    return nativeDrain.defer(delayed.length, packet, async () => opened.write(delayed));
+                  }
+                  throw recordNativeBudgetFailure(packet, writeBudgetExceeded(name, 'publication'));
+                }
+                return Promise.resolve(opened.write(bytes));
+              } catch (reason) {
+                return rejected(reason);
               }
-              aliases.settle(packet, true);
-              return undefined;
             };
           };
     // If the transport ended or failed while it opened, `listen` reports that at once and the session fails before it writes.

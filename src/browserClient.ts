@@ -63,9 +63,9 @@ export interface BrowserClientOptions
   maxPacketBytes?: number;
   /** The largest incoming WebSocket message in bytes. Defaults to twice `maxPacketBytes`. */
   maxWebSocketMessageBytes?: number;
-  /** Maximum automatic outbound Topic Aliases per connection, from 0 to 65,535. Defaults to 0 (disabled). */
+  /** Maximum automatic outbound Topic Aliases per connection, from 0 to 65,535. Defaults to 32. Pass 0 to disable. */
   outboundTopicAliasMaximum?: number;
-  /** Maximum inbound Topic Alias per connection, from 0 to 65,535. Defaults to 0 (disabled). */
+  /** Maximum inbound Topic Alias per connection, from 0 to 65,535. Defaults to 32. Pass 0 to disable. */
   inboundTopicAliasMaximum?: number;
   will?: WillOptions;
   onDiagnostic?: DiagnosticObserver;

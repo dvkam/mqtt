@@ -1,15 +1,16 @@
 ------------------------- MODULE OutboundTopicAliases -------------------------
 \* Rule: Each outbound Topic Alias is within both limits and starts with a full topic that fits the broker packet
-\* limit. An alias-only frame follows a successful binding write on the same network connection.
-\* Source: src/outboundTopicAliases.ts (OutboundTopicAliases, encode, settle, fallbackAfterRefusal)
+\* limit. An alias-only frame follows a binding handoff on the same network connection, and re-binding overwrites an
+\* existing slot only after the new binding frame is handed to the FIFO transport.
+\* Source: src/outboundTopicAliases.ts (OutboundTopicAliases, lookup, nextBindingId, commitBinding, rollbackBinding)
 \* Source: src/transportCore.ts (connectOverBytes, acceptConnection, send)
 \* Source: src/portable.ts (open)
-\* Source: src/wireCodec.ts (aliasPublishFrame, encodePublishWithBoundAlias)
+\* Source: src/wireCodec.ts (encodePublishBinding, encodePublishWithBoundAlias)
 \* Tests: test/outbound-topic-aliases.test.ts
-\* Mapping: Connect allocates the table after CONNACK and before resuming. Bind reserves an alias after the broker size
-\* check. Settle confirms a successful write or releases its reservation. Refuse models a native budget refusal
-\* and the full-topic retry. Compact writes without a topic.
-\* Not modeled: Exact byte lengths or queue sizes, packet identifiers and alias allocation order.
+\* Mapping: Connect allocates the table after CONNACK and before resuming. Bind prepares a new or evicted alias after
+\* the broker size check. Settle commits on synchronous transport handoff or rolls back on a synchronous throw. Refuse
+\* models a native budget refusal and the full-topic retry. Compact writes without a topic.
+\* Not modeled: Exact byte lengths or queue sizes, packet identifiers, 2-hit candidate tracking and LRU order.
 EXTENDS Integers
 CONSTANT Fault
 Aliases == 1..2
@@ -26,7 +27,7 @@ Connect == /\ broker' \in 0..2 /\ cap' \in 0..2
            /\ UNCHANGED <<withinLimits, fit, bound, retry>>
 Bind(a, t, fits) ==
   /\ ((a <= broker /\ a <= cap) \/ Fault = "limit")
-  /\ pending[a] = "none" /\ ready[a] = "none"
+  /\ pending[a] = "none"
   /\ \A b \in Aliases: pending[b] # t /\ ready[b] # t
   /\ (fits \/ Fault = "size")
   /\ pending' = [pending EXCEPT ![a] = t]

@@ -57,6 +57,7 @@ export type WirePacket =
       keepAlive?: number;
       receiveMaximum?: number;
       maximumPacketSize?: number;
+      topicAliasMaximum?: number;
       sessionExpiryInterval?: number;
       authenticationMethod?: string;
       authenticationData?: Uint8Array;
@@ -195,6 +196,7 @@ const packetFields: Partial<Record<string, readonly string[]>> = {
     'keepAlive',
     'receiveMaximum',
     'maximumPacketSize',
+    'topicAliasMaximum',
     'sessionExpiryInterval',
     'authenticationMethod',
     'authenticationData',
@@ -451,6 +453,7 @@ function properties(
     parts.push(Uint8Array.of(0x21), uint16(integer(packet.receiveMaximum, 65_535, 1)));
   if (packet.cmd === 'connect') {
     if (packet.maximumPacketSize !== undefined) parts.push(Uint8Array.of(0x27), uint32(packet.maximumPacketSize, 1));
+    if (packet.topicAliasMaximum !== undefined) parts.push(Uint8Array.of(0x22), uint16(packet.topicAliasMaximum));
     if (packet.sessionExpiryInterval !== undefined) parts.push(Uint8Array.of(0x11), uint32(packet.sessionExpiryInterval));
   }
   if (packet.cmd === 'connack' && connack) parts.push(...connack(packet));
@@ -570,96 +573,9 @@ function encodeClient(
       break;
     }
     case 'publish': {
-      // Every field and User Property is read once. The checks and the writes use those values, and the frame is allocated
-      // once.
-      const {
-        topic: name,
-        qos,
-        dup,
-        retain,
-        payload,
-        userProperties: pairs,
-        payloadFormatIndicator,
-        messageExpiryInterval,
-        contentType,
-        responseTopic: replyTopic,
-        correlationData,
-        subscriptionIdentifiers: identifiersIn,
-      } = packet;
-      if (topicBytes === undefined) topic(name, false);
-      header = 0x30 | (retain === true ? 1 : 0);
-      integer(qos ?? 0, 2);
-      if (qos === 1 || qos === 2) header |= (qos << 1) | (dup === true ? 8 : 0);
-      else if ('messageId' in packet || 'dup' in packet) throw new Error('Unsupported QoS 0 PUBLISH field');
-      const topicSize = topicBytes === undefined ? stringSize(name) : 2 + topicBytes;
-      const messageId = qos === 1 || qos === 2 ? integer(packet.messageId, 65_535, 1) : undefined;
-      let propertySize = 0;
-      // Key, value, key, value. Allocated only when the packet has User Properties. `??` treats a null from a JavaScript
-      // caller as empty, as the other packets do.
-      let strings: string[] | undefined;
-      for (const [key, value] of pairs ?? none) {
-        propertySize += 1 + stringSize(key) + stringSize(value);
-        (strings ??= []).push(key, value);
-      }
-      if (payloadFormatIndicator !== undefined) {
-        integer(payloadFormatIndicator, 1);
-        propertySize += 2;
-      }
-      if (messageExpiryInterval !== undefined) {
-        integer(messageExpiryInterval, 4_294_967_295);
-        propertySize += 5;
-      }
-      if (contentType !== undefined) propertySize += 1 + stringSize(contentType);
-      const reply = replyTopic === undefined ? undefined : responseTopic(replyTopic);
-      if (reply !== undefined) propertySize += 1 + stringSize(reply);
-      const correlationSize = correlationData === undefined ? 0 : binarySize(correlationData, 65_535);
-      if (correlationData !== undefined) propertySize += 3 + correlationSize;
-      let identifiers: number[] | undefined;
-      for (const identifier of identifiersIn ?? none) {
-        propertySize += 1 + variableSize(integer(identifier, 268_435_455, 1));
-        (identifiers ??= []).push(identifier);
-      }
-      const payloadSize = binarySize(payload, 268_435_455);
-      const remaining = topicSize + (messageId === undefined ? 0 : 2) + variableSize(propertySize) + propertySize + payloadSize;
-      const writer = new FrameWriter(1 + variableSize(remaining) + remaining, allocate);
-      writer.byte(header);
-      writer.variable(remaining);
-      writer.string(name);
-      if (messageId !== undefined) writer.uint16(messageId);
-      writer.variable(propertySize);
-      for (let index = 0; index < (strings?.length ?? 0); index += 2) {
-        writer.byte(0x26);
-        writer.string(strings?.[index] ?? '');
-        writer.string(strings?.[index + 1] ?? '');
-      }
-      if (payloadFormatIndicator !== undefined) {
-        writer.byte(0x01);
-        writer.byte(payloadFormatIndicator);
-      }
-      if (messageExpiryInterval !== undefined) {
-        writer.byte(0x02);
-        writer.uint16(Math.floor(messageExpiryInterval / 65_536));
-        writer.uint16(messageExpiryInterval % 65_536);
-      }
-      if (contentType !== undefined) {
-        writer.byte(0x03);
-        writer.string(contentType);
-      }
-      if (reply !== undefined) {
-        writer.byte(0x08);
-        writer.string(reply);
-      }
-      if (correlationData !== undefined) {
-        writer.byte(0x09);
-        writer.uint16(correlationSize);
-        writer.bytes(correlationData, correlationSize);
-      }
-      for (const identifier of identifiers ?? none) {
-        writer.byte(0x0b);
-        writer.variable(identifier);
-      }
-      writer.bytes(payload, payloadSize);
-      return writer.frame;
+      const encoded = encodePublishBody(packet, allocate, topicBytes);
+      if (encoded === undefined) throw new RangeError('MQTT PUBLISH packet is too large');
+      return encoded;
     }
     case 'puback':
     case 'pubrec':
@@ -833,7 +749,7 @@ class Reader {
   }
 }
 
-/** Advertise the client's inbound maximum without extending the public codec's CONNECT profile. */
+/** Advertise the client's inbound Topic Alias Maximum on CONNECT. */
 export function encodeWithInboundTopicAliasMaximum(
   maximum: number,
   packet: ReadonlyDeep<ClientPacket>,
@@ -841,68 +757,147 @@ export function encodeWithInboundTopicAliasMaximum(
   allocate?: (size: number) => Uint8Array<ArrayBuffer>,
   topicBytes?: number,
 ): Uint8Array<ArrayBuffer> {
-  const original = encodeFrame(packet, sharedSubscriptions, allocate, topicBytes);
-  if (packet.cmd !== 'connect') return original;
-  const reader = new Reader(original);
-  const header = reader.byte();
-  const originalRemaining = reader.variable();
-  const variableHeader = reader.take(10);
-  const originalProperties = reader.variable();
-  const propertyLength = originalProperties + 3;
-  const remaining = originalRemaining + 3 + variableSize(propertyLength) - variableSize(originalProperties);
-  const writer = new FrameWriter(1 + variableSize(remaining) + remaining);
+  return encodeFrame(
+    packet.cmd === 'connect' ? { ...packet, topicAliasMaximum: maximum } : packet,
+    sharedSubscriptions,
+    allocate,
+    topicBytes,
+  );
+}
+
+/** Encode a PUBLISH in one pass, with an optional Topic Alias binding or omitted bound topic. */
+function encodePublishBody(
+  packet: ReadonlyDeep<Extract<WirePacket, { cmd: 'publish' }>>,
+  allocate?: (size: number) => Uint8Array<ArrayBuffer>,
+  topicBytes?: number,
+  alias?: number,
+  omitTopic = false,
+  maximumPacketSize?: number,
+): Uint8Array<ArrayBuffer> | undefined {
+  // Every field and User Property is read once. The checks and the writes use those values, and the frame is allocated
+  // once.
+  const {
+    topic: name,
+    qos,
+    dup,
+    retain,
+    payload,
+    userProperties: pairs,
+    payloadFormatIndicator,
+    messageExpiryInterval,
+    contentType,
+    responseTopic: replyTopic,
+    correlationData,
+    subscriptionIdentifiers: identifiersIn,
+  } = packet;
+  if (!omitTopic && topicBytes === undefined) topic(name, false);
+  let header = 0x30 | (retain === true ? 1 : 0);
+  integer(qos ?? 0, 2);
+  if (qos === 1 || qos === 2) header |= (qos << 1) | (dup === true ? 8 : 0);
+  else if ('messageId' in packet || 'dup' in packet) throw new Error('Unsupported QoS 0 PUBLISH field');
+  const topicSize = omitTopic ? 2 : topicBytes === undefined ? stringSize(name) : 2 + topicBytes;
+  const messageId = qos === 1 || qos === 2 ? integer(packet.messageId, 65_535, 1) : undefined;
+  let propertySize = alias === undefined ? 0 : 3;
+  // Key, value, key, value. Allocated only when the packet has User Properties. `??` treats a null from a JavaScript
+  // caller as empty, as the other packets do.
+  let strings: string[] | undefined;
+  for (const [key, value] of pairs ?? none) {
+    propertySize += 1 + stringSize(key) + stringSize(value);
+    (strings ??= []).push(key, value);
+  }
+  if (payloadFormatIndicator !== undefined) {
+    integer(payloadFormatIndicator, 1);
+    propertySize += 2;
+  }
+  if (messageExpiryInterval !== undefined) {
+    integer(messageExpiryInterval, 4_294_967_295);
+    propertySize += 5;
+  }
+  if (contentType !== undefined) propertySize += 1 + stringSize(contentType);
+  const reply = replyTopic === undefined ? undefined : responseTopic(replyTopic);
+  if (reply !== undefined) propertySize += 1 + stringSize(reply);
+  const correlationSize = correlationData === undefined ? 0 : binarySize(correlationData, 65_535);
+  if (correlationData !== undefined) propertySize += 3 + correlationSize;
+  let identifiers: number[] | undefined;
+  for (const identifier of identifiersIn ?? none) {
+    propertySize += 1 + variableSize(integer(identifier, 268_435_455, 1));
+    (identifiers ??= []).push(identifier);
+  }
+  const payloadSize = binarySize(payload, 268_435_455);
+  let remaining: number;
+  let total: number;
+  if (alias !== undefined && !omitTopic) {
+    if (propertySize > 268_435_455) return undefined;
+    remaining = topicSize + (messageId === undefined ? 0 : 2) + variableByteIntegerSize(propertySize) + propertySize + payloadSize;
+    if (remaining > 268_435_455) return undefined;
+    total = 1 + variableByteIntegerSize(remaining) + remaining;
+    if (maximumPacketSize !== undefined && total > maximumPacketSize) return undefined;
+  } else {
+    remaining = topicSize + (messageId === undefined ? 0 : 2) + variableSize(propertySize) + propertySize + payloadSize;
+    total = 1 + variableSize(remaining) + remaining;
+  }
+  const writer = new FrameWriter(total, allocate);
   writer.byte(header);
   writer.variable(remaining);
-  writer.bytes(variableHeader, variableHeader.length);
-  writer.variable(propertyLength);
-  writer.byte(0x22);
-  writer.uint16(maximum);
-  const tail = reader.take(reader.remaining);
-  writer.bytes(tail, tail.length);
+  if (omitTopic) writer.uint16(0);
+  else writer.string(name);
+  if (messageId !== undefined) writer.uint16(messageId);
+  writer.variable(propertySize);
+  if (alias !== undefined) {
+    writer.byte(0x23);
+    writer.uint16(alias);
+  }
+  for (let index = 0; index < (strings?.length ?? 0); index += 2) {
+    writer.byte(0x26);
+    writer.string(strings?.[index] ?? '');
+    writer.string(strings?.[index + 1] ?? '');
+  }
+  if (payloadFormatIndicator !== undefined) {
+    writer.byte(0x01);
+    writer.byte(payloadFormatIndicator);
+  }
+  if (messageExpiryInterval !== undefined) {
+    writer.byte(0x02);
+    writer.uint16(Math.floor(messageExpiryInterval / 65_536));
+    writer.uint16(messageExpiryInterval % 65_536);
+  }
+  if (contentType !== undefined) {
+    writer.byte(0x03);
+    writer.string(contentType);
+  }
+  if (reply !== undefined) {
+    writer.byte(0x08);
+    writer.string(reply);
+  }
+  if (correlationData !== undefined) {
+    writer.byte(0x09);
+    writer.uint16(correlationSize);
+    writer.bytes(correlationData, correlationSize);
+  }
+  for (const identifier of identifiers ?? none) {
+    writer.byte(0x0b);
+    writer.variable(identifier);
+  }
+  writer.bytes(payload, payloadSize);
   return writer.frame;
 }
 
-/** Add a Topic Alias to a PUBLISH that the ordinary encoder has validated. */
-export function aliasPublishFrame(
-  frame: ReadonlyBytes,
+/** Encode a session PUBLISH that binds its full topic to `alias`, or undefined when adding the alias would not fit. */
+export function encodePublishBinding(
+  packet: ReadonlyDeep<Extract<ClientPacket, { cmd: 'publish' }>>,
   alias: number,
-  omitTopic: boolean,
-  maximumPacketSize = Number.POSITIVE_INFINITY,
+  maximumPacketSize: number | undefined,
+  allocate?: (size: number) => Uint8Array<ArrayBuffer>,
+  topicBytes?: number,
 ): Uint8Array<ArrayBuffer> | undefined {
-  const reader = new Reader(frame);
-  const header = reader.byte();
-  const originalRemaining = reader.variable();
-  const topic = reader.take(reader.uint16());
-  const messageId = (header & 6) === 0 ? undefined : reader.uint16();
-  const originalProperties = reader.variable();
-  const propertyLength = originalProperties + 3;
-  const remaining =
-    originalRemaining +
-    3 +
-    variableByteIntegerSize(propertyLength) -
-    variableByteIntegerSize(originalProperties) -
-    (omitTopic ? topic.length : 0);
-  if (remaining > 268_435_455) return undefined;
-  const length = 1 + variableByteIntegerSize(remaining) + remaining;
-  if (length > maximumPacketSize) return undefined;
-  const writer = new FrameWriter(length);
-  writer.byte(header);
-  writer.variable(remaining);
-  writer.uint16(omitTopic ? 0 : topic.length);
-  if (!omitTopic) writer.bytes(topic, topic.length);
-  if (messageId !== undefined) writer.uint16(messageId);
-  writer.variable(propertyLength);
-  writer.byte(0x23);
-  writer.uint16(alias);
-  const tail = reader.take(reader.remaining);
-  writer.bytes(tail, tail.length);
-  return writer.frame;
+  return encodePublishBody(packet, allocate, topicBytes, alias, false, maximumPacketSize);
 }
 
 /** Encode a session PUBLISH whose topic is already bound on this connection. */
 export function encodePublishWithBoundAlias(
   packet: ReadonlyDeep<Extract<ClientPacket, { cmd: 'publish' }>>,
   alias: number,
+  allocate?: (size: number) => Uint8Array<ArrayBuffer>,
 ): Uint8Array<ArrayBuffer> {
   if (
     packet.userProperties !== undefined ||
@@ -913,14 +908,14 @@ export function encodePublishWithBoundAlias(
     packet.correlationData !== undefined ||
     packet.subscriptionIdentifiers !== undefined
   ) {
-    const frame = aliasPublishFrame(encodeFrame(packet, false), alias, true);
-    if (frame === undefined) throw new RangeError('MQTT PUBLISH with a bound alias is too large');
-    return frame;
+    const encoded = encodePublishBody(packet, allocate, undefined, alias, true);
+    if (encoded === undefined) throw new RangeError('MQTT PUBLISH with a bound alias is too large');
+    return encoded;
   }
   const { qos, payload, retain, dup, messageId } = packet;
   const payloadSize = binarySize(payload, 268_435_455);
   const remaining = 6 + (messageId === undefined ? 0 : 2) + payloadSize;
-  const writer = new FrameWriter(1 + variableSize(remaining) + remaining);
+  const writer = new FrameWriter(1 + variableSize(remaining) + remaining, allocate);
   writer.byte(0x30 | ((qos ?? 0) << 1) | (retain === true ? 1 : 0) | (dup === true ? 8 : 0));
   writer.variable(remaining);
   writer.uint16(0);

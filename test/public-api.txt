@@ -1266,6 +1266,7 @@ export type WirePacket = AuthPacket | (Properties & {
     keepAlive?: number;
     receiveMaximum?: number;
     maximumPacketSize?: number;
+    topicAliasMaximum?: number;
     sessionExpiryInterval?: number;
     authenticationMethod?: string;
     authenticationData?: Uint8Array;

@@ -26,6 +26,7 @@ function broker(
     end(): void;
   }[] = [];
   let pendingWrite: (() => Promise<void>) | undefined;
+  let syncThrow: (() => Error) | undefined;
   let buffered = 0;
   const transport: ByteTransport = {
     name: 'alias peer',
@@ -83,15 +84,22 @@ function broker(
         get bufferedBytes() {
           return buffered;
         },
-        async write(bytes: ReadonlyBytes) {
+        // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost developer experience. The rollback test exercises synchronous throws from a custom ByteWriter.write, which an async method would convert into a rejected promise instead of throwing synchronously.
+        write(bytes: ReadonlyBytes) {
           const isPublish = (bytes[0] ?? 0) >> 4 === 3;
+          if (isPublish && syncThrow !== undefined) {
+            const makeError = syncThrow;
+            syncThrow = undefined;
+            throw makeError();
+          }
           if (isPublish) captured.frames.push(bytes);
           decoder.parse(Buffer.from(bytes));
           if (isPublish && pendingWrite !== undefined) {
             const hold = pendingWrite;
             pendingWrite = undefined;
-            await hold();
+            return hold();
           }
+          return Promise.resolve();
         },
         async close() {},
       });
@@ -107,6 +115,9 @@ function broker(
     holdWrite(hold: () => Promise<void>) {
       pendingWrite = hold;
     },
+    failNextPublishSync(makeError: () => Error) {
+      syncThrow = makeError;
+    },
     bufferedBytes(bytes: number) {
       buffered = bytes;
     },
@@ -118,35 +129,88 @@ function names(packets: readonly Publish[]) {
 }
 
 test.each([
-  { cap: undefined, max: 10, first: undefined, second: undefined },
-  { cap: 0, max: 10, first: undefined, second: undefined },
-  { cap: 4, max: undefined, first: undefined, second: undefined },
-  { cap: 4, max: 0, first: undefined, second: undefined },
-  { cap: 4, max: 1, first: 1, second: undefined },
-  { cap: 1, max: 4, first: 1, second: undefined },
-  { cap: 2, max: 4, first: 1, second: 2 },
+  { cap: undefined, max: 10, first: 1, second: 2, secondRepeat: ['', 2], advertised: 32 },
+  { cap: 0, max: 10, first: undefined, second: undefined, secondRepeat: [other, undefined], advertised: 32 },
+  { cap: 4, max: undefined, first: undefined, second: undefined, secondRepeat: [other, undefined], advertised: 32 },
+  { cap: 4, max: 0, first: undefined, second: undefined, secondRepeat: [other, undefined], advertised: 32 },
+  { cap: 4, max: 1, first: 1, second: undefined, secondRepeat: [other, 1], advertised: 32 },
+  { cap: 1, max: 4, first: 1, second: undefined, secondRepeat: [other, 1], advertised: 32 },
+  { cap: 2, max: 4, first: 1, second: 2, secondRepeat: ['', 2], advertised: 32 },
 ] as const)(
-  'negotiates cap $cap against broker maximum $max without advertising inbound aliases',
-  async ({ cap, max, first, second }) => {
+  'negotiates cap $cap against broker maximum $max and skips topics of 3 bytes or fewer',
+  async ({ cap, max, first, second, secondRepeat, advertised }) => {
     const peer = broker(() => ({ topicAliasMaximum: max }));
     const client = await createTransportClient(peer.transport, { clientId: 'alias', outboundTopicAliasMaximum: cap }).connect();
-    for (const name of ['short', 'short', topic, other, topic, other]) await client.publish(name, 'payload');
+    for (const name of ['a/b', 'a/b', topic, other, topic, other]) await client.publish(name, 'payload');
     const { packets, publish } = peer.connection(0);
     const connect = packets[0];
     expect(connect?.cmd).toBe('connect');
     if (connect?.cmd !== 'connect') throw new Error('Expected CONNECT');
-    expect(connect.properties?.topicAliasMaximum).toBeUndefined();
+    expect(connect.properties?.topicAliasMaximum).toBe(advertised);
     expect(names(publish)).toEqual([
-      ['short', undefined],
-      ['short', undefined],
+      ['a/b', undefined],
+      ['a/b', undefined],
       [topic, first],
       [other, second],
       [first === undefined ? topic : '', first],
-      [second === undefined ? other : '', second],
+      secondRepeat,
     ]);
     await client.disconnect();
   },
 );
+
+test('defaults outbound aliases to 32 when the broker advertises a higher limit', async () => {
+  const peer = broker(() => ({ topicAliasMaximum: 64 }));
+  const client = await createTransportClient(peer.transport, { clientId: 'alias-default' }).connect();
+  const topics = Array.from({ length: 33 }, (_, index) => `sensors/zone/${String(index).padStart(2, '0')}`);
+  for (const name of topics) await client.publish(name, 'v');
+  for (const name of topics.slice(0, 32)) await client.publish(name, 'v');
+  const { publish } = peer.connection(0);
+  expect(publish.slice(0, 32).map((packet) => packet.properties?.topicAlias)).toEqual(
+    Array.from({ length: 32 }, (_, index) => index + 1),
+  );
+  // Topic 33 is a first sight after all 32 default slots are full, so it stays unaliased.
+  expect(names(publish.slice(32, 33))).toEqual([[topics[32], undefined]]);
+  // All 32 bound topics send compact frames.
+  expect(publish.slice(33).map((packet) => [packet.topic, packet.properties?.topicAlias])).toEqual(
+    Array.from({ length: 32 }, (_, index) => ['', index + 1]),
+  );
+  await client.disconnect();
+});
+
+test('binds length 4 to 6 topics on second sight and length 7+ eagerly while never binding 3 bytes or fewer', async () => {
+  const peer = broker(() => ({ topicAliasMaximum: 10 }));
+  const client = await createTransportClient(peer.transport, { clientId: 'thresholds', outboundTopicAliasMaximum: 10 }).connect();
+  // 3 bytes: never bound
+  await client.publish('abc', '1');
+  await client.publish('abc', '2');
+  await client.publish('abc', '3');
+  // 4 bytes: bound on 2nd sight, compact on 3rd
+  await client.publish('abcd', '1');
+  await client.publish('abcd', '2');
+  await client.publish('abcd', '3');
+  // 6 bytes: bound on 2nd sight, compact on 3rd
+  await client.publish('abcdef', '1');
+  await client.publish('abcdef', '2');
+  await client.publish('abcdef', '3');
+  // 7 bytes: bound on 1st sight, compact on 2nd
+  await client.publish('1234567', '1');
+  await client.publish('1234567', '2');
+  expect(names(peer.connection(0).publish)).toEqual([
+    ['abc', undefined],
+    ['abc', undefined],
+    ['abc', undefined],
+    ['abcd', undefined],
+    ['abcd', 1],
+    ['', 1],
+    ['abcdef', undefined],
+    ['abcdef', 2],
+    ['', 2],
+    ['1234567', 3],
+    ['', 3],
+  ]);
+  await client.disconnect();
+});
 
 test.each([-1, 65_536, 1.5, Number.NaN])('rejects outbound alias cap %s before opening', async (cap) => {
   const peer = broker(() => ({}));
@@ -157,24 +221,229 @@ test.each([-1, 65_536, 1.5, Number.NaN])('rejects outbound alias cap %s before o
   expect(open).not.toHaveBeenCalled();
 });
 
-test('does not send an alias alone until its own binding write settles', async () => {
+test('pipelines compact frames across a burst before the binding write promise settles', async () => {
   const peer = broker(() => ({ topicAliasMaximum: 1 }));
   const client = await createTransportClient(peer.transport, { clientId: 'alias', outboundTopicAliasMaximum: 1 }).connect();
   const held = Promise.withResolvers<void>();
   peer.holdWrite(async () => {
     await held.promise;
   });
-  const binding = client.publish(topic, 'first');
-  await client.publish(topic, 'second');
-  await client.publish(topic, 'third');
+  const first = client.publish(topic, 'first');
+  const second = client.publish(topic, 'second');
+  const third = client.publish(topic, 'third');
   held.resolve();
-  await binding;
+  await Promise.all([first, second, third]);
   await client.publish(topic, 'fourth');
   expect(names(peer.connection(0).publish)).toEqual([
     [topic, 1],
-    [topic, undefined],
-    [topic, undefined],
     ['', 1],
+    ['', 1],
+    ['', 1],
+  ]);
+  await client.disconnect();
+});
+
+test('rolls back a binding when write throws synchronously, for both a free slot and an eviction', async () => {
+  const peer = broker(() => ({ topicAliasMaximum: 1 }));
+  const client = await createTransportClient(peer.transport, {
+    clientId: 'alias-rollback',
+    outboundTopicAliasMaximum: 1,
+  }).connect();
+  // Synchronous throw on initial free-slot binding rolls back slot 1.
+  peer.failNextPublishSync(() => new Error('sync write failure'));
+  await expect(client.publish(topic, 'failed')).rejects.toThrow('sync write failure');
+  await client.publish(topic, 'retry');
+  await client.publish(topic, 'compact');
+  // See `other` once (candidate), then trigger eviction on 2nd sight with a synchronous throw.
+  await client.publish(other, 'seen-once');
+  peer.failNextPublishSync(() => new Error('evict write failure'));
+  await expect(client.publish(other, 'evict-failed')).rejects.toThrow('evict write failure');
+  // Because eviction rolled back, `topic` is still bound to alias 1.
+  await client.publish(topic, 'still-bound');
+  expect(names(peer.connection(0).publish)).toEqual([
+    [topic, 1],
+    ['', 1],
+    [other, undefined],
+    ['', 1],
+  ]);
+  await client.disconnect();
+});
+
+test('evicts the least recently used alias only on second sight and resists one-shot thrashing', async () => {
+  const peer = broker(() => ({ topicAliasMaximum: 2 }));
+  const client = await createTransportClient(peer.transport, { clientId: 'alias-lru', outboundTopicAliasMaximum: 2 }).connect();
+  const third = 'sites/example/sensor/pressure';
+  const fourth = 'sites/example/sensor/voltage';
+  // Fill slots 1 and 2.
+  await client.publish(topic, '1');
+  await client.publish(other, '2');
+  // Touch `topic` so `other` becomes LRU.
+  await client.publish(topic, '3');
+  // One-shot topics must not evict either hot alias.
+  for (let index = 0; index < 10; index++) await client.publish(`oneshot/topic/number/${String(index)}`, 'x');
+  await client.publish(topic, '4');
+  await client.publish(other, '5');
+  // Touch `topic` again so `other` is LRU, then publish `third` twice to shift the working set.
+  await client.publish(topic, '6');
+  await client.publish(third, '7');
+  await client.publish(third, '8');
+  await client.publish(third, '9');
+  // `topic` is still bound to 1, `third` now owns 2; publish `fourth` twice to evict `topic` (now LRU).
+  await client.publish(fourth, '10');
+  await client.publish(fourth, '11');
+  await client.publish(fourth, '12');
+  const { publish } = peer.connection(0);
+  expect(names(publish.slice(0, 3))).toEqual([
+    [topic, 1],
+    [other, 2],
+    ['', 1],
+  ]);
+  // All 10 one-shot topics stayed plain.
+  expect(publish.slice(3, 13).every((packet) => packet.properties?.topicAlias === undefined)).toBe(true);
+  // Both hot topics stayed bound after the one-shot burst.
+  expect(names(publish.slice(13))).toEqual([
+    ['', 1],
+    ['', 2],
+    ['', 1],
+    [third, undefined],
+    [third, 2],
+    ['', 2],
+    [fourth, undefined],
+    [fourth, 1],
+    ['', 1],
+  ]);
+  await client.disconnect();
+});
+
+test('adapts to a shifting 20-topic working set under a cap of 10', async () => {
+  const peer = broker(() => ({ topicAliasMaximum: 10 }));
+  const client = await createTransportClient(peer.transport, { clientId: 'alias-shift' }).connect();
+  const phaseA = Array.from({ length: 10 }, (_, index) => `fleet/alpha/device/${String(index).padStart(2, '0')}`);
+  const phaseB = Array.from({ length: 10 }, (_, index) => `fleet/beta/device/${String(index).padStart(2, '0')}`);
+  for (let round = 0; round < 3; round++) for (const name of phaseA) await client.publish(name, 'a');
+  for (let round = 0; round < 4; round++) for (const name of phaseB) await client.publish(name, 'b');
+  const { publish } = peer.connection(0);
+  // Phase A: 10 bindings, 20 compact.
+  const phaseAPublishes = publish.slice(0, 30);
+  expect(phaseAPublishes.slice(0, 10).every((packet) => packet.topic !== '' && packet.properties?.topicAlias !== undefined)).toBe(
+    true,
+  );
+  expect(phaseAPublishes.slice(10).every((packet) => packet.topic === '' && packet.properties?.topicAlias !== undefined)).toBe(
+    true,
+  );
+  // Phase B: round 0 plain (1st sight), round 1 re-binds all 10, rounds 2 and 3 all compact.
+  const phaseBPublishes = publish.slice(30);
+  expect(phaseBPublishes.slice(0, 10).every((packet) => packet.topic !== '' && packet.properties?.topicAlias === undefined)).toBe(
+    true,
+  );
+  expect(phaseBPublishes.slice(10, 20).every((packet) => packet.topic !== '' && packet.properties?.topicAlias !== undefined)).toBe(
+    true,
+  );
+  expect(phaseBPublishes.slice(20).every((packet) => packet.topic === '' && packet.properties?.topicAlias !== undefined)).toBe(
+    true,
+  );
+  await client.disconnect();
+});
+
+test('single-pass encoding preserves all PUBLISH properties on binding and bound compact frames', async () => {
+  const options = {
+    qos: 1 as const,
+    retain: true,
+    payloadFormatIndicator: 1 as const,
+    messageExpiryInterval: 300,
+    contentType: 'application/json',
+    responseTopic: 'replies/sensor',
+    correlationData: Uint8Array.of(1, 2, 3, 4),
+    userProperties: [
+      ['k1', 'v1'],
+      ['k2', 'v2'],
+    ] as const,
+  };
+  const replyPeer = broker(
+    () => ({ topicAliasMaximum: 2 }),
+    () => true,
+  );
+  const propClient = await createTransportClient(replyPeer.transport, {
+    clientId: 'alias-props',
+    outboundTopicAliasMaximum: 2,
+  }).connect();
+  await propClient.publish(topic, '{"v":1}', options);
+  await propClient.publish(topic, '{"v":2}', options);
+  const { publish } = replyPeer.connection(0);
+  expect(names(publish)).toEqual([
+    [topic, 1],
+    ['', 1],
+  ]);
+  for (const packet of publish) {
+    expect(packet.qos).toBe(1);
+    expect(packet.retain).toBe(true);
+    expect(packet.properties).toMatchObject({
+      topicAlias: 1,
+      payloadFormatIndicator: true,
+      messageExpiryInterval: 300,
+      contentType: 'application/json',
+      responseTopic: 'replies/sensor',
+      correlationData: Buffer.from([1, 2, 3, 4]),
+      userProperties: { k1: 'v1', k2: 'v2' },
+    });
+  }
+  await propClient.disconnect();
+});
+
+test('bounds candidate tracking and preserves deferred publish ordering while native drain is busy', async () => {
+  let wake: (() => void) | undefined;
+  let buffered = 0;
+  const published: [string, number | undefined][] = [];
+  const transport: ByteTransport = {
+    name: 'deferred alias peer',
+    async open(inbound: ByteInbound) {
+      const decoder = parser({ protocolVersion: 5 });
+      decoder.on('packet', (packet: ReadonlyDeep<Packet>) => {
+        if (packet.cmd === 'connect') {
+          inbound.bytes(encodePacket({ cmd: 'connack', sessionPresent: false, reasonCode: 0, topicAliasMaximum: 1 }));
+        } else if (packet.cmd === 'publish') {
+          published.push([packet.topic, packet.properties?.topicAlias]);
+        }
+      });
+      return Promise.resolve({
+        get bufferedBytes() {
+          return buffered;
+        },
+        onDrain(listener) {
+          wake = listener;
+          return () => {
+            wake = undefined;
+          };
+        },
+        async write(bytes: ReadonlyBytes) {
+          decoder.parse(Buffer.from(bytes));
+          await Promise.resolve();
+        },
+        async close() {},
+      });
+    },
+  };
+  const client = await createTransportClient(transport, {
+    clientId: 'alias-defer',
+    outboundTopicAliasMaximum: 1,
+    maxBufferedBytes: 128,
+    reservedControlBytes: 16,
+  }).connect();
+  // Bind `topic` to alias 1.
+  await client.publish(topic, 'bind');
+  // Flood more than candidateLimit (4) unique topics so oldest candidates are evicted cleanly.
+  for (let index = 0; index < 8; index++) await client.publish(`unique/candidate/${String(index)}`, 'u');
+  // Queue a bound-alias publish and an unbound publish while buffer is full.
+  buffered = 112;
+  const deferredBound = client.publish(topic, 'waiting-bound', { wait: true });
+  const deferredOther = client.publish(other, 'waiting-other', { wait: true });
+  buffered = 0;
+  wake?.();
+  await Promise.all([deferredBound, deferredOther]);
+  expect(published[0]).toEqual([topic, 1]);
+  expect(published.slice(-2)).toEqual([
+    ['', 1],
+    [other, undefined],
   ]);
   await client.disconnect();
 });

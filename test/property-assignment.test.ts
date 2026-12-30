@@ -40,7 +40,7 @@ const properties: readonly Readonly<{ identifier: number; value: readonly number
   { identifier: 0x1c, value: [0, 1, 0x61], packets: ['connack', 'disconnect'] },
   { identifier: 0x1f, value: [0, 1, 0x61], packets: ['connack', 'disconnect', 'auth', ...acknowledgments] },
   { identifier: 0x21, value: [0, 1], packets: ['connect', 'connack'] },
-  { identifier: 0x22, value: [0, 1], packets: ['connack'] },
+  { identifier: 0x22, value: [0, 1], packets: ['connect', 'connack'] },
   { identifier: 0x23, value: [0, 1], packets: ['publish'] },
   { identifier: 0x24, value: [1], packets: ['connack'] },
   { identifier: 0x25, value: [1], packets: ['connack'] },

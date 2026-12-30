@@ -76,7 +76,7 @@ const assignedKinds: Readonly<Record<number, number>> = {
   0x1c: kinds.connack | kinds.disconnect,
   0x1f: kinds.connack | kinds.disconnect | kinds.auth | acknowledgments,
   0x21: kinds.connect | kinds.connack,
-  0x22: kinds.connack,
+  0x22: kinds.connect | kinds.connack,
   0x23: kinds.publish,
   0x24: kinds.connack,
   0x25: kinds.connack,

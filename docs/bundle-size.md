@@ -21,17 +21,19 @@ Sending the [first group of eight chunks](measurements.md#when-the-browser-sends
 
 The basic browser client omits the encoders for CONNACK, SUBACK, UNSUBACK and PINGRESP. This saves 1,939 minified bytes and 347 gzip bytes. With enhanced authentication the client still uses the last three to measure queued packets while it verifies the broker proof. The public codec can encode every packet. Its separate entry points into the shared encoder cost 191 minified bytes and 93 gzip bytes.
 
+Enabling automatic outbound and inbound Topic Aliases by default (with 2-hit LRU eviction, candidate tracking, synchronous write-throw rollback, single-pass alias encoding and CONNECT `topicAliasMaximum` codec support) adds 597 to 601 minified bytes (110 to 130 gzip bytes) to each client application and 489 minified bytes (152 gzip bytes) to the standalone codec. The limits round each application up to the next 50 minified bytes and 25 gzip bytes.
+
 | Application | Minified bytes | Gzip bytes |
 | --- | ---: | ---: |
-| Browser | 110,553 | 31,430 |
-| Browser with parallel delivery | 112,131 | 31,901 |
-| Browser with batches | 113,503 | 32,321 |
-| Browser with requests | 121,883 | 35,119 |
-| Browser with SCRAM | 118,675 | 34,325 |
-| Browser with authentication | 115,504 | 32,992 |
-| Reconnecting browser | 118,965 | 34,166 |
-| Codec | 27,267 | 7,987 |
-| Node TCP | 110,566 | 31,719 |
+| Browser | 111,154 | 31,549 |
+| Browser with parallel delivery | 112,731 | 32,011 |
+| Browser with batches | 114,103 | 32,432 |
+| Browser with requests | 122,481 | 35,249 |
+| Browser with SCRAM | 119,272 | 34,443 |
+| Browser with authentication | 116,104 | 33,107 |
+| Reconnecting browser | 119,563 | 34,292 |
+| Codec | 27,756 | 8,139 |
+| Node TCP | 111,165 | 31,840 |
 
 In a separate build, an application that re-exports `createTransportClient` from `durable-mqtt/portable` took 107,513 minified bytes and 30,527 gzip bytes. Re-exporting [`withJoinedWrites`](byte-transport.md#join-writes) alongside it added 1,434 minified bytes and 512 gzip bytes. The nine applications above omit the helper.
 
