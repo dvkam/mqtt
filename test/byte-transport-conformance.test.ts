@@ -265,24 +265,22 @@ const platforms: ReadonlyArray<readonly [string, (script?: Script) => Peer, Byte
   ['an in-memory transport with plain Uint8Array payloads', (script) => memoryPeer(script).peer, portablePlatform, false],
 ];
 
+function joinTransport(transport: Readonly<ByteTransport>): ByteTransport {
+  return {
+    ...transport,
+    async open(inbound, context) {
+      return withJoinedWrites(await transport.open(inbound, context));
+    },
+  };
+}
+
 const writers = platforms.flatMap(([name, makePeer, platform, buffers]) =>
   [false, true].map((joined) => [joined ? name + ' with joined writes' : name, makePeer, platform, buffers, joined] as const),
 );
 
 describe.each(writers)('the core over %s', (_name, makePeer, platform, buffers, joined) => {
   const connectWith = (transport: Readonly<ByteTransport>, options: ReadonlyDeep<ByteClientOptions>) =>
-    createByteClient(
-      joined
-        ? {
-            ...transport,
-            async open(inbound, context) {
-              return withJoinedWrites(await transport.open(inbound, context));
-            },
-          }
-        : transport,
-      options,
-      platform,
-    );
+    createByteClient(joined ? joinTransport(transport) : transport, options, platform);
 
   test('connects, receives a publication split into single bytes and disconnects gracefully', async () => {
     const peer = makePeer();
@@ -387,6 +385,44 @@ describe.each(writers)('the core over %s', (_name, makePeer, platform, buffers, 
     expect(peer.closes[0]).toBe(true);
     expect(getEventListeners(controller.signal, 'abort')).toEqual([]);
   });
+});
+
+test('a publish inside the native write follows the group that caused it', async () => {
+  const { peer, writer } = memoryPeer();
+  const client = await createTransportClient(joinTransport(peer.transport), { clientId: 'reentrant' }).connect();
+  const write = writer.write.bind(writer);
+  let nested: Promise<void> | undefined;
+  const calls: number[] = [];
+  writer.write = async (chunk) => {
+    const sent = write(chunk);
+    calls.push(chunk.length);
+    if (calls.length === 2) nested = client.publish('t', '4');
+    return sent;
+  };
+  await Promise.all([client.publish('t', '1'), client.publish('t', '2'), client.publish('t', '3')]);
+  await nested;
+  expect(calls).toEqual([7, 14, 7]);
+  expect(peer.received).toEqual(['connect', 'publish', 'publish', 'publish', 'publish']);
+  await client.disconnect();
+});
+
+test('a waiting group and its frame count against the publication budget', async () => {
+  const { peer, writer } = memoryPeer();
+  writer.frameOverhead = () => 6;
+  const client = await createTransportClient(joinTransport(peer.transport), {
+    clientId: 'budget',
+    maxBufferedBytes: 100,
+    reservedControlBytes: 75,
+  }).connect();
+  // Each packet takes seven bytes. Two frames of six bytes each put the last call one byte over budget.
+  const first = client.publish('t', '1');
+  const held = client.publish('t', '2');
+  const refused = client.publish('t', '3');
+  await expect(refused).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY', fatal: false });
+  await Promise.all([first, held]);
+  expect(peer.received).toEqual(['connect', 'publish', 'publish']);
+  await client.publish('t', '4');
+  await client.disconnect();
 });
 
 describe('the core over a transport that controls its write budget', () => {
