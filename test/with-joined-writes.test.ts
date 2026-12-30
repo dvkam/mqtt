@@ -58,19 +58,63 @@ test.each(['throw', 'reject'])('a group failure (%s) reaches every caller and st
   expect(write).toHaveBeenCalledTimes(2);
 });
 
-test('a synchronous throw during forced close settles the group and still closes the writer', async () => {
+test('a direct write keeps the writer promise and latches its rejection before the caller can retry', async () => {
+  const { writer } = recorder();
+  const first = Promise.withResolvers<void>();
+  const second = Promise.withResolvers<void>();
+  const write = vi.spyOn(writer, 'write').mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  const joined = withJoinedWrites(writer);
+  const one = joined.write(byte(1));
+  const two = joined.write(new Uint8Array(8193));
+  expect(one).toBe(first.promise);
+  expect(two).toBe(second.promise);
+  const error = new Error('first failure');
+  const retry = two.catch(async () => joined.write(byte(3)));
+  second.reject(error);
+  await expect(retry).rejects.toBe(error);
+  first.reject(new Error('later failure'));
+  await expect(one).rejects.toThrow('later failure');
+  await expect(joined.write(byte(4))).rejects.toBe(error);
+  expect(write).toHaveBeenCalledTimes(2);
+});
+
+test('a synchronous throw rejects the group being flushed and the group started reentrantly', async () => {
+  const { writer } = recorder();
+  const joined = withJoinedWrites(writer);
+  const error = new Error('overflow flush');
+  let nested: Promise<void> | undefined;
+  const write = vi
+    .spyOn(writer, 'write')
+    .mockResolvedValueOnce()
+    .mockImplementation(() => {
+      nested = joined.write(byte(4));
+      throw error;
+    });
+  const first = joined.write(byte(1));
+  const prefix = joined.write(new Uint8Array(8192));
+  expect(joined.write(byte(2))).toBe(prefix);
+  const next = joined.write(new Uint8Array(8192));
+  expect(nested).toBe(next);
+  await first;
+  await expect(prefix).rejects.toBe(error);
+  await expect(next).rejects.toBe(error);
+  expect(write).toHaveBeenCalledTimes(2);
+});
+
+test.each([true, false])('a synchronous throw during close(%s) settles the group and still closes the writer', async (force) => {
   const { writer, events } = recorder();
   const failure = new Error('last PUBACK failed');
   const joined = withJoinedWrites(writer);
   const first = joined.write(byte(1));
   const pending = joined.write(byte(2));
+  expect(joined.write(byte(3))).toBe(pending);
   vi.spyOn(writer, 'write').mockImplementation(() => {
     throw failure;
   });
-  const closing = joined.close(true);
+  const closing = joined.close(force);
   await expect(pending).rejects.toBe(failure);
   await Promise.all([first, closing]);
-  expect(events).toEqual([[1], true]);
+  expect(events).toEqual([[1], force]);
 });
 
 test('a reentrant write follows the chunk that filled the previous group', async () => {
@@ -134,6 +178,40 @@ test('a large chunk takes a waiting prefix with it before returning', async () =
   expect(write.mock.calls[1]?.[0][0]).toBe(2);
   expect(joined.bufferedBytes).toBe(0);
   await Promise.all(sent);
+});
+
+test('wakes listeners present at settlement before the caller resumes and reports a throw separately', async () => {
+  const { writer } = recorder();
+  const accepted = Promise.withResolvers<void>();
+  vi.spyOn(writer, 'write').mockReturnValue(accepted.promise);
+  writer.onDrain = () => () => {};
+  const joined = withJoinedWrites(writer);
+  const events: string[] = [];
+  const error = new Error('listener failure');
+  const queued = vi.spyOn(globalThis, 'queueMicrotask').mockImplementation(() => {});
+  try {
+    const sent = joined.write(new Uint8Array(8193));
+    expect(sent).toBe(accepted.promise);
+    const done = sent.then(() => events.push('caller'));
+    const remove = joined.onDrain?.(() => {
+      events.push('removed');
+    });
+    joined.onDrain?.(() => {
+      events.push('first');
+      throw error;
+    });
+    joined.onDrain?.(() => {
+      events.push('last');
+    });
+    remove?.();
+    accepted.resolve();
+    await done;
+    expect(events).toEqual(['first', 'last', 'caller']);
+    expect(queued).toHaveBeenCalledTimes(1);
+    expect(queued.mock.calls[0]?.[0]).toThrow(error);
+  } finally {
+    queued.mockRestore();
+  }
 });
 
 test('counts held bytes and their frame, forwards hooks with their receiver and wakes after a flush', async () => {

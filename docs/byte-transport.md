@@ -29,11 +29,15 @@ Only an end, a failure or fatal input during the open is kept for the session. A
 
 Return `withJoinedWrites(writer)` from `open` when each write needs an expensive native call or a frame of its own. Import the function from the same entry as `createTransportClient`. The [React Native transport](recipes/react-native.md#add-the-transport) uses it to send a burst in fewer calls. A stream that already collects writes can usually skip the extra copy. The built-in TCP and WebSocket clients already join writes.
 
-Wrap a fresh writer once per connection and use only the returned writer. The peer must accept several MQTT packets in one write. The helper sends a single chunk directly after a quiet turn. After a burst it can hold the first chunk of the next burst too. It copies several chunks into one `Uint8Array` of at most 16 KiB and hands it to the writer by the end of the turn. Larger chunks go through alone.
+Wrap a fresh writer once per connection and use only the returned writer. The peer must accept several MQTT packets in one write. Each chunk can be a packet or a group of acknowledgments. The helper normally sends the first chunk directly. After a burst it can hold the first chunk of the next turn too.
+
+The helper combines up to eight chunks into one `Uint8Array` of at most 16 KiB. It sends a full group immediately and the last partial group at the end of the turn. A chunk over 8,192 bytes leaves immediately because two such chunks cannot fit together. It takes any waiting chunks with it if they fit. Otherwise they go first. A lone chunk goes through without a copy.
 
 The wrapper counts the waiting bytes in `bufferedBytes`. If the transport has `frameOverhead`, it counts one frame for the waiting group and the core budgets a separate frame for the next chunk. The two charges must cover the overhead of sending them together. For example, two small masked WebSocket frames cost 6 bytes each and their combined frame can cost 8. The check can refuse a write near the limit even if the combined frame would fit.
 
 The wrapper hands waiting bytes to the writer before either kind of close. The writes in a group share its promise. If the writer throws or rejects, the group and subsequent writes reject. When a native call throws, let it throw synchronously so the wrapper can stop the next group immediately. A writer that learns of a failure later must itself stop and reject the writes that follow, including any it already accepted.
+
+If the writer provides `onDrain`, the wrapper also wakes listeners when a write succeeds. A listener that throws during this notification leaves the write successful. The other listeners still run and the error surfaces in a separate microtask.
 
 ## What the core owns
 

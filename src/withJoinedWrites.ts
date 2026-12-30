@@ -5,7 +5,8 @@ import { joinedBytes } from './nativeWriteBudget.js';
 import { rejected } from './util/rejected.js';
 
 /**
- * Combine a burst of writes before crossing an expensive native boundary. Wrap a fresh writer once per open.
+ * Combine up to eight chunks per native write. Chunks over 8,192 bytes leave immediately.
+ * Wrap a fresh writer once per open.
  * It must accept several MQTT packets per write. Framing a group must cost no more than framing its parts separately.
  */
 export function withJoinedWrites(writer: ByteWriter): ByteWriter {
@@ -15,17 +16,36 @@ export function withJoinedWrites(writer: ByteWriter): ByteWriter {
   const listen = writer.onDrain?.bind(writer);
   const listeners = new Set<() => void>();
 
-  const send: ByteWriter['write'] = async (chunk) => {
-    if (failure) throw failure.reason;
+  const fail = (reason: unknown) => {
+    failure ??= { reason };
+  };
+  const wake = () => {
+    // A listener can join while the write is pending, even if the writer never fires a drain event.
+    for (const listener of listeners) {
+      try {
+        listener();
+      } catch (reason) {
+        // Report the error without interrupting the other listeners or failing an accepted write.
+        queueMicrotask(() => {
+          throw reason;
+        });
+      }
+    }
+  };
+  // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. Awaiting a large write in this wrapper cost about 12 µs extra on Hermes (docs/measurements.md#joining-writes-on-react-native).
+  const send: ByteWriter['write'] = (chunk) => {
+    if (failure) return rejected(failure.reason);
+    let sent: Promise<void>;
     try {
       // A synchronous throw must reject the whole group, even when a microtask or close triggered the flush.
-      await writer.write(chunk);
+      sent = writer.write(chunk);
     } catch (reason) {
-      failure ??= { reason };
-      throw reason;
+      fail(reason);
+      return rejected(reason);
     }
-    // A synchronous writer can consume the whole group without ever raising its own drain event.
-    for (const wake of listeners) wake();
+    // Observe the outcome before the caller can attach its own continuation.
+    sent.then(listen === undefined ? undefined : wake, fail);
+    return sent;
   };
   const writes = joinWrites<Uint8Array<ArrayBuffer>>(send, (chunks, size) => {
     const joined = new Uint8Array(size);

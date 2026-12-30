@@ -33,6 +33,8 @@ The basic browser client omits the encoders for CONNACK, SUBACK, UNSUBACK and PI
 | Codec | 27,267 | 7,987 |
 | Node TCP | 110,566 | 31,719 |
 
+In a separate build, an application that re-exports `createTransportClient` from `durable-mqtt/portable` took 107,513 minified bytes and 30,527 gzip bytes. Re-exporting [`withJoinedWrites`](byte-transport.md#join-writes) alongside it added 1,434 minified bytes and 512 gzip bytes. The nine applications above omit the helper.
+
 For comparison, MQTT.js 5.18.1 took **337,514 minified bytes and 99,959 gzip bytes** in a separate browser build with the same settings. Vite resolved its default import to the published `dist/mqtt.esm.js`, which includes automatic reconnection. CI skips this comparison. The application used the following code.
 
 ```js

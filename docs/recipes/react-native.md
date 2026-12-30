@@ -79,7 +79,7 @@ export function webSocketTransport(url: string): ByteTransport {
 }
 ```
 
-[`withJoinedWrites`](../byte-transport.md#join-writes) combines small writes so a burst can cross into native code in one call. It hands the last group to the socket before closing, even on a forced close.
+[`withJoinedWrites`](../byte-transport.md#join-writes) sends up to eight chunks per native call so the broker can start work while the client prepares the rest. A repeated burst of 32 small packets takes four calls. Chunks over 8,192 bytes leave immediately. The wrapper hands the last group to the socket before closing, even on a forced close.
 
 Two things differ from a browser:
 
