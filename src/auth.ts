@@ -13,7 +13,7 @@ import { resolveTimeout } from './timeout.js';
 import { copyBinaryData, type ReadonlyDeep } from './util/bytes.js';
 import { isAbortSignal } from './util/signal.js';
 import { validateMqttString } from './util/validateTopic.js';
-import { encodePacket, type UserProperty } from './wireCodec.js';
+import { encodeAfterConnack, type UserProperty } from './wireCodec.js';
 
 export type { Authentication, ReauthenticateOptions } from './authBinding.js';
 
@@ -152,7 +152,7 @@ function createFlow(host: AuthHost, method: string, start: AuthenticationProvide
     if (!active) return;
     const packet = { cmd: 'auth', reasonCode, authenticationMethod: method, ...capture(fields) } as const;
     if (current !== active) return;
-    if (maximum !== undefined && encodePacket(packet).byteLength > maximum) {
+    if (maximum !== undefined && encodeAfterConnack(packet).byteLength > maximum) {
       const error = new MqttError('ERR_MQTT_CAPACITY', 'MQTT AUTH exceeds Maximum Packet Size', { fatal: reasonCode !== 0x19 });
       if (reasonCode === 0x19) rejectPreparation(error);
       else host.fail(error, 0x83);
@@ -281,7 +281,7 @@ function createFlow(host: AuthHost, method: string, start: AuthenticationProvide
         // no payload and the encoder can measure them while the proof is pending.
         // Charge for the packet and replay closure even on tiny frames. Receive Maximum does not cover QoS 0.
         const overhead = 256;
-        const bytes = overhead + (input.cmd === 'publish' ? input.payload.buffer.byteLength : encodePacket(input).length);
+        const bytes = overhead + (input.cmd === 'publish' ? input.payload.buffer.byteLength : encodeAfterConnack(input).length);
         if (heldBytes + bytes > Math.max(4 * 1024 * 1024, host.maxPacketBytes + overhead)) {
           host.fail(new RetryableOpeningError('ERR_MQTT_CAPACITY', 'Too much MQTT input during authentication'), 0x83);
           return;

@@ -19,17 +19,19 @@ The following sizes include the changes to [the first connection](measurements.m
 
 Sending the [first group of eight chunks](measurements.md#when-the-browser-sends-a-burst) early adds 39 minified bytes and 22 gzip bytes to the basic browser application compared with `905c979`. The Node TCP application uses the same writer and adds 37 minified bytes and 20 gzip bytes. The checks for [Web Crypto](recipes/react-native.md#which-entries-work) add 118 minified bytes and 23 gzip bytes to the application with requests, and 56 and 25 to the one with SCRAM. The limits round each application up to the next 50 minified bytes and 25 gzip bytes.
 
+The basic browser client omits the encoders for CONNACK, SUBACK, UNSUBACK and PINGRESP. This saves 1,939 minified bytes and 347 gzip bytes. With enhanced authentication the client still uses the last three to measure queued packets while it verifies the broker proof. The public codec can encode every packet. Its separate entry points into the shared encoder cost 191 minified bytes and 93 gzip bytes.
+
 | Application | Minified bytes | Gzip bytes |
 | --- | ---: | ---: |
-| Browser | 112,492 | 31,777 |
-| Browser with parallel delivery | 114,068 | 32,242 |
-| Browser with batches | 115,442 | 32,659 |
-| Browser with requests | 123,824 | 35,471 |
-| Browser with SCRAM | 120,092 | 34,528 |
-| Browser with authentication | 116,921 | 33,182 |
-| Reconnecting browser | 120,906 | 34,512 |
-| Codec | 27,076 | 7,894 |
-| Node TCP | 112,502 | 32,067 |
+| Browser | 110,553 | 31,430 |
+| Browser with parallel delivery | 112,131 | 31,901 |
+| Browser with batches | 113,503 | 32,321 |
+| Browser with requests | 121,883 | 35,119 |
+| Browser with SCRAM | 118,675 | 34,325 |
+| Browser with authentication | 115,504 | 32,992 |
+| Reconnecting browser | 118,965 | 34,166 |
+| Codec | 27,267 | 7,987 |
+| Node TCP | 110,566 | 31,719 |
 
 For comparison, MQTT.js 5.18.1 took **337,514 minified bytes and 99,959 gzip bytes** in a separate browser build with the same settings. Vite resolved its default import to the published `dist/mqtt.esm.js`, which includes automatic reconnection. CI skips this comparison. The application used the following code.
 

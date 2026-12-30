@@ -1,7 +1,7 @@
 import { MqttError } from './mqttError.js';
 import type { ReadonlyDeep } from './util/bytes.js';
 import { utf8Length } from './util/utf8.js';
-import { aliasPublishFrame, encodePacket, encodePublishWithBoundAlias, type WirePacket } from './wireCodec.js';
+import { aliasPublishFrame, encodeFrame, encodePublishWithBoundAlias, type WirePacket } from './wireCodec.js';
 
 type Publish = ReadonlyDeep<Extract<WirePacket, { cmd: 'publish' }>>;
 type Binding = { readonly id: number; pending: Publish | undefined };
@@ -29,10 +29,10 @@ export class OutboundTopicAliases {
     const binding = this.bindings.get(packet.topic);
     if (binding !== undefined) {
       if (binding.pending === undefined) return encodePublishWithBoundAlias(packet, binding.id);
-      return encodePacket(packet);
+      return encodeFrame(packet, false);
     }
     const id = this.recycled.at(-1) ?? this.next;
-    const original = encodePacket(packet);
+    const original = encodeFrame(packet, false);
     if (id > this.maximum || utf8Length(packet.topic, 8) < 8) return original;
     const frame = aliasPublishFrame(original, id, false, this.maximumPacketSize);
     if (frame === undefined) return original;
@@ -46,7 +46,7 @@ export class OutboundTopicAliases {
     const binding = this.bindings.get(packet.topic);
     if (binding === undefined || (binding.pending !== undefined && binding.pending !== packet)) return undefined;
     if (binding.pending === packet) this.settle(packet, false);
-    return encodePacket(packet);
+    return encodeFrame(packet, false);
   }
 
   settle(packet: Publish, written: boolean): void {

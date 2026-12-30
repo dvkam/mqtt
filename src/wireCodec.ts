@@ -159,6 +159,33 @@ const disconnectReasons = new Set([
   0x9c, 0x9d, 0x9e, 0x9f, 0xa0, 0xa1, 0xa2,
 ]);
 const acknowledgmentFields = ['cmd', 'messageId', 'reasonCode', 'reasonString', 'userProperties'];
+const connackFields = [
+  'cmd',
+  'sessionPresent',
+  'reasonCode',
+  'receiveMaximum',
+  'maximumQoS',
+  'topicAliasMaximum',
+  'assignedClientIdentifier',
+  'sessionExpiryInterval',
+  'serverKeepAlive',
+  'authenticationMethod',
+  'authenticationData',
+  'responseInformation',
+  'serverReference',
+  'reasonString',
+  'retainAvailable',
+  'maximumPacketSize',
+  'wildcardSubscriptionAvailable',
+  'subscriptionIdentifiersAvailable',
+  'sharedSubscriptionAvailable',
+  'userProperties',
+];
+const brokerFields: Partial<Record<string, readonly string[]>> = {
+  suback: ['cmd', 'messageId', 'granted', 'reasonString', 'userProperties'],
+  unsuback: ['cmd', 'messageId', 'granted', 'reasonString', 'userProperties'],
+  pingresp: ['cmd'],
+};
 const packetFields: Partial<Record<string, readonly string[]>> = {
   auth: ['cmd', 'reasonCode', 'authenticationMethod', 'authenticationData', 'reasonString', 'userProperties'],
   connect: [
@@ -175,28 +202,6 @@ const packetFields: Partial<Record<string, readonly string[]>> = {
     'password',
     'userProperties',
     'will',
-  ],
-  connack: [
-    'cmd',
-    'sessionPresent',
-    'reasonCode',
-    'receiveMaximum',
-    'maximumQoS',
-    'topicAliasMaximum',
-    'assignedClientIdentifier',
-    'sessionExpiryInterval',
-    'serverKeepAlive',
-    'authenticationMethod',
-    'authenticationData',
-    'responseInformation',
-    'serverReference',
-    'reasonString',
-    'retainAvailable',
-    'maximumPacketSize',
-    'wildcardSubscriptionAvailable',
-    'subscriptionIdentifiersAvailable',
-    'sharedSubscriptionAvailable',
-    'userProperties',
   ],
   publish: [
     'cmd',
@@ -229,11 +234,8 @@ const packetFields: Partial<Record<string, readonly string[]>> = {
     'subscriptionIdentifier',
     'userProperties',
   ],
-  suback: ['cmd', 'messageId', 'granted', 'reasonString', 'userProperties'],
   unsubscribe: ['cmd', 'messageId', 'topics', 'userProperties'],
-  unsuback: ['cmd', 'messageId', 'granted', 'reasonString', 'userProperties'],
   pingreq: ['cmd'],
-  pingresp: ['cmd'],
   disconnect: ['cmd', 'reasonCode', 'reasonString', 'serverReference', 'userProperties'],
 };
 
@@ -408,7 +410,41 @@ function encodeWill(will: EncodableWill): Uint8Array<ArrayBuffer> {
   return join([propertySection(parts), utf8(will.topic), payload]);
 }
 
-function properties(packet: ReadonlyDeep<Exclude<WirePacket, { cmd: 'pingreq' | 'pingresp' }>>): Uint8Array<ArrayBuffer> {
+type Connack = ReadonlyDeep<Extract<WirePacket, { cmd: 'connack' }>>;
+function authenticationProperties(
+  packet: ReadonlyDeep<Extract<WirePacket, { cmd: 'auth' | 'connect' | 'connack' }>>,
+): Uint8Array[] {
+  const parts: Uint8Array[] = [];
+  const { authenticationMethod, authenticationData } = packet;
+  if (packet.cmd === 'auth' || (packet.cmd === 'connect' && authenticationData !== undefined) || authenticationMethod !== undefined)
+    parts.push(Uint8Array.of(0x15), utf8(requireMethod(authenticationMethod)));
+  if (authenticationData !== undefined) parts.push(Uint8Array.of(0x16), binary(authenticationData));
+  return parts;
+}
+
+function connackProperties(packet: Connack): Uint8Array[] {
+  const parts: Uint8Array[] = [];
+  if (packet.assignedClientIdentifier !== undefined) parts.push(Uint8Array.of(0x12), utf8(packet.assignedClientIdentifier));
+  if (packet.maximumQoS !== undefined) parts.push(Uint8Array.of(0x24, integer(packet.maximumQoS, 1)));
+  if (packet.topicAliasMaximum !== undefined) parts.push(Uint8Array.of(0x22), uint16(packet.topicAliasMaximum));
+  if (packet.sessionExpiryInterval !== undefined) parts.push(Uint8Array.of(0x11), uint32(packet.sessionExpiryInterval));
+  if (packet.serverKeepAlive !== undefined) parts.push(Uint8Array.of(0x13), uint16(packet.serverKeepAlive));
+  parts.push(...authenticationProperties(packet));
+  if (packet.responseInformation !== undefined) parts.push(Uint8Array.of(0x1a), utf8(packet.responseInformation));
+  if (packet.retainAvailable !== undefined) parts.push(Uint8Array.of(0x25, packet.retainAvailable ? 1 : 0));
+  if (packet.maximumPacketSize !== undefined) parts.push(Uint8Array.of(0x27), uint32(packet.maximumPacketSize, 1));
+  if (packet.wildcardSubscriptionAvailable !== undefined)
+    parts.push(Uint8Array.of(0x28, packet.wildcardSubscriptionAvailable ? 1 : 0));
+  if (packet.subscriptionIdentifiersAvailable !== undefined)
+    parts.push(Uint8Array.of(0x29, packet.subscriptionIdentifiersAvailable ? 1 : 0));
+  if (packet.sharedSubscriptionAvailable !== undefined) parts.push(Uint8Array.of(0x2a, packet.sharedSubscriptionAvailable ? 1 : 0));
+  return parts;
+}
+
+function properties(
+  packet: ReadonlyDeep<Exclude<WirePacket, { cmd: 'pingreq' | 'pingresp' }>>,
+  connack?: (packet: Connack) => Uint8Array[],
+): Uint8Array<ArrayBuffer> {
   const parts: Uint8Array[] = [];
   for (const [key, value] of packet.userProperties ?? []) parts.push(Uint8Array.of(0x26), utf8(key), utf8(value));
   if ((packet.cmd === 'connect' || packet.cmd === 'connack') && packet.receiveMaximum !== undefined)
@@ -417,34 +453,8 @@ function properties(packet: ReadonlyDeep<Exclude<WirePacket, { cmd: 'pingreq' | 
     if (packet.maximumPacketSize !== undefined) parts.push(Uint8Array.of(0x27), uint32(packet.maximumPacketSize, 1));
     if (packet.sessionExpiryInterval !== undefined) parts.push(Uint8Array.of(0x11), uint32(packet.sessionExpiryInterval));
   }
-  if (packet.cmd === 'connack') {
-    if (packet.assignedClientIdentifier !== undefined) parts.push(Uint8Array.of(0x12), utf8(packet.assignedClientIdentifier));
-    if (packet.maximumQoS !== undefined) parts.push(Uint8Array.of(0x24, integer(packet.maximumQoS, 1)));
-    if (packet.topicAliasMaximum !== undefined) parts.push(Uint8Array.of(0x22), uint16(packet.topicAliasMaximum));
-    if (packet.sessionExpiryInterval !== undefined) parts.push(Uint8Array.of(0x11), uint32(packet.sessionExpiryInterval));
-    if (packet.serverKeepAlive !== undefined) parts.push(Uint8Array.of(0x13), uint16(packet.serverKeepAlive));
-  }
-  if (packet.cmd === 'auth' || packet.cmd === 'connect' || packet.cmd === 'connack') {
-    const { authenticationMethod, authenticationData } = packet;
-    if (
-      packet.cmd === 'auth' ||
-      (packet.cmd === 'connect' && authenticationData !== undefined) ||
-      authenticationMethod !== undefined
-    )
-      parts.push(Uint8Array.of(0x15), utf8(requireMethod(authenticationMethod)));
-    if (authenticationData !== undefined) parts.push(Uint8Array.of(0x16), binary(authenticationData));
-  }
-  if (packet.cmd === 'connack') {
-    if (packet.responseInformation !== undefined) parts.push(Uint8Array.of(0x1a), utf8(packet.responseInformation));
-    if (packet.retainAvailable !== undefined) parts.push(Uint8Array.of(0x25, packet.retainAvailable ? 1 : 0));
-    if (packet.maximumPacketSize !== undefined) parts.push(Uint8Array.of(0x27), uint32(packet.maximumPacketSize, 1));
-    if (packet.wildcardSubscriptionAvailable !== undefined)
-      parts.push(Uint8Array.of(0x28, packet.wildcardSubscriptionAvailable ? 1 : 0));
-    if (packet.subscriptionIdentifiersAvailable !== undefined)
-      parts.push(Uint8Array.of(0x29, packet.subscriptionIdentifiersAvailable ? 1 : 0));
-    if (packet.sharedSubscriptionAvailable !== undefined)
-      parts.push(Uint8Array.of(0x2a, packet.sharedSubscriptionAvailable ? 1 : 0));
-  }
+  if (packet.cmd === 'connack' && connack) parts.push(...connack(packet));
+  if (packet.cmd === 'auth' || packet.cmd === 'connect') parts.push(...authenticationProperties(packet));
   if (packet.cmd === 'subscribe' && packet.subscriptionIdentifier !== undefined)
     parts.push(Uint8Array.of(0x0b), variable(integer(packet.subscriptionIdentifier, 268_435_455, 1)));
   if ((packet.cmd === 'connack' || packet.cmd === 'disconnect') && packet.serverReference !== undefined)
@@ -476,22 +486,64 @@ export function encodePacket(
   packet: Readonly<WirePacket>,
   { sharedSubscriptions = false }: Readonly<{ sharedSubscriptions?: boolean }> = {},
 ): Uint8Array<ArrayBuffer> {
-  return encodeFrame(packet, sharedSubscriptions);
+  const cmd = packet.cmd;
+  if (cmd === 'connack') {
+    checkFields(packet, connackFields);
+    if (!connackCodes.has(packet.reasonCode) || (packet.reasonCode !== 0 && packet.sessionPresent))
+      throw new Error('Invalid CONNACK');
+    return frame(
+      0x20,
+      join([Uint8Array.of(packet.sessionPresent ? 1 : 0, packet.reasonCode), properties(packet, connackProperties)]),
+    );
+  }
+  return encodeAfterConnack(packet, sharedSubscriptions);
+}
+
+/** The authentication queue can hold control packets after CONNACK while it verifies the broker proof. */
+export function encodeAfterConnack(
+  packet: ReadonlyDeep<Exclude<WirePacket, { cmd: 'connack' }>>,
+  sharedSubscriptions = false,
+): Uint8Array<ArrayBuffer> {
+  const cmd = packet.cmd;
+  checkFields(packet, packetFields[cmd] ?? brokerFields[cmd]);
+  if (cmd === 'suback' || cmd === 'unsuback') {
+    integer(packet.messageId, 65_535, 1);
+    if (packet.granted.length === 0 || packet.granted.some((code) => !isSubscriptionReason(packet.cmd, code)))
+      throw new Error('Invalid ' + packet.cmd.toUpperCase());
+    return frame(
+      cmd === 'suback' ? 0x90 : 0xb0,
+      join([uint16(packet.messageId), properties(packet), Uint8Array.from(packet.granted)]),
+    );
+  }
+  if (cmd === 'pingresp') return Uint8Array.of(0xd0, 0);
+  return encodeClient(packet, sharedSubscriptions);
+}
+
+function checkFields(packet: ReadonlyDeep<WirePacket>, fields: readonly string[] | undefined): void {
+  if (!fields) throw new Error('Unsupported MQTT encoder field or packet');
+  // Object.keys would allocate an array for every packet.
+  for (const field in packet)
+    if (!fields.includes(field) && Object.hasOwn(packet, field)) throw new Error('Unsupported MQTT encoder field or packet');
 }
 
 /** Keep the allocator out of the public codec options. A caller owns the entire buffer returned by encodePacket. */
 export function encodeFrame(
-  packet: ReadonlyDeep<WirePacket>,
+  packet: ReadonlyDeep<ClientPacket>,
   sharedSubscriptions: boolean,
   allocate?: (size: number) => Uint8Array<ArrayBuffer>,
   // Only the session can supply the length of a checked topic. The public codec always checks its own input.
   topicBytes?: number,
 ): Uint8Array<ArrayBuffer> {
-  const fields = packetFields[packet.cmd];
-  if (!fields) throw new Error('Unsupported MQTT encoder field or packet');
-  // Object.keys would allocate an array for every packet.
-  for (const field in packet)
-    if (!fields.includes(field) && Object.hasOwn(packet, field)) throw new Error('Unsupported MQTT encoder field or packet');
+  checkFields(packet, packetFields[packet.cmd]);
+  return encodeClient(packet, sharedSubscriptions, allocate, topicBytes);
+}
+
+function encodeClient(
+  packet: ReadonlyDeep<ClientPacket | AuthPacket>,
+  sharedSubscriptions: boolean,
+  allocate?: (size: number) => Uint8Array<ArrayBuffer>,
+  topicBytes?: number,
+): Uint8Array<ArrayBuffer> {
   let header: number;
   let body: Uint8Array;
   switch (packet.cmd) {
@@ -517,12 +569,6 @@ export function encodeFrame(
       body = join(parts);
       break;
     }
-    case 'connack':
-      if (!connackCodes.has(packet.reasonCode) || (packet.reasonCode !== 0 && packet.sessionPresent))
-        throw new Error('Invalid CONNACK');
-      header = 0x20;
-      body = join([Uint8Array.of(packet.sessionPresent ? 1 : 0, packet.reasonCode), properties(packet)]);
-      break;
     case 'publish': {
       // Every field and User Property is read once. The checks and the writes use those values, and the frame is allocated
       // once.
@@ -649,19 +695,8 @@ export function encodeFrame(
       ]);
       break;
     }
-    case 'suback':
-    case 'unsuback': {
-      integer(packet.messageId, 65_535, 1);
-      if (packet.granted.length === 0 || packet.granted.some((code) => !isSubscriptionReason(packet.cmd, code)))
-        throw new Error('Invalid ' + packet.cmd.toUpperCase());
-      header = packet.cmd === 'suback' ? 0x90 : 0xb0;
-      body = join([uint16(packet.messageId), properties(packet), Uint8Array.from(packet.granted)]);
-      break;
-    }
     case 'pingreq':
       return Uint8Array.of(0xc0, 0);
-    case 'pingresp':
-      return Uint8Array.of(0xd0, 0);
     case 'auth':
       header = 0xf0;
       body = join([Uint8Array.of(authReason(packet.reasonCode)), properties(packet)]);
@@ -675,6 +710,10 @@ export function encodeFrame(
       return reasonCode === 0 ? Uint8Array.of(0xe0, 0) : Uint8Array.of(0xe0, 1, reasonCode);
     }
   }
+  return frame(header, body);
+}
+
+function frame(header: number, body: ReadonlyBytes): Uint8Array<ArrayBuffer> {
   return join([Uint8Array.of(header), variable(body.length), body]);
 }
 
@@ -874,7 +913,7 @@ export function encodePublishWithBoundAlias(
     packet.correlationData !== undefined ||
     packet.subscriptionIdentifiers !== undefined
   ) {
-    const frame = aliasPublishFrame(encodePacket(packet), alias, true);
+    const frame = aliasPublishFrame(encodeFrame(packet, false), alias, true);
     if (frame === undefined) throw new RangeError('MQTT PUBLISH with a bound alias is too large');
     return frame;
   }
