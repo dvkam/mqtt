@@ -538,16 +538,16 @@ A second workload, measured on `6eb995e`, published bursts of 32 to Mosquitto 2.
 
 The browser client sends a joined WebSocket message once it holds eight chunks or reaches 16 KiB. Each publication counts as one chunk. A [group of acknowledgments](#joined-acknowledgments) also counts as one. In a repeated burst of 32 small publications the broker can start work after the first eight. The earlier rule held all 32 until the turn ended.
 
-On 29 and 30 December 2026 a OnePlus 2 with Android 11 and Chromium 162 published bursts of 32 over WebSocket. The page waited for every publish and all 32 echoes before starting the next burst. Each 64-byte payload included a sequence number. The comparison used the client from `4ce9615`, which has the same source as `905c979`. Each round ran the variants in random order for three seconds each after warmup. The table gives median echoes per second with the range for the first six rounds with the broker on the phone and all 12 over USB. Each percentage compares eight chunks with the earlier rule in the same round.
+On 29 and 30 December 2026 a OnePlus 2 with Android 11 and Chromium 162 published bursts of 32 over WebSocket. The page waited for every publish and all 32 echoes before starting the next burst. Each 64-byte payload included a sequence number. The comparison used the client from `4ce9615`, which has the same source as `905c979`. Each round ran the variants in random order for three seconds each after warmup. The table gives median echoes per second with the range for all eight rounds with the broker on the phone and all 12 over USB. Each percentage compares eight chunks with the earlier rule in the same round.
 
 | Broker | QoS | Earlier rule | Eight chunks | Median change | Change in each round, % |
 | --- | ---: | ---: | ---: | ---: | --- |
-| Phone | 0 | 2,425 (1,844 to 4,307) | 4,755 (3,658 to 5,586) | +74.4% | +99.9, +85.5, +195.4, +17.3, +27.4, +63.2 |
+| Phone | 0 | 3,491 (1,844 to 4,604) | 5,148 (3,658 to 5,625) | +47.3% | +99.9, +85.5, +195.4, +17.3, +27.4, +63.2, +31.3, +20.3 |
 | Laptop over USB | 1 | 1,466 (668 to 1,979) | 1,707 (691 to 2,260) | +13.6% | +27.1, +27.1, +21.5, +14.2, -0.5, +13.0, +3.0, +10.7, +7.3, -3.5, +27.9, +17.4 |
-| Phone | 1 | 821 (764 to 2,545) | 1,549 (767 to 2,470) | +0.2% | +0.4, +8.5, -3.8, 0.0, -5.4, +219.5 |
-| Phone | 2 | 1,175 (1,142 to 1,253) | 1,189 (661 to 1,222) | -2.3% | +2.5, -42.8, +2.9, -29.1, -0.6, -4.1 |
+| Phone | 1 | 1,459 (764 to 2,545) | 2,357 (767 to 2,484) | +0.2% | +0.4, +8.5, -3.8, 0.0, -5.4, +219.5, +9.9, -0.1 |
+| Phone | 2 | 1,191 (1,142 to 1,253) | 1,189 (661 to 1,233) | -2.8% | +2.5, -42.8, +2.9, -29.1, -0.6, -4.1, -1.4, -10.7 |
 
-The phone sometimes turned off its faster cores. With the broker on the phone, four of the first six QoS 0 pairs had those cores on in both runs. The median gain in those four was 45.3%. Across all six rounds, sending the first publication at once and joining the rest gave 4,083 echoes per second, joining 16 gave 4,390 and sending each separately gave 3,230. The same setup showed no consistent gain at QoS 1 or 2. Over USB at QoS 1 all 12 pairs matched in core state. Eight chunks gained 19.5% with the faster cores on and 5.2% with them off.
+The phone sometimes turned off its faster cores. With the broker on the phone, six of the eight QoS 0 pairs had those cores on in both runs. The median gain in those pairs was 29.3%. Across all eight rounds, sending the first publication at once and joining the rest gave 5,066 echoes per second, joining 16 gave 5,107 and sending each separately gave 3,238. The same setup showed no consistent gain at QoS 1 or 2. Over USB at QoS 1 all 12 pairs matched in core state. Eight chunks gained 19.5% with the faster cores on and 5.2% with them off.
 
 On the i7-7500U, Chromium 161 ran six rounds of 2,048 echoes at each QoS against Mosquitto 2.0.22 on the same laptop. The differences between eight chunks and the earlier rule fell within the variation of an identical copy. With a limit of eight, always sending the first chunk at once changed the rate by -5.0%, +1.5% and -5.9% at QoS 0, 1 and 2. It took an extra write in repeated bursts of 32. The client keeps the [rule for the first chunk](#one-write-for-the-packets-of-one-turn).
 
