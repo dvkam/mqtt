@@ -8,6 +8,8 @@ The first release on npm contains the following.
 
 ### Connections
 
+- CommonJS applications on every supported Node version can use `require('durable-mqtt')` and its subpaths. Each entry loads the same ES module as `import`.
+
 - The client speaks MQTT 5. Use `createTcpClient` from `durable-mqtt` for TCP and TLS in Node, `createWebSocketClient` from `durable-mqtt/ws` for WebSocket in Node, and `createBrowserClient` from [`durable-mqtt/browser`](docs/browser-client.md) in a browser. You can also supply [your own byte transport](docs/byte-transport.md).
 - A [reconnecting client](docs/reconnect.md) restores the subscriptions that you pass in its `subscriptions` option. It retries temporary failures without a limit unless you set `maxAttempts`. It also retries when a message handler fails.
 - A refused login stops the reconnecting client. Set [`retryLogin`](docs/reconnect.md#fresh-credentials-for-each-attempt) to the CONNACK reasons that it should retry, for example `[0x86]` when `create` fetches a new token for each attempt.

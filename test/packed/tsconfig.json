@@ -8,5 +8,5 @@
     "strict": true,
     "noEmit": true
   },
-  "include": ["consumer.ts"]
+  "include": ["consumer.ts", "consumer.cts"]
 }
