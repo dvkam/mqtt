@@ -555,6 +555,8 @@ Node 26.13.0 and Mosquitto ran on separate physical cores of the same laptop. Si
 
 The cost of extra writes was clearer without a subscription. In six rounds of 8,192 QoS 0 publishes in bursts of 32, `perf stat` counted user and kernel instructions on the Node main thread. A limit of eight raised the paired median by 16.1% on TCP and 24.3% with `ws`. Without a limit, always sending the first chunk immediately cost 7.3% and 9.7% more instructions respectively. The identical copy moved +0.1% and +0.4%. Node keeps the byte limit alone and still joins the first chunk after a burst.
 
+For bursts of 256 at QoS 0, two follow-up runs gave 22 randomized pairs of 16,384 messages each. With `ws`, limits of 32 and 64 raised the median paired echo rate by 12.4% and 7.5%, but lowered the rate without a subscription by 15.4% and 4.4% and raised instructions per publish there by 7.3% and 3.2%. On TCP the echo rate rose by 3.5% and 1.9% against 1.6% for the identical copy, while instructions per publish without a subscription rose by 5.1% and 2.2%.
+
 ### Awaited QoS 0 publishes
 
 The promise of a QoS 0 publish [settles once the socket took the bytes](publishing.md#when-a-qos-0-publish-settles). MQTT.js 5.18.1 calls its callback when the packet is in the buffer of its stream, unless that buffer is full. The table compares both when a loop awaits each publish and when it awaits groups of 32. The method is the one of the section above, with medians of three runs, a payload of 64 bytes and `6eb995e`.
