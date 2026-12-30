@@ -57,6 +57,7 @@ export function webSocketTransport(url: string): ByteTransport {
         get bufferedBytes() {
           return socket.bufferedAmount;
         },
+        // Let send throw synchronously so withJoinedWrites stops the next group in this turn.
         write(bytes) {
           // A socket that is closing drops the bytes and reports nothing.
           if (socket.readyState !== 'OPEN') throw new Error('The WebSocket is closed');

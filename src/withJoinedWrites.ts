@@ -1,5 +1,6 @@
 import type { ByteWriter } from './byteTransport.js';
 import { joinWrites } from './joinedWrites.js';
+import { MqttError } from './mqttError.js';
 import { rejected } from './util/rejected.js';
 
 /**
@@ -60,7 +61,7 @@ export function withJoinedWrites(writer: ByteWriter): ByteWriter {
     // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method replaces the group's shared promise and costs about 49 bytes per chunk (docs/measurements.md#forwarded-and-async-promises).
     write(chunk) {
       if (failure) return rejected(failure.reason);
-      if (closed) return rejected(new Error('The writer is closed'));
+      if (closed) return rejected(new MqttError('ERR_MQTT_TRANSPORT', 'The writer is closed'));
       return writes.write(chunk);
     },
     async close(force) {

@@ -33,7 +33,7 @@ Wrap a fresh writer once per connection and use only the returned writer. The pe
 
 The wrapper counts the waiting bytes in `bufferedBytes`. If the transport has `frameOverhead`, it counts one frame for the waiting group and the core budgets a separate frame for the next chunk. The two charges must cover the overhead of sending them together. For example, two small masked WebSocket frames cost 6 bytes each and their combined frame can cost 8. The check can refuse a write near the limit even if the combined frame would fit.
 
-The wrapper hands waiting bytes to the writer before either kind of close. The writes in a group share its promise. If the writer throws or rejects, the group and subsequent writes reject. The inner writer still has to preserve order and stop after a gap for writes it already accepted before it reported a failure.
+The wrapper hands waiting bytes to the writer before either kind of close. The writes in a group share its promise. If the writer throws or rejects, the group and subsequent writes reject. When a native call throws, let it throw synchronously so the wrapper can stop the next group immediately. A writer that learns of a failure later must itself stop and reject the writes that follow, including any it already accepted.
 
 ## What the core owns
 
