@@ -562,6 +562,25 @@ The next experiment used the same phone and a local broker with no subscription.
 
 Sending every eight chunks slowed the page in every round at both burst sizes. Sending only the first group early avoided most of that loss, although the extra write still cost CPU.
 
+A fresh comparison on the same phone with its local broker ran all three ways of joining bursts of 32 alongside a second copy of the earlier build. Each row gives the median echoes per second with the range and the paired changes against the earlier build in all eight rounds.
+
+| QoS | Group sent after eight chunks | Echoes/s | Median change | Each round, % |
+| ---: | --- | ---: | ---: | --- |
+| 0 | None, earlier build | 1,784 (1,710 to 4,924) | 0% | |
+| 0 | None, identical copy | 2,810 (1,586 to 4,877) | +23.6% | -39.3, -7.3, -1.0, -62.2, +48.1, +143.7, +55.0, +69.1 |
+| 0 | Every group | 4,700 (1,951 to 5,586) | +87.0% | +14.5, +14.1, +12.5, +7.1, +166.5, +159.4, +172.6, +165.3 |
+| 0 | First group only | 4,227 (1,638 to 5,378) | +65.2% | -11.9, -4.2, -15.0, -13.2, +204.4, +134.5, +158.5, +142.2 |
+| 1 | None, earlier build | 2,305 (782 to 2,530) | 0% | |
+| 1 | None, identical copy | 2,261 (814 to 2,552) | +1.6% | +168.3, +4.2, +8.0, -0.5, +0.9, -66.3, +2.4, -5.0 |
+| 1 | Every group | 2,470 (2,428 to 2,545) | +6.9% | +219.2, +3.3, +11.8, -0.5, -2.6, +4.1, +21.6, +9.8 |
+| 1 | First group only | 2,435 (776 to 2,583) | +5.1% | +6.0, +2.3, +6.1, +4.2, +2.1, -67.9, +15.5, +14.6 |
+
+At QoS 0 the earlier build and its copy often ran below 3,000 echoes per second. Sending the first group early lost the first four pairs and won the last four. The mean over the eight rounds was 2,898 for the earlier build, 2,976 for its copy, 4,053 for the first group and 4,593 for every group.
+
+The split at 4,000 echoes per second was chosen after seeing the results. All four builds fell below it in the second round. In the other seven rounds, both ways of sending a group early exceeded 4,000 every time. The earlier build and its copy did so in five of 14 runs. In those five comparisons, sending only the first group early was 13.2% slower in the paired median and sending every group early was 12.5% faster. A pause before the first echo might let the phone move the page to a slower core. The core samples do not show where the page ran.
+
+At QoS 1, sending the first group early won all seven pairs where the faster cores were in the same state. At QoS 0 with bursts of 256, the paired median rate changed by +1.6% for the first group alone, -0.2% for every group and +0.1% for the identical copy in eight more rounds.
+
 On the i7-7500U, Chromium 161 ran six rounds of 2,048 echoes at each QoS against Mosquitto 2.0.22 on the same laptop. The differences between eight chunks and the earlier rule fell within the variation of an identical copy. With a limit of eight, always sending the first chunk at once changed the rate by -5.0%, +1.5% and -5.9% at QoS 0, 1 and 2. It took an extra write in repeated bursts of 32. The client keeps the [rule for the first chunk](#one-write-for-the-packets-of-one-turn).
 
 Node 26.13.0 and Mosquitto ran on separate physical cores of the same laptop. Six randomized rounds compared no chunk limit, an identical copy and limits of 4, 8 and 16 for bursts of 8, 32 and 256 at all three QoS levels. Each run checked 4,096 echoes. At QoS 1 in bursts of 32 the median paired change with eight chunks was -12.2% on TCP and -13.9% with `ws` 8.23.4. The identical copy moved -9.4% and -0.6% respectively. The ranges overlapped. These runs do not establish a gain on either transport.
