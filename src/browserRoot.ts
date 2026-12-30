@@ -7,6 +7,7 @@ const unavailable = wrongEntry();
 export {
   unavailable as createTcpClient,
   unavailable as createTransportClient,
+  unavailable as withJoinedWrites,
   unavailable as createSessionState,
   unavailable as createReconnectingClient,
   unavailable as MqttError,

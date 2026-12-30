@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { setImmediate as macrotask } from 'node:timers/promises';
 import { encodePacket, PacketDecoder } from 'durable-mqtt/codec';
+import { withJoinedWrites } from 'durable-mqtt/portable';
 import { matches, scriptedBroker } from '../src/scripted.ts';
 
 const context = { signal: new AbortController().signal, timeoutMs: 1000 };
@@ -54,6 +55,20 @@ function harness() {
   };
   return { broker, connect, retained };
 }
+
+await test('reads every packet of a joined write in order', async () => {
+  const { writer, received } = await harness().connect();
+  const joined = withJoinedWrites(writer);
+  const ping = encodePacket({ cmd: 'pingreq' });
+  const writes = [joined.write(ping), joined.write(ping), joined.write(ping)];
+  await Promise.all(writes);
+  await macrotask();
+  assert.deepEqual(
+    received.map((packet) => packet.cmd),
+    ['connack', 'pingresp', 'pingresp', 'pingresp'],
+  );
+  await joined.close(false);
+});
 
 await test('a topic filter matches as MQTT 4.7 defines', () => {
   assert.equal(matches('a/#', 'a'), true);

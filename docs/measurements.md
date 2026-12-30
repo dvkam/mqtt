@@ -670,6 +670,20 @@ These are medians over nine rounds. The last column gives the median and range o
 
 The branch used fewer instructions than both controls in every round. A separate trial on `d30f968` that deferred every decoder except CONNACK saved work through a short PUBACK, which the framer reads directly. The saving disappeared on the first delivery. Starting the WebSocket one microtask later also looked cheaper with DevTools attached. Without DevTools it took 20.00 million instructions through CONNACK against 20.03 million for the original order. The client still starts opening the socket synchronously.
 
+### Joining writes on React Native
+
+The [React Native transport](recipes/react-native.md#add-the-transport) sends groups of up to eight chunks. In repeated bursts of 32 small messages, the broker can start work after eight messages and receive more as the client prepares them. The [browser writer](#when-the-browser-sends-a-burst) uses the eight-chunk limit for the first group only. A chunk over 8,192 bytes leaves immediately on React Native because two of that size cannot fit in a 16 KiB group.
+
+On 30 December 2026 we measured the cost of the writer alone in a release build of React Native 0.89.1 with Hermes on a OnePlus 2 running Android 11. The socket reported zero waiting bytes and its `send` did nothing. For each write we read `bufferedBytes` and passed the same whole buffer. We awaited the last write of each turn. The table gives median microseconds per write and the range across two runs of five measured rounds each, after two warmup rounds per run. Each round used 200 turns of 32 writes or 3,000 turns of one write.
+
+| Writes per turn | Wrapper awaiting the native writer | Prototype returning the writer's promise |
+| --- | ---: | ---: |
+| 32 of 8,270 bytes | 16.94 (16.49 to 17.11) | 5.06 (4.95 to 5.60) |
+| One of 4 bytes | 27.59 (26.73 to 27.84) | 13.07 (12.88 to 13.83) |
+| 32 of 70 bytes | 8.48 (8.06 to 8.82) | 5.51 (5.39 to 5.65) |
+
+The prototype kept the same grouping and used a plain function to observe success or failure on the writer's own promise. It omitted the close and optional hook handling that the guide did not exercise. These timings show why the wrapper forwards that promise. They do not measure a broker exchange.
+
 ### Forwarded and async promises
 
 `promise-function-async` asks for an `async` function wherever a function returns a promise, and `require-await` asks an `async` function to wait for something or to return a promise. [The benchmark](../test/bench/promise-forwarding.ts) measures what each form costs for a call that returns a promise it was given, which is what the QoS 0 publish path and a transport writer do. It has no client and no I/O. Three runs under Node 26.13.0 on Linux x64, 4,000,000 calls per timing and 100,000 calls per allocation reading:

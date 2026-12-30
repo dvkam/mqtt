@@ -9,6 +9,7 @@ The first release on npm contains the following.
 ### Connections
 
 - The client speaks MQTT 5. Use `createTcpClient` from `durable-mqtt` for TCP and TLS in Node, `createWebSocketClient` from `durable-mqtt/ws` for WebSocket in Node, and `createBrowserClient` from [`durable-mqtt/browser`](docs/browser-client.md) in a browser. You can also supply [your own byte transport](docs/byte-transport.md).
+- [`withJoinedWrites(writer)`](docs/byte-transport.md#join-writes) combines up to eight chunks per native call on a custom transport. Chunks over 8,192 bytes leave immediately.
 - A [reconnecting client](docs/reconnect.md) restores the subscriptions that you pass in its `subscriptions` option. It retries temporary failures without a limit unless you set `maxAttempts`. It also retries when a message handler fails.
 - A refused login stops the reconnecting client. Set [`retryLogin`](docs/reconnect.md#fresh-credentials-for-each-attempt) to the CONNACK reasons that it should retry, for example `[0x86]` when `create` fetches a new token for each attempt.
 - Log in with a user name and password, with [SCRAM-SHA-256 or SCRAM-SHA-512](docs/authentication.md#log-in-with-scram) from `durable-mqtt/scram`, or with [your own provider](docs/authentication.md) for enhanced authentication from `durable-mqtt/auth`. With the last two, `session.reauthenticate()` renews the credentials on an open connection.

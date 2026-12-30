@@ -1,13 +1,20 @@
 // Resolves the package as an application does that extends @react-native/typescript-config, which sets the module
 // resolution and the condition of this project.
-import { createReconnectingClient, createTransportClient, type ByteClientOptions, type ByteTransport } from 'durable-mqtt';
-import { createTransportClient as portable } from 'durable-mqtt/portable';
+import {
+  createReconnectingClient,
+  createTransportClient,
+  withJoinedWrites,
+  type ByteClientOptions,
+  type ByteTransport,
+} from 'durable-mqtt';
+import { createTransportClient as portable, withJoinedWrites as portableWriter } from 'durable-mqtt/portable';
 
 declare const transport: ByteTransport;
 declare const options: ByteClientOptions;
 export const client = createTransportClient(transport, options);
 export const reconnecting = createReconnectingClient(() => createTransportClient(transport, options), { clientId: 'phone' });
 export const same: typeof portable = createTransportClient;
+export const sameWriter: typeof portableWriter = withJoinedWrites;
 // @ts-expect-error The TCP client needs node:net, so the root entry does not contain it for this condition.
 export type Tcp = typeof import('durable-mqtt').createTcpClient;
 // @ts-expect-error The entry is closed for this condition.

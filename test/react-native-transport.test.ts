@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { ByteInbound, ByteTransport } from '../src/byteTransport.js';
+import { withJoinedWrites } from '../src/portableClient.js';
 
 /** Behaves like NitroWebSocket of react-native-nitro-websockets 1.5.0 on Android. CI has no React Native. */
 class NitroSocket {
@@ -40,7 +41,7 @@ class NitroSocket {
   }
 }
 
-type Guide = { default(socket: () => NitroSocket): (url: string) => ByteTransport };
+type Guide = { default(socket: () => NitroSocket, join: typeof withJoinedWrites): (url: string) => ByteTransport };
 const isGuide = (value: unknown): value is Guide =>
   typeof value === 'object' && value !== null && 'default' in value && typeof value.default === 'function';
 
@@ -49,13 +50,14 @@ async function guide(): Promise<{ socket: NitroSocket; transport: ByteTransport 
   const example = /^```ts\n(.*?)^```$/msu.exec(readFileSync('docs/recipes/react-native.md', 'utf8').replaceAll('\r\n', '\n'))?.[1];
   assert.ok(example !== undefined);
   const program = stripTypeScriptTypes(example)
+    .replace(/^import .* from 'durable-mqtt';$/mu, '')
     .replace("import { NitroWebSocket } from 'react-native-nitro-websockets';", '')
     .replace('new NitroWebSocket(', 'create(')
-    .replace('export function webSocketTransport(', 'export default (create) => function webSocketTransport(');
+    .replace('export function webSocketTransport(', 'export default (create, withJoinedWrites) => function webSocketTransport(');
   const loaded: unknown = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(program));
   assert.ok(isGuide(loaded));
   const socket = new NitroSocket();
-  return { socket, transport: loaded.default(() => socket)('wss://broker.example/mqtt') };
+  return { socket, transport: loaded.default(() => socket, withJoinedWrites)('wss://broker.example/mqtt') };
 }
 
 const inbound = () => ({
@@ -93,6 +95,25 @@ test('passes bytes in both directions', async () => {
   expect(read.fail).toHaveBeenCalledOnce();
 });
 
+test('sends every eight chunks of a repeated burst and counts the remaining bytes', async () => {
+  const { socket, transport } = await guide();
+  const opening = transport.open(inbound(), context());
+  socket.open();
+  const writer = await opening;
+  await Promise.all([writer.write(Uint8Array.of(1)), writer.write(Uint8Array.of(2))]);
+  const burst = [];
+  for (let index = 0; index < 31; index++) burst.push(writer.write(Uint8Array.of(index)));
+  expect(writer.bufferedBytes).toBe(33);
+  expect(socket.bufferedAmount).toBe(26);
+  burst.push(writer.write(Uint8Array.of(31)));
+  expect(writer.bufferedBytes).toBe(34);
+  expect(socket.bufferedAmount).toBe(34);
+  await Promise.all(burst);
+  const values = Array.from({ length: 32 }, (_, index) => index);
+  expect(socket.sent).toEqual([[1], [2], values.slice(0, 8), values.slice(8, 16), values.slice(16, 24), values.slice(24)]);
+  expect(writer.bufferedBytes).toBe(34);
+});
+
 test('reports why the module could not connect', async () => {
   const { socket, transport } = await guide();
   const read = inbound();
@@ -127,7 +148,7 @@ test('a write after the peer began to close rejects', async () => {
   socket.open();
   const writer = await opening;
   socket.readyState = 'CLOSING';
-  await expect(writer.write(Uint8Array.of(1))).rejects.toThrow('The WebSocket is closed');
+  await expect(writer.write(Uint8Array.of(1))).rejects.toThrow('is closed');
   expect(socket.sent).toEqual([]);
 });
 
@@ -141,7 +162,7 @@ test('a write after one that failed rejects and does not reach the socket', asyn
   });
   const outcomes = [writer.write(Uint8Array.of(1)), writer.write(Uint8Array.of(2))];
   await expect(outcomes[0]).rejects.toThrow('refused');
-  await expect(outcomes[1]).rejects.toThrow('The WebSocket is closed');
+  await expect(outcomes[1]).rejects.toThrow('refused');
   expect(socket.readyState).toBe('OPEN');
   expect(send).toHaveBeenCalledOnce();
 });
@@ -154,7 +175,7 @@ test.each([false, true])('a write after the close started rejects (forced: %s)',
   // The state must not matter, so this socket stays open.
   vi.spyOn(socket, 'close').mockImplementation(() => {});
   const closing = writer.close(force);
-  await expect(writer.write(Uint8Array.of(1))).rejects.toThrow('The WebSocket is closed');
+  await expect(writer.write(Uint8Array.of(1))).rejects.toThrow('is closed');
   expect(socket.sent).toEqual([]);
   socket.finish();
   await closing;
@@ -168,7 +189,7 @@ test('a graceful close waits for the socket, and at most for the operation timeo
     const writer = await opening;
     const settled = vi.fn<() => void>();
     const closing = writer.close(false).then(settled);
-    await expect(writer.write(Uint8Array.of(1))).rejects.toThrow('The WebSocket is closed');
+    await expect(writer.write(Uint8Array.of(1))).rejects.toThrow('is closed');
     await vi.advanceTimersByTimeAsync(999);
     expect(settled).not.toHaveBeenCalled();
     if (answers) socket.finish();
@@ -186,5 +207,5 @@ test('a forced close does not wait', async () => {
   const writer = await opening;
   await writer.close(true);
   expect(socket.readyState).toBe('CLOSING');
-  await expect(writer.write(Uint8Array.of(1))).rejects.toThrow('The WebSocket is closed');
+  await expect(writer.write(Uint8Array.of(1))).rejects.toThrow('is closed');
 });

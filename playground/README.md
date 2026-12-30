@@ -65,7 +65,7 @@ node --test playground/test/api.test.mjs
 node playground/test/smoke.mjs
 ```
 
-`scripted.test.mjs` drives the scripted broker through its byte transport. It checks topic matching, the Packet Identifier after 65,535 deliveries, the delivered QoS, the QoS 2 exchange, the Receive Maximum, the subscription options, retained messages and the Will.
+`scripted.test.mjs` drives the scripted broker through its byte transport. It checks that the broker reads several packets in one write from [`withJoinedWrites`](../docs/byte-transport.md#join-writes). The page itself passes each write straight to the in-memory broker because there is no native call to save. The test also checks topic matching, the Packet Identifier after 65,535 deliveries, the delivered QoS, the QoS 2 exchange, the Receive Maximum, the subscription options, retained messages and the Will.
 
 `api.test.mjs` drives every playground interaction headlessly through `createPlayground()` in Node, checking field setters, nonsecret storage persistence, URL validation and recovery, publish/subscribe, retained messages, a handler for one filter, the subscription options, copies over the publication limit, connection drop recovery and disconnect.
 
