@@ -51,7 +51,7 @@ export interface AuthenticationFlow {
   connected(): void;
   receive(packet: ReadonlyDeep<AuthReceive>): void;
   verify(packet: ReadonlyDeep<Connack>, accepted: () => void): void;
-  hold?: (packet: ReadonlyDeep<ReceivedPacket>, deliver: () => void) => void;
+  hold?: (packet: ReadonlyDeep<Exclude<ReceivedPacket, { cmd: 'connack' | 'auth' | 'disconnect' }>>, deliver: () => void) => void;
   renew(options?: Readonly<ReauthenticateOptions>): Promise<void>;
   retire(error: Readonly<Error>): void;
 }
