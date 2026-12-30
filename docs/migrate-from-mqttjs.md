@@ -11,7 +11,7 @@ Stay with MQTT.js if one of these applies.
 - You need a SOCKS proxy or a mini program platform.
 - Your project runs on another Node version than 24.x from 24.24.0 or 26.x from 26.13.0.
 
-The package is ESM only and has no default export. Import a factory for your transport.
+The package ships ES modules with named exports. Import the factory for your transport. In CommonJS you can write `const { createTcpClient } = require('durable-mqtt')`. This needs a Node version that can [load ES modules with `require()`](https://nodejs.org/api/modules.html#loading-ecmascript-modules-using-require), which all supported versions do.
 
 For MQTT 5 [enhanced authentication](authentication.md), supply a provider from `durable-mqtt/auth`. It handles each challenge and verifies the final proof. Call `session.reauthenticate()` to refresh credentials on the same connection.
 

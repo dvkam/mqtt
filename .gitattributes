@@ -1,4 +1,5 @@
 *.ts text eol=lf
+*.cts text eol=lf
 test/public-api.txt text eol=lf
 *.config.mjs text eol=lf
 test/**/*.json text eol=lf

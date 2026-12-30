@@ -40,6 +40,7 @@ The first release on npm contains the following.
 ### Platforms and types
 
 - The package contains ES modules for Node 24.24.0 or later in the 24.x line, Node 26.13.0 or later in the 26.x line, and [Chrome 119, Firefox 124 and Safari 17.4 or later](docs/support.md). The types need TypeScript 7.0.2 or later.
+- On these Node versions, CommonJS applications can load any public entry with `require()`. It returns the same module as `import()`.
 - CI also tests the package in one version of [Bun and of Deno](docs/support.md#bun-and-deno) and in the [Cloudflare Workers](docs/recipes/cloudflare-workers.md) runtime, without a promise of support. In Workers `createTcpClient` accepts only `tls: {}`, and the entries `ws`, `outbox` and `session-file` do not work.
 - [`watchPageLifecycle`](docs/page-lifecycle.md) from `durable-mqtt/browser` checks the connection when a browser page comes back.
 - Every error that the client creates is an [`MqttError`](docs/errors.md) with a stable `code`.

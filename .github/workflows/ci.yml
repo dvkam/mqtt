@@ -163,13 +163,13 @@ jobs:
         run: |
           consumer="$RUNNER_TEMP/mqtt-consumer"
           mkdir "$consumer"
-          cp test/packed/{consumer.ts,tsconfig.json,browser.mjs,broker.mjs,custom-transport.mjs,first-connection-recovery.mjs,native-websocket.mjs,publish-properties.mjs,qos2.mjs,reconnect.mjs,request.mjs,server-keep-alive.mjs,session-file.mjs,session-resume.mjs,websocket-browser.mjs,tcp-only-check.mjs,will.mjs,will-scenario.mjs} "$consumer/"
+          cp test/packed/{consumer.ts,consumer.cts,tsconfig.json,browser.mjs,broker.mjs,custom-transport.mjs,first-connection-recovery.mjs,native-websocket.mjs,publish-properties.mjs,qos2.mjs,reconnect.mjs,request.mjs,server-keep-alive.mjs,session-file.mjs,session-resume.mjs,websocket-browser.mjs,tcp-only-check.mjs,will.mjs,will-scenario.mjs} "$consumer/"
           printf '{"private":true,"type":"module"}\n' > "$consumer/package.json"
           npm install --prefix "$consumer" --engine-strict --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP"/mqtt-artifact/*.tgz "@types/node@$(node -p "require('./package.json').devDependencies['@types/node']")"
           (cd "$consumer" && node tcp-only-check.mjs) | tee -a "$GITHUB_STEP_SUMMARY"
-          node test/packed/package-contents.ts "$consumer" | tee -a "$GITHUB_STEP_SUMMARY"
           (cd "$consumer" && node server-keep-alive.mjs) | tee -a "$GITHUB_STEP_SUMMARY"
           npm install --prefix "$consumer" --engine-strict --ignore-scripts --no-audit --no-fund "ws@$(node -p "require('./package.json').devDependencies.ws")"
+          node test/packed/package-contents.ts "$consumer" | tee -a "$GITHUB_STEP_SUMMARY"
           pnpm exec tsc -p "$consumer/tsconfig.json"
           (cd "$consumer" && node --input-type=module -e 'import * as root from "durable-mqtt"; import { createWebSocketClient } from "durable-mqtt/ws"; if (typeof createWebSocketClient !== "function" || "connect" in root) process.exit(1);')
           (cd "$consumer" && node --input-type=commonjs -e 'import("durable-mqtt").then(({ createTcpClient }) => { if (typeof createTcpClient !== "function") process.exit(1); });')
@@ -323,7 +323,7 @@ jobs:
           consumer="$RUNNER_TEMP/mqtt-consumer"
           mkdir -p "$RUNNER_TEMP/mqtt-artifact" "$consumer" "$RUNNER_TEMP/mqtt-broker"
           pnpm pack --pack-destination "$RUNNER_TEMP/mqtt-artifact"
-          cp test/packed/*.mjs test/packed/consumer.ts test/packed/tsconfig.json "$consumer/"
+          cp test/packed/*.mjs test/packed/consumer.ts test/packed/consumer.cts test/packed/tsconfig.json "$consumer/"
           printf '{"private":true,"type":"module"}\n' > "$consumer/package.json"
           npm install --prefix "$consumer" --engine-strict --ignore-scripts --no-audit --no-fund "$RUNNER_TEMP"/mqtt-artifact/*.tgz \
             "@types/node@$(node -p "require('./package.json').devDependencies['@types/node']")" "ws@$(node -p "require('./package.json').devDependencies.ws")"

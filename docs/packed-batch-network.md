@@ -30,7 +30,7 @@ Set `consumer` to the [installed consumer directory](public-types.md#packed-veri
   set -e
   for order in iterator-first batch-first iterator-first batch-first iterator-first; do
     work=$(mktemp -d "${consumer:?}/batch.XXXXXX")
-    cp test/packed/browser.mjs test/packed/consumer.ts test/packed/tsconfig.json "$work/"
+    cp test/packed/browser.mjs test/packed/consumer.ts test/packed/consumer.cts test/packed/tsconfig.json "$work/"
     MQTT_BATCH_ORDER="$order" node test/packed/browser-build.mjs "$work" chromium firefox webkit
     rm -rf -- "$work"
   done

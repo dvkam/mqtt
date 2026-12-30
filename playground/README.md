@@ -34,7 +34,7 @@ Every form control and button in the playground delegates to `PlaygroundApi` fro
 
 ## Run it
 
-Use a checkout of the repository and the Node and pnpm versions in the [README](../README.md). Run these commands from its root.
+Vite bundles the [ES modules](../docs/support.md) for both modes from the installed tarball. Use a checkout of the repository and the Node and pnpm versions in the [README](../README.md). Run these commands from its root.
 
 ```sh
 pnpm install

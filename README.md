@@ -12,9 +12,11 @@ The package is a preview and is not on npm yet. [#24](https://github.com/dvkam/m
 - **Requests and logins.** [Send a request and await the answer](https://github.com/dvkam/mqtt/blob/main/docs/request-response.md), [log in with SCRAM](https://github.com/dvkam/mqtt/blob/main/docs/authentication.md#log-in-with-scram) and renew credentials on an open connection.
 - **Small.** A browser application that reconnects takes 121 KB minified and 35 KB with gzip. The same application takes 338 KB and 100 KB with MQTT.js 5.18.1. [Bundle sizes](https://github.com/dvkam/mqtt/blob/main/docs/bundle-size.md)
 
-Use [MQTT.js](https://github.com/mqttjs/MQTT.js) if your broker speaks only MQTT 3.1.1 or if you need CommonJS, callbacks or a mini program platform. [Moving from MQTT.js](https://github.com/dvkam/mqtt/blob/main/docs/migrate-from-mqttjs.md) compares the two clients and shows the same work in both.
+Use [MQTT.js](https://github.com/mqttjs/MQTT.js) if your broker speaks only MQTT 3.1.1 or if you need callbacks or a mini program platform. [Moving from MQTT.js](https://github.com/dvkam/mqtt/blob/main/docs/migrate-from-mqttjs.md) compares the two clients and shows the same work in both.
 
 You need Node 24.24.0 or later in the 24.x line, Node 26.13.0 or later in the 26.x line, or Chrome 119, Firefox 124, Safari 17.4 or a later version of these browsers. CI also runs the installed package in one version of Bun, one of Deno and one of the [Cloudflare Workers](https://github.com/dvkam/mqtt/blob/main/docs/recipes/cloudflare-workers.md) runtime. [Supported platforms](https://github.com/dvkam/mqtt/blob/main/docs/support.md)
+
+In CommonJS, use `const { createTcpClient } = require('durable-mqtt')`. All supported Node versions can load the same ES module with `require()` and `import`.
 
 ## Try the preview
 
