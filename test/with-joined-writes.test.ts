@@ -107,6 +107,24 @@ test('joins two half-sized chunks but sends larger chunks immediately without co
   await sent;
 });
 
+test('a chunk that overflows the byte limit starts the next eight before a reentrant write', async () => {
+  const { writer } = recorder();
+  const joined = withJoinedWrites(writer);
+  const sizes: number[] = [];
+  const sent: Promise<void>[] = [];
+  writer.write = async (chunk: ReadonlyBytes) => {
+    sizes.push(chunk.length);
+    if (chunk.length === 8193) sent.push(joined.write(byte(3)));
+    return Promise.resolve();
+  };
+  sent.push(joined.write(byte(1)), joined.write(new Uint8Array(8192)), joined.write(byte(2)));
+  const first = joined.write(new Uint8Array(8192));
+  for (let index = 0; index < 6; index++) sent.push(joined.write(byte(4)));
+  expect(sizes).toEqual([1, 8193, 8199]);
+  expect(sent.at(-1)).toBe(first);
+  await Promise.all([first, ...sent]);
+});
+
 test('a large chunk takes a waiting prefix with it before returning', async () => {
   const { writer } = recorder();
   const write = vi.spyOn(writer, 'write').mockResolvedValue(undefined);

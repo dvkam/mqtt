@@ -27,20 +27,16 @@ export function withJoinedWrites(writer: ByteWriter): ByteWriter {
     // A synchronous writer can consume the whole group without ever raising its own drain event.
     for (const wake of listeners) wake();
   };
-  const writes = joinWrites<Uint8Array<ArrayBuffer>>(
-    send,
-    (chunks, size) => {
-      const joined = new Uint8Array(size);
-      let offset = 0;
-      for (const chunk of chunks) {
-        joined.set(chunk, offset);
-        offset += chunk.length;
-      }
-      return joined;
-    },
-    // Let the broker work while we encode the rest of the burst, as in the browser writer.
-    8,
-  );
+  const writes = joinWrites<Uint8Array<ArrayBuffer>>(send, (chunks, size) => {
+    const joined = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      joined.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return joined;
+  });
+  let count = 0;
 
   return {
     get bufferedBytes() {
@@ -67,10 +63,14 @@ export function withJoinedWrites(writer: ByteWriter): ByteWriter {
       if (closed) return rejected(new MqttError('ERR_MQTT_TRANSPORT', 'The writer is closed'));
       // Two chunks this large cannot share a write. Keep an earlier group ahead of this chunk
       // even when sending that group calls back into write.
-      if (chunk.length <= joinedBytes / 2) return writes.write(chunk);
-      if (writes.waitingBytes() === 0) return send(chunk);
+      const held = writes.waitingBytes();
+      const large = chunk.length > joinedBytes / 2;
+      if (large && held === 0) return send(chunk);
+      // Count this chunk before a byte-limit flush can call back into write.
+      count = held === 0 || held + chunk.length > joinedBytes ? 1 : count + 1;
       const sent = writes.write(chunk);
-      writes.flush();
+      // Keep the broker working while the client prepares the rest of a long burst.
+      if (large || count === 8) writes.flush();
       return sent;
     },
     async close(force) {
