@@ -24,6 +24,7 @@ const modules = {
   './auth': 'auth',
   './scram': 'scram',
   './delivery': 'delivery',
+  './compact': 'compact',
   './request': 'request',
   './codec': 'codec',
   './browser': 'browser',
@@ -133,7 +134,7 @@ assert.deepEqual(Object.keys(loaded), ['createTcpClient']);
 
 const unused = await bundle(
   'unused',
-  'import "durable-mqtt/browser"; import "durable-mqtt/auth"; import "durable-mqtt/scram"; import "durable-mqtt/delivery"; import "durable-mqtt/request"; export const marker = 1;',
+  'import "durable-mqtt/browser"; import "durable-mqtt/auth"; import "durable-mqtt/scram"; import "durable-mqtt/delivery"; import "durable-mqtt/compact"; import "durable-mqtt/request"; export const marker = 1;',
 );
 assert.deepEqual(
   unused.modules.filter((id) => id.includes('/node_modules/durable-mqtt/')),

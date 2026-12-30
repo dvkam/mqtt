@@ -76,6 +76,10 @@
       "types": "./dist/delivery.d.ts",
       "default": "./dist/delivery.js"
     },
+    "./compact": {
+      "types": "./dist/compact.d.ts",
+      "default": "./dist/compact.js"
+    },
     "./request": {
       "types": "./dist/request.d.ts",
       "default": "./dist/request.js"

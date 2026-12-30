@@ -8,11 +8,15 @@ import {
   type ByteTransport,
 } from 'durable-mqtt';
 import { createTransportClient as portable, withJoinedWrites as portableWriter } from 'durable-mqtt/portable';
+import { createCompactPublisher, packBatch, unpackBatch, unpackMessages } from 'durable-mqtt/compact';
 
 declare const transport: ByteTransport;
 declare const options: ByteClientOptions;
 export const client = createTransportClient(transport, options);
 export const reconnecting = createReconnectingClient(() => createTransportClient(transport, options), { clientId: 'phone' });
+export const compact = createCompactPublisher(reconnecting, { compress: false });
+export const packed = unpackBatch(packBatch(['hello']));
+export const unpack = unpackMessages(() => {});
 export const same: typeof portable = createTransportClient;
 export const sameWriter: typeof portableWriter = withJoinedWrites;
 // @ts-expect-error The TCP client needs node:net, so the root entry does not contain it for this condition.

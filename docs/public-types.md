@@ -81,6 +81,10 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `PublishMessage`, `ReceivedPacket` | `durable-mqtt/portable`, `durable-mqtt` in React Native | A QoS 0 message and the union of packets a session can receive. |
 | `parallel`, `DeliveryOptions`, `DeliveryPolicy` | `durable-mqtt/delivery` | Run [several handlers at once](qos1-receive.md#parallel-delivery) with ordered acknowledgments. |
 | `batch`, `BatchHandler`, `BatchOptions` | `durable-mqtt/delivery` | Hand [several messages to one handler call](qos1-receive.md#batches), for example for one transaction. |
+| `packBatch`, `unpackBatch`, `UnpackBatchOptions` | `durable-mqtt/compact` | Synchronously pack and unpack [compact binary message batches](compact-wire.md). |
+| `compressPayload`, `decompressPayload`, `CompressOptions`, `DecompressOptions` | `durable-mqtt/compact` | Compress and decompress [single or batched payloads](compact-wire.md) with deflate-raw and raw fallback. |
+| `createCompactPublisher`, `CompactClient`, `CompactPublisher`, `CompactPublisherOptions`, `CompactPublishOptions` | `durable-mqtt/compact` | Buffer outbound publications per topic and QoS into [compact MQTT PUBLISH frames](compact-wire.md). |
+| `unpackMessages`, `UnpackMessagesOptions` | `durable-mqtt/compact` | Unpack [compact batch frames](compact-wire.md) in order inside a message handler with decompression limits. |
 | `createRequester`, `Requester`, `RequesterOptions`, `RequestOptions` | `durable-mqtt/request` | [Send a request](request-response.md#send-a-request) and wait for its answer. |
 | `respond`, `ReplyClient`, `RequestHandler`, `Reply`, `RespondOptions` | `durable-mqtt/request` | [Answer requests](request-response.md#answer-a-request) in a message handler. |
 | `RequestProperties` | `durable-mqtt/request` | The PUBLISH properties that a request and a reply can set. |

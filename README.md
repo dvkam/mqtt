@@ -246,6 +246,7 @@ Browser projects can use `durable-mqtt/browser` with the DOM library and no Node
 | `durable-mqtt/outbox` | [Store QoS 1 publications in a file](https://github.com/dvkam/mqtt/blob/main/docs/outbox.md), Node |
 | `durable-mqtt/session-file` | [Resume a session after a restart](https://github.com/dvkam/mqtt/blob/main/docs/session-file.md), Node |
 | `durable-mqtt/delivery` | [Parallel handlers and batches](https://github.com/dvkam/mqtt/blob/main/docs/qos1-receive.md#parallel-delivery) |
+| `durable-mqtt/compact` | [Outbound batching and deflate-raw payload compression](https://github.com/dvkam/mqtt/blob/main/docs/compact-wire.md) |
 | `durable-mqtt/request` | [Requests and answers](https://github.com/dvkam/mqtt/blob/main/docs/request-response.md) |
 | `durable-mqtt/scram` | [SCRAM login](https://github.com/dvkam/mqtt/blob/main/docs/authentication.md#log-in-with-scram) |
 | `durable-mqtt/auth` | [Your own enhanced authentication](https://github.com/dvkam/mqtt/blob/main/docs/authentication.md) |

@@ -119,7 +119,38 @@ export * from '../../packed/browser/consumer.js';
 export const invalidMaximum: WirePacket = { cmd: 'connack', sessionPresent: false, reasonCode: 0, maximumQoS: 2 };
 
 import { enhancedAuthentication } from 'durable-mqtt/auth';
+import {
+  compressPayload,
+  createCompactPublisher,
+  decompressPayload,
+  packBatch,
+  unpackBatch,
+  unpackMessages,
+  type CompactPublisher,
+  type CompactPublisherOptions,
+} from 'durable-mqtt/compact';
 import { scram } from 'durable-mqtt/scram';
+
+export async function checkCompactBrowser(session: Readonly<BrowserSession>): Promise<CompactPublisher> {
+  const options: CompactPublisherOptions = { maxItems: 16, maxBytes: 4096, maxWaitMs: 10, compress: true };
+  const publisher = createCompactPublisher(session, options);
+  const qosZeroPromise: Promise<void> = publisher.publish('compact/qos0', 'hello');
+  await qosZeroPromise;
+  const ack = await publisher.publish('compact/qos1', Uint8Array.of(1, 2), { qos: 1, wait: true });
+  ack.reasonCode.toFixed();
+  const packed: Uint8Array = packBatch(['a', Uint8Array.of(1)]);
+  const unpacked: Uint8Array[] = unpackBatch(packed);
+  const compressed: Uint8Array = await compressPayload(packed);
+  const restored: Uint8Array = await decompressPayload(compressed, { maxDecompressedBytes: 1024 });
+  unpacked.push(restored);
+  await session.subscribe('compact/#', {
+    qos: 1,
+    onMessage: unpackMessages((message) => {
+      message.payload[0] = message.qos;
+    }),
+  });
+  return publisher;
+}
 
 export const withScram = createBrowserClient({
   url: 'wss://localhost/mqtt',

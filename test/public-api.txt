@@ -13,6 +13,8 @@ durable-mqtt/scram types = ./dist/scram.d.ts
 durable-mqtt/scram default = ./dist/scram.js
 durable-mqtt/delivery types = ./dist/delivery.d.ts
 durable-mqtt/delivery default = ./dist/delivery.js
+durable-mqtt/compact types = ./dist/compact.d.ts
+durable-mqtt/compact default = ./dist/compact.js
 durable-mqtt/request types = ./dist/request.d.ts
 durable-mqtt/request default = ./dist/request.js
 durable-mqtt/codec types = ./dist/codec.d.ts
@@ -158,6 +160,20 @@ durable-mqtt/codec UserProperty
 durable-mqtt/codec WillMessage
 durable-mqtt/codec WirePacket
 durable-mqtt/codec encodePacket
+durable-mqtt/compact CompactClient
+durable-mqtt/compact CompactPublishOptions
+durable-mqtt/compact CompactPublisher
+durable-mqtt/compact CompactPublisherOptions
+durable-mqtt/compact CompressOptions
+durable-mqtt/compact DecompressOptions
+durable-mqtt/compact UnpackBatchOptions
+durable-mqtt/compact UnpackMessagesOptions
+durable-mqtt/compact compressPayload
+durable-mqtt/compact createCompactPublisher
+durable-mqtt/compact decompressPayload
+durable-mqtt/compact packBatch
+durable-mqtt/compact unpackBatch
+durable-mqtt/compact unpackMessages
 durable-mqtt/delivery BatchHandler
 durable-mqtt/delivery BatchOptions
 durable-mqtt/delivery DeliveryOptions
@@ -437,6 +453,57 @@ export { type BrokerPacket } from './wireCodec.js';
 export { type ClientPacket } from './wireCodec.js';
 export { type UserProperty } from './wireCodec.js';
 export { type WirePacket } from './wireCodec.js';
+
+## compact.d.ts
+import type { ReconnectingClient } from './reconnect.js';
+import type { ClientSession } from './session.js';
+import type { MessageHandler } from './session.js';
+import type { PublishResult } from './session.js';
+import { type ReadonlyBytes } from './util/bytes.js';
+export interface UnpackBatchOptions {
+    readonly maxItems?: number;
+}
+export interface CompressOptions {
+    readonly minBytes?: number;
+}
+export interface DecompressOptions {
+    readonly maxDecompressedBytes?: number;
+}
+export type CompactClient = Readonly<ClientSession> | Readonly<ReconnectingClient>;
+export interface CompactPublisherOptions {
+    readonly maxItems?: number;
+    readonly maxBytes?: number;
+    readonly maxWaitMs?: number;
+    readonly maxPendingItems?: number;
+    readonly compress?: boolean;
+    readonly minCompressBytes?: number;
+}
+export interface CompactPublishOptions {
+    readonly qos?: 0 | 1 | 2;
+    readonly wait?: boolean;
+    readonly signal?: AbortSignal;
+}
+export interface CompactPublisher {
+    publish(this: void, topic: string, payload: string | ReadonlyBytes, options?: Readonly<CompactPublishOptions & {
+        qos?: 0;
+    }>): Promise<void>;
+    publish(this: void, topic: string, payload: string | ReadonlyBytes, options: Readonly<CompactPublishOptions & {
+        qos: 1 | 2;
+    }>): Promise<PublishResult>;
+    publish(this: void, topic: string, payload: string | ReadonlyBytes, options?: Readonly<CompactPublishOptions>): Promise<void | PublishResult>;
+    flush(this: void): Promise<void>;
+    close(this: void): Promise<void>;
+}
+export interface UnpackMessagesOptions {
+    readonly maxDecompressedBytes?: number;
+    readonly maxItems?: number;
+}
+export declare function packBatch(items: readonly (string | ReadonlyBytes)[]): Uint8Array<ArrayBuffer>;
+export declare function unpackBatch(bytes: ReadonlyBytes, options?: Readonly<UnpackBatchOptions>): Uint8Array<ArrayBuffer>[];
+export declare function compressPayload(payload: string | ReadonlyBytes, options?: Readonly<CompressOptions>): Promise<Uint8Array<ArrayBuffer>>;
+export declare function decompressPayload(frame: ReadonlyBytes, options?: Readonly<DecompressOptions>): Promise<Uint8Array<ArrayBuffer>>;
+export declare function createCompactPublisher(client: CompactClient, options?: Readonly<CompactPublisherOptions>): CompactPublisher;
+export declare function unpackMessages(handler: MessageHandler, options?: Readonly<UnpackMessagesOptions>): MessageHandler;
 
 ## delivery.d.ts
 import { type DeliveryPolicy } from './deliveryBinding.js';

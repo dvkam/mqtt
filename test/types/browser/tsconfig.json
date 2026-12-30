@@ -6,6 +6,7 @@
     "types": [],
     "paths": {
       "durable-mqtt/delivery": ["../../../.type-fixtures/browser-api/delivery.d.ts"],
+      "durable-mqtt/compact": ["../../../.type-fixtures/browser-api/compact.d.ts"],
       "durable-mqtt/request": ["../../../.type-fixtures/browser-api/request.d.ts"],
       "durable-mqtt/scram": ["../../../.type-fixtures/browser-api/scram.d.ts"],
       "durable-mqtt/auth": ["../../../.type-fixtures/browser-api/auth.d.ts"],
