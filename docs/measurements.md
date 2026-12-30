@@ -534,6 +534,74 @@ Later that day the client started to hold back the first packet of a turn as wel
 
 A second workload, measured on `6eb995e`, published bursts of 32 to Mosquitto 2.0.22 and waited until every message came back. One write fewer for each burst hardly shows there. At QoS 1 a message took 91,823 instructions (90,885 to 92,600) instead of 93,583 (92,440 to 94,230). At QoS 0 the ranges overlap, with 46,562 after and 46,305 before.
 
+### When the browser sends a burst
+
+The browser client sends the first joined WebSocket message of a turn once it holds eight chunks or reaches 16 KiB. Later messages in the same turn use only the byte limit. Each publication counts as one chunk. A [group of acknowledgments](#joined-acknowledgments) also counts as one. If the first publication leaves at once, a burst of 32 small publications uses three writes of 1, 8 and 23 packets. When the [first publication waits](#one-write-for-the-packets-of-one-turn), it uses two writes of 8 and 24.
+
+The first experiment sent every group after eight chunks. On 29 and 30 December 2026 a OnePlus 2 with Android 11 and Chromium 162 published bursts of 32 over WebSocket. The page waited for every publish and all 32 echoes before starting the next burst. Each 64-byte payload included a sequence number. The comparison used the client from `4ce9615`, which has the same source as `905c979`. Each round ran the variants in random order for three seconds each after warmup. The table gives median echoes per second with the range for all eight rounds with the broker on the phone and all 12 over USB. Each percentage compares eight chunks with the earlier rule in the same round.
+
+| Broker | QoS | Earlier rule | Eight chunks | Median change | Change in each round, % |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Phone | 0 | 3,491 (1,844 to 4,604) | 5,148 (3,658 to 5,625) | +47.3% | +99.9, +85.5, +195.4, +17.3, +27.4, +63.2, +31.3, +20.3 |
+| Laptop over USB | 1 | 1,466 (668 to 1,979) | 1,707 (691 to 2,260) | +13.6% | +27.1, +27.1, +21.5, +14.2, -0.5, +13.0, +3.0, +10.7, +7.3, -3.5, +27.9, +17.4 |
+| Phone | 1 | 1,459 (764 to 2,545) | 2,357 (767 to 2,484) | +0.2% | +0.4, +8.5, -3.8, 0.0, -5.4, +219.5, +9.9, -0.1 |
+| Phone | 2 | 1,191 (1,142 to 1,253) | 1,189 (661 to 1,233) | -2.8% | +2.5, -42.8, +2.9, -29.1, -0.6, -4.1, -1.4, -10.7 |
+
+The phone sometimes turned off its faster cores. With the broker on the phone, six of the eight QoS 0 pairs had those cores on in both runs. The median gain in those pairs was 29.3%. Across all eight rounds, sending the first publication at once and joining the rest gave 5,066 echoes per second, joining 16 gave 5,107 and sending each separately gave 3,238. The same setup showed no consistent gain at QoS 1 or 2. Over USB at QoS 1 all 12 pairs matched in core state. Eight chunks gained 19.5% with the faster cores on and 5.2% with them off.
+
+The next experiment used the same phone and a local broker with no subscription. The page published 64-byte payloads at QoS 0 for 3.5 seconds after warmup. Every 2,048 messages it waited for a QoS 1 acknowledgment so that the broker could catch up. The table gives median paired changes against the earlier rule. The copy used the identical build. Rates include all eight rounds. CPU time per publish combines the renderer and browser processes. The analysis excluded a CPU reading if the main thread reported less than 70% of its median for that build, burst size and core state. The remaining pairs give a rough estimate of the CPU cost.
+
+| Burst | Group sent after eight chunks | Rate | Each round, % | CPU time per publish | CPU pairs |
+| ---: | --- | ---: | --- | ---: | ---: |
+| 32 | None, identical copy | -0.2% | +0.7, -3.3, +2.2, -1.0, 0.0, -0.4, -2.3, +3.9 | +1.4% | 5 |
+| 32 | Every group | -24.9% | -25.1, -20.5, -24.8, -26.3, -25.1, -25.6, -10.4, -22.7 | +32.9% | 4 |
+| 32 | First group only | -2.0% | -2.2, -4.6, -1.9, -2.8, -0.7, -3.0, -1.8, +0.2 | +13.5% | 5 |
+| 256 | None, identical copy | -1.2% | -1.3, -1.2, +4.1, -1.7, -0.4, -2.6, -1.2, +2.5 | +3.2% | 5 |
+| 256 | Every group | -24.6% | -23.1, -28.7, -22.8, -23.5, -23.3, -25.6, -30.2, -29.2 | +97.5% | 4 |
+| 256 | First group only | +0.2% | -4.3, +4.7, +0.2, +0.2, +3.2, -3.8, -4.6, +0.4 | +9.1% | 6 |
+
+Sending every eight chunks slowed the page in every round at both burst sizes. Sending only the first group early avoided most of that loss, although the extra write still cost CPU.
+
+A fresh comparison on the same phone with its local broker ran all three ways of joining bursts of 32 alongside a second copy of the earlier build. Each row gives the median echoes per second with the range and the paired changes against the earlier build in all eight rounds.
+
+| QoS | Group sent after eight chunks | Echoes/s | Median change | Each round, % |
+| ---: | --- | ---: | ---: | --- |
+| 0 | None, earlier build | 1,784 (1,710 to 4,924) | 0% | |
+| 0 | None, identical copy | 2,810 (1,586 to 4,877) | +23.6% | -39.3, -7.3, -1.0, -62.2, +48.1, +143.7, +55.0, +69.1 |
+| 0 | Every group | 4,700 (1,951 to 5,586) | +87.0% | +14.5, +14.1, +12.5, +7.1, +166.5, +159.4, +172.6, +165.3 |
+| 0 | First group only | 4,227 (1,638 to 5,378) | +65.2% | -11.9, -4.2, -15.0, -13.2, +204.4, +134.5, +158.5, +142.2 |
+| 1 | None, earlier build | 2,305 (782 to 2,530) | 0% | |
+| 1 | None, identical copy | 2,261 (814 to 2,552) | +1.6% | +168.3, +4.2, +8.0, -0.5, +0.9, -66.3, +2.4, -5.0 |
+| 1 | Every group | 2,470 (2,428 to 2,545) | +6.9% | +219.2, +3.3, +11.8, -0.5, -2.6, +4.1, +21.6, +9.8 |
+| 1 | First group only | 2,435 (776 to 2,583) | +5.1% | +6.0, +2.3, +6.1, +4.2, +2.1, -67.9, +15.5, +14.6 |
+
+At QoS 0 the earlier build and its copy often ran below 3,000 echoes per second. Sending the first group early lost the first four pairs and won the last four. The mean over the eight rounds was 2,898 for the earlier build, 2,976 for its copy, 4,053 for the first group and 4,593 for every group.
+
+The split at 4,000 echoes per second was chosen after seeing the results. All four builds fell below it in the second round. In the other seven rounds, both ways of sending a group early exceeded 4,000 every time. The earlier build and its copy did so in five of 14 runs. In those five comparisons, sending only the first group early was 13.2% slower in the paired median and sending every group early was 12.5% faster. A pause before the first echo might let the phone move the page to a slower core. This series recorded which cores were online, so it cannot tell us which core ran the page.
+
+At QoS 1, sending the first group early won all seven pairs where the faster cores were in the same state. At QoS 0 with bursts of 256, the paired median rate changed by +1.6% for the first group alone, -0.2% for every group and +0.1% for the identical copy in eight more rounds.
+
+Eight more rounds on the phone compared sending only the first group early with a growing limit. The growing limit doubled the group size from 8 to 16 to 32 chunks and so on, up to 16 KiB. Before measuring, we required the growing limit to beat the first group alone in at least seven of eight QoS 0 echo rounds at 32 messages, stay within 5% of the earlier send rate at both burst sizes and keep up with the first group at QoS 1.
+
+| QoS | Comparison at 32 | Echoes/s | Reference echoes/s | Median change | Each round, % |
+| ---: | --- | ---: | ---: | ---: | --- |
+| 0 | First group against earlier build | 4,350 | 2,787 | +37.4% | +249.0, +36.7, +4.6, +105.7, +9.6, +34.7, +38.1, +67.9 |
+| 0 | Growing limit against first group | 4,817 | 4,350 | +8.6% | -10.6, +12.4, +2.6, +18.6, -5.9, +17.7, +4.8, +12.7 |
+| 1 | First group against earlier build | 2,430 | 2,213 | +6.5% | +205.7, +18.1, +5.8, +7.3, +11.0, +4.5, +2.4, +5.3 |
+| 1 | Growing limit against first group | 2,404 | 2,430 | -0.5% | -68.5, -69.8, -6.6, -1.5, +0.5, +2.7, +1.2, +1.9 |
+
+Sending the first group early beat the earlier build in all eight rounds at each QoS. The growing limit won only six of the eight QoS 0 pairs against it, below the required seven. At QoS 0 the page’s main thread ran on a faster core in a median of 71% of samples for the earlier build and 93% for both alternatives, though the samples cannot explain the scheduler’s choice.
+
+Without a subscription at QoS 1, sending the first group early won all eight rounds at 32 messages. Median throughput rose from 2,115 to 5,076 messages per second. The paired changes were +69.9%, +20.8%, +151.8%, +36.9%, +153.1%, +175.9%, +118.3% and +160.5%. The paired median was +135.1%, but even the identical copy gained 39.1%. In the five comparisons against the earlier build or its copy where both runs exceeded 4,000 messages per second, the median gain was 26.5%. At 256 messages the paired median was +1.5%.
+
+On the i7-7500U, Chromium 161 ran six rounds of 2,048 echoes at each QoS against Mosquitto 2.0.22 on the same laptop. The differences between eight chunks and the earlier rule fell within the variation of an identical copy. With a limit of eight, always sending the first chunk at once changed the rate by -5.0%, +1.5% and -5.9% at QoS 0, 1 and 2. It took an extra write in repeated bursts of 32. The client keeps the [rule for the first chunk](#one-write-for-the-packets-of-one-turn).
+
+Node 26.13.0 and Mosquitto ran on separate physical cores of the same laptop. Six randomized rounds compared no chunk limit, an identical copy and limits of 4, 8 and 16 for bursts of 8, 32 and 256 at all three QoS levels. Each run checked 4,096 echoes. At QoS 1 in bursts of 32 the median paired change with eight chunks was -12.2% on TCP and -13.9% with `ws` 8.23.4. The identical copy moved -9.4% and -0.6% respectively. The ranges overlapped. These runs do not establish a gain on either transport.
+
+The cost of extra writes was clearer without a subscription. In six rounds of 8,192 QoS 0 publishes in bursts of 32, `perf stat` counted user and kernel instructions on the Node main thread. A limit of eight raised the paired median by 16.1% on TCP and 24.3% with `ws`. Without a limit, always sending the first chunk immediately cost 7.3% and 9.7% more instructions respectively. The identical copy moved +0.1% and +0.4%. Node keeps the byte limit alone and still joins the first chunk after a burst.
+
+For bursts of 256 at QoS 0, two follow-up runs gave 22 randomized pairs of 16,384 messages each. With `ws`, limits of 32 and 64 raised the median paired echo rate by 12.4% and 7.5%, but lowered the rate without a subscription by 15.4% and 4.4% and raised instructions per publish there by 7.3% and 3.2%. On TCP the echo rate rose by 3.5% and 1.9% against 1.6% for the identical copy, while instructions per publish without a subscription rose by 5.1% and 2.2%.
+
 ### Awaited QoS 0 publishes
 
 The promise of a QoS 0 publish [settles once the socket took the bytes](publishing.md#when-a-qos-0-publish-settles). MQTT.js 5.18.1 calls its callback when the packet is in the buffer of its stream, unless that buffer is full. The table compares both when a loop awaits each publish and when it awaits groups of 32. The method is the one of the section above, with medians of three runs, a payload of 64 bytes and `6eb995e`.

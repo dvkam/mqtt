@@ -159,6 +159,8 @@ async function openBrowserSocket(
       }
       return joined;
     },
+    // Let the broker start on eight chunks while the page publishes the rest of the burst.
+    8,
   );
 
   return {
