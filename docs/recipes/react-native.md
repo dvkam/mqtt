@@ -171,7 +171,7 @@ We do not recommend `react-native-tcp-socket` 6.4.5 on Android. Two threads stay
 | --- | --- |
 | `durable-mqtt`, `durable-mqtt/portable` | Work with a transport like the one above. Both names load the same client. |
 | `durable-mqtt/request` | Needs `crypto.getRandomValues`, which React Native does not have. Install `react-native-get-random-values` and import it before you create a requester. Without it `createRequester` throws `ERR_MQTT_INVALID_ARGUMENT`. |
-| `durable-mqtt/scram` | Needs `crypto.subtle`, which React Native does not have. Without it `scram` throws `ERR_MQTT_INVALID_ARGUMENT`. We have not tested a polyfill. |
+| `durable-mqtt/scram` | Needs `crypto.subtle` and `crypto.getRandomValues`, which React Native does not have. Without `crypto.subtle` `scram` throws `ERR_MQTT_INVALID_ARGUMENT`. If only `crypto.getRandomValues` is missing, every login fails with `ERR_MQTT_AUTHENTICATION` and a reconnecting client keeps trying. We have not tested a polyfill. |
 | `durable-mqtt/auth`, `durable-mqtt/delivery`, `durable-mqtt/codec` | Load. We tested nothing else there. |
 | `durable-mqtt/browser` | Loads, but `connect()` rejects. |
 | `durable-mqtt/ws`, `durable-mqtt/outbox`, `durable-mqtt/session-file` | Not available, because they need Node. Metro names the import when it builds. |

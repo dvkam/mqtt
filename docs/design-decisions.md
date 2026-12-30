@@ -210,7 +210,7 @@ The guide needs one transport that an application can copy. We ran the candidate
 
 | Option | Trade-off |
 | --- | --- |
-| A transport over `react-native-nitro-websockets` 1.5.0 (chosen) | It counts the unsent bytes, and 100 connections one after another left no thread behind. The broker needs a WebSocket listener. An unknown host name fails only at `connectTimeoutMs`. On Android the module trusts the certificate list that it contains, not the one of the system. |
+| A transport over `react-native-nitro-websockets` 1.5.0 (chosen) | It counts the unsent bytes. The application had 25 threads before 100 connections one after another and 26 afterwards. The broker needs a WebSocket listener. An unknown host name fails only at `connectTimeoutMs`. On Android the module trusts the certificate list that it contains, not the one of the system. |
 | A transport over `react-native-tcp-socket` 6.4.5 | It reaches a broker without a WebSocket listener. Each opened connection left two threads behind, 200 after 100 connections. The application crashed when an attempt ended before the native socket existed. |
 | `createBrowserClient` over a class with the interface of the standard WebSocket | The application would replace the global `WebSocket` or wrap the module in a class. That class is as long as the transport, and the client would still see a browser that is none. |
 
