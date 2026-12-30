@@ -1,6 +1,7 @@
 import type { ByteWriter } from './byteTransport.js';
 import { joinWrites } from './joinedWrites.js';
 import { MqttError } from './mqttError.js';
+import { joinedBytes } from './nativeWriteBudget.js';
 import { rejected } from './util/rejected.js';
 
 /**
@@ -14,19 +15,20 @@ export function withJoinedWrites(writer: ByteWriter): ByteWriter {
   const listen = writer.onDrain?.bind(writer);
   const listeners = new Set<() => void>();
 
+  const send: ByteWriter['write'] = async (chunk) => {
+    if (failure) throw failure.reason;
+    try {
+      // A synchronous throw must reject the whole group, even when a microtask or close triggered the flush.
+      await writer.write(chunk);
+    } catch (reason) {
+      failure ??= { reason };
+      throw reason;
+    }
+    // A synchronous writer can consume the whole group without ever raising its own drain event.
+    for (const wake of listeners) wake();
+  };
   const writes = joinWrites<Uint8Array<ArrayBuffer>>(
-    async (chunk) => {
-      if (failure) throw failure.reason;
-      try {
-        // A synchronous throw must reject the whole group, even when a microtask or close triggered the flush.
-        await writer.write(chunk);
-      } catch (reason) {
-        failure ??= { reason };
-        throw reason;
-      }
-      // A synchronous writer can consume the whole group without ever raising its own drain event.
-      for (const wake of listeners) wake();
-    },
+    send,
     (chunks, size) => {
       const joined = new Uint8Array(size);
       let offset = 0;
@@ -63,7 +65,13 @@ export function withJoinedWrites(writer: ByteWriter): ByteWriter {
     write(chunk) {
       if (failure) return rejected(failure.reason);
       if (closed) return rejected(new MqttError('ERR_MQTT_TRANSPORT', 'The writer is closed'));
-      return writes.write(chunk);
+      // Two chunks this large cannot share a write. Keep an earlier group ahead of this chunk
+      // even when sending that group calls back into write.
+      if (chunk.length <= joinedBytes / 2) return writes.write(chunk);
+      if (writes.waitingBytes() === 0) return send(chunk);
+      const sent = writes.write(chunk);
+      writes.flush();
+      return sent;
     },
     async close(force) {
       // Prevent a reentrant write while flushing the last PUBACK, including on a forced close.

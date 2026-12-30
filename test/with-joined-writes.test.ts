@@ -88,6 +88,36 @@ test('a reentrant write follows the chunk that filled the previous group', async
   expect(values).toEqual([1, 2, 16_384, 1]);
 });
 
+test('joins two half-sized chunks but sends larger chunks immediately without copying', async () => {
+  const { writer } = recorder();
+  const write = vi.spyOn(writer, 'write').mockResolvedValue(undefined);
+  const joined = withJoinedWrites(writer);
+  await Promise.all([joined.write(byte(1)), joined.write(byte(2))]);
+  write.mockClear();
+  const first = joined.write(new Uint8Array(8192));
+  expect(joined.bufferedBytes).toBe(8192);
+  const second = joined.write(new Uint8Array(8192));
+  expect(first).toBe(second);
+  expect(write.mock.calls[0]?.[0]).toHaveLength(16_384);
+  await second;
+  const large = new Uint8Array(8193);
+  const sent = joined.write(large);
+  expect(write.mock.calls[1]?.[0]).toBe(large);
+  expect(joined.bufferedBytes).toBe(0);
+  await sent;
+});
+
+test('a large chunk takes a waiting prefix with it before returning', async () => {
+  const { writer } = recorder();
+  const write = vi.spyOn(writer, 'write').mockResolvedValue(undefined);
+  const joined = withJoinedWrites(writer);
+  const sent = [joined.write(byte(1)), joined.write(byte(2)), joined.write(new Uint8Array(8193))];
+  expect(write.mock.calls[1]?.[0]).toHaveLength(8194);
+  expect(write.mock.calls[1]?.[0][0]).toBe(2);
+  expect(joined.bufferedBytes).toBe(0);
+  await Promise.all(sent);
+});
+
 test('counts held bytes and their frame, forwards hooks with their receiver and wakes after a flush', async () => {
   const wake = vi.fn<() => void>();
   const remove = vi.fn<() => void>();
