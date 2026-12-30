@@ -5,7 +5,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { createTcpClient } from 'durable-mqtt';
 import { createWebSocketClient } from 'durable-mqtt/ws';
 
-/** @typedef {{readonly topic: string, readonly qos: 0, readonly payload: {readonly toString: () => string}}} EchoPacket */
+/** @typedef {{readonly topic: string, readonly payload: {readonly toString: () => string}}} Publication */
+/** @typedef {Publication & ({readonly qos: 0} | {readonly qos: 1 | 2, readonly messageId: number})} EchoPacket */
 /** @type {((packet: EchoPacket | undefined) => void) | undefined} */
 let receive;
 const controller = new AbortController();
@@ -38,12 +39,13 @@ const options = {
   onSessionEnd(event) {
     outcomes.push(event);
   },
-  /** @param {EchoPacket | {readonly payload: unknown, readonly qos: 1 | 2, readonly messageId: number}} packet */
+  /** @param {EchoPacket} packet */
   async onMessage(packet) {
-    if (packet.qos === 0) {
+    if (packet.topic === 'ci/echo') {
       receive?.(packet);
       return;
     }
+    assert.equal(packet.topic, 'ci/qos1');
     assert.ok(Buffer.isBuffer(packet.payload));
     assert.equal(packet.qos, 1);
     assert.ok(packet.messageId > 0);
@@ -54,6 +56,10 @@ const options = {
     } else arrivedSecond();
   },
 };
+const qos = process.env['MQTT_TEST_QOS'] ?? '0';
+assert.ok(qos === '0' || qos === '1', 'MQTT_TEST_QOS must be 0 or 1');
+/** @type {{qos: 1} | undefined} */
+const echoOptions = qos === '1' ? { qos: 1 } : undefined;
 const url = process.env['MQTT_TEST_WS_URL'];
 const ca =
   process.env['MQTT_TEST_CA'] !== undefined && process.env['MQTT_TEST_CA'] !== ''
@@ -92,7 +98,7 @@ const factory =
 const client = await factory.connect();
 try {
   await assert.rejects(client.subscribe('ci/\u0000invalid'), /Invalid MQTT topic filter/);
-  await Promise.all([client.subscribe('ci/echo'), client.subscribe('ci/other'), client.ping()]);
+  await Promise.all([client.subscribe('ci/echo', echoOptions), client.subscribe('ci/other'), client.ping()]);
   await client.subscribe('ci/qos1', { qos: 1 });
   await Promise.all([client.publish('ci/qos1', 'first', { qos: 1 }), client.publish('ci/qos1', 'second', { qos: 1 }), first]);
   await client.ping();
@@ -176,10 +182,6 @@ try {
   const samples = [];
   const iterations = Number(process.env['MQTT_TEST_ITERATIONS'] ?? 1);
   assert.ok(Number.isSafeInteger(iterations) && iterations > 0, 'MQTT_TEST_ITERATIONS must be a positive integer');
-  const qos = process.env['MQTT_TEST_QOS'] ?? '0';
-  assert.ok(qos === '0' || qos === '1', 'MQTT_TEST_QOS must be 0 or 1');
-  /** @type {{qos: 1} | undefined} */
-  const publishOptions = qos === '1' ? { qos: 1 } : undefined;
   /** @param {string} payload */
   const echo = async (payload) => {
     const received = new Promise(
@@ -191,12 +193,12 @@ try {
       receive?.(undefined);
     }, 3000);
     try {
-      await client.publish('ci/echo', payload, publishOptions);
+      await client.publish('ci/echo', payload, echoOptions);
       const packet = await received;
       assert.ok(packet, 'MQTT echo timed out');
       assert.equal(packet.topic, 'ci/echo');
       assert.equal(packet.payload.toString(), payload);
-      assert.equal(packet.qos, 0);
+      assert.equal(packet.qos, echoOptions?.qos ?? 0);
     } finally {
       clearTimeout(timer);
       receive = undefined;
@@ -222,7 +224,7 @@ try {
     }),
   );
   // The client announces its 4,096 bytes in CONNECT. The broker discards the larger publication, so the next echo arrives.
-  await client.publish('ci/echo', 'x'.repeat(5000), publishOptions);
+  await client.publish('ci/echo', 'x'.repeat(5000), echoOptions);
   await echo('after the oversized publication');
   // Keep the burst out of the timed loop. Its frames cross two 4 KiB buffer boundaries.
   const burst = Array.from({ length: 16 }, (_, index) =>
