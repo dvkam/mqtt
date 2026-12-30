@@ -41,6 +41,7 @@ The first release on npm contains the following.
 
 - The package contains ES modules for Node 24.24.0 or later in the 24.x line, Node 26.13.0 or later in the 26.x line, and [Chrome 119, Firefox 124 and Safari 17.4 or later](docs/support.md). The types need TypeScript 7.0.2 or later.
 - CI also tests the package in one version of [Bun and of Deno](docs/support.md#bun-and-deno) and in the [Cloudflare Workers](docs/recipes/cloudflare-workers.md) runtime, without a promise of support. In Workers `createTcpClient` accepts only `tls: {}`, and the entries `ws`, `outbox` and `session-file` do not work.
+- In [React Native](docs/recipes/react-native.md) `durable-mqtt` is the portable client, and the guide has a transport for a native TCP socket. We ran it on one Android phone, without a promise of support. The entries `ws`, `outbox` and `session-file` do not work there.
 - [`watchPageLifecycle`](docs/page-lifecycle.md) from `durable-mqtt/browser` checks the connection when a browser page comes back.
 - Every error that the client creates is an [`MqttError`](docs/errors.md) with a stable `code`.
 - `durable-mqtt/codec` contains an [encoder and a decoder](docs/codec.md) for MQTT 5 packets without a client.
@@ -52,5 +53,5 @@ The first release on npm contains the following.
 - The state of a session in a browser lasts only as long as the page keeps it.
 - `subscribe()` and `unsubscribe()` take one topic filter for each call.
 - The browser client rejects shared subscriptions.
-- In [React Native](docs/support.md#react-native) `connect()` over a WebSocket rejects.
+- In [React Native](docs/support.md#react-native) `createBrowserClient` rejects, because the WebSocket there does not count its unsent bytes.
 - [The profile](docs/mqtt5-profile.md) maps the MQTT 5 clauses that apply to this client to their status.

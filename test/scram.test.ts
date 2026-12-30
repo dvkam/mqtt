@@ -336,8 +336,20 @@ test('refuses invalid options at once, without repeating a secret', () => {
   }
 });
 
-test('says that a page needs a secure context', () => {
+test('names crypto.subtle where the platform has none', () => {
+  const missing: unknown = expect.objectContaining({
+    code: 'ERR_MQTT_INVALID_ARGUMENT',
+    message: 'SCRAM needs crypto.subtle. A browser has it only in a secure context, and React Native does not have it.',
+  });
   // @ts-expect-error A browser leaves `subtle` out of an insecure page, and the types do not say so.
-  vi.spyOn(crypto, 'subtle', 'get').mockReturnValue(undefined);
-  expect(() => scram(login)).toThrow('SCRAM needs Web Crypto, which a browser offers only to secure pages');
+  const subtle = vi.spyOn(crypto, 'subtle', 'get').mockReturnValue(undefined);
+  expect(() => scram(login)).toThrow(missing);
+  subtle.mockRestore();
+  // React Native does not have `crypto` at all.
+  vi.stubGlobal('crypto', undefined);
+  try {
+    expect(() => scram(login)).toThrow(missing);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

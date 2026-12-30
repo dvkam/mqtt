@@ -34,6 +34,8 @@ Create one requester for each client and reuse it. All its requests share one su
 | `maxPending` | 32 | The most requests that wait at the same time. One more rejects with `ERR_MQTT_CAPACITY`. |
 | `timeoutMs` | 5,000 | The deadline of a request that sets none |
 
+`createRequester` needs `crypto.getRandomValues` for the tokens and throws `ERR_MQTT_INVALID_ARGUMENT` without it. Only [React Native](recipes/react-native.md#which-entries-work) lacks it among the platforms we tried.
+
 Give each requester a topic of its own, and let the broker allow only this client to read it. The token matches an answer to its request. It does not prove who sent the answer, so also restrict who may publish to the topic.
 
 ## Answer a request

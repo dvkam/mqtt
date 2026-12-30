@@ -204,6 +204,26 @@ test('refuses invalid options and a second requester for the same topic', async 
   await session.disconnect();
 });
 
+test('needs crypto.getRandomValues when it is created, and works once a polyfill has added it', async () => {
+  const { session } = await connect();
+  const missing: unknown = expect.objectContaining({
+    code: 'ERR_MQTT_INVALID_ARGUMENT',
+    message: 'MQTT requests need crypto.getRandomValues',
+  });
+  try {
+    // React Native has no `crypto`, and a polyfill can add an object with other functions only.
+    for (const incomplete of [undefined, {}]) {
+      vi.stubGlobal('crypto', incomplete);
+      expect(() => createRequester(session, { replyTopic })).toThrow(missing);
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  // The refused calls did not take the reply topic.
+  expect(createRequester(session, { replyTopic })).toHaveProperty('request');
+  await session.disconnect();
+});
+
 test('a request during an outage goes out on the next connection, after a new subscription', async () => {
   const peer = exchangeBroker({ answer: acknowledge });
   const client = createReconnectingClient(

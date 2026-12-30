@@ -80,7 +80,8 @@ function parse(
 }
 
 function webCrypto(): SubtleCrypto {
-  if (typeof crypto.subtle === 'undefined') throw invalid('SCRAM needs Web Crypto, which a browser offers only to secure pages');
+  if (typeof crypto === 'undefined' || typeof crypto.subtle === 'undefined')
+    throw invalid('SCRAM needs crypto.subtle. A browser has it only in a secure context, and React Native does not have it.');
   return crypto.subtle;
 }
 
@@ -95,8 +96,8 @@ interface Salted {
  * Log in with SCRAM (RFC 5802 and RFC 7677) over MQTT 5 enhanced authentication. The password does not leave the client,
  * and the client checks that the broker knows the credentials too. Pass the result as `authentication` to any client factory.
  *
- * Throws `ERR_MQTT_INVALID_ARGUMENT` at once for an invalid option, and in a page without a secure context, where the
- * browser has no Web Crypto.
+ * Throws `ERR_MQTT_INVALID_ARGUMENT` at once for an invalid option, and without `crypto.subtle`. A browser leaves it out of a
+ * page without a secure context, and React Native does not have it.
  */
 export function scram(options: ScramOptions): Authentication {
   const { username, password, hash = 'SHA-256', minIterations = 4096, maxIterations = 1_000_000 } = options;

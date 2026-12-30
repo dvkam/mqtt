@@ -32,17 +32,23 @@ const modules = {
   './session-file': 'sessionFileEntry',
 };
 assert.deepEqual(Object.keys(entries).sort(), Object.keys(modules).sort());
-// These need a file, a Node worker thread or the ws package, so a bundler for Cloudflare Workers has to refuse them.
-const closedInWorkers = new Set(['./ws', './outbox', './session-file']);
+// These need a file, a Node worker thread or the ws package, so a bundler for Cloudflare Workers or React Native has to
+// refuse them.
+const needsNode = new Set(['./ws', './outbox', './session-file']);
 const consumerRequire = createRequire(resolve(root, 'package.json'));
 for (const [path, name] of Object.entries(modules)) {
   const conditions: unknown = Reflect.get(entries, path);
   assert.ok(typeof conditions === 'object' && conditions !== null, path);
   // Node matches conditions in order. Object equality alone ignores that order.
   const expected = {
-    ...(closedInWorkers.has(path) ? { workerd: null } : {}),
+    ...(needsNode.has(path) ? { workerd: null, 'react-native': null } : {}),
     ...(path === '.'
-      ? { workerd: { types: './dist/workerd.d.ts', import: './dist/workerd.js' }, browser: './dist/browserRoot.js' }
+      ? {
+          workerd: { types: './dist/workerd.d.ts', import: './dist/workerd.js' },
+          // Before `browser`, because Metro selects both conditions when it builds for the web.
+          'react-native': { types: './dist/portableClient.d.ts', default: './dist/portableClient.js' },
+          browser: './dist/browserRoot.js',
+        }
       : {}),
     types: './dist/' + name + '.d.ts',
     import: './dist/' + name + '.js',

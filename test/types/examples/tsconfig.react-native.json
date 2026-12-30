@@ -1,0 +1,4 @@
+{
+  "extends": "../react-native/tsconfig.json",
+  "include": ["context.d.ts", "react-native.d.ts", "../../../.type-fixtures/examples/react-native/**/*.ts"]
+}
