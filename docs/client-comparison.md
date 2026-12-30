@@ -1,6 +1,6 @@
 # Comparison with other MQTT clients
 
-We compared durable-mqtt, MQTT.js 5.18.1, u8-mqtt 0.6.7 and Opifex 2.4.7 over TCP on Node and over WebSocket in [a phone browser](#in-a-browser-on-a-phone). All four used MQTT 5. We measured memory use on Node only. For how the behavior differs from MQTT.js, see [the migration guide](migrate-from-mqttjs.md).
+We compared durable-mqtt, MQTT.js 5.18.1, u8-mqtt 0.6.7 and Opifex 2.4.7 over TCP on Node and over WebSocket in [a phone browser](#in-a-browser-on-a-phone). We also compared durable-mqtt with MQTT.js in [React Native](#in-react-native). All of them used MQTT 5. We measured memory use on Node and in React Native. For how the behavior differs from MQTT.js, see [the migration guide](migrate-from-mqttjs.md).
 
 ## Results
 
@@ -99,7 +99,7 @@ With the broker on the phone, durable-mqtt handled more echoes per second than M
 
 With the broker on the laptop, the USB tunnel limited all four clients to about 450 to 520 echoes per second at QoS 0. At QoS 1 durable-mqtt was about level with Opifex over USB. Its median change was -2.8% and it won five of 12 rounds. Its p99 was higher than both MQTT.js and Opifex there.
 
-On 30 December 2026, Chromium 162 on a OnePlus 2 with Android 11 and a Snapdragon 810 ran the same [build of durable-mqtt](https://github.com/dvkam/mqtt/tree/131178751d0abea5ce4efd11b927e8fa70dcc8df) and the same versions of the other clients as the Node test. The broker was Mosquitto 2.1.4 on the phone or 2.0.22 on the laptop. The script shuffled the clients in each round. The Opifex adapter requested the `mqtt` WebSocket subprotocol and treated a PUBACK with no matching subscribers as a successful publish.
+On 30 December 2026, Chromium 162 on a OnePlus 2 with Android 11 and a Snapdragon 810 ran the same [build of durable-mqtt](https://github.com/dvkam/mqtt/tree/131178751d0abea5ce4efd11b927e8fa70dcc8df) and the same versions of the other clients as the Node test. The broker was Mosquitto 2.1.4 on the phone or 2.0.22 on the laptop. The script shuffled the clients in each round. The broker ran with `max_inflight_messages 0`, which makes Mosquitto 2.1.4 log a warning for each QoS 1 and 2 message. In a separate check with 1000 instead, MQTT.js was about 3% faster in the median and durable-mqtt changed by about 1%. The Opifex adapter requested the `mqtt` WebSocket subprotocol and treated a PUBACK with no matching subscribers as a successful publish.
 
 ### Messages per second
 
@@ -173,6 +173,77 @@ Pairing starts at the same QoS in the same round gives these changes in time to 
 | --- | ---: | ---: | ---: |
 | USB | -10.4% (33 of 36) | +10.3% (1 of 24) | +12.8% (6 of 36) |
 | Local | -64.5% (36 of 36) | +35.1% (1 of 24) | +37.1% (0 of 36) |
+
+## In React Native
+
+On an Android phone, durable-mqtt handled more messages per second than MQTT.js in all 12 rounds of every test except one round at QoS 2. The smallest lead was 3.2%, when both sent QoS 0 bursts on a timer over the same native socket. The other median leads ranged from 61% to more than tenfold.
+
+We compared whole integrations, each with its client, transport and settings. durable-mqtt used [the transport from our guide](recipes/react-native.md#add-the-transport) over `react-native-nitro-websockets` 1.5.0. MQTT.js 5.18.1 ran once over the WebSocket that React Native brings, as an application gets it without extra work, and once over the same Nitro socket. durable-mqtt [cannot use the built-in WebSocket](support.md#react-native).
+
+### Messages per second in React Native
+
+The phone moves the JavaScript thread between its small and big cores, and the rate then differs by a factor of about two to three. A median over all runs would mostly show which cores a client happened to get. Each cell therefore gives the median for one kind of core and the number of runs.
+
+| Test | QoS | Cores | durable-mqtt | MQTT.js, built-in WebSocket | MQTT.js, Nitro |
+| --- | ---: | --- | ---: | ---: | ---: |
+| Echo | 0 | small | 2,331 (3) | 604 (2) | 999 (3) |
+| Echo | 0 | big | 4,881 (9) | 1,078 (10) | 1,780 (9) |
+| Echo | 1 | small | 682 (8) | 269 (7) | 281 (8) |
+| Echo | 1 | big | 2,131 (4) | 699 (5) | 859 (4) |
+| Echo | 2 | small | 288 (5) | 142 (4) | 130 (5) |
+| Echo | 2 | big | 887 (7) | 352 (8) | 423 (7) |
+| Echo of 8,192 bytes | 1 | small | 535 (7) | 40 (8) | 294 (8) |
+| Echo of 8,192 bytes | 1 | big | 1,739 (5) | 74 (4) | 823 (4) |
+| Send | 0 | small | 3,704 (4) | 2,009 (5) | 2,519 (4) |
+| Send | 0 | big | 9,377 (8) | 3,597 (7) | 5,123 (8) |
+| Send | 1 | small | 2,414 (7) | 555 (6) | 851 (7) |
+| Send | 1 | big | 5,342 (5) | 997 (6) | 1,620 (5) |
+| Paced send | 0 | small | 1,741 (12) | 1,076 (12) | 1,679 (12) |
+
+The next table compares runs within each round. Each percentage is the median change from MQTT.js to durable-mqtt, and the parentheses count the rounds in which durable-mqtt was faster.
+
+| Test | QoS | Against the built-in WebSocket | Against Nitro |
+| --- | ---: | ---: | ---: |
+| Echo | 0 | +346.7% (12 of 12) | +172.2% (12 of 12) |
+| Echo | 1 | +153.6% (12 of 12) | +146.7% (12 of 12) |
+| Echo | 2 | +147.6% (11 of 12) | +111.1% (12 of 12) |
+| Echo of 8,192 bytes | 1 | +1,273.1% (12 of 12) | +87.5% (12 of 12) |
+| Send | 0 | +158.4% (12 of 12) | +83.0% (12 of 12) |
+| Send | 1 | +339.7% (12 of 12) | +212.3% (12 of 12) |
+| Paced send | 0 | +61.2% (12 of 12) | +3.2% (12 of 12) |
+
+The paced test waits for a timer after each burst of 32, and those waits last whole frames of 16.7 ms. It shows what an application with a timer can reach and says little about the cost of sending.
+
+### Delay, start and memory
+
+Every cell is a median over the 12 rounds.
+
+| Measurement | durable-mqtt | MQTT.js, built-in WebSocket | MQTT.js, Nitro |
+| --- | ---: | ---: | ---: |
+| One message and its echo, QoS 0 | 2.00 ms | 8.58 ms | 1.76 ms |
+| One message and its echo, QoS 1 | 2.86 ms | 51.07 ms | 5.57 ms |
+| One message and its echo, QoS 2 | 1.71 ms | 77.58 ms | 4.14 ms |
+| Loading the client to connected | 48 ms | 558 ms | 571 ms |
+| Loading the client to the first echo | 53 ms | 586 ms | 579 ms |
+| Hermes heap after the QoS 1 echo | 0.80 MB | 9.46 MB | 9.50 MB |
+| Hermes bytes allocated per QoS 1 echo | 5,190 | 26,701 | 22,658 |
+| Process memory after the QoS 1 echo | 70.3 MiB | 88.0 MiB | 83.6 MiB |
+
+durable-mqtt had the better value in all 12 rounds of each row, with one exception. For one message at QoS 0 it was faster than MQTT.js on Nitro in eight of 12 rounds, although its overall median is higher. That is no clear difference. At QoS 2 durable-mqtt passes a message to the application when the PUBLISH arrives, while MQTT.js waits for the PUBREL. The row shows the delay that the application sees.
+
+The two rows about loading start inside a running application and do not include the start of the application itself. Process memory is one reading of the proportional set size at the end of a run.
+
+We compare CPU time only for rounds in which both clients ran on the small cores, because the counter of this phone is wrong on the big ones. For QoS 1 echoes the process then used 74.5% less CPU time per message than MQTT.js on the built-in WebSocket in seven rounds, and 58.2% less than on Nitro in eight.
+
+### How the React Native test works
+
+On 30 December 2026 we ran one release build with React Native 0.89.1 and Hermes on the OnePlus 2 with Android 11. Mosquitto 2.1.4 ran on the same phone with `max_inflight_messages 1000`. Each client set a Receive Maximum of 32 and kept its other defaults. [Commit df41ef1](https://github.com/dvkam/mqtt/tree/df41ef10085da6714ad04140c9c93d2164d0e9dd) is the build of durable-mqtt.
+
+Each run was a new process with two seconds of warmup and 3.5 seconds of bursts of 32 messages. Messages had 64 bytes unless the table says otherwise. The echo tests with 64 bytes then sent one message at a time for at least 1.5 seconds. A random order with a recorded seed decided which test and client came next. We wrote down the measures and the wording rules before the first run. No run failed.
+
+[The raw results](baseline/react-native-comparison.jsonl) hold all 420 runs. They include 168 runs of two identical copies of an earlier transport, which made one native call per write. [The measurements of joined writes](measurements.md#joining-writes-on-react-native) compare them with the transport of the guide. The build of the test application is not in this repository.
+
+This is one old phone with the broker on it. We have not measured iOS, a debug build or a broker behind a mobile network.
 
 ## What the numbers leave out
 
