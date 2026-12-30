@@ -95,7 +95,7 @@ test('passes bytes in both directions', async () => {
   expect(read.fail).toHaveBeenCalledOnce();
 });
 
-test('joins a repeated burst into one native send and counts the bytes until then', async () => {
+test('starts a repeated burst after eight chunks and counts the remaining bytes', async () => {
   const { socket, transport } = await guide();
   const opening = transport.open(inbound(), context());
   socket.open();
@@ -104,9 +104,10 @@ test('joins a repeated burst into one native send and counts the bytes until the
   const burst = [];
   for (let index = 0; index < 32; index++) burst.push(writer.write(Uint8Array.of(index)));
   expect(writer.bufferedBytes).toBe(34);
-  expect(socket.bufferedAmount).toBe(2);
+  expect(socket.bufferedAmount).toBe(10);
   await Promise.all(burst);
-  expect(socket.sent).toEqual([[1], [2], Array.from({ length: 32 }, (_, index) => index)]);
+  const values = Array.from({ length: 32 }, (_, index) => index);
+  expect(socket.sent).toEqual([[1], [2], values.slice(0, 8), values.slice(8)]);
   expect(writer.bufferedBytes).toBe(34);
 });
 

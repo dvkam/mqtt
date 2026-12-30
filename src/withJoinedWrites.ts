@@ -14,7 +14,6 @@ export function withJoinedWrites(writer: ByteWriter): ByteWriter {
   const listen = writer.onDrain?.bind(writer);
   const listeners = new Set<() => void>();
 
-  // The number of native calls matters here, so do not split off an early group as the browser does.
   const writes = joinWrites<Uint8Array<ArrayBuffer>>(
     async (chunk) => {
       if (failure) throw failure.reason;
@@ -37,6 +36,8 @@ export function withJoinedWrites(writer: ByteWriter): ByteWriter {
       }
       return joined;
     },
+    // Let the broker work while we encode the rest of the burst, as in the browser writer.
+    8,
   );
 
   return {
