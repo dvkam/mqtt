@@ -602,6 +602,10 @@ The cost of extra writes was clearer without a subscription. In six rounds of 8,
 
 For bursts of 256 at QoS 0, two follow-up runs gave 22 randomized pairs of 16,384 messages each. With `ws`, limits of 32 and 64 raised the median paired echo rate by 12.4% and 7.5%, but lowered the rate without a subscription by 15.4% and 4.4% and raised instructions per publish there by 7.3% and 3.2%. On TCP the echo rate rose by 3.5% and 1.9% against 1.6% for the identical copy, while instructions per publish without a subscription rose by 5.1% and 2.2%.
 
+We then tested sending only the first group of eight early on Node TCP. In eight shuffled rounds with bursts of 32, the QoS 0 echo rate rose by at least 3% in every round against an identical copy of the current build. The median gain was 11.3% against the copy and 4.1% against the original. The rule also required no loss at QoS 1. At 32 messages the median rate changed by -2.6% against the original and +0.4% against the copy. At 256 it changed by +2.9% and -0.3% respectively, so the change missed that rule.
+
+In 24 new rounds with bursts of 32, we compared each echo rate with the mean of the original and its copy in that round. Resampling whole rounds gave a 95% bootstrap interval of 0.8% to 11.5% for the lower median gain of 9.6% at QoS 0. That met both requirements set before the run, a gain of at least 3% and a lower bound above zero. At QoS 1 the gain was 0.7% with an interval of -4.5% to +4.0%. The lower bound had to exceed -2%, so TCP still uses [one write per turn](#one-write-for-the-packets-of-one-turn) for these repeated bursts of 32.
+
 ### Awaited QoS 0 publishes
 
 The promise of a QoS 0 publish [settles once the socket took the bytes](publishing.md#when-a-qos-0-publish-settles). MQTT.js 5.18.1 calls its callback when the packet is in the buffer of its stream, unless that buffer is full. The table compares both when a loop awaits each publish and when it awaits groups of 32. The method is the one of the section above, with medians of three runs, a payload of 64 bytes and `6eb995e`.

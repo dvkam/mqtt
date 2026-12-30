@@ -1,10 +1,10 @@
 # Comparison with other MQTT clients
 
-This page compares the speed and memory use of four JavaScript clients over TCP: this one, MQTT.js 5.18.1, u8-mqtt 0.6.7 and Opifex 2.4.7. All of them speak MQTT 5 here. For how the behavior differs from MQTT.js, see [the migration guide](migrate-from-mqttjs.md).
+We compared durable-mqtt, MQTT.js 5.18.1, u8-mqtt 0.6.7 and Opifex 2.4.7 over TCP on Node and over WebSocket in [a phone browser](#in-a-browser-on-a-phone). All four used MQTT 5. We measured memory use on Node only. For how the behavior differs from MQTT.js, see [the migration guide](migrate-from-mqttjs.md).
 
 ## Results
 
-With Nagle's algorithm off, durable-mqtt sent more messages per second than MQTT.js in 15 of 16 rounds at QoS 0, 15 of 16 at QoS 1 and 13 of 16 at QoS 2. At QoS 1 the median advantage within a round was 5.8% against MQTT.js and 1.9% against Opifex. The throughput ranges of all three clients overlap at every QoS.
+On Node with Nagle's algorithm off, durable-mqtt sent more messages per second than MQTT.js in 15 of 16 rounds at QoS 0, 15 of 16 at QoS 1 and 13 of 16 at QoS 2. At QoS 1 the median advantage within a round was 5.8% against MQTT.js and 1.9% against Opifex. The throughput ranges of all three clients overlap at every QoS.
 
 Opifex had the highest median throughput at QoS 0 and QoS 2. At QoS 0 the median of its p50 latencies was lower too, 0.053 ms against 0.061 ms, even though durable-mqtt had the lower p50 in 9 of 16 rounds. In 47 of 48 rounds durable-mqtt used less CPU time per message than Opifex. It had the lowest median CPU time and p99 latency at every QoS. At each QoS even its highest sample of bytes per message was lower than the lowest sample for any other client.
 
@@ -93,16 +93,97 @@ This client imports its modules as separate files. One bundled file took 15 ms t
 
 An application waits on the event loop while a client handles messages. In a trial of three runs for each client, which has no script here, a process that received about 45,000 small QoS 0 messages per second saw a 99th percentile delay of 1.07 ms with this client and 1.06 ms with MQTT.js, measured with a timer of 1 ms.
 
+## In a browser on a phone
+
+With the broker on the phone, durable-mqtt handled more echoes per second than MQTT.js in all 12 rounds at every QoS. The median gains within a round were 47.8%, 68.1% and 120.4% at QoS 0, 1 and 2. Against Opifex the gains were 37.5%, 5.7% and 5.6%. At QoS 1, Opifex had the lower p99 latency in seven of the 12 rounds.
+
+With the broker on the laptop, the USB tunnel limited all four clients to about 450 to 520 echoes per second at QoS 0. At QoS 1 durable-mqtt was about level with Opifex over USB. Its median change was -2.8% and it won five of 12 rounds. Its p99 was higher than both MQTT.js and Opifex there.
+
+On 30 December 2026, Chromium 162 on a OnePlus 2 with Android 11 and a Snapdragon 810 ran the same [build of durable-mqtt](https://github.com/dvkam/mqtt/tree/131178751d0abea5ce4efd11b927e8fa70dcc8df) and the same versions of the other clients as the Node test. The broker was Mosquitto 2.1.4 on the phone or 2.0.22 on the laptop. The script shuffled the clients in each round. The Opifex adapter requested the `mqtt` WebSocket subprotocol and treated a PUBACK with no matching subscribers as a successful publish.
+
+### Messages per second
+
+Each cell gives the median and range of 12 runs. All phone tables average the two middle values when the count is even. The [360 runs](baseline/phone-comparison.jsonl) include rates before rounding.
+
+| Test | QoS | durable-mqtt | MQTT.js | u8-mqtt | Opifex |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| USB echo | 0 | 509 (490 to 520) | 486 (464 to 518) | 466 (445 to 487) | 464 (453 to 484) |
+| USB echo | 1 | 1,986 (715 to 2,164) | 1,487 (426 to 1,525) | 1,487 (348 to 1,519) | 2,139 (647 to 2,250) |
+| USB echo | 2 | 1,266 (382 to 1,284) | 576 (169 to 580) | n/a | 1,177 (323 to 1,214) |
+| Local echo | 0 | 4,264 (2,063 to 4,560) | 2,939 (1,115 to 4,006) | 2,338 (709 to 2,579) | 3,022 (1,493 to 4,213) |
+| Local echo | 1 | 2,406 (1,656 to 2,604) | 1,437 (1,056 to 1,532) | 1,471 (1,437 to 1,487) | 2,290 (1,957 to 2,330) |
+| Local echo | 2 | 1,232 (1,107 to 1,274) | 558 (194 to 581) | n/a | 1,169 (639 to 1,195) |
+| Local send | 0 | 29,534 (13,680 to 30,992) | 29,621 (11,033 to 30,553) | 7,002 (2,147 to 7,211) | 7,429 (2,870 to 7,628) |
+| Local send | 1 | 5,525 (2,274 to 5,656) | 1,912 (725 to 2,019) | 2,929 (896 to 3,070) | 3,073 (2,191 to 4,081) |
+
+### Changes within each echo round
+
+After three seconds of bursts and half a second of single echoes to warm up, the page spent three seconds sending bursts of 32 numbered 64-byte messages. It waited for all publishes to finish and all echoes to arrive in order before the next burst. The p50 and p99 come from two more seconds of single echoes. As in the [Node comparison](#changes-within-each-round), each percentage is the median change from the other client to durable-mqtt. The parentheses count rounds where durable-mqtt did better.
+
+Both CPU columns give changes in CPU time per message during bursts. The first covers the page's main thread. The second covers the full renderer and browser processes together, including that thread. The phone sometimes stopped counting CPU time when its faster cores were online. We sampled the main thread five times a second. We dropped a run's CPU readings if at least two intervals had fewer than 60% of the ticks at the 80th percentile for that run. That left 11 of 132 USB runs, 48 of 132 local echo runs and 20 of 96 send runs with `null` CPU values. Some comparisons have only three usable pairs. All runs count for throughput, and every echo run counts for latency.
+
+| Broker | QoS | Other client | Messages per second | Main thread CPU | Renderer and browser CPU | p50 | p99 |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| USB | 0 | MQTT.js | +4.1% (10 of 12) | -18.6% (12 of 12) | -8.6% (12 of 12) | -9.4% (9 of 12) | -18.4% (11 of 12) |
+| USB | 0 | u8-mqtt | +8.1% (12 of 12) | -24.6% (11 of 11) | -39.1% (11 of 11) | -14.8% (12 of 12) | -23.4% (12 of 12) |
+| USB | 0 | Opifex | +8.9% (12 of 12) | -7.1% (11 of 12) | -33.3% (12 of 12) | -5.1% (8 of 12) | -6.2% (8 of 12) |
+| USB | 1 | MQTT.js | +36.8% (12 of 12) | -40.3% (11 of 11) | -47.2% (11 of 11) | -5.1% (11 of 12) | +13.2% (4 of 12) |
+| USB | 1 | u8-mqtt | +37.4% (12 of 12) | -42.3% (9 of 9) | -30.8% (9 of 9) | -13.5% (12 of 12) | -1.5% (7 of 12) |
+| USB | 1 | Opifex | -2.8% (5 of 12) | -8.2% (11 of 11) | -9.9% (10 of 11) | +1.9% (5 of 12) | +9.1% (2 of 12) |
+| USB | 2 | MQTT.js | +119.8% (12 of 12) | -54.8% (9 of 9) | -56.6% (9 of 9) | -36.5% (12 of 12) | -75.8% (12 of 12) |
+| USB | 2 | Opifex | +7.1% (12 of 12) | -4.1% (8 of 9) | -9.8% (9 of 9) | -43.3% (12 of 12) | -74.6% (12 of 12) |
+| Local | 0 | MQTT.js | +47.8% (12 of 12) | -28.0% (11 of 11) | -20.3% (10 of 11) | -17.6% (12 of 12) | -15.9% (10 of 12) |
+| Local | 0 | u8-mqtt | +84.2% (12 of 12) | -52.0% (11 of 11) | -52.6% (11 of 11) | -28.6% (12 of 12) | -18.5% (10 of 12) |
+| Local | 0 | Opifex | +37.5% (12 of 12) | -35.3% (10 of 10) | -40.2% (10 of 10) | -4.0% (11 of 12) | -0.9% (7 of 12) |
+| Local | 1 | MQTT.js | +68.1% (12 of 12) | -43.0% (3 of 3) | -52.6% (3 of 3) | -21.1% (10 of 12) | -21.9% (10 of 12) |
+| Local | 1 | u8-mqtt | +63.9% (12 of 12) | -43.3% (5 of 5) | -37.6% (5 of 5) | -37.7% (10 of 12) | -19.0% (10 of 12) |
+| Local | 1 | Opifex | +5.7% (11 of 12) | -10.5% (3 of 3) | -13.8% (3 of 3) | -3.9% (9 of 12) | +6.1% (5 of 12) |
+| Local | 2 | MQTT.js | +120.4% (12 of 12) | -56.1% (3 of 3) | -58.2% (3 of 3) | -40.1% (12 of 12) | -39.4% (12 of 12) |
+| Local | 2 | Opifex | +5.6% (11 of 12) | -4.0% (4 of 4) | -9.6% (4 of 4) | -37.7% (12 of 12) | -37.7% (12 of 12) |
+
+### Sending without a subscription
+
+At QoS 0 durable-mqtt was about level with MQTT.js on throughput, but used 18.7% more CPU time per message across the renderer and browser. It used more in all nine usable pairs. At QoS 1 it sent more messages per second than MQTT.js and u8-mqtt in every round and more than Opifex in 11 of 12.
+
+The broker ran on the phone. After two seconds of warmup, the page sent bursts of 32 for 3.5 seconds, starting each burst in a new task after the preceding publishes finished. At QoS 0 it also waited for a QoS 1 acknowledgment every 2,048 messages so the broker could catch up.
+
+| QoS | Other client | Messages per second | Main thread CPU | Renderer and browser CPU |
+| ---: | --- | ---: | ---: | ---: |
+| 0 | MQTT.js | +1.2% (7 of 12) | -0.5% (5 of 9) | +18.7% (0 of 9) |
+| 0 | u8-mqtt | +333.3% (12 of 12) | -77.6% (9 of 9) | -81.5% (9 of 9) |
+| 0 | Opifex | +300.5% (12 of 12) | -61.4% (5 of 5) | -76.1% (5 of 5) |
+| 1 | MQTT.js | +189.4% (12 of 12) | -67.3% (4 of 4) | -66.6% (4 of 4) |
+| 1 | u8-mqtt | +88.5% (12 of 12) | -53.7% (12 of 12) | -51.1% (12 of 12) |
+| 1 | Opifex | +79.9% (11 of 12) | -49.8% (11 of 12) | -48.0% (11 of 12) |
+
+### Cold start to the first echo
+
+From the start of script evaluation, durable-mqtt took longer than u8-mqtt and Opifex to receive its first echo and less time than MQTT.js. The clock included connecting, waiting for a QoS 1 PUBACK, subscribing and publishing the first message to that subscription. It excluded downloading the script. The script saw a new renderer process ID in 262 of 264 runs.
+
+The table gives the median and range in milliseconds across all tested QoS levels, with 36 starts per client and broker location except for u8-mqtt, which had 24.
+
+| Test | durable-mqtt | MQTT.js | u8-mqtt | Opifex |
+| --- | ---: | ---: | ---: | ---: |
+| USB echo | 264 (230 to 303) | 298 (262 to 591) | 237 (196 to 262) | 238 (181 to 289) |
+| Local echo | 104 (90 to 131) | 283 (249 to 586) | 75 (64 to 100) | 74 (62 to 90) |
+
+Pairing starts at the same QoS in the same round gives these changes in time to the first echo. The parentheses count faster starts for durable-mqtt.
+
+| Broker | Against MQTT.js | Against u8-mqtt | Against Opifex |
+| --- | ---: | ---: | ---: |
+| USB | -10.4% (33 of 36) | +10.3% (1 of 24) | +12.8% (6 of 36) |
+| Local | -64.5% (36 of 36) | +35.1% (1 of 24) | +37.1% (0 of 36) |
+
 ## What the numbers leave out
 
-- The script checks that every message arrives once, in order and with its length. No client lost a message.
+- The echo tests checked that each message arrived once, in order and with its original length. No client lost a message in those tests.
 - u8-mqtt has no QoS 2. Its `pub` throws a `TypeError` at QoS 0 in this version, so the script calls its internal `_send` method there.
 - This client enforces a deadline for each publish and a limit on unfinished ones. MQTT.js and Opifex have neither. [Memory limits](memory-limits.md) shows what happens when the link is slower than the application.
 - The package sizes are in [bundle size](bundle-size.md), and the decoders are compared in [the codec comparison](codec-comparison.md).
 
 ## Run it
 
-Start a broker and install the packed client with the others in a new directory. The script takes about 14 minutes with the default eight rounds on this laptop. The command below uses sixteen rounds to match the tables and takes about 26 minutes.
+For the Node comparison, start a broker and install the packed client with the others in a new directory. The script takes about 14 minutes with the default eight rounds on this laptop. The command below uses sixteen rounds to match the tables and takes about 26 minutes.
 
 ```sh
 pnpm build
