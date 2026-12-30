@@ -17,7 +17,7 @@ The WebSocket that React Native brings cannot carry this client. It does not say
 Save this as `webSocketTransport.ts`:
 
 ```ts
-import type { ByteTransport } from 'durable-mqtt';
+import { withJoinedWrites, type ByteTransport } from 'durable-mqtt';
 import { NitroWebSocket } from 'react-native-nitro-websockets';
 
 export function webSocketTransport(url: string): ByteTransport {
@@ -53,25 +53,18 @@ export function webSocketTransport(url: string): ByteTransport {
         socket.close();
         throw error;
       }
-      let stopped = false;
-      return {
+      return withJoinedWrites({
         get bufferedBytes() {
           return socket.bufferedAmount;
         },
-        async write(bytes) {
+        write(bytes) {
           // A socket that is closing drops the bytes and reports nothing.
-          if (stopped || socket.readyState !== 'OPEN') throw new Error('The WebSocket is closed');
-          try {
-            // `send` takes a whole buffer and copies it before it returns.
-            socket.send(bytes.length === bytes.buffer.byteLength ? bytes.buffer : bytes.slice().buffer);
-          } catch (error) {
-            // After a gap in the bytes the broker could not read the next packet.
-            stopped = true;
-            throw error;
-          }
+          if (socket.readyState !== 'OPEN') throw new Error('The WebSocket is closed');
+          // `send` takes a whole buffer and copies it before it returns.
+          socket.send(bytes.length === bytes.buffer.byteLength ? bytes.buffer : bytes.slice().buffer);
+          return Promise.resolve();
         },
         async close(force) {
-          stopped = true;
           // The module still sends the messages that wait, such as DISCONNECT.
           socket.close();
           if (force) return;
@@ -79,11 +72,13 @@ export function webSocketTransport(url: string): ByteTransport {
           await closed.promise;
           clearTimeout(timer);
         },
-      };
+      });
     },
   };
 }
 ```
+
+[`withJoinedWrites`](../byte-transport.md#join-writes) combines small writes so a burst can cross into native code in one call. It hands the last group to the socket before closing, even on a forced close.
 
 Two things differ from a browser:
 

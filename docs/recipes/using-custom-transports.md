@@ -68,6 +68,8 @@ try {
 console.log('Broker acknowledged the sensor/reading publication');
 ```
 
+A Node stream can already collect writes. For a transport that makes a costly native call on each write, return [`withJoinedWrites(writer)`](../byte-transport.md#join-writes) from `open`, as in the [React Native example](react-native.md#add-the-transport).
+
 Use a new connection and a new factory for a retry. See [Public client types](../public-types.md#custom-transport-contract) for the transport contract and migration table. [`test/types/byte-transport.ts`](../../test/types/byte-transport.ts) compiles the same `useDuplex` adapter against the built declarations. [`test/packed/custom-transport.mjs`](../../test/packed/custom-transport.mjs) runs an equivalent JavaScript adapter against Mosquitto and checks an echoed publication.
 
 ## Test without a broker

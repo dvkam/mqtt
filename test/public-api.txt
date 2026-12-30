@@ -92,6 +92,7 @@ durable-mqtt createSessionState
 durable-mqtt createTcpClient
 durable-mqtt createTransportClient
 durable-mqtt isMqttError
+durable-mqtt withJoinedWrites
 durable-mqtt/auth Authentication
 durable-mqtt/auth AuthenticationExchange
 durable-mqtt/auth AuthenticationInput
@@ -225,6 +226,7 @@ durable-mqtt/portable createReconnectingClient
 durable-mqtt/portable createSessionState
 durable-mqtt/portable createTransportClient
 durable-mqtt/portable isMqttError
+durable-mqtt/portable withJoinedWrites
 durable-mqtt/request Reply
 durable-mqtt/request ReplyClient
 durable-mqtt/request RequestHandler
@@ -393,6 +395,7 @@ export declare function createBrowserClient(options: BrowserClientOptions): Clie
 declare const unavailable: never;
 export { unavailable as createTcpClient };
 export { unavailable as createTransportClient };
+export { unavailable as withJoinedWrites };
 export { unavailable as createSessionState };
 export { unavailable as createReconnectingClient };
 export { unavailable as MqttError };
@@ -484,6 +487,7 @@ export type { ByteInbound } from './byteTransport.js';
 export type { ByteTransport } from './byteTransport.js';
 export type { ByteWriter } from './byteTransport.js';
 export type { OpenContext } from './byteTransport.js';
+export { withJoinedWrites } from './withJoinedWrites.js';
 export type { ReadonlyBytes } from './util/bytes.js';
 export type { ByteClientOptions } from './transportCore.js';
 export type { SessionOptions } from './transportCore.js';
@@ -720,6 +724,7 @@ export type { ByteInbound } from './byteTransport.js';
 export type { ByteTransport } from './byteTransport.js';
 export type { ByteWriter } from './byteTransport.js';
 export type { OpenContext } from './byteTransport.js';
+export { withJoinedWrites } from './withJoinedWrites.js';
 export type { ReadonlyBytes } from './util/bytes.js';
 export type { ByteClientOptions } from './transportCore.js';
 export type { SessionOptions } from './transportCore.js';
@@ -1363,6 +1368,10 @@ export declare class PacketDecoder {
 
 ## wireProperties.d.ts
 export type UserProperty = readonly [key: string, value: string];
+
+## withJoinedWrites.d.ts
+import type { ByteWriter } from './byteTransport.js';
+export declare function withJoinedWrites(writer: ByteWriter): ByteWriter;
 
 ## workerd.d.ts
 import type { ClientFactory } from './session.js';

@@ -13,7 +13,7 @@ import { encodePacket } from '../src/codec.js';
 import { nodePlatform, publicationFrames } from '../src/nodePlatform.js';
 import { portablePlatform } from '../src/portablePlatform.js';
 import { createByteClient, type ByteClientOptions } from '../src/transportCore.js';
-import { createTransportClient } from '../src/index.js';
+import { createTransportClient, withJoinedWrites } from '../src/index.js';
 import type { ClientSession } from '../src/session.js';
 import type { ReceivedMessage } from '../src/session.js';
 import type { ReadonlyBytes, ReadonlyDeep } from '../src/util/bytes.js';
@@ -265,9 +265,24 @@ const platforms: ReadonlyArray<readonly [string, (script?: Script) => Peer, Byte
   ['an in-memory transport with plain Uint8Array payloads', (script) => memoryPeer(script).peer, portablePlatform, false],
 ];
 
-describe.each(platforms)('the core over %s', (_name, makePeer, platform, buffers) => {
+const writers = platforms.flatMap(([name, makePeer, platform, buffers]) =>
+  [false, true].map((joined) => [joined ? name + ' with joined writes' : name, makePeer, platform, buffers, joined] as const),
+);
+
+describe.each(writers)('the core over %s', (_name, makePeer, platform, buffers, joined) => {
   const connectWith = (transport: Readonly<ByteTransport>, options: ReadonlyDeep<ByteClientOptions>) =>
-    createByteClient(transport, options, platform);
+    createByteClient(
+      joined
+        ? {
+            ...transport,
+            async open(inbound, context) {
+              return withJoinedWrites(await transport.open(inbound, context));
+            },
+          }
+        : transport,
+      options,
+      platform,
+    );
 
   test('connects, receives a publication split into single bytes and disconnects gracefully', async () => {
     const peer = makePeer();

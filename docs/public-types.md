@@ -74,6 +74,7 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `createWebSocketClient` | `durable-mqtt/ws` | Connect over a Node WebSocket with the optional `ws` peer. |
 | `createBrowserClient` | `durable-mqtt/browser` | Connect over a browser WebSocket. |
 | `createTransportClient` | `durable-mqtt`, `durable-mqtt/portable` | Connect over a custom byte transport. The Node entry delivers `Buffer` payloads and the portable entry delivers `Uint8Array` payloads. |
+| `withJoinedWrites` | `durable-mqtt`, `durable-mqtt/portable` | [Join bursts](byte-transport.md#join-writes) on a custom byte writer to reduce native calls. |
 | `MessageHandler`, `ReceivedMessage` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable`, `durable-mqtt/ws` | The type of `onMessage`, in the client options and for one subscription, and the message it receives. |
 | `MessageProperties` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | MQTT 5 properties of a received message. |
 | `UserProperty` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/codec` | One name and value pair in the order sent. |
@@ -203,7 +204,7 @@ The old map kept the order of values under one key but lost the order between ke
 
 ## Custom transport contract
 
-Call `createTransportClient(transport, options).connect()`. Import it from `durable-mqtt` for Buffer messages or from `durable-mqtt/portable` for Uint8Array messages and a browser bundle. In React Native both give Uint8Array messages. Both entries export the transport types. The factory caches one connection attempt. Create a new factory to retry.
+Call `createTransportClient(transport, options).connect()`. Import it from `durable-mqtt` for Buffer messages or from `durable-mqtt/portable` for Uint8Array messages and a browser bundle. In React Native both give Uint8Array messages. Both entries export the transport types and [`withJoinedWrites(writer)`](byte-transport.md#join-writes), which returns a `ByteWriter` that combines small writes. The factory caches one connection attempt. Create a new factory to retry.
 
 - `ByteTransport.open(inbound, context)` opens one connection. Install readers before returning its writer. If `context.signal` aborts during the open, release the connection and reject. The signal also aborts when `connectTimeoutMs` passed. `context.timeoutMs` is the operation timeout, for a graceful close that waits for the peer. `context.maxPacketBytes` is the validated MQTT packet limit, which an adapter can use to size its own receive limit.
 - Pass received bytes to `inbound.bytes(chunk)` at any chunk boundary. Pass a peer end to `inbound.end()` and a transport error to `inbound.fail(error)`. The core copies the bytes it keeps and owns framing, decoding, and MQTT validation.

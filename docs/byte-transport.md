@@ -25,6 +25,16 @@ Only an end, a failure or fatal input during the open is kept for the session. A
 
 `close(true)` must release the connection promptly and settle pending writes. The core sets no close deadline of its own. The TCP socket closes at once. The `ws` writer keeps its own deadline: a graceful close that the peer does not answer within the operation timeout becomes a forced one. Moving the deadline into the core would also give TCP a deadline it does not have. The owner decided on 18 November 2026 to keep the deadline in each writer: the browser writer gets its own, TCP stays without one, and the question comes back with the separate deadlines of the recommended order in #171.
 
+## Join writes
+
+Return `withJoinedWrites(writer)` from `open` when each write needs an expensive native call or a frame of its own. Import the function from the same entry as `createTransportClient`. The [React Native transport](recipes/react-native.md#add-the-transport) uses it to send a burst in fewer calls. A stream that already collects writes can usually skip the extra copy. The built-in TCP and WebSocket clients already join writes.
+
+Wrap a fresh writer once per connection and use only the returned writer. The peer must accept several MQTT packets in one write. The helper sends a single chunk directly after a quiet turn. After a burst it can hold the first chunk of the next burst too. It copies several chunks into one `Uint8Array` of at most 16 KiB and hands it to the writer by the end of the turn. Larger chunks go through alone.
+
+The wrapper counts the waiting bytes in `bufferedBytes`. If the transport has `frameOverhead`, it counts one frame for the waiting group and the core budgets a separate frame for the next chunk. The two charges must cover the overhead of sending them together. For example, two small masked WebSocket frames cost 6 bytes each and their combined frame can cost 8. The check can refuse a write near the limit even if the combined frame would fit.
+
+The wrapper hands waiting bytes to the writer before either kind of close. The writes in a group share its promise. If the writer throws or rejects, the group and subsequent writes reject. The inner writer still has to preserve order and stop after a gap for writes it already accepted before it reported a failure.
+
 ## What the core owns
 
 `src/transportCore.ts` holds `createByteClient(transport, options, platform)`. It returns the same cached `ClientFactory` the built-in factories return, and does the following for one connection attempt:
