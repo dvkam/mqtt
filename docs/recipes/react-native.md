@@ -1,121 +1,82 @@
 # Connect from React Native
 
-A React Native application uses the portable client over a native TCP socket. `import ... from 'durable-mqtt'` gives it that client, because Metro selects the `react-native` condition of the package. We ran the code of this page in a release build on [one Android phone](#what-we-checked). CI does not run React Native.
+A React Native application uses the portable client over [react-native-nitro-websockets](https://github.com/margelo/react-native-nitro-fetch). `import ... from 'durable-mqtt'` gives it that client, because Metro selects the `react-native` condition of the package.
 
-The WebSocket of React Native cannot carry this client. It does not say how many bytes wait to leave, so `connect()` of `createBrowserClient` [rejects](../support.md#react-native).
-
-## Install
+- **Packages.** Install the three below. They contain native code, so build the application again afterwards.
+- **Broker.** It needs a WebSocket listener. In Mosquitto that is `protocol websockets`.
+- **Tested.** We ran the code of this page in a release build on [one phone with Android 11](#what-we-checked). CI does not run React Native, and nobody has tried iOS.
 
 ```sh
-npm install react-native-tcp-socket
+npm install react-native-nitro-websockets react-native-nitro-modules react-native-nitro-text-decoder
 ```
 
-Build the application again afterwards, because [react-native-tcp-socket](https://github.com/Rapsssito/react-native-tcp-socket) contains native code. Use version 6.4.5 or later. Older versions pass a text instead of an `Error` to the `error` event. The client needs no polyfill for publishing and subscribing.
+The WebSocket that React Native brings cannot carry this client. It does not say how many bytes wait to leave, so `connect()` of `createBrowserClient` [rejects](../support.md#react-native).
 
 ## Add the transport
 
-Save this as `tcpTransport.ts`:
+Save this as `webSocketTransport.ts`:
 
 ```ts
 import type { ByteTransport } from 'durable-mqtt';
-import TcpSocket from 'react-native-tcp-socket';
+import { NitroWebSocket } from 'react-native-nitro-websockets';
 
-export function tcpTransport(host: string, port: number): ByteTransport {
+export function webSocketTransport(url: string): ByteTransport {
   return {
-    name: 'React Native TCP',
+    name: 'React Native WebSocket',
     async open(inbound, { signal, timeoutMs }) {
       signal.throwIfAborted();
-      // On Android the module connects and closes on two threads for all sockets, so an attempt must not hold one for long.
-      const socket = TcpSocket.createConnection({ host, port, connectTimeout: 10_000 }, () => {});
-      const stopped = Promise.withResolvers<void>();
-      const waiting = new Set<(error: Error) => void>();
-      let failure: Error | undefined;
-      // The module drops the callbacks of unfinished writes when the socket closes, so this rejects them.
-      const stop = (error: Error) => {
-        failure ??= error;
-        for (const reject of waiting) reject(error);
-        waiting.clear();
-        stopped.resolve();
+      const socket = new NitroWebSocket(url, 'mqtt');
+      const opened = Promise.withResolvers<void>();
+      const closed = Promise.withResolvers<void>();
+      socket.onopen = opened.resolve;
+      socket.onmessage = ({ binaryData }) => {
+        if (binaryData) inbound.bytes(new Uint8Array(binaryData));
+        else inbound.fail(new Error('MQTT needs binary WebSocket messages'));
       };
-      socket.on('data', (chunk) => {
-        if (typeof chunk !== 'string') inbound.bytes(chunk);
-      });
-      // The module destroys the socket before this event. A host name that does not resolve brings no `close` event.
-      socket.on('error', (error) => {
+      socket.onerror = (message) => {
+        const error = new Error(message);
         inbound.fail(error);
-        stop(error);
-      });
-      socket.on('close', () => {
-        inbound.end();
-        stop(new Error('The socket closed'));
-      });
+        opened.reject(error);
+      };
+      socket.onclose = ({ code }) => {
+        const error = new Error(`The WebSocket closed with code ${code}`);
+        inbound.end(error);
+        opened.reject(error);
+        closed.resolve();
+      };
+      signal.addEventListener('abort', () => opened.reject(signal.reason), { once: true });
       try {
-        await new Promise<void>((resolve, reject) => {
-          waiting.add(reject);
-          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-          socket.on('connect', resolve);
-        });
+        await opened.promise;
         signal.throwIfAborted();
+        if (socket.protocol !== 'mqtt') throw new Error('The broker did not accept the WebSocket subprotocol mqtt');
       } catch (error) {
-        // `destroy` before the native socket exists can crash the application on Android. This event proves that it exists.
-        if (socket.pending) socket.on('connect', () => socket.destroy());
-        else socket.destroy();
+        socket.close();
         throw error;
       }
-      waiting.clear();
-      socket.setNoDelay(true);
-
-      let bufferedBytes = 0;
-      let lastWrite = Promise.resolve();
-      let wake = () => {};
+      let stopped = false;
       return {
         get bufferedBytes() {
-          return bufferedBytes;
+          return socket.bufferedAmount;
         },
-        onDrain(listener) {
-          wake = listener;
-          return () => {
-            wake = () => {};
-          };
-        },
-        write(bytes) {
-          if (failure) return Promise.reject(failure);
-          const written = new Promise<void>((resolve, reject) => {
-            bufferedBytes += bytes.length;
-            waiting.add(reject);
-            // The broker must not get a packet without the packets before it, so a failed write stops the later ones.
-            const settle = (error?: Error) => {
-              bufferedBytes -= bytes.length;
-              if (error) stop(error);
-              waiting.delete(reject);
-              resolve();
-              wake();
-            };
-            try {
-              // The module copies the bytes before `write` returns, and calls back once the system took them.
-              socket.write(bytes, undefined, settle);
-            } catch (error) {
-              settle(error instanceof Error ? error : new Error('The socket refused a write', { cause: error }));
-            }
-          });
-          lastWrite = written.catch(() => {});
-          return written;
+        async write(bytes) {
+          // A socket that is closing drops the bytes and reports nothing.
+          if (stopped || socket.readyState !== 'OPEN') throw new Error('The WebSocket is closed');
+          try {
+            // `send` takes a whole buffer and copies it before it returns.
+            socket.send(bytes.length === bytes.buffer.byteLength ? bytes.buffer : bytes.slice().buffer);
+          } catch (error) {
+            // After a gap in the bytes the broker could not read the next packet.
+            stopped = true;
+            throw error;
+          }
         },
         async close(force) {
-          failure ??= new Error('The transport is closed');
-          if (force) {
-            stop(failure);
-            socket.destroy();
-            return;
-          }
-          const timer = setTimeout(() => {
-            stop(new Error('The socket did not close in time'));
-            socket.destroy();
-          }, timeoutMs);
-          // On Android `end` closes the socket at once and can overtake a write, such as the one with DISCONNECT.
-          await lastWrite;
-          socket.end();
-          await stopped.promise;
+          stopped = true;
+          // The module still sends the messages that wait, such as DISCONNECT.
+          socket.close();
+          if (force) return;
+          const timer = setTimeout(closed.resolve, timeoutMs);
+          await closed.promise;
           clearTimeout(timer);
         },
       };
@@ -124,12 +85,16 @@ export function tcpTransport(host: string, port: number): ByteTransport {
 }
 ```
 
-The module has two traps on Android that this code avoids. Keep the lines when you change it.
+Two things differ from a browser:
 
-- `destroy()` ends the whole application with `No socket with id` if the native socket does not exist yet. This happened on our phone when we aborted a connection attempt at once.
-- All sockets share two threads for connecting and closing. An attempt that hangs keeps one of them, and a second one would block every later connection. `connectTimeout` ends it after 10 seconds, also when your `connectTimeoutMs` is longer.
+- **An unknown host name fails late.** The module does not report a failed lookup, so the attempt ends only at `connectTimeoutMs`. A refused port fails at once.
+- **`bufferedBytes` can miss one message.** On Android the module subtracts a message when it starts to write it. The [write budget](../native-write-reserve.md) can therefore be exceeded by the size of that message.
 
-The connection has no encryption, so everyone on the network path can read the password and the messages. The module also has a `connectTLS` function. We have not tested it with this transport.
+## Connect with TLS
+
+Pass a `wss:` URL, such as `wss://broker.example/mqtt`. The module checks who issued the certificate, its dates and its host name. If a check fails, the attempt ends at once and the error contains the reason, such as `X509_V_ERR = 24: CA is not trusted`. The reconnecting client below then tries again, because the broker may get a new certificate.
+
+**On Android a private certificate authority does not work.** The module trusts only [the list of authorities it contains](https://github.com/margelo/react-native-nitro-fetch/blob/main/packages/react-native-nitro-websockets/android/src/main/cpp/cacert.pem), which comes from Mozilla. It ignores the certificates of the system and the network security configuration of your application, and it has no option for another authority. Your broker therefore needs a certificate from a public authority. The list changes only when you update the module and build the application again.
 
 ## Connect, and check the connection when the application returns
 
@@ -142,11 +107,11 @@ import {
   type ReconnectingClient,
 } from 'durable-mqtt';
 import { AppState } from 'react-native';
-import { tcpTransport } from './tcpTransport';
+import { webSocketTransport } from './webSocketTransport';
 
-export function connect(host: string, clientId: string, onMessage: MessageHandler): ReconnectingClient {
+export function connect(url: string, clientId: string, onMessage: MessageHandler): ReconnectingClient {
   return createReconnectingClient(
-    (options: ByteClientOptions) => createTransportClient(tcpTransport(host, 1883), options),
+    (options: ByteClientOptions) => createTransportClient(webSocketTransport(url), options),
     {
       clientId,
       // The broker keeps the session and its QoS 1 and QoS 2 messages for one day after the connection ends.
@@ -154,7 +119,14 @@ export function connect(host: string, clientId: string, onMessage: MessageHandle
       connectTimeoutMs: 10_000,
       onMessage,
     },
-    { resume: true, subscriptions: [{ topic: `phones/${clientId}/#`, qos: 1 }] },
+    {
+      resume: true,
+      subscriptions: [{ topic: `phones/${clientId}/#`, qos: 1 }],
+      // The client also retries after a wrong host name or an untrusted certificate, and only this event names the reason.
+      onReconnect: (event) => {
+        if (event.kind === 'retrying') console.warn('The connection failed', event.error);
+      },
+    },
   );
 }
 
@@ -189,6 +161,10 @@ Messages at QoS 1 and QoS 2 wait at the broker if the session lasts longer than 
 
 The session state of the client is in memory. If the system ends the application, unfinished publications are gone.
 
+## Plain TCP
+
+We do not recommend `react-native-tcp-socket` 6.4.5 on Android. Two threads stay behind for [each connection that opened](https://github.com/Rapsssito/react-native-tcp-socket/issues/203), and the application can crash when it [ends an attempt early](https://github.com/Rapsssito/react-native-tcp-socket/issues/181). An application that needs plain TCP can write a [byte transport](../byte-transport.md) over it with these limits in mind.
+
 ## Which entries work
 
 | Entry | In React Native |
@@ -202,11 +178,20 @@ The session state of the client is in memory. If the system ends the application
 
 ## What we checked
 
-On 30 December 2026 we ran both examples in a release build on a OnePlus 2 with Android 11. It used React Native 0.89.1 with Hermes, react-native-tcp-socket 6.4.5 and Mosquitto 2.0.22 over Wi-Fi. Each outage below ran once, with a Keep Alive of 10 seconds.
+We ran the transport and `checkOnReturn` as they stand on this page on 30 December 2026. The phone was a OnePlus 2 with Android 11, and the application a release build with React Native 0.89.1, Hermes and `react-native-nitro-websockets` 1.5.0. The broker was Mosquitto 2.0.22 on the same network. For the outages we set `keepAlive` to 10 seconds, and both sides published one message per second at each QoS.
 
-- **Sessions.** Messages with 0, 5 and 200,000 bytes went both ways at QoS 0, 1 and 2.
-- **Closing.** A host name that does not exist, a refused port and a host that does not answer reject the attempt. We aborted 20 attempts at once and more after 1 to 32 milliseconds. A normal close delivered all bytes that waited.
-OUTAGES
-[A test](../../test/react-native-transport.test.ts) in CI runs the transport against a stand-in for the module with the same behavior on Android.
+| Check | Result |
+| --- | --- |
+| Messages of 0, 5 and 200,000 bytes at each QoS, over `ws:` and over `wss:` | All arrived. |
+| 30 QoS 0 messages directly before `disconnect()` | The broker received all of them and then DISCONNECT. |
+| Certificate from an unknown authority, expired, or for another host name | Each attempt ended within 0.2 seconds with the reason. |
+| Certificate from a private authority that Android trusts for this application | Refused. For the `wss:` row we therefore built the module once with our test authority added to its list. |
+| 27 attempts that ended 0 to 64 ms after their start | No crash. |
+| 180 connections that the peer closed during writes | No crash. The next write after the close rejected. |
+| 100 connections one after another | 25 threads before and 26 afterwards. |
+| 20 seconds of airplane mode | The client resumed the session 3 seconds after the end. No QoS 1 or QoS 2 message to the phone was lost. |
+| 60 seconds in the background, with incoming messages | The connection stayed open and all messages arrived. |
+| 60 seconds in the background, without incoming messages | The broker closed the connection after 16 seconds. The client resumed the session when the application returned. |
+| 60 seconds in the idle mode of Android | The connection ended at once. The client resumed the session when the application returned, and every QoS 1 and QoS 2 message arrived. |
 
-Nobody has tried iOS, TLS, Expo, a debug build, hours in the background or an application that Android ended.
+We have not tested iOS, Expo, a debug build, a certificate from a public authority or an absence of more than a minute.

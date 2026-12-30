@@ -1,74 +1,61 @@
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { ByteInbound, ByteTransport } from '../src/byteTransport.js';
-import type { ReadonlyBytes } from '../src/util/bytes.js';
 
-/**
- * Behaves like react-native-tcp-socket 6.4.5 on Android where the guide has to work around it. CI has no React Native, so
- * this keeps the reasons for the lines in the guide.
- */
-class AndroidSocket extends EventEmitter {
-  pending = true;
-  /** What the peer got before the socket closed. */
-  sent = 0;
-  released = false;
-  private closed = false;
+/** Behaves like NitroWebSocket of react-native-nitro-websockets 1.5.0 on Android. CI has no React Native. */
+class NitroSocket {
+  readyState = 'CONNECTING';
+  protocol = 'mqtt';
+  bufferedAmount = 0;
+  onopen: (() => void) | null = null;
+  onmessage: ((event: Readonly<{ data: string; isBinary: boolean; binaryData?: Readonly<ArrayBuffer> }>) => void) | null = null;
+  onerror: ((message: string) => void) | null = null;
+  onclose: ((event: Readonly<{ code: number; reason: string }>) => void) | null = null;
+  readonly sent: number[][] = [];
 
-  /** The native thread that connects has run. */
-  connected(): void {
-    this.pending = false;
-    this.emit('connect');
+  open(): void {
+    this.readyState = 'OPEN';
+    this.onopen?.();
   }
-  setNoDelay(): this {
-    return this;
+  /** The module reports every failure to connect as an error and then a close. */
+  fail(message: string): void {
+    this.readyState = 'CLOSED';
+    this.onerror?.(message);
+    this.onclose?.({ code: 1006, reason: '' });
   }
-  write(bytes: ReadonlyBytes, _encoding: undefined, callback: () => void): boolean {
-    if (this.pending || this.released) throw new Error('Socket is closed.');
-    // A thread of its own writes. After the close it reports nothing.
-    setTimeout(() => {
-      if (this.closed) return;
-      this.sent += bytes.length;
-      callback();
-    }, 10);
-    return true;
+  finish(): void {
+    this.readyState = 'CLOSED';
+    this.bufferedAmount = 0;
+    this.onclose?.({ code: 1000, reason: '' });
   }
-  end(): this {
-    if (!this.released) this.release();
-    return this;
+  send(data: Readonly<ArrayBuffer>): void {
+    if (this.readyState !== 'OPEN') return;
+    this.bufferedAmount += data.byteLength;
+    this.sent.push([...new Uint8Array(data)]);
   }
-  destroy(): this {
-    // The native lookup throws on a thread of the module, which ends the application.
-    assert.ok(!this.pending, 'The application crashed');
-    if (!this.released) this.release();
-    return this;
-  }
-  private release(): void {
-    this.released = true;
-    queueMicrotask(() => {
-      this.closed = true;
-      this.emit('close');
-    });
+  close(): void {
+    if (this.readyState !== 'CLOSED') this.readyState = 'CLOSING';
   }
 }
 
-type Open = (host: string, port: number) => ByteTransport;
-type Guide = { default(module: Readonly<{ createConnection: () => AndroidSocket }>): Open };
+type Guide = { default(socket: () => NitroSocket): (url: string) => ByteTransport };
 const isGuide = (value: unknown): value is Guide =>
   typeof value === 'object' && value !== null && 'default' in value && typeof value.default === 'function';
 
-async function guide(): Promise<{ socket: AndroidSocket; transport: ByteTransport }> {
-  const socket = new AndroidSocket();
+/** Runs the transport as the guide shows it, over one socket that the test controls. */
+async function guide(): Promise<{ socket: NitroSocket; transport: ByteTransport }> {
   const example = /^```ts\n(.*?)^```$/msu.exec(readFileSync('docs/recipes/react-native.md', 'utf8'))?.[1];
   assert.ok(example !== undefined);
   const program = stripTypeScriptTypes(example)
-    .replace("import TcpSocket from 'react-native-tcp-socket';", '')
-    .replace('export function tcpTransport(', 'export default (TcpSocket) => function tcpTransport(');
+    .replace("import { NitroWebSocket } from 'react-native-nitro-websockets';", '')
+    .replace('new NitroWebSocket(', 'create(')
+    .replace('export function webSocketTransport(', 'export default (create) => function webSocketTransport(');
   const loaded: unknown = await import(/* @vite-ignore */ 'data:text/javascript,' + encodeURIComponent(program));
   assert.ok(isGuide(loaded));
-  return { socket, transport: loaded.default({ createConnection: () => socket })('broker.example', 1883) };
+  const socket = new NitroSocket();
+  return { socket, transport: loaded.default(() => socket)('wss://broker.example/mqtt') };
 }
 
 const inbound = () => ({
@@ -85,88 +72,119 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-test('an aborted open waits for the native socket before it destroys it', async () => {
-  const { socket, transport } = await guide();
-  const controller = new AbortController();
-  const opening = transport.open(inbound(), { signal: controller.signal, timeoutMs: 1000 });
-  controller.abort(new Error('mine'));
-  await expect(opening).rejects.toThrow('mine');
-  expect(socket.released).toBe(false);
-  socket.connected();
-  expect(socket.released).toBe(true);
-});
-
-test('an abort in the turn of the connect releases the socket', async () => {
-  const { socket, transport } = await guide();
-  const controller = new AbortController();
-  const opening = transport.open(inbound(), { signal: controller.signal, timeoutMs: 1000 });
-  socket.connected();
-  controller.abort(new Error('mine'));
-  await expect(opening).rejects.toThrow('mine');
-  expect(socket.released).toBe(true);
-});
-
-test('a failure that brings no close rejects the open', async () => {
+test('passes bytes in both directions', async () => {
   const { socket, transport } = await guide();
   const read = inbound();
   const opening = transport.open(read, context());
-  const failure = new Error('Unable to resolve host');
-  socket.emit('error', failure);
-  await expect(opening).rejects.toBe(failure);
-  expect(read.fail).toHaveBeenCalledExactlyOnceWith(failure);
-});
-
-test('a graceful close lets the writes leave first', async () => {
-  const { socket, transport } = await guide();
-  const read = inbound();
-  const opening = transport.open(read, context());
-  socket.connected();
+  socket.open();
   const writer = await opening;
-  const wake = vi.fn<() => void>();
-  writer.onDrain?.(wake);
-  const writes = [writer.write(new Uint8Array(3)), writer.write(new Uint8Array(4))];
-  expect(writer.bufferedBytes).toBe(7);
-  const closing = writer.close(false);
-  await expect(writer.write(new Uint8Array(5))).rejects.toThrow('The transport is closed');
-  await vi.advanceTimersByTimeAsync(10);
-  await Promise.all([...writes, closing]);
-  expect(socket.sent).toBe(7);
-  expect(writer.bufferedBytes).toBe(0);
-  expect(wake).toHaveBeenCalledTimes(2);
-  expect(read.end).toHaveBeenCalledOnce();
-  expect(vi.getTimerCount()).toBe(0);
-  await writer.close(false);
-  await writer.close(true);
-});
-
-test('a forced close rejects the writes that wait, also during a graceful close', async () => {
-  const { socket, transport } = await guide();
-  const opening = transport.open(inbound(), context());
-  socket.connected();
-  const writer = await opening;
-  const write = writer.write(new Uint8Array(3));
-  const graceful = writer.close(false);
-  await Promise.all([expect(write).rejects.toThrow('The transport is closed'), writer.close(true), graceful]);
-  expect(socket.released).toBe(true);
-});
-
-test('a write that throws stops the later writes and leaves no bytes behind', async () => {
-  const { socket, transport } = await guide();
-  const opening = transport.open(inbound(), context());
-  socket.connected();
-  const writer = await opening;
-  const refused = new Error('Socket is closed.');
-  const write = vi.spyOn(socket, 'write').mockImplementationOnce(() => {
-    throw refused;
-  });
-  // The core does not wait for the first write, so the second one follows in the same turn.
-  const writes = await Promise.allSettled([writer.write(new Uint8Array(20)), writer.write(new Uint8Array(5))]);
-  expect(writes).toEqual([
-    { status: 'rejected', reason: refused },
-    { status: 'rejected', reason: refused },
+  await writer.write(Uint8Array.of(1, 2));
+  // The module can only send a whole buffer, so a view must not bring its neighbors along.
+  await writer.write(Uint8Array.of(7, 3, 4, 7).subarray(1, 3));
+  expect(socket.sent).toEqual([
+    [1, 2],
+    [3, 4],
   ]);
-  expect(write).toHaveBeenCalledOnce();
-  expect(writer.bufferedBytes).toBe(0);
+  expect(writer.bufferedBytes).toBe(4);
+  socket.onmessage?.({ data: '', isBinary: true, binaryData: Uint8Array.of(5).buffer });
+  expect(read.bytes).toHaveBeenCalledExactlyOnceWith(Uint8Array.of(5));
+  expect(read.fail).not.toHaveBeenCalled();
+  socket.onmessage?.({ data: 'text', isBinary: false });
+  expect(read.fail).toHaveBeenCalledOnce();
+});
+
+test('reports why the module could not connect', async () => {
+  const { socket, transport } = await guide();
+  const read = inbound();
+  const opening = transport.open(read, context());
+  socket.fail('conn fail: ECONNREFUSED');
+  await expect(opening).rejects.toThrow('conn fail: ECONNREFUSED');
+  expect(read.fail).toHaveBeenCalledOnce();
+});
+
+test.each([false, true])('an abort closes the socket (open in the same turn: %s)', async (opens) => {
+  const { socket, transport } = await guide();
+  const controller = new AbortController();
+  const opening = transport.open(inbound(), { signal: controller.signal, timeoutMs: 1000 });
+  if (opens) socket.open();
+  controller.abort(new Error('mine'));
+  await expect(opening).rejects.toThrow('mine');
+  expect(socket.readyState).toBe('CLOSING');
+});
+
+test('refuses a broker without the subprotocol mqtt', async () => {
+  const { socket, transport } = await guide();
+  socket.protocol = '';
+  const opening = transport.open(inbound(), context());
+  socket.open();
+  await expect(opening).rejects.toThrow('subprotocol mqtt');
+  expect(socket.readyState).toBe('CLOSING');
+});
+
+test('a write after the peer began to close rejects', async () => {
+  const { socket, transport } = await guide();
+  const opening = transport.open(inbound(), context());
+  socket.open();
+  const writer = await opening;
+  socket.readyState = 'CLOSING';
+  await expect(writer.write(Uint8Array.of(1))).rejects.toThrow('The WebSocket is closed');
+  expect(socket.sent).toEqual([]);
+});
+
+test('a write after one that failed rejects and does not reach the socket', async () => {
+  const { socket, transport } = await guide();
+  const opening = transport.open(inbound(), context());
+  socket.open();
+  const writer = await opening;
+  const send = vi.spyOn(socket, 'send').mockImplementationOnce(() => {
+    throw new Error('refused');
+  });
+  const outcomes = [writer.write(Uint8Array.of(1)), writer.write(Uint8Array.of(2))];
+  await expect(outcomes[0]).rejects.toThrow('refused');
+  await expect(outcomes[1]).rejects.toThrow('The WebSocket is closed');
+  expect(socket.readyState).toBe('OPEN');
+  expect(send).toHaveBeenCalledOnce();
+});
+
+test.each([false, true])('a write after the close started rejects (forced: %s)', async (force) => {
+  const { socket, transport } = await guide();
+  const opening = transport.open(inbound(), context());
+  socket.open();
+  const writer = await opening;
+  // The state must not matter, so this socket stays open.
+  vi.spyOn(socket, 'close').mockImplementation(() => {});
+  const closing = writer.close(force);
+  await expect(writer.write(Uint8Array.of(1))).rejects.toThrow('The WebSocket is closed');
+  expect(socket.sent).toEqual([]);
+  socket.finish();
+  await closing;
+});
+
+test('a graceful close waits for the socket, and at most for the operation timeout', async () => {
+  for (const answers of [true, false]) {
+    const { socket, transport } = await guide();
+    const opening = transport.open(inbound(), context());
+    socket.open();
+    const writer = await opening;
+    const settled = vi.fn<() => void>();
+    const closing = writer.close(false).then(settled);
+    await expect(writer.write(Uint8Array.of(1))).rejects.toThrow('The WebSocket is closed');
+    await vi.advanceTimersByTimeAsync(999);
+    expect(settled).not.toHaveBeenCalled();
+    if (answers) socket.finish();
+    else await vi.advanceTimersByTimeAsync(1);
+    await closing;
+    expect(vi.getTimerCount()).toBe(0);
+    await writer.close(true);
+  }
+});
+
+test('a forced close does not wait', async () => {
+  const { socket, transport } = await guide();
+  const opening = transport.open(inbound(), context());
+  socket.open();
+  const writer = await opening;
   await writer.close(true);
-  expect(socket.released).toBe(true);
+  expect(socket.readyState).toBe('CLOSING');
+  await expect(writer.write(Uint8Array.of(1))).rejects.toThrow('The WebSocket is closed');
 });

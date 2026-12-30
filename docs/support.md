@@ -59,7 +59,7 @@ We ran two such handlers at the same time in Node on our own machine. We did not
 
 ## React Native
 
-`durable-mqtt` works in React Native over a native TCP socket. [The guide](recipes/react-native.md) has the transport, the handler for the return to the foreground and the list of entries that work. We ran it on one Android phone with React Native 0.89.1. "Not promised" means the same as for Bun and Deno. In addition, CI does not run it at all, and nobody has tried iOS, TLS or Expo.
+`durable-mqtt` works in React Native over the WebSocket of a native module. [The guide](recipes/react-native.md) has the transport, the handler for the return to the foreground and the list of entries that work. We ran it on one Android phone with React Native 0.89.1. "Not promised" means the same as for Bun and Deno. In addition, CI does not run it at all, and nobody has tried iOS or Expo. On Android the module [refuses a private certificate authority](recipes/react-native.md#connect-with-tls).
 
 `createBrowserClient` does not work there. The WebSocket of React Native 0.89.1 [declares `bufferedAmount` and never sets it](https://github.com/facebook/react-native/blob/v0.89.1/packages/react-native/Libraries/WebSocket/WebSocket.js). The client needs that count to [limit the bytes that wait](native-write-reserve.md) on a slow connection, so `connect()` rejects with `ERR_MQTT_TRANSPORT` and names the property. Do not set it to 0 yourself. The limit would then never apply, and the memory of the application could grow without a bound.
 

@@ -204,7 +204,15 @@ Metro 0.88.2, the version in React Native 0.89.1, selects the condition `react-n
 | --- | --- |
 | Document `durable-mqtt/portable` only | No change to the package. The import that every other platform uses fails with an error about a Node module. |
 | Map the condition `react-native` to the portable client (chosen) | The root entry works, and an application can still import `durable-mqtt/portable`. Both names load one module. `durable-mqtt` has no `createTcpClient` for this condition, and TypeScript reports that, because the configuration of React Native sets the same condition. |
-| Map it to a module with a `createTcpClient` over `react-native-tcp-socket` | The shortest program. The client would have an optional native dependency whose behavior differs between Android and iOS, and no test in CI to cover it. The guide has the transport as code to copy instead. |
+| Map it to a module with a `createTcpClient` over `react-native-tcp-socket` | The shortest program. The client would have an optional native dependency that no test in CI covers, and version 6.4.5 of that module leaks threads and can crash. The guide has a transport as code to copy instead. |
+
+The guide needs one transport that an application can copy. We ran the candidates on one phone with Android 11:
+
+| Option | Trade-off |
+| --- | --- |
+| A transport over `react-native-nitro-websockets` 1.5.0 (chosen) | It counts the unsent bytes, and 100 connections one after another left no thread behind. The broker needs a WebSocket listener. An unknown host name fails only at `connectTimeoutMs`. On Android the module trusts the certificate list that it contains, not the one of the system. |
+| A transport over `react-native-tcp-socket` 6.4.5 | It reaches a broker without a WebSocket listener. Each opened connection left two threads behind, 200 after 100 connections. The application crashed when an attempt ended before the native socket existed. |
+| `createBrowserClient` over a class with the interface of the standard WebSocket | The application would replace the global `WebSocket` or wrap the module in a class. That class is as long as the transport, and the client would still see a browser that is none. |
 
 `createRequester` and `scram` need Web Crypto, which React Native does not have. Both throw `ERR_MQTT_INVALID_ARGUMENT` when the application calls them and name the missing function. The client brings no replacement, because random numbers that somebody can guess would let others answer a request. An application chooses its own polyfill.
 

@@ -211,7 +211,7 @@ Call `createTransportClient(transport, options).connect()`. Import it from `dura
 - `close(false)` closes gracefully. `close(true)` releases the transport promptly, settles pending writes, and makes later writes reject. Close must accept repeated calls. Each transport owns its close deadline and any limits on its own messages, including WebSocket messages.
 - Set `supportsSharedSubscriptions` or `supportsPassword` to `false` if the transport cannot support that option. Both default to `true`. The built-in browser client disables shared subscriptions.
 
-See [Using a custom transport](recipes/using-custom-transports.md) for a Node `Duplex` example, [Connect from React Native](recipes/react-native.md) for one over a native socket module and [Byte transport and transport core](byte-transport.md) for lifecycle details.
+See [Using a custom transport](recipes/using-custom-transports.md) for a Node `Duplex` example, [Connect from React Native](recipes/react-native.md) for one over a native WebSocket module and [Byte transport and transport core](byte-transport.md) for lifecycle details.
 
 ## Migrate removed transport hooks
 

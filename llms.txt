@@ -13,7 +13,7 @@ There is no `connect()` export. Create a factory with `createTcpClient` from `du
 - [First connection and recovery](docs/recipes/first-connection.md): what each failure means and what to do
 - [Build a reliable service](docs/recipes/reliable-service.md): a complete Node service with an outbox, a session file, a Will, commands with answers and a planned stop
 - [Publish from a Cloudflare Worker](docs/recipes/cloudflare-workers.md): one connection for each request, TLS in a Worker and which entries work there
-- [Connect from React Native](docs/recipes/react-native.md): a transport over a native TCP socket, the return to the foreground, what stops in the background and which entries work
+- [Connect from React Native](docs/recipes/react-native.md): a WebSocket transport over a native module, `wss:` and certificates, the return to the foreground, what stops in the background and which entries work
 - [Moving from MQTT.js](docs/migrate-from-mqttjs.md): the same work in both clients, option by option
 - [MQTT playground](playground/README.md): a browser page with a scripted broker or a local one
 
