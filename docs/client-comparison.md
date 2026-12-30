@@ -212,7 +212,7 @@ The next table compares runs within each round. Each percentage is the median ch
 | Send | 1 | +339.7% (12 of 12) | +212.3% (12 of 12) |
 | Paced send | 0 | +61.2% (12 of 12) | +3.2% (12 of 12) |
 
-The paced test waits for a timer after each burst of 32, and those waits last whole frames of 16.7 ms. It shows what an application with a timer can reach and says little about the cost of sending.
+After each burst of 32, the paced test waits for a zero-delay timer. React Native schedules it on a frame boundary, so the rate includes the wait for the next frame.
 
 ### Delay, start and memory
 
