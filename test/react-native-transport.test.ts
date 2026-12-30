@@ -46,7 +46,7 @@ const isGuide = (value: unknown): value is Guide =>
 
 /** Runs the transport as the guide shows it, over one socket that the test controls. */
 async function guide(): Promise<{ socket: NitroSocket; transport: ByteTransport }> {
-  const example = /^```ts\n(.*?)^```$/msu.exec(readFileSync('docs/recipes/react-native.md', 'utf8'))?.[1];
+  const example = /^```ts\n(.*?)^```$/msu.exec(readFileSync('docs/recipes/react-native.md', 'utf8').replaceAll('\r\n', '\n'))?.[1];
   assert.ok(example !== undefined);
   const program = stripTypeScriptTypes(example)
     .replace("import { NitroWebSocket } from 'react-native-nitro-websockets';", '')
