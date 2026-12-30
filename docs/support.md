@@ -11,7 +11,7 @@ The last column says what CI checks. Other versions may work, but nobody checks 
 | Deno | Not promised | Deno 2.9.10 runs the same programs. The Deno team [ends its development](#bun-and-deno) of the runtime in October 2027. |
 | Cloudflare Workers | Not promised | [One test](recipes/cloudflare-workers.md#what-ci-checks) bundles the package with Wrangler 4.177.0 and runs it in the local Workers runtime. |
 | Vercel Functions | Not promised | Nothing runs on Vercel. [What to look out for](#vercel-and-other-serverless-functions) |
-| React Native | No | `connect()` over a WebSocket [rejects with the reason](#react-native). |
+| React Native | Not promised | Nothing runs React Native. We ran [the guide](recipes/react-native.md#what-we-checked) on one Android phone. |
 | Operating system | Ubuntu 26.04 and Windows | The test suite on both. The installed package on Ubuntu. |
 | Browser | Chrome 119, Firefox 124 and Safari 17.4, or later | [CI](../.github/workflows/ci.yml) runs the Chromium, Firefox and WebKit builds pinned by Playwright weekly, on request and for changes to the source, packed checks or build setup. See the [manual checks near the minimums](toolchain-baseline.md#browser-minimums). |
 | Broker | Any MQTT 5 broker | Eclipse Mosquitto 2.0.22 and EMQX 6.1.1. [Packed broker checks](packed-broker.md) |
@@ -59,9 +59,11 @@ We ran two such handlers at the same time in Node on our own machine. We did not
 
 ## React Native
 
-React Native is not supported yet, and nobody has run the client on a device. The WebSocket of React Native 0.89.1 [declares `bufferedAmount` and never sets it](https://github.com/facebook/react-native/blob/v0.89.1/packages/react-native/Libraries/WebSocket/WebSocket.js). The client needs that count to [limit the bytes that wait](native-write-reserve.md) on a slow connection, so `connect()` rejects with `ERR_MQTT_TRANSPORT` and names the property. Do not set it to 0 yourself. The limit would then never apply, and the memory of the application could grow without a bound.
+`durable-mqtt` works in React Native over the WebSocket of a native module. [The guide](recipes/react-native.md) has the transport, the handler for the return to the foreground and the list of entries that work. We ran it on one Android phone with React Native 0.89.1. "Not promised" means the same as for Bun and Deno. In addition, CI does not run it at all, and nobody has tried iOS or Expo. On Android the module [refuses a private certificate authority](recipes/react-native.md#connect-with-tls).
 
-[MQTT.js](https://github.com/mqttjs/MQTT.js) documents React Native. With this client you need [a byte transport](public-types.md#custom-transport-contract) over a native socket module that reports its unsent bytes. With either client, do not rely on the connection while the application is in the background, because the phone can suspend it.
+`createBrowserClient` does not work there. The WebSocket of React Native 0.89.1 [declares `bufferedAmount` and never sets it](https://github.com/facebook/react-native/blob/v0.89.1/packages/react-native/Libraries/WebSocket/WebSocket.js). The client needs that count to [limit the bytes that wait](native-write-reserve.md) on a slow connection, so `connect()` rejects with `ERR_MQTT_TRANSPORT` and names the property. Do not set it to 0 yourself. The limit would then never apply, and the memory of the application could grow without a bound.
+
+[MQTT.js](https://github.com/mqttjs/MQTT.js) documents React Native too, and connects over that WebSocket.
 
 ## Left out
 

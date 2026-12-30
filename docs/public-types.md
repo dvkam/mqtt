@@ -64,6 +64,8 @@ Only a major release can do one of these:
 
 Use `import type` for types. Import `durable-mqtt` on Node and `durable-mqtt/browser` in a browser. The browser condition on the root entry throws an error that points to `durable-mqtt/browser`. In a [Cloudflare Worker](recipes/cloudflare-workers.md) both work, and the entries `durable-mqtt/ws`, `durable-mqtt/outbox` and `durable-mqtt/session-file` are closed.
 
+In [React Native](recipes/react-native.md) `durable-mqtt` loads the same module as `durable-mqtt/portable`. There it has no `createTcpClient`, `TcpClientOptions`, `TcpTlsOptions`, `NodeMessage` or `UserProperty`, and payloads are `Uint8Array` values. The three entries above are closed there too.
+
 TypeScript 7.0.2 is the supported compiler floor for the preview. The repository builds with 7.1.2. The packed CI job checks the installed Node and DOM-only browser consumers with both versions.
 
 | Export | Entry points | Contract |
@@ -75,7 +77,7 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `MessageHandler`, `ReceivedMessage` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable`, `durable-mqtt/ws` | The type of `onMessage`, in the client options and for one subscription, and the message it receives. |
 | `MessageProperties` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | MQTT 5 properties of a received message. |
 | `UserProperty` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/codec` | One name and value pair in the order sent. |
-| `PublishMessage`, `ReceivedPacket` | `durable-mqtt/portable` | A QoS 0 message and the union of packets a session can receive. |
+| `PublishMessage`, `ReceivedPacket` | `durable-mqtt/portable`, `durable-mqtt` in React Native | A QoS 0 message and the union of packets a session can receive. |
 | `parallel`, `DeliveryOptions`, `DeliveryPolicy` | `durable-mqtt/delivery` | Run [several handlers at once](qos1-receive.md#parallel-delivery) with ordered acknowledgments. |
 | `batch`, `BatchHandler`, `BatchOptions` | `durable-mqtt/delivery` | Hand [several messages to one handler call](qos1-receive.md#batches), for example for one transaction. |
 | `createRequester`, `Requester`, `RequesterOptions`, `RequestOptions` | `durable-mqtt/request` | [Send a request](request-response.md#send-a-request) and wait for its answer. |
@@ -86,7 +88,7 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `scram`, `ScramOptions` | `durable-mqtt/scram` | Log in with [SCRAM-SHA-256 or SCRAM-SHA-512](authentication.md#log-in-with-scram). |
 | `ReauthenticateOptions` | `durable-mqtt/auth` | Cancellation and timeout for `session.reauthenticate()`. |
 | `AuthPacket` | `durable-mqtt/codec` | An AUTH packet in either direction, including the required Authentication Method. |
-| `BrokerPacket`, `ClientPacket` | `durable-mqtt/portable`, `durable-mqtt/codec` | Packets sent by the broker and by the client, respectively. |
+| `BrokerPacket`, `ClientPacket` | `durable-mqtt/portable`, `durable-mqtt` in React Native, `durable-mqtt/codec` | Packets sent by the broker and by the client, respectively. |
 | `PacketDecoder`, `encodePacket`, `WirePacket`, `WillMessage` | `durable-mqtt/codec` | Incremental decoding, packet encoding, the packet union and the Will carried by CONNECT. |
 | `WebSocketClientOptions` | `durable-mqtt/ws` | Pass the URL, optional `tls` and `agent`, session options and local write budget here. |
 | `NodeMessage` | `durable-mqtt` | A received message of any QoS with a mutable Buffer payload, short for `ReceivedMessage<Buffer>` |
@@ -115,7 +117,7 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `ByteClientOptions`, `ByteTransport`, `ByteInbound`, `ByteWriter`, `OpenContext` | `durable-mqtt`, `durable-mqtt/portable` | Session options and the [custom transport contract](#custom-transport-contract) |
 | `ReadonlyBytes` | `durable-mqtt`, `durable-mqtt/portable`, `durable-mqtt/codec` | The parameter of `ByteInbound.bytes` and of `PacketDecoder.push`: a `Uint8Array` that the receiver only reads. Every `Uint8Array` is assignable to it. |
 | `MqttError`, `isMqttError`, `MqttErrorCode`, `MqttErrorDetails` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | Errors created by the client carry a stable `code`, a `fatal` flag and an optional MQTT `reasonCode`. See [error codes](errors.md). |
-| `ProtocolInputError`, `ProtocolInputCode` | `durable-mqtt/portable` | Decoder rejection. An `MqttError` with code `ERR_MQTT_PROTOCOL` and `reasonCode` 0x81, 0x82, 0x94 or 0x9B |
+| `ProtocolInputError`, `ProtocolInputCode` | `durable-mqtt/portable`, `durable-mqtt` in React Native | Decoder rejection. An `MqttError` with code `ERR_MQTT_PROTOCOL` and `reasonCode` 0x81, 0x82, 0x94 or 0x9B |
 
 Check `isMqttError(error, 'ERR_MQTT_RECEIVE_LIMIT')` for a packet or WebSocket message over the receive limit. Only the packet case carries reason code `0x95`. Errors that come from [outside the client](errors.md#errors-from-outside-the-client) can have a different type.
 
@@ -201,7 +203,7 @@ The old map kept the order of values under one key but lost the order between ke
 
 ## Custom transport contract
 
-Call `createTransportClient(transport, options).connect()`. Import it from `durable-mqtt` for Buffer messages or from `durable-mqtt/portable` for Uint8Array messages and a browser bundle. Both entries export the transport types. The factory caches one connection attempt. Create a new factory to retry.
+Call `createTransportClient(transport, options).connect()`. Import it from `durable-mqtt` for Buffer messages or from `durable-mqtt/portable` for Uint8Array messages and a browser bundle. In React Native both give Uint8Array messages. Both entries export the transport types. The factory caches one connection attempt. Create a new factory to retry.
 
 - `ByteTransport.open(inbound, context)` opens one connection. Install readers before returning its writer. If `context.signal` aborts during the open, release the connection and reject. The signal also aborts when `connectTimeoutMs` passed. `context.timeoutMs` is the operation timeout, for a graceful close that waits for the peer. `context.maxPacketBytes` is the validated MQTT packet limit, which an adapter can use to size its own receive limit.
 - Pass received bytes to `inbound.bytes(chunk)` at any chunk boundary. Pass a peer end to `inbound.end()` and a transport error to `inbound.fail(error)`. The core copies the bytes it keeps and owns framing, decoding, and MQTT validation.
@@ -209,7 +211,7 @@ Call `createTransportClient(transport, options).connect()`. Import it from `dura
 - `close(false)` closes gracefully. `close(true)` releases the transport promptly, settles pending writes, and makes later writes reject. Close must accept repeated calls. Each transport owns its close deadline and any limits on its own messages, including WebSocket messages.
 - Set `supportsSharedSubscriptions` or `supportsPassword` to `false` if the transport cannot support that option. Both default to `true`. The built-in browser client disables shared subscriptions.
 
-See [Using a custom transport](recipes/using-custom-transports.md) for a Node `Duplex` example and [Byte transport and transport core](byte-transport.md) for lifecycle details.
+See [Using a custom transport](recipes/using-custom-transports.md) for a Node `Duplex` example, [Connect from React Native](recipes/react-native.md) for one over a native WebSocket module and [Byte transport and transport core](byte-transport.md) for lifecycle details.
 
 ## Migrate removed transport hooks
 

@@ -89,6 +89,9 @@ const replyTopics = new WeakMap<object, Set<string>>();
 /**
  * Send requests over `client` and match each reply to its request. All requests share one subscription to `replyTopic`,
  * which the requester makes before the first request on each connection. Create it once for each client and reply topic.
+ *
+ * Throws `ERR_MQTT_INVALID_ARGUMENT` at once for an invalid option, and without `crypto.getRandomValues`, which React Native
+ * does not have.
  */
 export function createRequester<Bytes extends Uint8Array>(
   client: Readonly<ClientSession<Bytes>> | Readonly<ReconnectingClient<Bytes>>,
@@ -99,6 +102,9 @@ export function createRequester<Bytes extends Uint8Array>(
   if (!validateTopicName(replyTopic) || replyTopic.startsWith('$share/')) throw invalid('Invalid MQTT reply topic');
   if (!Number.isInteger(maxPending) || maxPending < 1 || maxPending > 65_535)
     throw invalid('MQTT maxPending must be an integer from 1 to 65535');
+  // Every request needs a token that nobody can guess, so a missing source must not show up at the first request only.
+  if (typeof crypto === 'undefined' || typeof crypto.getRandomValues !== 'function')
+    throw invalid('MQTT requests need crypto.getRandomValues');
   const taken = replyTopics.get(client) ?? new Set();
   if (taken.has(replyTopic)) throw invalid('This MQTT client already has a requester with the same reply topic');
   replyTopics.set(client, taken.add(replyTopic));

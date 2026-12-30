@@ -1,5 +1,7 @@
 durable-mqtt workerd types = ./dist/workerd.d.ts
 durable-mqtt workerd default = ./dist/workerd.js
+durable-mqtt react-native types = ./dist/portableClient.d.ts
+durable-mqtt react-native default = ./dist/portableClient.js
 durable-mqtt browser = ./dist/browserRoot.js
 durable-mqtt types = ./dist/index.d.ts
 durable-mqtt default = ./dist/index.js
@@ -18,23 +20,28 @@ durable-mqtt/codec default = ./dist/codec.js
 durable-mqtt/browser types = ./dist/browser.d.ts
 durable-mqtt/browser default = ./dist/browser.js
 durable-mqtt/ws workerd = null
+durable-mqtt/ws react-native = null
 durable-mqtt/ws types = ./dist/ws.d.ts
 durable-mqtt/ws default = ./dist/ws.js
 durable-mqtt/outbox workerd = null
+durable-mqtt/outbox react-native = null
 durable-mqtt/outbox types = ./dist/outbox.d.ts
 durable-mqtt/outbox default = ./dist/outbox.js
 durable-mqtt/session-file workerd = null
+durable-mqtt/session-file react-native = null
 durable-mqtt/session-file types = ./dist/sessionFileEntry.d.ts
 durable-mqtt/session-file default = ./dist/sessionFileEntry.js
 workerd.d.ts export * from './index.js';
 
 ## Exports
+durable-mqtt BrokerPacket
 durable-mqtt ByteClientOptions
 durable-mqtt ByteInbound
 durable-mqtt ByteTransport
 durable-mqtt ByteWriter
 durable-mqtt ClientDiagnostic
 durable-mqtt ClientFactory
+durable-mqtt ClientPacket
 durable-mqtt ClientSession
 durable-mqtt ConnectionInfo
 durable-mqtt DiagnosticObserver
@@ -47,7 +54,10 @@ durable-mqtt MqttErrorCode
 durable-mqtt MqttErrorDetails
 durable-mqtt NodeMessage
 durable-mqtt OpenContext
+durable-mqtt ProtocolInputCode
+durable-mqtt ProtocolInputError
 durable-mqtt PublicationTag
+durable-mqtt PublishMessage
 durable-mqtt PublishOptions
 durable-mqtt PublishProperties
 durable-mqtt PublishResult
@@ -55,6 +65,7 @@ durable-mqtt QosOneMessage
 durable-mqtt QosTwoMessage
 durable-mqtt ReadonlyBytes
 durable-mqtt ReceivedMessage
+durable-mqtt ReceivedPacket
 durable-mqtt ReconnectEvent
 durable-mqtt ReconnectFailure
 durable-mqtt ReconnectOptions

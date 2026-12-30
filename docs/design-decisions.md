@@ -147,6 +147,8 @@ The parts of the contract, with the reason for each:
 | `types` before `default` in every entry | TypeScript uses the first condition that matches. |
 | `workerd` first in the root entry | Wrangler selects `workerd`, `worker` and `browser`, so a Cloudflare Worker would get the module that throws. [The decision](#cloudflare-workers-get-a-tcp-client-of-their-own) explains the module it gets instead. |
 | `workerd: null` in `ws`, `outbox` and `session-file` | These entries cannot work in a Worker. Wrangler names the import when it builds, and not when a request arrives. |
+| `react-native` before `browser` in the root entry | Metro selects `react-native`, and for the web `browser` too. An application for both then gets one client. [The decision](#react-native-gets-the-portable-client) explains which. |
+| `react-native: null` in `ws`, `outbox` and `session-file` | These entries need Node. Metro then names `durable-mqtt/ws`. Without it Metro names `node:tls`, `node:path` or, for the outbox, a syntax error in a file of this package. |
 | `sideEffects` lists `browserRoot.js` only | A bundler may drop every other module that an application does not use. Without this entry it could drop the module whose only purpose is to throw. |
 | `engines` with `^24.24.0 \|\| ^26.13.0` | CI runs the tests on both minimums. An odd release or a later major version is not tested, so the range leaves it out. |
 | `packageManager` with `pnpm@12.31.0` | Every checkout and CI job installs with the same version. It does not affect an application that installs the package. |
@@ -191,6 +193,30 @@ The Workers runtime implements `node:net` and `node:tls`, so the Node client run
 Other clients: Wrangler selects the browser build of MQTT.js 5.18.1. In the same runtime that build sent and received over a WebSocket, and could not connect to an `mqtt://` address.
 
 What follows: [a packed check](../test/packed/cloudflare.ts) runs the program of [the guide](recipes/cloudflare-workers.md) in the Workers runtime. A new setting that Workers start to honor can be accepted later without breaking an application.
+
+## React Native gets the portable client
+
+Written on 30 December 2026. The author of this file chose the options below. The owner can still change them.
+
+Metro 0.88.2, the version in React Native 0.89.1, selects the condition `react-native`, and `import` or `require` for the kind of import. Before this change `import 'durable-mqtt'` led to the Node entry, and Metro failed on `node:tls`.
+
+| Option | Trade-off |
+| --- | --- |
+| Document `durable-mqtt/portable` only | No change to the package. The import that every other platform uses fails with an error about a Node module. |
+| Map the condition `react-native` to the portable client (chosen) | The root entry works, and an application can still import `durable-mqtt/portable`. Both names load one module. `durable-mqtt` has no `createTcpClient` for this condition, and TypeScript reports that, because the configuration of React Native sets the same condition. |
+| Map it to a module with a `createTcpClient` over `react-native-tcp-socket` | The shortest program. The client would have an optional native dependency that no test in CI covers, and version 6.4.5 of that module leaks threads and can crash. The guide has a transport as code to copy instead. |
+
+The guide needs one transport that an application can copy. We ran the candidates on one phone with Android 11:
+
+| Option | Trade-off |
+| --- | --- |
+| A transport over `react-native-nitro-websockets` 1.5.0 (chosen) | It counts the unsent bytes. The application had 25 threads before 100 connections one after another and 26 afterwards. The broker needs a WebSocket listener. An unknown host name fails only at `connectTimeoutMs`. On Android the module trusts the certificate list that it contains, not the one of the system. |
+| A transport over `react-native-tcp-socket` 6.4.5 | It reaches a broker without a WebSocket listener. Each opened connection left two threads behind, 200 after 100 connections. The application crashed when an attempt ended before the native socket existed. |
+| `createBrowserClient` over a class with the interface of the standard WebSocket | The application would replace the global `WebSocket` or wrap the module in a class. That class is as long as the transport, and the client would still see a browser that is none. |
+
+`createRequester` and `scram` need Web Crypto, which React Native does not have. Both throw `ERR_MQTT_INVALID_ARGUMENT` when the application calls them and name the missing function. The client brings no replacement, because random numbers that somebody can guess would let others answer a request. An application chooses its own polyfill.
+
+Other clients: MQTT.js 5.18.1 has the condition `react-native` too, before `browser`. It selects the bundle that browsers get, which connects over a WebSocket.
 
 ## Wait for capacity on the publish call
 
