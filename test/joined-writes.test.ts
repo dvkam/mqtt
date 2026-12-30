@@ -9,7 +9,7 @@ import type { ReadonlyBytes, ReadonlyDeep } from '../src/util/bytes.js';
 import { createWebSocketClient } from '../src/ws.js';
 import { joinWrites } from '../src/joinedWrites.js';
 
-function recorder() {
+function recorder(firstGroupSize?: number) {
   const messages: number[][] = [];
   const state: { failure?: Error } = {};
   const writes = joinWrites<ReadonlyBytes>(
@@ -19,6 +19,7 @@ function recorder() {
       return Promise.resolve();
     },
     (chunks, size) => Buffer.concat(chunks, size),
+    firstGroupSize,
   );
   return { messages, state, writes };
 }
@@ -118,11 +119,22 @@ describe('joinWrites', () => {
     expect(messages.flat()).toEqual(sizes.flatMap((size, index) => Array.from({ length: size }, () => index)));
   });
 
+  test('the chunk limit stops applying once a group leaves at the byte limit', async () => {
+    const { messages, writes } = recorder(3);
+    for (const size of [16_384, 16_382]) {
+      const settled = [1, size, 2, 3, 4, 5].map(async (length) => writes.write(new Uint8Array(length)));
+      expect(writes.waitingBytes()).toBe(14);
+      await Promise.all(settled);
+    }
+    expect(messages.map((message: readonly number[]) => message.length)).toEqual([1, 16_384, 14, 16_383, 14]);
+  });
+
   test('keeps the call order when sending a packet writes another one', async () => {
-    // One case per place that sends: the first packet, a full message, a long packet, a flush and the end of the turn.
+    // A group can leave early because it reached the chunk limit or the byte limit.
     for (const [sends, before, limit] of [
       [1, [1]],
       [2, [1, 2, 3, 4], 2],
+      [2, [1, 16_383, 2, 3, 4], 2],
       [2, [1, 16_383, 2]],
       [2, [1, 16_384, 1]],
       [2, [1, 2, 'flush', 3]],
@@ -224,6 +236,22 @@ const clients: readonly (readonly [string, Create, number, readonly number[]])[]
   ['the Node client', createNode, 11, [1, 10]],
   ['the browser client', createBrowser, 10, [1, 8, 1]],
 ];
+
+test('only the first joined group of a browser burst leaves after eight chunks', async () => {
+  const peer = await broker();
+  try {
+    const session = await createBrowser({ url: peer.url, clientId: 'burst' }).client.connect();
+    const packets = Array.from({ length: 64 }, (_, index) => String(index));
+    for (const burst of [packets.slice(0, 32), packets.slice(32)]) {
+      await Promise.all(burst.map(async (value) => session.publish('t', value)));
+    }
+    await session.disconnect();
+    await expect.poll(() => peer.messages.flat()).toEqual(['connect', ...packets, 'disconnect']);
+    expect(peer.messages.map((group: readonly string[]) => group.length)).toEqual([1, 1, 8, 23, 8, 24, 1]);
+  } finally {
+    peer.server.close();
+  }
+});
 
 describe.each(clients)('%s', (_name, create, admitted, groups) => {
   test('joins the publications of one turn and sends DISCONNECT after them', async () => {

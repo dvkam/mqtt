@@ -17,19 +17,19 @@ Each browser application exports a function that opens an MQTT 5 connection over
 
 The following sizes include the changes to [the first connection](measurements.md#client-creation-through-the-first-message-in-a-fresh-browser) after `579bf53`. The client rejects CONNECT, SUBSCRIBE, UNSUBSCRIBE and PINGREQ from the broker on the first byte. Only the public codec needs to decode those commands.
 
-The [limit of eight chunks](measurements.md#when-the-browser-sends-a-burst) adds 20 minified bytes and 7 gzip bytes to the basic browser application compared with `905c979`. The Node TCP application uses the same writer and adds 18 minified bytes and 5 gzip bytes. The limits round each application up to the next 50 minified bytes and 25 gzip bytes.
+Sending the [first group of eight chunks](measurements.md#when-the-browser-sends-a-burst) early adds 39 minified bytes and 22 gzip bytes to the basic browser application compared with `905c979`. The Node TCP application uses the same writer and adds 37 minified bytes and 20 gzip bytes. The limits round each application up to the next 50 minified bytes and 25 gzip bytes.
 
 | Application | Minified bytes | Gzip bytes |
 | --- | ---: | ---: |
-| Browser | 112,473 | 31,762 |
-| Browser with parallel delivery | 114,049 | 32,225 |
-| Browser with batches | 115,423 | 32,643 |
-| Browser with requests | 123,687 | 35,434 |
-| Browser with SCRAM | 120,017 | 34,494 |
-| Browser with authentication | 116,902 | 33,170 |
-| Reconnecting browser | 120,887 | 34,499 |
+| Browser | 112,492 | 31,777 |
+| Browser with parallel delivery | 114,068 | 32,242 |
+| Browser with batches | 115,442 | 32,659 |
+| Browser with requests | 123,706 | 35,448 |
+| Browser with SCRAM | 120,036 | 34,503 |
+| Browser with authentication | 116,921 | 33,182 |
+| Reconnecting browser | 120,906 | 34,512 |
 | Codec | 27,076 | 7,894 |
-| Node TCP | 112,483 | 32,052 |
+| Node TCP | 112,502 | 32,067 |
 
 For comparison, MQTT.js 5.18.1 took **337,514 minified bytes and 99,959 gzip bytes** in a separate browser build with the same settings. Vite resolved its default import to the published `dist/mqtt.esm.js`, which includes automatic reconnection. CI skips this comparison. The application used the following code.
 

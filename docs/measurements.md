@@ -536,9 +536,9 @@ A second workload, measured on `6eb995e`, published bursts of 32 to Mosquitto 2.
 
 ### When the browser sends a burst
 
-The browser client sends a joined WebSocket message once it holds eight chunks or reaches 16 KiB. Each publication counts as one chunk. A [group of acknowledgments](#joined-acknowledgments) also counts as one. In a repeated burst of 32 small publications the broker can start work after the first eight. The earlier rule held all 32 until the turn ended.
+The browser client sends the first joined WebSocket message of a turn once it holds eight chunks or reaches 16 KiB. Later messages in the same turn use only the byte limit. Each publication counts as one chunk. A [group of acknowledgments](#joined-acknowledgments) also counts as one. If the first publication leaves at once, a burst of 32 small publications uses three writes of 1, 8 and 23 packets. When the [first publication waits](#one-write-for-the-packets-of-one-turn), it uses two writes of 8 and 24.
 
-On 29 and 30 December 2026 a OnePlus 2 with Android 11 and Chromium 162 published bursts of 32 over WebSocket. The page waited for every publish and all 32 echoes before starting the next burst. Each 64-byte payload included a sequence number. The comparison used the client from `4ce9615`, which has the same source as `905c979`. Each round ran the variants in random order for three seconds each after warmup. The table gives median echoes per second with the range for all eight rounds with the broker on the phone and all 12 over USB. Each percentage compares eight chunks with the earlier rule in the same round.
+The first experiment sent every group after eight chunks. On 29 and 30 December 2026 a OnePlus 2 with Android 11 and Chromium 162 published bursts of 32 over WebSocket. The page waited for every publish and all 32 echoes before starting the next burst. Each 64-byte payload included a sequence number. The comparison used the client from `4ce9615`, which has the same source as `905c979`. Each round ran the variants in random order for three seconds each after warmup. The table gives median echoes per second with the range for all eight rounds with the broker on the phone and all 12 over USB. Each percentage compares eight chunks with the earlier rule in the same round.
 
 | Broker | QoS | Earlier rule | Eight chunks | Median change | Change in each round, % |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -548,6 +548,19 @@ On 29 and 30 December 2026 a OnePlus 2 with Android 11 and Chromium 162 publishe
 | Phone | 2 | 1,191 (1,142 to 1,253) | 1,189 (661 to 1,233) | -2.8% | +2.5, -42.8, +2.9, -29.1, -0.6, -4.1, -1.4, -10.7 |
 
 The phone sometimes turned off its faster cores. With the broker on the phone, six of the eight QoS 0 pairs had those cores on in both runs. The median gain in those pairs was 29.3%. Across all eight rounds, sending the first publication at once and joining the rest gave 5,066 echoes per second, joining 16 gave 5,107 and sending each separately gave 3,238. The same setup showed no consistent gain at QoS 1 or 2. Over USB at QoS 1 all 12 pairs matched in core state. Eight chunks gained 19.5% with the faster cores on and 5.2% with them off.
+
+The next experiment used the same phone and a local broker with no subscription. The page published 64-byte payloads at QoS 0 for 3.5 seconds after warmup. Every 2,048 messages it waited for a QoS 1 acknowledgment so that the broker could catch up. The table gives median paired changes against the earlier rule. The copy used the identical build. Rates include all eight rounds. CPU time per publish combines the renderer and browser processes. The analysis excluded a CPU reading if the main thread reported less than 70% of its median for that build, burst size and core state. The remaining pairs give a rough estimate of the CPU cost.
+
+| Burst | Group sent after eight chunks | Rate | Each round, % | CPU time per publish | CPU pairs |
+| ---: | --- | ---: | --- | ---: | ---: |
+| 32 | None, identical copy | -0.2% | +0.7, -3.3, +2.2, -1.0, 0.0, -0.4, -2.3, +3.9 | +1.4% | 5 |
+| 32 | Every group | -24.9% | -25.1, -20.5, -24.8, -26.3, -25.1, -25.6, -10.4, -22.7 | +32.9% | 4 |
+| 32 | First group only | -2.0% | -2.2, -4.6, -1.9, -2.8, -0.7, -3.0, -1.8, +0.2 | +13.5% | 5 |
+| 256 | None, identical copy | -1.2% | -1.3, -1.2, +4.1, -1.7, -0.4, -2.6, -1.2, +2.5 | +3.2% | 5 |
+| 256 | Every group | -24.6% | -23.1, -28.7, -22.8, -23.5, -23.3, -25.6, -30.2, -29.2 | +97.5% | 4 |
+| 256 | First group only | +0.2% | -4.3, +4.7, +0.2, +0.2, +3.2, -3.8, -4.6, +0.4 | +9.1% | 6 |
+
+Sending every eight chunks slowed the page in every round at both burst sizes. Sending only the first group early avoided most of that loss, although the extra write still cost CPU.
 
 On the i7-7500U, Chromium 161 ran six rounds of 2,048 echoes at each QoS against Mosquitto 2.0.22 on the same laptop. The differences between eight chunks and the earlier rule fell within the variation of an identical copy. With a limit of eight, always sending the first chunk at once changed the rate by -5.0%, +1.5% and -5.9% at QoS 0, 1 and 2. It took an extra write in repeated bursts of 32. The client keeps the [rule for the first chunk](#one-write-for-the-packets-of-one-turn).
 
