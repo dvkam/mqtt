@@ -5,8 +5,6 @@ Use this page to try the packed client in either mode.
 - **Scripted broker in the page.** A small broker runs inside the page through `createTransportClient` from `durable-mqtt/portable`. No server is needed. It rejects shared subscriptions, as the browser client does. It grants other valid subscriptions with their MQTT 5 options and sends no more unacknowledged messages than the Receive Maximum of the page allows. It keeps retained messages until the page closes and publishes the Will when a connection ends without a normal DISCONNECT. At QoS 1 and 2 it refuses `playground/refused` with reason 0x87 and never acknowledges `playground/unacknowledged`.
 - **Local broker over WebSocket.** The page connects with `createBrowserClient` from `durable-mqtt/browser`. `mosquitto.conf` here starts a WebSocket listener on 127.0.0.1:18900.
 
-The page imports both factories as named ES module exports. In a CommonJS project on [supported Node versions](../docs/support.md), you can load the scripted broker's client factory with `const { createTransportClient } = require('durable-mqtt/portable')`.
-
 For a broker that requires a login, use the user name and password fields. Check "Log in to the local broker with SCRAM-SHA-256" for a broker with [SCRAM](../docs/authentication.md#log-in-with-scram), and the page then does not send the password. The scripted broker ignores that choice. The scripted broker demonstrates [enhanced authentication](../docs/authentication.md). Choose **Re-authenticate** and read the two AUTH entries in Diagnostics. The demo checks that the broker echoes a fresh number on the same connection. Anyone can echo the number, so it authenticates no identity. Only scripted mode offers this method. The real broker form sends no demonstration data.
 
 The page uses the credentials you entered. It stops on a refused login so you can correct them before choosing **Connect again**. An application that fetches fresh credentials on each attempt can use [`retryLogin`](../docs/reconnect.md#fresh-credentials-for-each-attempt). A broker can lock an account after repeated refusals. The guide shows how to stop after several refused logins while still retrying network failures.
@@ -36,7 +34,7 @@ Every form control and button in the playground delegates to `PlaygroundApi` fro
 
 ## Run it
 
-Use a checkout of the repository and the Node and pnpm versions in the [README](../README.md). Run these commands from its root.
+Vite bundles the [ES modules](../docs/support.md) for both modes from the installed tarball. Use a checkout of the repository and the Node and pnpm versions in the [README](../README.md). Run these commands from its root.
 
 ```sh
 pnpm install
