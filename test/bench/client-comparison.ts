@@ -14,6 +14,8 @@ const rounds = Number(process.env['MQTT_TEST_ROUNDS'] ?? '8');
 const payloadBytes = 64;
 // The default limit of unfinished publications of this client, and the Receive Maximum that every client gets.
 const burst = 32;
+// u8-mqtt 0.6.7 uses packet identifier zero when its counter wraps. Stop before that happens on a fast machine.
+const publicationLimit = 60_000;
 
 type Qos = 0 | 1 | 2;
 interface Peer {
@@ -164,6 +166,8 @@ const clients = [
 ] as const;
 
 interface Result {
+  readonly burstMessages: number;
+  readonly burstMilliseconds: number;
   readonly perSecond: number;
   readonly cpuMicroseconds: number;
   readonly p50: number;
@@ -216,10 +220,11 @@ class Workload {
   }
 
   /** Repeats exchanges for a time and returns the milliseconds that each one took. */
-  async repeat(size: number, milliseconds: number): Promise<number[]> {
+  async repeat(size: number, milliseconds: number, limit: number): Promise<number[]> {
     const samples: number[] = [];
+    const exchanges = Math.floor((limit - this.awaited - 1) / size);
     const end = performance.now() + milliseconds;
-    for (let started = performance.now(); started < end; started = performance.now()) {
+    for (let started = performance.now(); started < end && samples.length < exchanges; started = performance.now()) {
       await this.exchange(size);
       samples.push(performance.now() - started);
     }
@@ -255,18 +260,39 @@ async function sampledBytes(work: () => Promise<number>): Promise<number> {
 
 /** One client at one QoS in this process. The allocation comes last, because the profiler slows the client. */
 async function measure(open: OpenPeer, qos: Qos, noDelay: boolean): Promise<Result> {
-  const workload = await Workload.open(open, qos, noDelay);
-  await workload.repeat(burst, 700);
-  await workload.repeat(1, 100);
+  const limited = open === openU8 && qos === 1;
+  const limit = limited ? publicationLimit : Infinity;
+  let workload = await Workload.open(open, qos, noDelay);
+  // Only this client needs a fresh supply of packet identifiers. Reconnecting inside a measurement changes the rate.
+  const beforeMeasurement = async () => {
+    if (!limited) return;
+    await workload.close();
+    workload = await Workload.open(open, qos, noDelay);
+  };
+  await workload.repeat(burst, 700, limit);
+  await workload.repeat(1, 100, limit);
+  // V8 worker threads still use more CPU per message just after the single-message warm-up.
+  await workload.repeat(burst, 1_500, limit);
+  await beforeMeasurement();
   const cpu = process.cpuUsage();
-  const bursts = await workload.repeat(burst, 500);
+  const bursts = await workload.repeat(burst, 3_500, limit);
   const { user, system } = process.cpuUsage(cpu);
-  const { p50, p99 } = summarizeLatencies(await workload.repeat(1, 500));
-  const bytes = await sampledBytes(async () => (await workload.repeat(burst, 300)).length * burst);
+  await beforeMeasurement();
+  const { p50, p99 } = summarizeLatencies(await workload.repeat(1, 1_000, limit));
+  await beforeMeasurement();
+  const bytes = await sampledBytes(async () => (await workload.repeat(burst, 500, limit)).length * burst);
   await workload.close();
   const messages = bursts.length * burst;
-  const seconds = bursts.reduce((sum, value) => sum + value, 0) / 1000;
-  return { perSecond: messages / seconds, cpuMicroseconds: (user + system) / messages, p50, p99, bytes };
+  const burstMilliseconds = bursts.reduce((sum, value) => sum + value, 0);
+  return {
+    burstMessages: messages,
+    burstMilliseconds,
+    perSecond: (messages * 1000) / burstMilliseconds,
+    cpuMicroseconds: (user + system) / messages,
+    p50,
+    p99,
+    bytes,
+  };
 }
 
 function parseResult(output: string): Result {
@@ -278,6 +304,8 @@ function parseResult(output: string): Result {
     return number;
   };
   return {
+    burstMessages: read('burstMessages'),
+    burstMilliseconds: read('burstMilliseconds'),
     perSecond: read('perSecond'),
     cpuMicroseconds: read('cpuMicroseconds'),
     p50: read('p50'),
@@ -307,7 +335,28 @@ function shuffled<Item>(items: readonly Item[]): Item[] {
     .map(({ item }) => item);
 }
 
+/** The ratio of separate medians can give a different order from a comparison within each round. */
+function pairedChange(ours: readonly Result[], theirs: readonly Result[], key: keyof Result): string {
+  assert.equal(ours.length, theirs.length);
+  const moreIsBetter = key === 'perSecond';
+  let wins = 0;
+  const ratios = ours.map((result, index) => {
+    const other = theirs[index];
+    assert.ok(other !== undefined && other[key] > 0);
+    if (moreIsBetter ? result[key] > other[key] : result[key] < other[key]) wins++;
+    return result[key] / other[key];
+  });
+  const change = (median(ratios) - 1) * 100;
+  const percent = change.toLocaleString('en', { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' });
+  return `${percent}% (${String(wins)} of ${String(ours.length)})`;
+}
+
 function compare(): void {
+  const capped: number[] = [];
+  const paired = [
+    '| QoS | Other client | Messages per second | CPU time per message | p50 | p99 | Sampled bytes per message |',
+    '| --- | --- | ---: | ---: | ---: | ---: | ---: |',
+  ];
   const lines = [
     '| QoS | Client | Messages per second | CPU time per message | p50 | p99 | Sampled bytes per message |',
     '| --- | --- | ---: | ---: | ---: | ---: | ---: |',
@@ -324,9 +373,17 @@ function compare(): void {
         const parameters = [fileURLToPath(import.meta.url), name, String(qos), String(noDelay)];
         const result = parseResult(execFileSync(process.execPath, parameters, { encoding: 'utf8', timeout: 20_000 }));
         results.push(result);
+        if (name === 'u8-mqtt' && qos === 1 && result.burstMessages === publicationLimit) capped.push(result.burstMilliseconds);
         console.error(JSON.stringify({ round, qos, name, noDelay, ...result }));
       }
+    const ours = runs.find((run) => run.name === 'durable-mqtt');
+    assert.ok(ours !== undefined);
     for (const { name, noDelay, results } of runs) {
+      if (noDelay && name !== ours.name) {
+        const keys = ['perSecond', 'cpuMicroseconds', 'p50', 'p99', 'bytes'] as const;
+        const changes = keys.map((key) => pairedChange(ours.results, results, key));
+        paired.push(`| ${String(qos)} | ${name} | ${changes.join(' | ')} |`);
+      }
       const cell = (pick: (result: Result) => number, digits: number, unit: string): string =>
         `${median(results.map(pick)).toLocaleString('en', { maximumFractionDigits: digits, minimumFractionDigits: digits })} ${unit}`;
       const range = (pick: (result: Result) => number): string => {
@@ -351,6 +408,9 @@ function compare(): void {
   }
   console.log(`Node ${process.version}. ${clients.map(({ name, directory }) => `${name} ${version(directory)}`).join(', ')}.\n`);
   console.log(lines.join('\n'));
+  console.log('\nMedian change from the other client to durable-mqtt with Nagle off. Parentheses count rounds durable-mqtt won.\n');
+  console.log(paired.join('\n'));
+  if (capped.length > 0) console.log(`\nu8-mqtt reached 60,000 QoS 1 messages after ${capped.map(Math.round).join(', ')} ms.`);
 }
 
 const [name, level, option] = process.argv.slice(2);
