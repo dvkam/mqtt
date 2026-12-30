@@ -84,6 +84,7 @@ There is no `connect()` export. Create a factory with `createTcpClient` from `du
 - [Packed bundle sizes](docs/bundle-size.md): sizes of small applications with a limit for each
 - [Packed broker checks](docs/packed-broker.md): checks against Mosquitto, EMQX and scripted peers
 - [Comparison with other MQTT clients](docs/client-comparison.md): speed and sampled memory of this client, MQTT.js, u8-mqtt and Opifex
+- [Time to the first echo on a phone](docs/phone-startup.md): first and repeat visits, CONNECT and the Chromium compile hint
 - [Fixed-wire codec comparison](docs/codec-comparison.md)
 - [PUBLISH encoding allocation and throughput](docs/publish-encoding-measurements.md)
 - [Mixed traffic preview probe](docs/mixed-traffic-probe.md)

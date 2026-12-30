@@ -84,3 +84,28 @@ Browser TLS trust, client certificates and proxy settings belong to the browser.
 The packed Vite SSR check covers import and factory construction with WebSocket, window, document and navigator absent. It exercises Vite's default externalized dependency and ssr.noExternal with durable-mqtt bundled. Import and construction start no connection. Create a factory per application session and call connect from the application's client startup hook. Server rendering, hydration, framework lifecycle and server-side connection policy need their own application handling. This check does not claim those behaviors.
 
 The [playground](../playground/README.md) runs the browser client in a page against a scripted broker or a local Mosquitto. [Page lifecycle](page-lifecycle.md) describes `watchPageLifecycle`, which checks a [reconnecting client](reconnect.md) when the page comes back from hiding, a freeze or the back-forward cache, and lists the browsers it was not checked in. [QoS 2](qos2.md) describes QoS 2 publishing and delivery; the playground exposes QoS 0 and 1. The client uses `WebSocket` and not [WebSocketStream](websocket-comparison.md#websocketstream). The bounded consumption experiment and its remaining lifecycle work are documented in docs/message-stream-comparison.md and #54.
+
+## Compiling the client at page load
+
+On one Android phone, a page using [Chromium's compile hint](https://v8.dev/blog/explicit-compile-hints) sent a message and received it back about 35 ms sooner on repeat visits, with [no clear change on the first visit](phone-startup.md#compiling-the-client-before-it-runs). Chromium 136 and later can use the hint, and browsers without support ignore the comment.
+
+Use it only for a file that holds the client and little else. The browser compiles every function in that file up front, which can waste time and memory.
+
+In Vite 8.4.6 we put the client in `src/mqtt.js` and exported an `openMqtt` function from it. The page loaded `src/app.js` as a module. That file used `import { openMqtt } from './mqtt.js'`. With the two entries below, Vite emitted a separate MQTT file and an import of it in the application file. The page needed no second script tag.
+
+```js
+export default {
+  build: {
+    target: 'es2022',
+    minify: 'oxc',
+    rolldownOptions: {
+      input: { app: 'index.html', mqtt: 'src/mqtt.js' },
+      output: {
+        postBanner: (chunk) => chunk.name === 'mqtt' ? '//# allFunctionsCalledOnLoad' : '',
+      },
+    },
+  },
+};
+```
+
+[Rolldown's `postBanner`](https://rolldown.rs/reference/Interface.OutputOptions#postbanner) adds the comment after minification. In our build the minifier removed an ordinary `banner`. Check the final output to make sure that the file contains the client and that its first line is exactly `//# allFunctionsCalledOnLoad`.

@@ -9,6 +9,7 @@ Keep workload, environment, tool versions, individual observations, summary and 
 | Performance gate | [Method and limits](performance-gate.md) | Throughput, p99 latency, allocation and delivery against a bare socket in CI |
 | Four MQTT clients | [Speed and memory over TCP](client-comparison.md) | This client, MQTT.js, u8-mqtt and Opifex at each QoS |
 | Starting and connecting | [Import, first message, repeated and idle connections](client-comparison.md#starting-and-connecting) | This client and MQTT.js over TCP |
+| Starting in a phone browser | [Time to the first echo](phone-startup.md) | Compilation on first and repeat visits, preparing CONNECT and a Chromium compile hint |
 | Memory under sustained pressure | [Slow link, slow reader and cut link](memory-limits.md#sustained-pressure) | Peak and remaining memory of the Node TCP client, with MQTT.js in the same scenarios |
 | Recovery after an outage | [Dropped and silent links](reconnect.md#prepare-for-an-outage) | Refused and repeated QoS 1 readings and the time to catch up, with MQTT.js in the same outages |
 | Portable codec                         | [Codec measurements](codec.md#initial-measurements)                                                       | Encoding and decoding a 256-byte payload; three-run medians                                          |
