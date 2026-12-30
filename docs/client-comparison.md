@@ -229,7 +229,7 @@ Every cell is a median over the 12 rounds.
 | Hermes bytes allocated per QoS 1 echo | 5,190 | 26,701 | 22,658 |
 | Process memory after the QoS 1 echo | 70.3 MiB | 88.0 MiB | 83.6 MiB |
 
-durable-mqtt had the better value in all 12 rounds of each row, with one exception. For one message at QoS 0 it was faster than MQTT.js on Nitro in eight of 12 rounds, although its overall median is higher. That is no clear difference. At QoS 2 durable-mqtt passes a message to the application when the PUBLISH arrives, while MQTT.js waits for the PUBREL. The row shows the delay that the application sees.
+durable-mqtt had the better value in all 12 rounds of each row, with one exception. For one message at QoS 0 it was faster than MQTT.js on Nitro in eight of 12 rounds, although its overall median is higher. That is no clear difference. At QoS 2 durable-mqtt passes a message to the application when the PUBLISH arrives, while MQTT.js waits for the PUBREL. The timer stops once the publish has completed and the application has received the echo. At QoS 2 it does not wait for the last PUBCOMP for the incoming message.
 
 The two rows about loading start inside a running application and do not include the start of the application itself. Process memory is one reading of the proportional set size at the end of a run.
 
@@ -237,7 +237,7 @@ We compare CPU time only for rounds in which both clients ran on the small cores
 
 ### How the React Native test works
 
-On 30 December 2026 we ran one release build with React Native 0.89.1 and Hermes on the OnePlus 2 with Android 11. Mosquitto 2.1.4 ran on the same phone with `max_inflight_messages 1000`. Each client set a Receive Maximum of 32 and kept its other defaults. [Commit df41ef1](https://github.com/dvkam/mqtt/tree/df41ef10085da6714ad04140c9c93d2164d0e9dd) is the build of durable-mqtt.
+On 30 December 2026 we ran one release build with React Native 0.89.1 and Hermes on the OnePlus 2 with Android 11. Mosquitto 2.1.4 ran on the same phone with `max_inflight_messages 1000`. All clients used MQTT 5 with a Receive Maximum of 32. We disabled automatic reconnection in MQTT.js. [Commit df41ef1](https://github.com/dvkam/mqtt/tree/df41ef10085da6714ad04140c9c93d2164d0e9dd) is the build of durable-mqtt.
 
 Each run was a new process with two seconds of warmup and 3.5 seconds of bursts of 32 messages. Messages had 64 bytes unless the table says otherwise. The echo tests with 64 bytes then sent one message at a time for at least 1.5 seconds. A random order with a recorded seed decided which test and client came next. We wrote down the measures and the wording rules before the first run. No run failed.
 
