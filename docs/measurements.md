@@ -684,6 +684,22 @@ On 30 December 2026 we measured the cost of the writer alone in a release build 
 
 The prototype kept the same grouping and used a plain function to observe success or failure on the writer's own promise. It omitted the close and optional hook handling that the guide did not exercise. These timings show why the wrapper forwards that promise. They do not measure a broker exchange.
 
+We then compared [commit df41ef1](https://github.com/dvkam/mqtt/tree/df41ef10085da6714ad04140c9c93d2164d0e9dd), which forwards the promise, with the earlier transport of the guide, which made one native call per write. Both used the same package and [the setup of the comparison with MQTT.js](client-comparison.md#how-the-react-native-test-works). An identical copy of the earlier transport served as the control. We fixed the rules before the first run. We checked each test over all rounds and again over pairs on the same kind of core. A median loss above 3% ruled out the wrapper unless the change fell inside the control range. The QoS 0 send and paced send also had to beat MQTT.js on Nitro overall and on each kind of core with paired runs.
+
+| Test | QoS | Median change within a round | On small cores | On big cores | Range of the control |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Echo | 0 | +30.4% (11 of 12) | +88.4% (2 of 2) | +30.2% (9 of 9) | -67.7% to +3.6% |
+| Echo | 1 | +25.4% (12 of 12) | +28.4% (8 of 8) | +17.8% (4 of 4) | -3.3% to +6.7% |
+| Echo | 2 | +7.8% (12 of 12) | +7.5% (5 of 5) | +8.1% (7 of 7) | -1.6% to +3.6% |
+| Echo of 8,192 bytes | 1 | +5.0% (9 of 12) | +5.1% (7 of 7) | -2.8% (1 of 4) | -4.9% to +249.8% |
+| Send | 0 | +82.5% (12 of 12) | +132.5% (4 of 4) | +81.6% (8 of 8) | -3.7% to +2.2% |
+| Send | 1 | +91.4% (12 of 12) | +96.6% (7 of 7) | +38.0% (5 of 5) | -6.0% to +5.2% |
+| Paced send | 0 | +89.1% (12 of 12) | +89.1% (12 of 12) | none | -13.8% to +6.9% |
+
+The parentheses count the rounds in which the wrapper was faster. The columns for one kind of core use only the rounds in which both runs had that kind. The widest control ranges come from rounds in which the two copies ran on different kinds. For echoes of 8,192 bytes the small and big cores disagree, so we claim no gain there.
+
+An earlier version sent the whole burst in one group. In a trace of QoS 1 bursts on the big cores the broker then had nothing to do until all 32 messages were encoded, and a burst took 12.1 ms in two runs against 8.4 ms without the wrapper in four. In the earlier prototype that sent every eight messages, the median was 6.1 ms over five runs.
+
 ### Forwarded and async promises
 
 `promise-function-async` asks for an `async` function wherever a function returns a promise, and `require-await` asks an `async` function to wait for something or to return a promise. [The benchmark](../test/bench/promise-forwarding.ts) measures what each form costs for a call that returns a promise it was given, which is what the QoS 0 publish path and a transport writer do. It has no client and no I/O. Three runs under Node 26.13.0 on Linux x64, 4,000,000 calls per timing and 100,000 calls per allocation reading:

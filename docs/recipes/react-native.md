@@ -190,4 +190,6 @@ We ran both examples without a change on 30 December 2026. The phone was a OnePl
 | 60 seconds in the background, without incoming messages | The broker closed the connection after 16 seconds. The client resumed the session when the application returned. |
 | 60 seconds in the idle mode of Android | The connection ended at once. The client resumed the session when the application returned, and every QoS 1 and QoS 2 message arrived. |
 
+With the transport shown here, the broker again received all 30 messages before DISCONNECT. We repeated the 180 connection closures and the 20 seconds of airplane mode without losing a QoS 1 or QoS 2 message to the phone during the outage. We also wrote 150,000 bytes immediately before each kind of close. In both cases the pending writes completed and the writer rejected the next write. [The React Native comparison](../client-comparison.md#in-react-native) covers throughput, latency and memory.
+
 We have not tested iOS, Expo, a debug build, a certificate from a public authority or an absence of more than a minute.
