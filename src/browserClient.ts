@@ -159,6 +159,8 @@ async function openBrowserSocket(
       }
       return joined;
     },
+    // On a phone, sending eight chunks at a time let the broker start work earlier in a burst of 32.
+    8,
   );
 
   return {

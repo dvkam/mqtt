@@ -21,7 +21,7 @@ Factory construction performs no I/O. Call `factory.connect()` to start the MQTT
 
 `maxWebSocketMessageBytes` separately limits each assembled binary WebSocket message. It defaults to twice the MQTT packet limit, or 2,097,152 bytes with the default packet limit. Explicit values accept integers from 1 through 2,147,483,647. ws enforces this through maxPayload, before the MQTT input helper receives the message. Compression remains disabled.
 
-The client itself [joins the packets of one turn](browser-client.md) into one WebSocket message of up to 16 KiB, as the browser client does.
+The Node client joins packets from the same turn in WebSocket messages of up to 16 KiB. Only the [browser client](browser-client.md) also limits how many chunks it joins.
 
 A broker can split an MQTT packet across many individually admitted WebSocket messages. This is why an explicit message limit can be smaller than the packet limit. The packet limit spans those messages and rejects an oversized declaration before waiting for a body. Conversely, several MQTT packets can share one message, so a valid packet does not bypass the message limit. Tests accept an eight-byte MQTT publication delivered as eight one-byte WebSocket messages. Separate tests reject a native message excess and a packet excess with distinct causes.
 

@@ -78,6 +78,34 @@ describe('joinWrites', () => {
     expect(messages).toEqual([[1], [2], [3, 4]]);
   });
 
+  test('a full group leaves before the turn ends and the next group has its own outcome', async () => {
+    const sent: number[][] = [];
+    const second = Promise.withResolvers<void>();
+    const writes = joinWrites<ReadonlyBytes>(
+      async (chunk) => {
+        sent.push([...chunk]);
+        if (sent.length === 2) return second.promise;
+        return Promise.resolve();
+      },
+      (chunks, size) => Buffer.concat(chunks, size),
+      2,
+    );
+    const first = writes.write(Uint8Array.of(1));
+    const group = writes.write(Uint8Array.of(2, 3));
+    expect(writes.write(Uint8Array.of(4))).toBe(group);
+    expect(sent).toEqual([[1], [2, 3, 4]]);
+    expect(writes.waitingBytes()).toBe(0);
+    const tail = writes.write(Uint8Array.of(5));
+    expect(tail).not.toBe(group);
+    expect(writes.waitingBytes()).toBe(1);
+    const error = new Error('second write failed');
+    second.reject(error);
+    await expect(group).rejects.toBe(error);
+    await Promise.all([first, tail]);
+    expect(sent).toEqual([[1], [2, 3, 4], [5]]);
+    expect(writes.waitingBytes()).toBe(0);
+  });
+
   test('a joined message stays within 16 KiB, and a longer packet goes alone and at once', async () => {
     const { messages, writes } = recorder();
     const sizes = [1, 16_000, 384, 1, 5, 6, 16_385];
@@ -92,8 +120,9 @@ describe('joinWrites', () => {
 
   test('keeps the call order when sending a packet writes another one', async () => {
     // One case per place that sends: the first packet, a full message, a long packet, a flush and the end of the turn.
-    for (const [sends, before] of [
+    for (const [sends, before, limit] of [
       [1, [1]],
+      [2, [1, 2, 3, 4], 2],
       [2, [1, 16_383, 2]],
       [2, [1, 16_384, 1]],
       [2, [1, 2, 'flush', 3]],
@@ -113,6 +142,7 @@ describe('joinWrites', () => {
           return Promise.resolve();
         },
         (chunks, size) => Buffer.concat(chunks, size),
+        limit,
       );
       for (const step of before) {
         if (step === 'flush') writes.flush();
@@ -188,15 +218,14 @@ const createBrowser: Create = (options) => {
   };
 };
 const payload = 'x'.repeat(80);
-// 300 of the 400 bytes are for publications, so three can wait. ws has handed the first one to the system by then, while
-// a browser still counts it. The clients do not send early to make room, because a packet that this send triggers would
-// overtake the one that needs the room.
-const clients: readonly (readonly [string, Create, number])[] = [
-  ['the Node client', createNode, 4],
-  ['the browser client', createBrowser, 3],
+// The publication budget of 900 bytes fits ten 86-byte packets. In Node, ws hands the first one to the system at once.
+// The browser still counts the first packet and the next eight, even after handing them to the socket.
+const clients: readonly (readonly [string, Create, number, readonly number[]])[] = [
+  ['the Node client', createNode, 11, [1, 10]],
+  ['the browser client', createBrowser, 10, [1, 8, 1]],
 ];
 
-describe.each(clients)('%s', (_name, create, admitted) => {
+describe.each(clients)('%s', (_name, create, admitted, groups) => {
   test('joins the publications of one turn and sends DISCONNECT after them', async () => {
     const peer = await broker();
     try {
@@ -217,10 +246,11 @@ describe.each(clients)('%s', (_name, create, admitted) => {
     try {
       const { client, abort } = create({ url: peer.url, clientId: 'aborted' });
       const session = await client.connect();
-      const publishes = ['a', 'b', 'c'].map(async (payload) => session.publish('t', payload));
+      const packets = Array.from({ length: 10 }, (_, index) => String(index));
+      const publishes = packets.map(async (value) => session.publish('t', value));
       abort();
       await Promise.allSettled(publishes);
-      await expect.poll(() => peer.messages.flat()).toEqual(['connect', 'a', 'b', 'c']);
+      await expect.poll(() => peer.messages.flat()).toEqual(['connect', ...packets]);
     } finally {
       peer.server.close();
     }
@@ -229,9 +259,9 @@ describe.each(clients)('%s', (_name, create, admitted) => {
   test('counts the packets that wait for the end of the turn against the write budget', async () => {
     const peer = await broker();
     try {
-      const session = await create({ url: peer.url, clientId: 'budget', maxBufferedBytes: 400 }).client.connect();
+      const session = await create({ url: peer.url, clientId: 'budget', maxBufferedBytes: 1200 }).client.connect();
       const outcomes = await Promise.all(
-        Array.from({ length: 8 }, async () =>
+        Array.from({ length: 12 }, async () =>
           session.publish('t', payload).then(
             () => 'sent',
             (reason: unknown) => (reason instanceof Error ? reason.message : reason),
@@ -241,7 +271,7 @@ describe.each(clients)('%s', (_name, create, admitted) => {
       expect(outcomes).toEqual(outcomes.map((_outcome, index) => (index < admitted ? 'sent' : 'WebSocket write budget exceeded')));
       await session.disconnect();
       await expect.poll(() => peer.messages.flat().at(-1)).toBe('disconnect');
-      expect(peer.messages.map((packets: readonly string[]) => packets.length)).toEqual([1, 1, admitted - 1, 1]);
+      expect(peer.messages.map((packets: readonly string[]) => packets.length)).toEqual([1, ...groups, 1]);
     } finally {
       peer.server.close();
     }
