@@ -50,7 +50,17 @@ MQTT_TEST_PORT=18882 MQTT_TEST_QOS=1 bash test/bench/packed-echo.sh /path/to/bas
 MQTT_TEST_WS_URL=ws://127.0.0.1:18881/mqtt node test/bench/packed-browser-echo.ts /path/to/baseline /path/to/candidate
 ```
 
-The script runs five pairs in alternating order. Each fresh process checks inbound QoS 1, then measures 10,000 sequential TCP echoes by default. The publishing workload uses QoS 0 unless `MQTT_TEST_QOS=1` selects QoS 1. QoS 1 timings include waiting for the broker's PUBACK and for a QoS 0 echo to the subscriber. Each sample checks the echoed topic and payload. The output reports echo throughput and nearest-rank p50, p90, p95, and p99 round-trip latency. Preserve the individual observations, artifact versions, broker digest, and machine load. Compare medians and ranges. The probe includes client and broker work, and its sequential requests do not exercise burst capacity or browser delivery.
+The TCP script runs five pairs in alternating order. Each fresh process checks inbound QoS 1, then measures 10,000 sequential echoes by default. It publishes and subscribes at QoS 0 unless `MQTT_TEST_QOS=1` selects QoS 1 for both directions. Each sample waits for the publish and checks the echoed topic, payload and QoS. At QoS 1 the client waits for the broker's PUBACK and sends its own PUBACK after the echo handler returns. Older QoS 1 results from this script used a QoS 0 subscription and are not comparable. Run both packages with the same script.
+
+The output reports echo throughput and nearest-rank p50, p90, p95, and p99 round-trip latency. Preserve the individual observations, artifact versions, broker digest, and machine load. Compare medians and ranges. The probe includes client and broker work, and its sequential requests do not exercise burst capacity or browser delivery.
+
+For a separate instruction count on Linux, use the same installed consumers and broker with [the optional counter](../test/bench/packed-instructions.py). It needs Python 3, `perf`, GNU `timeout` and `kernel.perf_event_paranoid` at 1 or lower. It runs outside CI.
+
+```sh
+MQTT_TEST_PORT=18882 MQTT_TEST_QOS=1 python3 test/bench/packed-instructions.py /path/to/baseline /path/to/candidate
+```
+
+The counter runs all six orders of the baseline, a copy of the baseline and the candidate. Each fresh Node process warms up with 10,000 operations. It then measures 200,000 in-memory publishes or 20,000 TCP echoes at QoS 0 or 1. `MQTT_TEST_QOS` defaults to 0 and `MQTT_TEST_ITERATIONS` overrides both measured counts. The script counts user instructions on the Node main thread during the loop, excluding the kernel, other threads and the broker. It prints each round, medians and ranges for instructions per operation and for percentage changes paired by round. Compare the candidate's change with the variation between the two identical builds.
 
 For wire counts, copy [the TCP byte bench](../test/bench/wire-bytes.ts) into each installed consumer and run it with the same broker. It prints sent and received MQTT bytes by packet and field, checks the delivery of every payload, and excludes TCP, IP and TLS overhead. Compare the baseline with neither setting and the candidate with a cap of 3, which covers all topics in the mixed workload.
 
@@ -67,7 +77,7 @@ MQTT_TEST_PORT=18884 node /path/to/baseline/wire-bytes.ts
 MQTT_TEST_PORT=18884 MQTT_OUTBOUND_TOPIC_ALIAS_MAXIMUM=3 MQTT_INBOUND_TOPIC_ALIAS_MAXIMUM=3 node /path/to/candidate/wire-bytes.ts
 ```
 
-The Chromium script opens a fresh browser per run. It serves the installed package's bundle on a cross-origin-isolated loopback page. It checks 25 fresh MQTT connects and disconnects, then checks 1,000 warmup echoes and 10,000 measured echoes per publish QoS. Set `MQTT_BROWSER_PROFILE_DIR` to run separate candidate CPU and allocation sampling instead of the paired timings. The connection timing starts before factory construction and ends after CONNACK. The disconnect timing ends when the client releases the session. With 25 samples, p99 equals the maximum in each process.
+The Chromium script opens a fresh browser per run. Its separate workload subscribes at QoS 0 for both publish levels. It serves the installed package's bundle on a cross-origin-isolated loopback page. It checks 25 fresh MQTT connects and disconnects, then checks 1,000 warmup echoes and 10,000 measured echoes per publish QoS. Set `MQTT_BROWSER_PROFILE_DIR` to run separate candidate CPU and allocation sampling instead of the paired timings. The connection timing starts before factory construction and ends after CONNACK. The disconnect timing ends when the client releases the session. With 25 samples, p99 equals the maximum in each process.
 
 For a separate profile, copy `test/packed/broker.mjs` into the installed consumer and run the same workload with one diagnostic at a time.
 
