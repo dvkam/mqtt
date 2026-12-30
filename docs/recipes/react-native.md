@@ -178,7 +178,7 @@ We do not recommend `react-native-tcp-socket` 6.4.5 on Android. Two threads stay
 
 ## What we checked
 
-We ran the transport and `checkOnReturn` as they stand on this page on 30 December 2026. The phone was a OnePlus 2 with Android 11, and the application a release build with React Native 0.89.1, Hermes and `react-native-nitro-websockets` 1.5.0. The broker was Mosquitto 2.0.22 on the same network. For the outages we set `keepAlive` to 10 seconds, and both sides published one message per second at each QoS.
+We ran both examples without a change on 30 December 2026. The phone was a OnePlus 2 with Android 11, and the application a release build with React Native 0.89.1, Hermes and `react-native-nitro-websockets` 1.5.0. The broker was Mosquitto 2.0.22 on the same network. The outages used the transport and `checkOnReturn` with a reconnecting client of our own, with a `keepAlive` of 10 seconds. Both sides published one message per second at each QoS.
 
 | Check | Result |
 | --- | --- |
