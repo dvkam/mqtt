@@ -4,54 +4,72 @@ This page compares the speed and memory use of four JavaScript clients over TCP:
 
 ## Results
 
-With Nagle's algorithm off, the messages per second of this client, MQTT.js and Opifex have ranges that overlap at every QoS, so none of the three is clearly the fastest. At QoS 1 the medians of MQTT.js and Opifex are higher than the median of this client, and at QoS 0 the median of Opifex is. u8-mqtt had the lowest median at QoS 0 and QoS 1.
+With Nagle's algorithm off, durable-mqtt sent more messages per second than MQTT.js in 15 of 16 rounds at QoS 0, 15 of 16 at QoS 1 and 13 of 16 at QoS 2. At QoS 1 the median advantage within a round was 5.8% against MQTT.js and 1.9% against Opifex. The throughput ranges of all three clients overlap at every QoS.
 
-This client had the lowest sampled bytes per message at every QoS, and its highest run stayed below the lowest run of each other client. It also had the lowest median latency for a single message at every QoS.
+Opifex had the highest median throughput at QoS 0 and QoS 2. At QoS 0 the median of its p50 latencies was lower too, 0.053 ms against 0.061 ms, even though durable-mqtt had the lower p50 in 9 of 16 rounds. In 47 of 48 rounds durable-mqtt used less CPU time per message than Opifex. It had the lowest median CPU time and p99 latency at every QoS. At each QoS even its highest sample of bytes per message was lower than the lowest sample for any other client.
 
-The next table counts the rounds in which this client did better than the other one. A count near 8 of 16 means that the two clients split the rounds about evenly. The counts do not show how large the differences were.
+### Changes within each round
 
-| QoS | Other client | More messages per second | Less CPU time | Lower p50 | Lower p99 |
-| --- | --- | ---: | ---: | ---: | ---: |
-| 0 | MQTT.js | 12 of 16 | 14 of 16 | 14 of 16 | 12 of 16 |
-| 0 | u8-mqtt | 15 of 16 | 16 of 16 | 16 of 16 | 15 of 16 |
-| 0 | Opifex | 7 of 16 | 10 of 16 | 14 of 16 | 12 of 16 |
-| 1 | MQTT.js | 10 of 16 | 6 of 16 | 9 of 16 | 12 of 16 |
-| 1 | u8-mqtt | 16 of 16 | 15 of 16 | 16 of 16 | 14 of 16 |
-| 1 | Opifex | 5 of 16 | 6 of 16 | 9 of 16 | 8 of 16 |
-| 2 | MQTT.js | 10 of 16 | 11 of 16 | 14 of 16 | 13 of 16 |
-| 2 | Opifex | 8 of 16 | 11 of 16 | 12 of 16 | 12 of 16 |
+Each percentage is the median change from the other client to durable-mqtt with Nagle off. For each round we divide the result of durable-mqtt by the other client's result and subtract one. Higher throughput is better. Lower CPU time, latency and allocation are better. The parentheses count rounds where durable-mqtt did better. For an even number of runs, both tables use the lower of the two middle values.
 
-The broker limits these speeds too. In a trial with bursts of 32 messages at QoS 1, which has no script here, the process with this client was idle for a third of the time and the process with MQTT.js for a tenth. With a small test server instead of the broker, [publishing took fewer instructions](measurements.md#awaited-qos-0-publishes) with this client than with MQTT.js, except when a loop awaits each QoS 0 publish on its own.
+| QoS | Other client | Messages per second | CPU time per message | p50 | p99 | Sampled bytes per message |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 0 | MQTT.js | +17.9% (15 of 16) | -26.0% (16 of 16) | -17.9% (12 of 16) | -19.5% (15 of 16) | -58.5% (16 of 16) |
+| 0 | u8-mqtt | +70.0% (16 of 16) | -57.5% (16 of 16) | -39.1% (16 of 16) | -38.3% (16 of 16) | -49.4% (16 of 16) |
+| 0 | Opifex | -3.3% (5 of 16) | -23.0% (16 of 16) | -3.1% (9 of 16) | -6.8% (13 of 16) | -59.7% (16 of 16) |
+| 1 | MQTT.js | +5.8% (15 of 16) | -9.1% (15 of 16) | -15.6% (14 of 16) | -6.3% (11 of 16) | -53.5% (16 of 16) |
+| 1 | u8-mqtt | +93.2% (16 of 16) | -56.5% (16 of 16) | -53.3% (16 of 16) | -50.2% (16 of 16) | -50.6% (16 of 16) |
+| 1 | Opifex | +1.9% (10 of 16) | -14.4% (15 of 16) | -16.8% (12 of 16) | -15.4% (11 of 16) | -56.8% (16 of 16) |
+| 2 | MQTT.js | +9.9% (13 of 16) | -13.7% (16 of 16) | -43.4% (16 of 16) | -52.6% (15 of 16) | -35.5% (16 of 16) |
+| 2 | Opifex | -0.8% (7 of 16) | -10.3% (16 of 16) | -29.1% (14 of 16) | -45.1% (16 of 16) | -43.6% (16 of 16) |
 
-The rows with Nagle's algorithm on show how the other three clients open their socket when the application changes nothing. The algorithm holds a small packet back until the broker's delayed TCP acknowledgment arrives, which takes about 41 ms on Linux. With this workload they then exchange only about 690 messages per second at QoS 1 and 630 at QoS 2, because each burst waits for the one before it. MQTT.js and u8-mqtt let the application turn the algorithm off. Opifex has no option for it, so the script replaces its `connectMQTT` method to reach the socket. This client always turns it off.
+### Results for each client
+
+The parentheses give the lowest and highest run. Rows with Nagle on have three runs and the rest have sixteen.
 
 | QoS | Client | Messages per second | CPU time per message | p50 | p99 | Sampled bytes per message |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| 0 | durable-mqtt | 32,151 (9,819 to 50,831) | 26.8 µs | 0.045 ms | 0.093 ms | 4,441 (4,342 to 4,671) |
-| 0 | MQTT.js | 26,807 (24,552 to 39,404) | 34.3 µs | 0.077 ms | 0.122 ms | 10,637 (10,432 to 10,947) |
-| 0 | MQTT.js, Nagle on | 32,780 (30,789 to 38,800) | 33.2 µs | 0.056 ms | 0.089 ms | 10,667 (10,592 to 10,760) |
-| 0 | u8-mqtt | 17,386 (13,363 to 27,403) | 73.9 µs | 0.107 ms | 0.181 ms | 8,861 (8,480 to 9,292) |
-| 0 | u8-mqtt, Nagle on | 23,076 (22,891 to 30,548) | 49.1 µs | 0.107 ms | 0.175 ms | 8,774 (8,657 to 8,798) |
-| 0 | Opifex | 32,808 (21,100 to 48,775) | 32.3 µs | 0.070 ms | 0.124 ms | 10,991 (10,719 to 11,358) |
-| 0 | Opifex, Nagle on | 44,736 (33,668 to 49,607) | 25.2 µs | 0.052 ms | 0.093 ms | 11,977 (11,886 to 12,001) |
-| 1 | durable-mqtt | 17,638 (15,207 to 28,209) | 60.9 µs | 0.098 ms | 0.166 ms | 7,928 (7,819 to 8,231) |
-| 1 | MQTT.js | 20,549 (15,414 to 26,681) | 56.2 µs | 0.128 ms | 0.214 ms | 17,008 (16,609 to 17,596) |
-| 1 | MQTT.js, Nagle on | 693 (686 to 727) | 280.4 µs | 41.339 ms | 41.985 ms | 25,036 (24,717 to 28,426) |
-| 1 | u8-mqtt | 9,899 (8,692 to 15,415) | 129.0 µs | 0.172 ms | 0.306 ms | 14,370 (13,809 to 15,621) |
-| 1 | u8-mqtt, Nagle on | 679 (664 to 704) | 362.6 µs | 41.929 ms | 42.276 ms | 19,289 (18,300 to 20,623) |
-| 1 | Opifex | 20,293 (16,698 to 27,670) | 58.5 µs | 0.104 ms | 0.179 ms | 18,476 (17,901 to 19,189) |
-| 1 | Opifex, Nagle on | 705 (684 to 708) | 281.3 µs | 41.110 ms | 42.074 ms | 22,218 (22,046 to 22,930) |
-| 2 | durable-mqtt | 10,703 (8,418 to 15,330) | 102.2 µs | 0.163 ms | 0.287 ms | 18,930 (18,115 to 19,569) |
-| 2 | MQTT.js | 9,211 (8,039 to 14,154) | 110.4 µs | 0.201 ms | 0.394 ms | 30,400 (29,804 to 30,854) |
-| 2 | MQTT.js, Nagle on | 625 (608 to 642) | 650.5 µs | 42.947 ms | 43.123 ms | 45,323 (45,055 to 49,143) |
-| 2 | Opifex | 10,087 (7,198 to 14,374) | 111.3 µs | 0.212 ms | 0.349 ms | 33,843 (33,213 to 34,280) |
-| 2 | Opifex, Nagle on | 640 (629 to 649) | 530.8 µs | 42.331 ms | 42.735 ms | 39,416 (35,897 to 40,999) |
+| 0 | durable-mqtt | 37,965 (32,097 to 44,256) | 20.7 µs | 0.061 ms | 0.100 ms | 4,398 (4,321 to 4,532) |
+| 0 | MQTT.js | 32,082 (29,080 to 35,174) | 27.5 µs | 0.071 ms | 0.119 ms | 10,676 (10,475 to 10,845) |
+| 0 | MQTT.js, Nagle on | 32,515 (30,552 to 34,859) | 28.2 µs | 0.076 ms | 0.123 ms | 10,623 (10,568 to 10,659) |
+| 0 | u8-mqtt | 22,636 (21,435 to 25,748) | 47.3 µs | 0.097 ms | 0.155 ms | 8,697 (8,495 to 8,880) |
+| 0 | u8-mqtt, Nagle on | 27,742 (25,422 to 29,562) | 39.7 µs | 0.096 ms | 0.166 ms | 8,713 (8,702 to 8,865) |
+| 0 | Opifex | 39,961 (33,458 to 42,024) | 26.0 µs | 0.053 ms | 0.111 ms | 10,885 (10,761 to 11,156) |
+| 0 | Opifex, Nagle on | 42,438 (38,063 to 43,092) | 24.0 µs | 0.070 ms | 0.123 ms | 11,950 (11,855 to 12,008) |
+| 1 | durable-mqtt | 24,086 (22,115 to 25,661) | 40.3 µs | 0.087 ms | 0.154 ms | 7,923 (7,763 to 8,075) |
+| 1 | MQTT.js | 22,343 (19,803 to 24,396) | 45.0 µs | 0.100 ms | 0.186 ms | 16,978 (16,617 to 17,333) |
+| 1 | MQTT.js, Nagle on | 707 (696 to 711) | 227.2 µs | 41.146 ms | 41.962 ms | 22,108 (21,799 to 22,682) |
+| 1 | u8-mqtt | 12,017 (10,306 to 13,754) | 92.7 µs | 0.174 ms | 0.305 ms | 15,706 (13,817 to 17,210) |
+| 1 | u8-mqtt, Nagle on | 676 (661 to 678) | 427.0 µs | 41.997 ms | 42.599 ms | 19,844 (19,358 to 20,915) |
+| 1 | Opifex | 22,544 (20,811 to 25,542) | 48.3 µs | 0.109 ms | 0.183 ms | 18,380 (18,059 to 18,568) |
+| 1 | Opifex, Nagle on | 701 (697 to 702) | 226.1 µs | 41.186 ms | 42.068 ms | 22,107 (20,556 to 22,620) |
+| 2 | durable-mqtt | 12,026 (10,996 to 13,479) | 80.7 µs | 0.131 ms | 0.256 ms | 18,778 (18,543 to 19,306) |
+| 2 | MQTT.js | 10,905 (9,106 to 12,264) | 92.1 µs | 0.223 ms | 0.409 ms | 29,123 (28,367 to 29,898) |
+| 2 | MQTT.js, Nagle on | 635 (628 to 638) | 454.7 µs | 42.250 ms | 43.074 ms | 37,038 (36,345 to 37,276) |
+| 2 | Opifex | 12,076 (11,253 to 13,106) | 89.4 µs | 0.192 ms | 0.342 ms | 33,272 (32,590 to 34,215) |
+| 2 | Opifex, Nagle on | 638 (633 to 639) | 437.2 µs | 42.546 ms | 43.751 ms | 37,957 (37,005 to 39,680) |
 
-Each client publishes messages of 64 bytes to a topic that it subscribes to. The messages per second and the CPU time come from bursts of 32 messages. The next burst starts when every publish of the last one finished and every message came back. The latencies come from one message at a time. Every cell is a median, the lower of the two middle runs when there are sixteen, and the parentheses hold the lowest and the highest run. The rows with Nagle's algorithm on have three runs and the others sixteen.
+The rows with Nagle's algorithm on show how the other three clients open their socket when the application changes nothing. The algorithm holds a small packet back until the broker's delayed TCP acknowledgment arrives, which takes about 41 ms on Linux. With this workload they then exchange only about 700 messages per second at QoS 1 and 640 at QoS 2, because each burst waits for the one before it. MQTT.js and u8-mqtt let the application turn the algorithm off. Opifex has no option for it, so the script replaces its `connectMQTT` method to reach the socket. This client always turns it off.
 
-The V8 heap sampler gives the last column during further bursts. It covers the whole process: the client, the socket, both directions and the small adapter that gives every client the same interface. It can miss the storage behind byte arrays, so the column does not show the total memory of a client. [Memory limits](memory-limits.md) measures heap and buffers together.
+## Why the timing changed
 
-The runs used Node 26.13.0 and Mosquitto 2.0.22 with `set_tcp_nodelay true`, `max_inflight_messages 0` and `max_queued_messages 0`, on a laptop with an i7-7500U, which has two cores. Other programs ran on it, so the speeds spread widely. The script shuffles the order in each round with a fixed seed, because a fixed order can give one client the slow state of the machine every time. [A file](baseline/client-comparison.jsonl) records the 200 runs behind the table.
+The [earlier run](https://github.com/dvkam/mqtt/blob/a2786ed0721dc519944884f4316adfc29657c4b0/docs/baseline/client-comparison.jsonl) put MQTT.js and Opifex ahead at QoS 1, with 20,549 and 20,293 messages per second against 17,638 for durable-mqtt. The median CPU time per message was also higher for durable-mqtt at 60.9 µs against 56.2 µs and 58.5 µs. Even then durable-mqtt beat MQTT.js on throughput in 10 of 16 rounds. A median for each client can give a different order from a median of comparisons within rounds.
+
+That run timed bursts for half a second. In a separate check on the same laptop, we recorded ten consecutive half-seconds after the original warm-up on each of five connections per client. On the old build, median CPU time on Node's background threads fell from 14.1 µs per message in the first half-second to 4.1 µs in the fourth. It also fell for MQTT.js and Opifex.
+
+Even in the fourth half-second the old build varied from 15,778 to 31,962 messages per second. Combining the last seven half-seconds narrowed that range to 21,083 to 26,181. With that window the [old build](https://github.com/dvkam/mqtt/tree/a2786ed0721dc519944884f4316adfc29657c4b0) and the [build tested here](https://github.com/dvkam/mqtt/tree/131178751d0abea5ce4efd11b927e8fa70dcc8df) reached medians of 24,042 and 24,334.
+
+In a separate series of half-second runs the main thread's average clock speed ranged from 2.1 to 3.5 GHz. The earlier run did not record clock speeds or CPU time by thread, so we cannot tell how much each affected its result.
+
+The broker limits these speeds too. In a separate QoS 1 check with 32 messages per burst, Mosquitto needed six reads and two writes for each echo with every client. With durable-mqtt, MQTT.js and Opifex the broker used about 39 µs of CPU time per message while the whole exchange took about 40 to 45 µs per message. The broker and the client can run at the same time.
+
+## How the test works
+
+Each client sends 64-byte messages to a topic it subscribes to. The script warms up with 700 ms of bursts, 100 ms of single messages and another 1.5 seconds of bursts. For throughput and process CPU time it then runs for 3.5 seconds in bursts of 32. The next burst starts when every publish in the last one finished and every message came back. Latencies come from one second of sending one message at a time. Because u8-mqtt 0.6.7 sends packet identifier zero when its counter wraps, its QoS 1 measurements each start on a fresh connection and stop at 60,000 publications if they reach that limit first. The largest of these samples contained 48,160 messages.
+
+The V8 heap sampler runs for a further half-second of bursts. It covers the whole process, including the socket, both directions and the small adapter that gives every client the same interface. It can miss the storage behind byte arrays. [Memory limits](memory-limits.md) measures heap and buffers together.
+
+The runs used Node 26.13.0 and Mosquitto 2.0.22 with `set_tcp_nodelay true`, `max_inflight_messages 0` and `max_queued_messages 0` on a two-core i7-7500U laptop. Other programs ran on it too. The script shuffles the order in each round with a fixed seed because a fixed order can give one client the slower state of the machine every time. [The raw results](baseline/client-comparison.jsonl) include the number of messages and measured burst time for each of the 200 runs.
 
 ## Starting and connecting
 
@@ -84,7 +102,7 @@ An application waits on the event loop while a client handles messages. In a tri
 
 ## Run it
 
-Start a broker and install the packed client with the others in a new directory. The script takes about five minutes with eight runs for each client. The table has sixteen, with `MQTT_TEST_ROUNDS=16`.
+Start a broker and install the packed client with the others in a new directory. The script takes about 14 minutes with the default eight rounds on this laptop. The command below uses sixteen rounds to match the tables and takes about 26 minutes.
 
 ```sh
 pnpm build
@@ -95,10 +113,10 @@ npm install --prefix "$work" --ignore-scripts --no-audit --no-fund "$work"/*.tgz
 mkdir "$work/bench" "$work/experiments"
 cp test/bench/client-comparison.ts "$work/bench/"
 cp test/experiments/latencies.ts "$work/experiments/"
-MQTT_PORT=1883 node "$work/bench/client-comparison.ts"
+MQTT_PORT=1883 MQTT_TEST_ROUNDS=16 node "$work/bench/client-comparison.ts"
 ```
 
-Each run has its own process, and the script shuffles the order in each round with a fixed seed. The script prints each run as JSON on stderr. [The script](../test/bench/client-comparison.ts)
+[The script](../test/bench/client-comparison.ts) runs each client in a fresh process. It prints the tables on stdout and one JSON record per run on stderr.
 
 The table about starting and connecting comes from a second script, which takes less than a minute. Copy it to the same `bench` directory.
 
