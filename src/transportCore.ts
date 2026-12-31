@@ -75,9 +75,9 @@ export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array>
    */
   maxPacketBytes?: number;
   will?: WillOptions;
-  /** Maximum automatic outbound Topic Aliases per connection, from 0 to 65,535. Defaults to 32. Pass 0 to disable. */
+  /** Maximum automatic outbound Topic Aliases per connection, from 0 to 65,535. Defaults to 0 (disabled). */
   outboundTopicAliasMaximum?: number;
-  /** Maximum inbound Topic Alias per connection, from 0 to 65,535. Defaults to 32. Pass 0 to disable. */
+  /** Maximum inbound Topic Alias per connection, from 0 to 65,535. Defaults to 0 (disabled). */
   inboundTopicAliasMaximum?: number;
 }
 
@@ -526,34 +526,47 @@ async function connectOverBytes<Bytes extends Uint8Array>(
             packets.send = (packet, wait, topicBytes) => {
               if (packet.cmd !== 'publish') return send(packet, wait, topicBytes);
               try {
-                const bound = aliases.lookup(packet.topic);
-                let bytes: Uint8Array<ArrayBuffer>;
-                if (bound !== undefined) {
-                  bytes = encodePublishWithBoundAlias(packet, bound, allocate);
-                } else {
-                  if (!nativeDrain.busy) {
-                    const aliasId = aliases.nextBindingId(packet.topic, topicBytes);
-                    if (aliasId !== 0) {
-                      const binding = encodePublishBinding(packet, aliasId, connection.maximumPacketSize, allocate, topicBytes);
-                      if (binding !== undefined && fits(binding.length, 'publication')) {
-                        const evicted = aliases.commitBinding(packet.topic, aliasId);
-                        try {
-                          return Promise.resolve(opened.write(binding));
-                        } catch (cause) {
-                          aliases.rollbackBinding(packet.topic, aliasId, evicted);
-                          throw cause;
-                        }
-                      }
+                const { topic } = packet;
+                const bound = aliases.lookup(topic);
+                if (bound === undefined) {
+                  // Deferred writes were encoded with the table as it was, so no binding starts while they wait.
+                  const id = nativeDrain.busy ? 0 : aliases.nextBindingId(topic, topicBytes);
+                  const binding =
+                    id === 0 ? undefined : encodePublishBinding(packet, id, connection.maximumPacketSize, allocate, topicBytes);
+                  // `fits` can run adapter code that publishes. The table takes the binding only after it, and not when that
+                  // code left a deferred write, which would then follow the binding.
+                  if (binding !== undefined && fits(binding.length, 'publication') && !nativeDrain.busy) {
+                    const evicted = aliases.commitBinding(topic, id);
+                    let written: Promise<void>;
+                    try {
+                      written = Promise.resolve(opened.write(binding));
+                    } catch (cause) {
+                      aliases.rollbackBinding(topic, id, evicted);
+                      throw cause;
                     }
+                    // Later frames can already use the alias. Without the binding the broker would answer them with a
+                    // Protocol Error (MQTT 5 section 3.3.2.3.4), so the connection ends.
+                    return written.catch(async (cause: unknown) => {
+                      inbound.fail(transportFailure(cause, name + ' write failed'));
+                      return rejected(cause);
+                    });
                   }
-                  bytes = encodeFrame(packet, false, allocate, topicBytes);
                 }
-                if (!fits(bytes.length, 'publication') || nativeDrain.busy) {
-                  if (wait === true) {
-                    const delayed = bytes;
-                    return nativeDrain.defer(delayed.length, packet, async () => opened.write(delayed));
-                  }
-                  throw recordNativeBudgetFailure(packet, writeBudgetExceeded(name, 'publication'));
+                let bytes =
+                  bound === undefined
+                    ? encodeFrame(packet, false, allocate, topicBytes)
+                    : encodePublishWithBoundAlias(packet, bound, allocate);
+                let fitting = fits(bytes.length, 'publication');
+                // `fits` can run adapter code that publishes and moves the alias to another topic. The broker uses the
+                // latest binding of an alias (MQTT 5 section 3.3.2.3.4), so the frame then names its topic.
+                if (bound !== undefined && aliases.boundTo(topic) !== bound) {
+                  bytes = encodeFrame(packet, false, allocate, topicBytes);
+                  fitting = fits(bytes.length, 'publication');
+                }
+                if (!fitting || nativeDrain.busy) {
+                  if (wait !== true) throw recordNativeBudgetFailure(packet, writeBudgetExceeded(name, 'publication'));
+                  const delayed = bytes;
+                  return nativeDrain.defer(delayed.length, packet, async () => opened.write(delayed));
                 }
                 return Promise.resolve(opened.write(bytes));
               } catch (reason) {

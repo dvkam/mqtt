@@ -2,7 +2,7 @@ import { MqttError } from './mqttError.js';
 import { utf8Length } from './util/utf8.js';
 
 export function resolveOutboundTopicAliasMaximum(value: unknown): number {
-  if (value === undefined) return 32;
+  if (value === undefined) return 0;
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 65_535)
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT outboundTopicAliasMaximum must be an integer from 0 to 65535');
   return value;
@@ -35,6 +35,11 @@ export class OutboundTopicAliases {
       this.mruTopic = topic;
     }
     return id;
+  }
+
+  /** The alias of `topic`, without counting a use. */
+  boundTo(topic: string): number | undefined {
+    return this.bindings.get(topic);
   }
 
   nextBindingId(topic: string, topicBytes?: number): number {

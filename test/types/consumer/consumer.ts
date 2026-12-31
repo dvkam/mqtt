@@ -1,12 +1,5 @@
 import type { ClientFactory, ClientSession, ReconnectingClient } from '../../../dist/index.js';
-import type { ClientPacket } from '../../../dist/codec.js';
 import { publishTopic } from '../../../.type-fixtures/packet.js';
-
-export const connectWithAliases: ClientPacket = {
-  cmd: 'connect',
-  clientId: 'consumer',
-  topicAliasMaximum: 32,
-};
 
 export const topic: string | undefined = publishTopic({
   cmd: 'publish',

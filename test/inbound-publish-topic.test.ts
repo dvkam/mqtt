@@ -97,40 +97,12 @@ test.each([
   }
 });
 
-test('advertises Topic Alias Maximum 32 by default and omits it when set to 0', async () => {
-  const defaultPeer = await openPeer(
-    'tcp',
-    [...aliased('default/topic', 32), ...aliased('', 32, 0x62), 0xd0, 0],
-    vi.fn<(packet: unknown) => void>(),
-  );
-  try {
-    const client = await defaultPeer.open();
-    await client.ping();
-    expect(defaultPeer.connects[0]?.properties?.topicAliasMaximum).toBe(32);
-    await client.disconnect();
-  } finally {
-    await defaultPeer.close();
-  }
-  const disabledPeer = await openPeer('tcp', [0xd0, 0], vi.fn<(packet: unknown) => void>(), { inboundTopicAliasMaximum: 0 });
-  try {
-    const client = await disabledPeer.open();
-    expect(disabledPeer.connects[0]?.properties?.topicAliasMaximum).toBeUndefined();
-    await client.disconnect();
-  } finally {
-    await disabledPeer.close();
-  }
-});
-
-test.each(adapters)('%s rejects alias 33 above the default cap 32 before delivery', async (adapter) => {
-  const onMessage = vi.fn<(packet: unknown) => void>();
-  const peer = await openPeer(adapter, [...aliased('over', 33), ...aliased('after', 1), 0xd0, 0], onMessage);
+test.each([undefined, 0])('omits Topic Alias Maximum when the client cap is %s', async (inboundTopicAliasMaximum) => {
+  const peer = await openPeer('tcp', [0xd0, 0], vi.fn<(packet: unknown) => void>(), { inboundTopicAliasMaximum });
   try {
     const client = await peer.open();
-    const failure = await client.ping().catch((reason: unknown) => reason);
-    expect(failure).toMatchObject({ reasonCode: 0x94 });
-    expect(onMessage).not.toHaveBeenCalled();
-    await expect(client.ping()).rejects.toBe(failure);
-    await expect.poll(() => peer.disconnectReasons).toEqual([0x94]);
+    expect(peer.connects[0]?.properties?.topicAliasMaximum).toBeUndefined();
+    await client.disconnect();
   } finally {
     await peer.close();
   }
@@ -255,12 +227,10 @@ test.each(
     ].map((vector: Readonly<{ alias: string; bytes: readonly number[] }>) => ({ adapter, ...vector })),
   ),
 )(
-  '$adapter rejects unnegotiated alias $alias before delivery when inbound aliases are disabled',
+  '$adapter rejects unnegotiated alias $alias before delivery',
   async ({ adapter, bytes }: Readonly<{ adapter: Adapter; bytes: readonly number[] }>) => {
     const onMessage = vi.fn<(packet: unknown) => void>();
-    const peer = await openPeer(adapter, [...bytes, 0x30, 4, 0, 1, 0x62, 0, 0xd0, 0], onMessage, {
-      inboundTopicAliasMaximum: 0,
-    });
+    const peer = await openPeer(adapter, [...bytes, 0x30, 4, 0, 1, 0x62, 0, 0xd0, 0], onMessage);
     try {
       const client = await peer.open();
       const failure = await client.ping().catch((reason: unknown) => reason);

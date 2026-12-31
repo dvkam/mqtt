@@ -878,7 +878,7 @@ interface Supervised {
 function supervise(
   transport: Readonly<ByteTransport>,
   reconnect: Readonly<ReconnectOptions> = {},
-  factory: Readonly<SessionOptions & Pick<ByteClientOptions, 'onMessage' | 'inboundTopicAliasMaximum'>> = {
+  factory: Readonly<SessionOptions & Pick<ByteClientOptions, 'onMessage'>> = {
     sessionExpiryInterval: 600,
   },
 ): Supervised {
@@ -1063,31 +1063,21 @@ test('a redelivered inbound QoS 1 message after a resume reaches the handler and
   await reconnecting.disconnect();
 });
 
-test.each([
-  { inboundTopicAliasMaximum: undefined, advertised: 32, reasonCode: 0x82 },
-  { inboundTopicAliasMaximum: 0, advertised: undefined, reasonCode: 0x94 },
-] as const)(
-  'an unbound or disallowed Topic Alias after a resume is a protocol error (cap: $inboundTopicAliasMaximum)',
-  async ({ inboundTopicAliasMaximum, advertised, reasonCode }) => {
-    const peer = broker({ connack: (index) => ({ sessionPresent: index !== 1, topicAliasMaximum: 10 }) });
-    const { client: reconnecting, events } = supervise(
-      peer.transport,
-      {},
-      { sessionExpiryInterval: 600, inboundTopicAliasMaximum },
-    );
-    await reconnecting.session();
-    expect(peer.connect(0).topicAliasMaximum).toBe(advertised);
-    peer.connections[0]?.end();
-    await vi.advanceTimersByTimeAsync(500);
-    const resumed = await reconnecting.session();
-    expect(resumed.connection.sessionPresent).toBe(true);
-    // A QoS 0 PUBLISH with an empty topic, Topic Alias 1 and the payload "x".
-    peer.connections[1]?.deliverBytes([0x30, 7, 0, 0, 3, 0x23, 0, 1, 0x78]);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(peer.connections[1]?.packets.at(-1)).toEqual({ cmd: 'disconnect', reasonCode });
-    expect(events.at(-1)).toMatchObject({ kind: 'stopped', reason: 'fatal', error: { code: 'ERR_MQTT_PROTOCOL', reasonCode } });
-  },
-);
+test('a Topic Alias after a resume is still a protocol error, because the client allows no aliases', async () => {
+  const peer = broker({ connack: (index) => ({ sessionPresent: index !== 1, topicAliasMaximum: 10 }) });
+  const { client: reconnecting, events } = supervise(peer.transport);
+  await reconnecting.session();
+  expect(peer.connect(0)).not.toHaveProperty('topicAliasMaximum');
+  peer.connections[0]?.end();
+  await vi.advanceTimersByTimeAsync(500);
+  const resumed = await reconnecting.session();
+  expect(resumed.connection.sessionPresent).toBe(true);
+  // A QoS 0 PUBLISH with an empty topic, Topic Alias 1 and the payload "x".
+  peer.connections[1]?.deliverBytes([0x30, 7, 0, 0, 3, 0x23, 0, 1, 0x78]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(peer.connections[1]?.packets.at(-1)).toEqual({ cmd: 'disconnect', reasonCode: 0x94 });
+  expect(events.at(-1)).toMatchObject({ kind: 'stopped', reason: 'fatal', error: { code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x94 } });
+});
 
 test('resume needs a Session Expiry Interval above 0', () => {
   const peer = broker();

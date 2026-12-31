@@ -3,7 +3,7 @@ import { MqttError } from './mqttError.js';
 import { ProtocolInputError } from './protocolInputError.js';
 
 export function resolveInboundTopicAliasMaximum(value: unknown): number {
-  if (value === undefined) return 32;
+  if (value === undefined) return 0;
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 65_535)
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT inboundTopicAliasMaximum must be an integer from 0 to 65535');
   return value;

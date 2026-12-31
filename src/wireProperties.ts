@@ -90,7 +90,7 @@ const assignedKinds: Readonly<Record<number, number>> = {
   0x1c: kConnack | kDisconnect,
   0x1f: kConnack | kDisconnect | kAuth | acknowledgments,
   0x21: kConnect | kConnack,
-  0x22: kConnect | kConnack,
+  0x22: kConnack,
   0x23: kPublish,
   0x24: kConnack,
   0x25: kConnack,

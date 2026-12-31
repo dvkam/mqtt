@@ -7,10 +7,8 @@ import { createTcpClient } from 'durable-mqtt';
 const host = '127.0.0.1';
 const port = Number(process.env['MQTT_TEST_PORT'] ?? 18882);
 const messages = Number(process.env['MQTT_TEST_ITERATIONS'] ?? 1000);
-const rawCap = process.env['MQTT_OUTBOUND_TOPIC_ALIAS_MAXIMUM'];
-const rawInboundCap = process.env['MQTT_INBOUND_TOPIC_ALIAS_MAXIMUM'];
-const cap = rawCap === undefined ? undefined : Number(rawCap);
-const inboundCap = rawInboundCap === undefined ? undefined : Number(rawInboundCap);
+const cap = Number(process.env['MQTT_OUTBOUND_TOPIC_ALIAS_MAXIMUM'] ?? 0);
+const inboundCap = Number(process.env['MQTT_INBOUND_TOPIC_ALIAS_MAXIMUM'] ?? 0);
 assert.ok(Number.isSafeInteger(messages) && messages >= 3);
 const names = [
   '',
@@ -222,8 +220,8 @@ async function run(label: string, shape: readonly Shape[]) {
     host,
     port: address.port,
     clientId: 'wire-example-01',
-    ...(cap === undefined ? {} : { outboundTopicAliasMaximum: cap }),
-    ...(inboundCap === undefined ? {} : { inboundTopicAliasMaximum: inboundCap }),
+    outboundTopicAliasMaximum: cap,
+    inboundTopicAliasMaximum: inboundCap,
     onMessage,
     ...(maxQos > 0 ? { onMessage: onMessage } : {}),
     ...(maxQos > 1 ? { onMessage: onMessage } : {}),
@@ -274,31 +272,21 @@ async function run(label: string, shape: readonly Shape[]) {
     assert.equal(report.packets.PUBACK?.count ?? 0, totals[1]);
     for (const name of ['PUBREC', 'PUBREL', 'PUBCOMP'] as const) assert.equal(report.packets[name]?.count ?? 0, totals[2]);
   }
-  const effectiveCap = cap ?? 32;
-  if (cap !== undefined) {
-    const expectedBindings = Math.min(effectiveCap, brokerAliasMaximum, shape.length);
-    assert.equal(sent.aliases.bindings, expectedBindings);
-    if (expectedBindings > 0 && messages > shape.length) assert.ok(sent.aliases.compact > 0);
-  }
+  const slots = Math.min(cap, brokerAliasMaximum);
+  const expectedBindings = Math.min(slots, shape.length);
+  // With fewer slots than topics, the least recently used binding moves to a topic that the client saw twice.
+  if (slots >= shape.length) assert.equal(sent.aliases.bindings, expectedBindings);
+  else assert.ok(sent.aliases.bindings >= expectedBindings);
+  if (expectedBindings > 0 && messages > shape.length) assert.ok(sent.aliases.compact > 0);
   if (inboundCap === 0) {
     assert.equal(received.aliases.bindings, 0);
     assert.equal(received.aliases.compact, 0);
-  } else if (rawInboundCap !== undefined && messages > shape.length) {
+  } else if (messages > shape.length) {
     assert.ok(received.aliases.bindings > 0 && received.aliases.compact > 0, 'broker did not produce inbound aliases');
   }
   assert.equal(sent.packets.PINGREQ?.count, 2);
   assert.equal(received.packets.PINGRESP?.count, 2);
-  return {
-    label,
-    shape,
-    messages,
-    cap: cap ?? 'default',
-    inboundCap: inboundCap ?? 'default',
-    brokerAliasMaximum,
-    sent,
-    received,
-    total: sent.bytes + received.bytes,
-  };
+  return { label, shape, messages, cap, inboundCap, brokerAliasMaximum, sent, received, total: sent.bytes + received.bytes };
 }
 
 const watchdog = setTimeout(() => {

@@ -27,6 +27,8 @@ function broker(
   }[] = [];
   let pendingWrite: (() => Promise<void>) | undefined;
   let syncThrow: (() => Error) | undefined;
+  let asyncReject: (() => Error) | undefined;
+  let onBufferedBytes: (() => void) | undefined;
   let buffered = 0;
   const transport: ByteTransport = {
     name: 'alias peer',
@@ -82,6 +84,9 @@ function broker(
       return Promise.resolve({
         frameOverhead,
         get bufferedBytes() {
+          const callback = onBufferedBytes;
+          onBufferedBytes = undefined;
+          callback?.();
           return buffered;
         },
         // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost developer experience. The rollback test exercises synchronous throws from a custom ByteWriter.write, which an async method would convert into a rejected promise instead of throwing synchronously.
@@ -91,6 +96,11 @@ function broker(
             const makeError = syncThrow;
             syncThrow = undefined;
             throw makeError();
+          }
+          if (isPublish && asyncReject !== undefined) {
+            const makeError = asyncReject;
+            asyncReject = undefined;
+            return Promise.reject(makeError());
           }
           if (isPublish) captured.frames.push(bytes);
           decoder.parse(Buffer.from(bytes));
@@ -118,6 +128,14 @@ function broker(
     failNextPublishSync(makeError: () => Error) {
       syncThrow = makeError;
     },
+    /** The next PUBLISH write rejects later, and the writer keeps taking the writes that follow. */
+    rejectNextPublish(makeError: () => Error) {
+      asyncReject = makeError;
+    },
+    /** Run `callback` once, the next time the client reads `bufferedBytes`. */
+    duringBufferedBytes(callback: () => void) {
+      onBufferedBytes = callback;
+    },
     bufferedBytes(bytes: number) {
       buffered = bytes;
     },
@@ -128,17 +146,28 @@ function names(packets: readonly Publish[]) {
   return packets.map((packet) => [packet.topic, packet.properties?.topicAlias]);
 }
 
+/** The topic and payload of each PUBLISH as the broker resolves its Topic Alias (MQTT 5 section 3.3.2.3.4). */
+function routed(packets: readonly Publish[]) {
+  const aliases = new Map<number, string>();
+  return packets.map((packet) => {
+    const alias = packet.properties?.topicAlias;
+    if (alias !== undefined && packet.topic !== '') aliases.set(alias, packet.topic);
+    const name = packet.topic === '' && alias !== undefined ? aliases.get(alias) : packet.topic;
+    return [name, packet.payload.toString()];
+  });
+}
+
 test.each([
-  { cap: undefined, max: 10, first: 1, second: 2, secondRepeat: ['', 2], advertised: 32 },
-  { cap: 0, max: 10, first: undefined, second: undefined, secondRepeat: [other, undefined], advertised: 32 },
-  { cap: 4, max: undefined, first: undefined, second: undefined, secondRepeat: [other, undefined], advertised: 32 },
-  { cap: 4, max: 0, first: undefined, second: undefined, secondRepeat: [other, undefined], advertised: 32 },
-  { cap: 4, max: 1, first: 1, second: undefined, secondRepeat: [other, 1], advertised: 32 },
-  { cap: 1, max: 4, first: 1, second: undefined, secondRepeat: [other, 1], advertised: 32 },
-  { cap: 2, max: 4, first: 1, second: 2, secondRepeat: ['', 2], advertised: 32 },
+  { cap: undefined, max: 10, first: undefined, second: undefined, secondRepeat: [other, undefined] },
+  { cap: 0, max: 10, first: undefined, second: undefined, secondRepeat: [other, undefined] },
+  { cap: 4, max: undefined, first: undefined, second: undefined, secondRepeat: [other, undefined] },
+  { cap: 4, max: 0, first: undefined, second: undefined, secondRepeat: [other, undefined] },
+  { cap: 4, max: 1, first: 1, second: undefined, secondRepeat: [other, 1] },
+  { cap: 1, max: 4, first: 1, second: undefined, secondRepeat: [other, 1] },
+  { cap: 2, max: 4, first: 1, second: 2, secondRepeat: ['', 2] },
 ] as const)(
-  'negotiates cap $cap against broker maximum $max and skips topics of 3 bytes or fewer',
-  async ({ cap, max, first, second, secondRepeat, advertised }) => {
+  'negotiates cap $cap against broker maximum $max without advertising inbound aliases',
+  async ({ cap, max, first, second, secondRepeat }) => {
     const peer = broker(() => ({ topicAliasMaximum: max }));
     const client = await createTransportClient(peer.transport, { clientId: 'alias', outboundTopicAliasMaximum: cap }).connect();
     for (const name of ['a/b', 'a/b', topic, other, topic, other]) await client.publish(name, 'payload');
@@ -146,7 +175,7 @@ test.each([
     const connect = packets[0];
     expect(connect?.cmd).toBe('connect');
     if (connect?.cmd !== 'connect') throw new Error('Expected CONNECT');
-    expect(connect.properties?.topicAliasMaximum).toBe(advertised);
+    expect(connect.properties?.topicAliasMaximum).toBeUndefined();
     expect(names(publish)).toEqual([
       ['a/b', undefined],
       ['a/b', undefined],
@@ -159,9 +188,9 @@ test.each([
   },
 );
 
-test('defaults outbound aliases to 32 when the broker advertises a higher limit', async () => {
+test('fills 32 aliases when the broker advertises a higher limit', async () => {
   const peer = broker(() => ({ topicAliasMaximum: 64 }));
-  const client = await createTransportClient(peer.transport, { clientId: 'alias-default' }).connect();
+  const client = await createTransportClient(peer.transport, { clientId: 'alias-32', outboundTopicAliasMaximum: 32 }).connect();
   const topics = Array.from({ length: 33 }, (_, index) => `sensors/zone/${String(index).padStart(2, '0')}`);
   for (const name of topics) await client.publish(name, 'v');
   for (const name of topics.slice(0, 32)) await client.publish(name, 'v');
@@ -169,7 +198,7 @@ test('defaults outbound aliases to 32 when the broker advertises a higher limit'
   expect(publish.slice(0, 32).map((packet) => packet.properties?.topicAlias)).toEqual(
     Array.from({ length: 32 }, (_, index) => index + 1),
   );
-  // Topic 33 is a first sight after all 32 default slots are full, so it stays unaliased.
+  // Topic 33 is a first sight after all 32 slots are full, so it stays unaliased.
   expect(names(publish.slice(32, 33))).toEqual([[topics[32], undefined]]);
   // All 32 bound topics send compact frames.
   expect(publish.slice(33).map((packet) => [packet.topic, packet.properties?.topicAlias])).toEqual(
@@ -241,6 +270,44 @@ test('pipelines compact frames across a burst before the binding write promise s
     ['', 1],
   ]);
   await client.disconnect();
+});
+
+test('a compact frame does not leave with an alias that a callback rebound during the budget check', async () => {
+  const peer = broker(() => ({ topicAliasMaximum: 1 }));
+  const client = await createTransportClient(peer.transport, { clientId: 'alias-rebind', outboundTopicAliasMaximum: 1 }).connect();
+  await client.publish(topic, 'A');
+  await client.publish(other, 'B');
+  let nested: Promise<unknown> | undefined;
+  // The second sight of `other` takes alias 1 from `topic` while the client checks the budget for the compact frame.
+  peer.duringBufferedBytes(() => {
+    nested = client.publish(other, 'B');
+  });
+  await client.publish(topic, 'A');
+  await nested;
+  expect(routed(peer.connection(0).publish)).toEqual([
+    [topic, 'A'],
+    [other, 'B'],
+    [other, 'B'],
+    [topic, 'A'],
+  ]);
+  await client.disconnect();
+});
+
+test('a binding write that rejects later ends the connection, so that no PUBLISH uses its alias', async () => {
+  const peer = broker(() => ({ topicAliasMaximum: 1 }));
+  const ends: string[] = [];
+  const client = await createTransportClient(peer.transport, {
+    clientId: 'alias-reject',
+    outboundTopicAliasMaximum: 1,
+    onSessionEnd(event) {
+      ends.push(event.kind);
+    },
+  }).connect();
+  peer.rejectNextPublish(() => new Error('binding write failed'));
+  await expect(client.publish(topic, 'first')).rejects.toThrow('binding write failed');
+  await expect(client.publish(topic, 'second')).rejects.toThrow('binding write failed');
+  expect(ends).toEqual(['error']);
+  expect(names(peer.connection(0).publish)).toEqual([]);
 });
 
 test('rolls back a binding when write throws synchronously, for both a free slot and an eviction', async () => {
@@ -317,7 +384,7 @@ test('evicts the least recently used alias only on second sight and resists one-
 
 test('adapts to a shifting 20-topic working set under a cap of 10', async () => {
   const peer = broker(() => ({ topicAliasMaximum: 10 }));
-  const client = await createTransportClient(peer.transport, { clientId: 'alias-shift' }).connect();
+  const client = await createTransportClient(peer.transport, { clientId: 'alias-shift', outboundTopicAliasMaximum: 10 }).connect();
   const phaseA = Array.from({ length: 10 }, (_, index) => `fleet/alpha/device/${String(index).padStart(2, '0')}`);
   const phaseB = Array.from({ length: 10 }, (_, index) => `fleet/beta/device/${String(index).padStart(2, '0')}`);
   for (let round = 0; round < 3; round++) for (const name of phaseA) await client.publish(name, 'a');

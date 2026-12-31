@@ -133,17 +133,17 @@ test('Node WebSocket publication pressure leaves native admission room for contr
   const broker = await peer();
   let restore: (() => void) | undefined;
   try {
-    const options = { url: broker.url, clientId: 'reserve', maxBufferedBytes: 36, reservedControlBytes: 8 };
+    const options = { url: broker.url, clientId: 'reserve', maxBufferedBytes: 32, reservedControlBytes: 8 };
     const opening = createWebSocketClient(options).connect();
     options.maxBufferedBytes = 1;
     options.reservedControlBytes = 1;
     const client = await opening;
-    const queued = vi.spyOn(WebSocket.prototype, 'bufferedAmount', 'get').mockReturnValue(16);
+    const queued = vi.spyOn(WebSocket.prototype, 'bufferedAmount', 'get').mockReturnValue(12);
     restore = () => {
       queued.mockRestore();
     };
     await client.publish('a', '');
-    queued.mockReturnValue(28);
+    queued.mockReturnValue(24);
     await expect(client.publish('a', '')).rejects.toThrow('WebSocket write budget exceeded');
     await client.ping();
     queued.mockReturnValue(0);

@@ -1,11 +1,37 @@
 # Outbound Topic Aliases
 
-TCP, Node WebSocket, browser and custom byte transport clients assign outbound MQTT 5 Topic Aliases automatically for repeated PUBLISH topics. `outboundTopicAliasMaximum` defaults to 32 and accepts integers from 0 to 65,535. Pass `0` to disable outbound aliases. The client never uses more aliases than the broker advertises in CONNACK.
+Set `outboundTopicAliasMaximum` on a TCP, Node WebSocket, browser or custom byte transport client to reduce the bytes sent on repeated MQTT 5 PUBLISH topics. The default is 0, which disables aliases. Pass an integer from 0 to 65,535. The client never uses more aliases than the broker advertises in CONNACK.
 
-Free alias identifiers from 1 through the negotiated limit fill first. Topics of at least 7 UTF-8 bytes bind eagerly on the first publish, topics of 4 to 6 UTF-8 bytes bind on the second publish, and topics of 3 UTF-8 bytes or fewer never bind because the Topic Alias property takes 3 bytes. The binding write sends the full topic and its Topic Alias. Once the transport accepts the binding write synchronously under its FIFO and fail-closed contract, later PUBLISH packets in the same burst can send an empty Topic Name and the same alias without waiting for the write promise to settle.
+## How the client assigns aliases
 
-Once all slots are bound, the table tracks bound aliases in least-recently-used order and keeps a bounded set of recently seen unaliased topics (up to `Math.min(maximum * 4, 256)`). An unaliased topic evicts and re-binds the least recently used alias only on its second sight, which avoids thrashing on one-shot topics while adapting when the working set shifts.
+Free aliases from 1 up to the negotiated limit fill first. A topic of at least 7 UTF-8 bytes takes an alias on its first publish, and a topic of 4 to 6 bytes on its second. A topic of 3 bytes or fewer never takes one, because the Topic Alias property itself takes 3 bytes.
 
-The client checks the full topic for publication admission, so a packet cannot depend on a binding to fit. If adding a binding would exceed the broker's Maximum Packet Size, or if the native write budget refuses a binding before the transport accepts any bytes, the client leaves the alias table unchanged and tries the ordinary PUBLISH. If the transport throws synchronously when accepting a binding write, the client rolls the binding back. Each new network connection starts with no bindings, including when an MQTT session resumes. The session state, journal and outbox template writes keep full topics, never aliases; direct publications on a session with an outbox still use outbound aliases.
+When every alias is taken, a topic without an alias takes the least recently used alias on its second publish. For this the client remembers up to `Math.min(maximum * 4, 256)` topics that it saw once. A topic that appears only once therefore never evicts a topic in use, and a new working set takes over the aliases after two rounds.
 
-The option changes only client-to-broker PUBLISH packets. Publish calls still take full topics. The public codec does not accept PUBLISH aliases, and [inbound Topic Aliases](inbound-publication-validation.md) have their own `inboundTopicAliasMaximum` option. See [MQTT 5 sections 3.3.2.3.4 and 3.2.2.3.8](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html).
+The binding frame carries the full topic and the alias. The PUBLISH packets after it carry only the alias as soon as the transport took the binding frame, without waiting for its write to settle. A byte writer writes in call order ([byte transport contract](byte-transport.md#contract)), so the broker reads the binding first (MQTT 5 section 3.3.2.3.4).
+
+## When the client sends the full topic
+
+The client checks the full topic for publication admission, so a packet cannot depend on a binding to fit. If adding a binding would exceed the broker's Maximum Packet Size, or if the native write budget refuses a binding before the transport accepts any bytes, the client sends the ordinary PUBLISH and keeps the alias table as it was. If the transport throws while it takes a binding frame, the client removes the binding again.
+
+The budget check reads `bufferedBytes` and can call the transport's flush. If code there publishes and moves an alias to another topic, a frame that was about to use that alias goes out with its full topic instead. The broker uses the latest binding of an alias, so the old alias would name the wrong topic.
+
+If the write of a binding frame rejects later, the connection ends with that error. Frames after the binding may already carry only the alias, and a broker without the binding would answer them with a Protocol Error. The built-in transports end the connection after any failed write. A [reconnecting client](reconnect.md) opens a new connection, and each new network connection starts with no bindings, also when an MQTT session resumes. The session state and journal keep full topics, never aliases.
+
+## When aliases help
+
+The saving depends on how long the topic is compared with the payload and how often the same topics repeat. The client sent these bytes in QoS 1 bursts to Mosquitto 2.0.22, compared with aliases switched off:
+
+| Workload                                | Bytes sent |
+| --------------------------------------- | ---------: |
+| One 60-byte topic, 8-byte payloads      |       -72% |
+| One 20-byte topic, 200-byte payloads    |        -7% |
+| 9 topics of 27 bytes, 200-byte payloads |       -10% |
+| 40 topics in rotation                   |        -2% |
+| 1,000 different topics                  |         0% |
+
+Aliases pay off for a few long topics with small payloads, for example telemetry on a metered or slow link. For JSON payloads of a few hundred bytes, or for many topics, they save little, and the client still keeps the alias table and the remembered topics in memory. That is why the option is off by default.
+
+MQTT.js 5.18.1 also assigns aliases only when `autoAssignTopicAlias` is set. When its aliases are all taken, it overwrites the least recently used one on the first sight of a new topic.
+
+The option changes only client-to-broker PUBLISH packets. Publish calls still take full topics. The public codec does not accept aliases, and [inbound Topic Aliases](inbound-publication-validation.md) are a separate opt-in. See [MQTT 5 sections 3.3.2.3.4 and 3.2.2.3.8](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html).

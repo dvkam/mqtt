@@ -46,8 +46,8 @@ The `authenticationMethod` and `authenticationData` fields of the [codec](codec.
 | `maxPendingSubscriptionBytes` | 1 MiB | No | The sum of their packet sizes | |
 | `maxBufferedBytes` | 1 MiB | No | Bytes that the [socket has not sent](native-write-reserve.md) | |
 | `reservedControlBytes` | 128 KiB or a quarter of `maxBufferedBytes` | No | The part of that budget which publications cannot use. The default is the smaller of the two values. | |
-| `outboundTopicAliasMaximum` | 32 | No | [Topic Aliases](outbound-topic-aliases.md) that the client assigns by itself | |
-| `inboundTopicAliasMaximum` | 32 | No | [Topic Aliases](inbound-publication-validation.md) that the broker may assign | |
+| `outboundTopicAliasMaximum` | 0 | No | [Topic Aliases](outbound-topic-aliases.md) that the client assigns by itself | |
+| `inboundTopicAliasMaximum` | 0 | No | [Topic Aliases](inbound-publication-validation.md) that the broker may assign | |
 
 ## Reconnecting client
 

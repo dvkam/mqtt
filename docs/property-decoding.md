@@ -25,7 +25,7 @@ Before #169 the Node decoder walked the property bytes with its own tables and t
 
 The decoder reports these failures as `ProtocolInputError`. A malformed section or Topic Name has reason 0x81. A duplicate property or a disallowed value has reason 0x82, except for Topic Alias 0, which has reason 0x94.
 
-The Node clients reported these messages before. The browser decoder reported different ones: a `TypeError` from `TextDecoder`, `Truncated MQTT field`, `Trailing MQTT bytes`, `Unsupported MQTT property <id>`, `Invalid MQTT <KIND> property <id>`, named messages such as `Invalid Reason String property`, and a `RangeError` for a zero value. A Topic Alias in a packet other than PUBLISH was a `ProtocolInputError` 0x82 in the browser and is now `Invalid MQTT <KIND> property identifier`. By default the client advertises [`inboundTopicAliasMaximum`](inbound-publication-validation.md) 32 and rejects aliases above that cap with 0x94. Set `inboundTopicAliasMaximum: 0` to reject any Topic Alias with 0x94.
+The Node clients reported these messages before. The browser decoder reported different ones: a `TypeError` from `TextDecoder`, `Truncated MQTT field`, `Trailing MQTT bytes`, `Unsupported MQTT property <id>`, `Invalid MQTT <KIND> property <id>`, named messages such as `Invalid Reason String property`, and a `RangeError` for a zero value. A Topic Alias in a packet other than PUBLISH was a `ProtocolInputError` 0x82 in the browser and is now `Invalid MQTT <KIND> property identifier`. By default the client rejects any Topic Alias with 0x94. Set [`inboundTopicAliasMaximum`](inbound-publication-validation.md) to accept aliases up to that value.
 
 ## UTF-8
 
