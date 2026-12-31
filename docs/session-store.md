@@ -20,15 +20,15 @@ A connection claims the state before its transport opens and gets a lease. One l
 | `inbound.begin`, `inbound.failed` | When the handler of an inbound QoS 2 message starts, and when it fails. A store writes nothing for them. |
 | `inbound.delivered` | When that handler fulfilled. |
 | `inbound.release` | When the PUBREL arrives. |
-| `requested` | Before a SUBSCRIBE is written. Its QoS counts until `answered`, which the client also calls when the session ended before the write. The second argument says whether the subscription has a handler of its own. |
-| `answered` | When the SUBACK arrives, or when the client refused the SUBSCRIBE before its write. |
+| `requested` | Before a SUBSCRIBE is written, once for each of its filters. The QoS counts until `answered`, which the client also calls when the session ended before the write. The second argument says whether the subscription has a handler of its own. |
+| `answered` | When the SUBACK arrives, or when the client refused the SUBSCRIBE before its write. The client calls it once for each filter. |
 | `granted` | When a SUBACK grants a QoS. |
 | `commit` | Before each packet of the next table. A store that keeps nothing durable has no `commit`. |
 | `release` | When the connection ended. |
 
 If the state held a session and a Clean Start went unanswered, `release` leaves `requiresCleanStart()` true. The next connection must [start a new session](connack-agreement.md#an-unanswered-clean-start). The session file records that possibility before the CONNECT write, in `beforeConnect`. The state in memory tracks it within one process.
 
-The lease has a session epoch. The epoch counts the broker sessions that the state has held. It goes up when a CONNACK with Session Present false replaces a session that the state held, and when a reconnecting client resets the state. A step through a lease of an earlier epoch changes nothing, and neither does a step through a lease that was released. There is one exception. A handler of an inbound QoS 2 message can settle after its connection ended, so `inbound.delivered` and `inbound.failed` still count, and the token of the delivery keeps them away from a later session. The client calls `answered` for a SUBSCRIBE that it never wrote before it calls `release`, so the last commit includes that.
+The lease has a session epoch. The epoch counts the broker sessions that the state has held. It goes up when a CONNACK with Session Present false replaces a session that the state held, and when a reconnecting client resets the state. A step through a lease of an earlier epoch changes nothing, and neither does a step through a lease that was released. There is one exception. A handler of an inbound QoS 2 message can settle after its connection ended, so `inbound.delivered` and `inbound.failed` still count, and the token of the delivery keeps them away from a later session. The client calls `answered` for each filter of a SUBSCRIBE that it never wrote before it calls `release`, so the last commit includes that.
 
 Several [parallel deliveries](qos1-receive.md#parallel-delivery) can still be running when their connection ends. A resumed connection waits for each earlier QoS 2 outcome separately. When its lease ends, `inbound.stopWaiting` detaches those waits. The identifiers and tokens remain so the handlers can still record their outcomes.
 

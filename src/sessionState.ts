@@ -338,7 +338,7 @@ function exchanges(
 /** Pending requests count until SUBACK because the first matching message can arrive before it. */
 export function subscriptionQos() {
   let grantedQos: 0 | 1 | 2 = 0;
-  // The SUBSCRIBE packets without a SUBACK, by the QoS they requested.
+  // The filters of the SUBSCRIBE packets without a SUBACK, by the QoS they requested.
   const unanswered: [number, number, number] = [0, 0, 0];
   return {
     requested(qos: 0 | 1 | 2) {

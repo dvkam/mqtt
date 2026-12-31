@@ -48,6 +48,19 @@ The client writes a QoS 0 PUBLISH without options straight into its frame. A loo
 | Reconnecting browser | 113,844 | 115,366 | 34,470 | 34,899 | 115,400 and 34,900 |
 | Node TCP | 104,934 | 106,454 | 31,881 | 32,286 | 106,500 and 32,300 |
 
+`subscribeMany` adds 328 to 336 minified bytes and 140 to 161 gzip bytes to each client application compared with `ad3b7a9`, also to an application that does not import it. That is the code in the client that sends several filters in one SUBSCRIBE and counts each filter of a pending exchange. The function itself and the outcomes it builds stay out of an application that does not import it. Importing it added 1,374 minified bytes and 379 gzip bytes to the basic browser application in a separate build with the same settings. An earlier version, in which each session object had the method, added 1,358 minified bytes and 410 to 437 gzip bytes to each client application. The limits rise to the next 50 minified bytes and the next 25 gzip bytes above the new sizes:
+
+| Application | Minified bytes on `ad3b7a9` | Minified bytes with `subscribeMany` | Gzip bytes on `ad3b7a9` | Gzip bytes with `subscribeMany` | New limits |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Browser | 106,953 | 107,286 | 32,176 | 32,323 | 107,300 and 32,325 |
+| Browser with parallel delivery | 108,571 | 108,906 | 32,634 | 32,785 | 108,950 and 32,800 |
+| Browser with batches | 109,942 | 110,278 | 33,057 | 33,209 | 110,300 and 33,225 |
+| Browser with requests | 118,282 | 118,610 | 35,866 | 36,027 | 118,650 and 36,050 |
+| Browser with SCRAM | 114,978 | 115,311 | 35,060 | 35,204 | 115,350 and 35,225 |
+| Browser with authentication | 111,808 | 112,139 | 33,718 | 33,858 | 112,150 and 33,875 |
+| Reconnecting browser | 115,366 | 115,694 | 34,899 | 35,050 | 115,700 and 35,075 |
+| Node TCP | 106,454 | 106,789 | 32,286 | 32,426 | 106,800 and 32,450 |
+
 In a separate build, an application that re-exports `createTransportClient` from `durable-mqtt/portable` took 107,513 minified bytes and 30,527 gzip bytes. Re-exporting [`withJoinedWrites`](byte-transport.md#join-writes) alongside it added 1,434 minified bytes and 512 gzip bytes. The nine applications above omit the helper.
 
 For comparison, MQTT.js 5.18.1 took **337,514 minified bytes and 99,959 gzip bytes** in a separate browser build with the same settings. Vite resolved its default import to the published `dist/mqtt.esm.js`, which includes automatic reconnection. CI skips this comparison. The application used the following code.

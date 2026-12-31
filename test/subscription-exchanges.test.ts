@@ -27,11 +27,11 @@ test.each(['a', 'é', '😀', 'a'.repeat(121), 'a'.repeat(122), 'a'.repeat(16_37
   (topic) => {
     const bytes = generate({ cmd: 'subscribe', messageId: 1, subscriptions: [{ topic, qos: 0 }] }, { protocolVersion: 5 }).length;
     const rejected = new SubscriptionExchanges({ maxPendingSubscriptionBytes: bytes - 1 });
-    expect(() => rejected.reserve(topic)).toThrow('MQTT subscription capacity exceeded');
+    expect(() => rejected.reserve([topic])).toThrow('MQTT subscription capacity exceeded');
     const registry = new SubscriptionExchanges({ maxPendingSubscriptionBytes: bytes });
-    const first = registry.reserve(topic);
+    const first = registry.reserve([topic]);
     expect(first.messageId).toBe(1);
-    expect(() => registry.reserve(topic)).toThrow('MQTT subscription capacity exceeded');
+    expect(() => registry.reserve([topic])).toThrow('MQTT subscription capacity exceeded');
     registry.accept({ cmd: 'suback', messageId: first.messageId, granted: [0] });
     first.release();
   },
@@ -39,19 +39,19 @@ test.each(['a', 'é', '😀', 'a'.repeat(121), 'a'.repeat(122), 'a'.repeat(16_37
 
 test('wraps the full identifier range, rejects exhaustion and protects a reused ID from old release', async () => {
   const registry = new SubscriptionExchanges({ maxPendingSubscriptions: 65_535 });
-  const reservations = Array.from({ length: 65_535 }, () => registry.reserve('a'));
+  const reservations = Array.from({ length: 65_535 }, () => registry.reserve(['a']));
   expect(new Set(reservations.map((entry: Readonly<{ messageId: number }>) => entry.messageId)).size).toBe(65_535);
   expect(entryAt(reservations, 0).messageId).toBe(1);
   expect(entryAt(reservations, 65_534).messageId).toBe(65_535);
-  expect(() => registry.reserve('a')).toThrow('MQTT subscription capacity exceeded');
+  expect(() => registry.reserve(['a'])).toThrow('MQTT subscription capacity exceeded');
   const old = entryAt(reservations, 1);
   registry.accept({ cmd: 'suback', messageId: 2, granted: [0] });
   await old.acknowledged;
   old.release();
-  const reused = registry.reserve('a');
+  const reused = registry.reserve(['a']);
   expect(reused.messageId).toBe(2);
   old.release();
-  expect(() => registry.reserve('a')).toThrow('MQTT subscription capacity exceeded');
+  expect(() => registry.reserve(['a'])).toThrow('MQTT subscription capacity exceeded');
   for (const entry of reservations) registry.accept({ cmd: 'suback', messageId: entry.messageId, granted: [0] });
   registry.accept({ cmd: 'suback', messageId: 2, granted: [0] });
   const acknowledgments = [reused.acknowledged];
@@ -63,21 +63,21 @@ test('wraps the full identifier range, rejects exhaustion and protects a reused 
 
 test('snapshots the first matching result and ignores unknown and duplicate acknowledgments', async () => {
   const registry = new SubscriptionExchanges({});
-  const reservation = registry.reserve('a');
+  const reservation = registry.reserve(['a']);
   const granted = [128];
   registry.accept({ cmd: 'suback', messageId: undefined, granted: [0] });
   registry.accept({ cmd: 'suback', messageId: 99, granted: [0] });
   registry.accept({ cmd: 'suback', messageId: reservation.messageId, granted: granted });
   granted[0] = 0;
   registry.accept({ cmd: 'suback', messageId: reservation.messageId, granted: [0] });
-  expect(await reservation.acknowledged).toEqual({ reasonCode: 128 });
+  expect(await reservation.acknowledged).toEqual({ reasonCodes: [128] });
   reservation.release();
 });
 
 test('retirement rejects pending ownership with its first cause and fences reservation', async () => {
   const registry = new SubscriptionExchanges({});
-  const first = registry.reserve('a');
-  const second = registry.reserve('b');
+  const first = registry.reserve(['a']);
+  const second = registry.reserve(['b']);
   const outcomes = Promise.allSettled([first.acknowledged, second.acknowledged]);
   const failure = new Error('retired');
   registry.retire(failure);
@@ -89,7 +89,7 @@ test('retirement rejects pending ownership with its first cause and fences reser
     { status: 'rejected', reason: failure },
     { status: 'rejected', reason: failure },
   ]);
-  expect(() => registry.reserve('a')).toThrow(failure);
+  expect(() => registry.reserve(['a'])).toThrow(failure);
 });
 
 test('a command that ends before its write settles as refused, and one that was written without an answer', async () => {
@@ -99,18 +99,21 @@ test('a command that ends before its write settles as refused, and one that was 
   const answers: unknown[] = [];
   const reserve = (name: string) =>
     registry.reserve(
-      name,
+      [name],
       'suback',
       0,
-      {
-        identifier: 0,
-        sent() {},
-        settle(accepted) {
-          if (!outcomes.has(name)) outcomes.set(name, accepted);
+      0,
+      [
+        {
+          identifier: 0,
+          sent() {},
+          settle(accepted) {
+            if (!outcomes.has(name)) outcomes.set(name, accepted);
+          },
         },
-      },
-      (reasonCode) => {
-        answers.push([name, reasonCode]);
+      ],
+      (reasonCodes) => {
+        answers.push([name, reasonCodes?.[0]]);
       },
     );
   const [waiting, written, answered, released] = [reserve('waiting'), reserve('written'), reserve('answered'), reserve('released')];

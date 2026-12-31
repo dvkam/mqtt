@@ -559,3 +559,44 @@ await test('the handler limit must fit the receive window and applies to the nex
   await waitForState(api, (state) => state.logs.messages.length === 4);
   await api.disconnect();
 });
+
+await test('one subscribeMany() call subscribes to each filter in the field separated by spaces', async () => {
+  const api = createPlayground();
+  api.connect();
+  await waitForState(api, (state) => state.connectionState === 'connected');
+  api.setFilter('many/a many/b');
+  assert.deepEqual(await api.subscribeMany(), [
+    { ok: true, filter: 'many/a', grantedQos: 0 },
+    { ok: true, filter: 'many/b', grantedQos: 0 },
+  ]);
+  api.setFilter('playground/#');
+  await api.publish({ topic: 'many/b', payload: 'b' });
+  await waitForState(api, (state) => state.logs.messages.length > 0);
+  assert.equal(api.getState().logs.messages[0].text, 'many/b [QoS 0] b');
+  // The scripted broker supports no shared subscriptions, so the call sends nothing and every filter fails.
+  const refused = await api.subscribeMany(['many/c', '$share/group/c']);
+  assert.deepEqual(
+    refused.map((outcome) => outcome.ok),
+    [false, false],
+  );
+  // The results name the filters of the call, also when the caller changes its array afterwards.
+  const changing = ['many/d', '$share/group/d'];
+  const pending = api.subscribeMany(changing);
+  changing.splice(0, 2, 'other');
+  assert.deepEqual(
+    (await pending).map((outcome) => outcome.filter),
+    ['many/d', '$share/group/d'],
+  );
+  // With a handler of its own each filter has its own SUBSCRIBE, so the valid ones are subscribed although the call fails.
+  api.setOwnHandler(true);
+  const partial = await api.subscribeMany(['many/first', 'bad/#/filter', 'many/last']);
+  assert.deepEqual(
+    partial.map((outcome) => outcome.ok),
+    [false, false, false],
+  );
+  assert.match(api.getState().logs.results[0].text, /the other filters can be subscribed anyway\.$/u);
+  api.setOwnHandler(false);
+  await api.publish({ topic: 'many/last', payload: 'last' });
+  await waitForState(api, (state) => state.logs.messages.some((entry) => entry.text.startsWith('many/last')));
+  await api.disconnect();
+});

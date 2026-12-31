@@ -43,6 +43,7 @@ const retainAsPublished = element('retain-as-published', HTMLInputElement);
 const ownHandler = element('own-handler', HTMLInputElement);
 const subscribeButton = element('subscribe', HTMLButtonElement);
 const unsubscribeButton = element('unsubscribe', HTMLButtonElement);
+const subscribeManyButton = element('subscribe-many', HTMLButtonElement);
 const topic = element('topic', HTMLInputElement);
 const payload = element('payload', HTMLInputElement);
 const publishQos = element('publish-qos', HTMLSelectElement);
@@ -143,6 +144,7 @@ function render(state: Readonly<PlaygroundState>): void {
   connectButton.disabled = controls.connectDisabled;
   subscribeButton.disabled = controls.subscribeDisabled;
   unsubscribeButton.disabled = controls.subscribeDisabled;
+  subscribeManyButton.disabled = controls.subscribeDisabled;
   publishButton.disabled = controls.publishDisabled;
   requestButton.disabled = controls.publishDisabled;
   disconnectButton.disabled = controls.disconnectDisabled;
@@ -284,6 +286,9 @@ recoverButton.addEventListener('click', () => {
 });
 subscribeButton.addEventListener('click', () => {
   void playground.subscribe();
+});
+subscribeManyButton.addEventListener('click', () => {
+  void playground.subscribeMany();
 });
 unsubscribeButton.addEventListener('click', () => {
   void playground.unsubscribe();

@@ -110,6 +110,7 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `DisconnectOptions` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | QoS 1 and QoS 2 drain, drain timeout, and normal or Will disconnection reason |
 | `WillOptions` | `durable-mqtt`, `durable-mqtt/ws`, `durable-mqtt/browser`, `durable-mqtt/portable` | Will topic, string or byte payload, QoS 0, 1, or 2, retain, and Will properties |
 | `PublishResult` | `durable-mqtt`, `durable-mqtt/ws`, `durable-mqtt/browser`, `durable-mqtt/portable` | The broker's answer to a successful QoS 1 or QoS 2 publication. |
+| `subscribeMany`, `SubscribeOutcome` | `durable-mqtt`, `durable-mqtt/browser`, `durable-mqtt/portable` | [Several filters in one call](concurrent-subscriptions.md#several-filters-in-one-call), with one outcome for each filter |
 | `ConnectionInfo`, `SubscribeResult`, `UnsubscribeResult` | `durable-mqtt`, `durable-mqtt/ws`, `durable-mqtt/browser`, `durable-mqtt/portable` | Negotiated connection snapshot and successful subscription outcomes |
 | `openOutbox`, `Outbox`, `OutboxOptions`, `OutboxStats` | `durable-mqtt/outbox` | Open a [Node outbox](outbox.md), inspect its storage and reporting state and [wait for collection](outbox.md#wait-for-collection). |
 | `OutboxAddOptions`, `OutboxReceipt`, `OutboxEntry`, `OutboxResult`, `OutboxSettledError` | `durable-mqtt/outbox` | Record a QoS 1 publication or an [ordered retained update](outbox.md#publish-retained-state), look it up by ID and handle a terminal decision. |

@@ -5,6 +5,7 @@ import {
   createBrowserClient,
   createReconnectingClient,
   isMqttError,
+  subscribeMany,
   watchPageLifecycle,
   type ClientDiagnostic,
   type ClientSession,
@@ -225,6 +226,12 @@ export interface PlaygroundApi {
   connect(): boolean;
   recover(): boolean;
   subscribe(options?: Readonly<SubscribeInput>): Promise<SubscribeOutcome>;
+  /**
+   * Subscribes to `filters`, or to the filters in the field separated by spaces, with one `subscribeMany()` call and the
+   * options in the fields. When the call rejects, every outcome fails with its error. With a handler of its own each
+   * filter has its own SUBSCRIBE, so the other filters can still be subscribed, and the log says so.
+   */
+  subscribeMany(filters?: readonly string[]): Promise<SubscribeOutcome[]>;
   /** Ends the subscription of `filter`, or of the filter in the field. */
   unsubscribe(filter?: string): Promise<UnsubscribeOutcome>;
   publish(options?: Readonly<PublishInput>): Promise<PublishOutcome>;
@@ -941,6 +948,56 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
         appendLog('results', `subscribe ${currentFilter} failed: ${described}`, 'error');
         emit();
         return { ok: false, filter: currentFilter, error: described };
+      }
+    },
+    async subscribeMany(filters) {
+      // A copy, so that a caller that changes its array afterwards does not change the filters that the results name.
+      const list = filters === undefined ? fields.filter.split(' ').filter((each) => each !== '') : [...filters];
+      const label = list.join(' ');
+      const { subscribeQos: qos, noLocal, retainAsPublished, retainHandling, ownHandler } = fields;
+      const options: SubscribeOptions = {
+        qos,
+        noLocal,
+        retainAsPublished,
+        retainHandling,
+        ...(ownHandler
+          ? {
+              onMessage(message: ShownMessage) {
+                showMessage(message, label);
+              },
+            }
+          : {}),
+      };
+      const failAll = (error: string, note = ''): SubscribeOutcome[] => {
+        appendLog('results', `subscribe ${label} failed: ${error}${note}`, 'error');
+        emit();
+        return list.map((filter) => ({ ok: false, filter, error }));
+      };
+      const active = session;
+      if (active === undefined) return failAll('Not connected.');
+      const putBack = list.map((filter) => takeSubscribed(filter));
+      try {
+        const outcomes = await subscribeMany(active, list, options);
+        const shown = outcomes.map((outcome, index): SubscribeOutcome => {
+          if ('error' in outcome) {
+            putBack[index]?.();
+            const described = describeError(outcome.error);
+            appendLog('results', `subscribe ${outcome.topic} failed: ${described}`, 'error');
+            return { ok: false, filter: outcome.topic, error: described };
+          }
+          if (session === active) subscribed.set(outcome.topic, options);
+          appendLog('results', `subscribed ${outcome.topic}: granted QoS ${String(outcome.result.grantedQos)}`, 'ok');
+          return { ok: true, filter: outcome.topic, grantedQos: outcome.result.grantedQos };
+        });
+        emit();
+        return shown;
+      } catch (error) {
+        // The call can have subscribed some filters, but the page does not know which, so it restores none of them.
+        for (const back of putBack) back();
+        return failAll(
+          describeError(error),
+          ownHandler ? '. Each filter had its own SUBSCRIBE, so the other filters can be subscribed anyway.' : '',
+        );
       }
     },
     async unsubscribe(filter) {

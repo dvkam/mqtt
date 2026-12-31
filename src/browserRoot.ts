@@ -8,6 +8,7 @@ export {
   unavailable as createTcpClient,
   unavailable as createTransportClient,
   unavailable as withJoinedWrites,
+  unavailable as subscribeMany,
   unavailable as createSessionState,
   unavailable as createReconnectingClient,
   unavailable as MqttError,

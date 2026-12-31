@@ -3,6 +3,7 @@ import type { SessionState } from './sessionState.js';
 import type { PublishMessage } from './messageProperties.js';
 import type { PublicationTag, PublishProperties } from './publication.js';
 import type { SubscriptionFlags } from './subscriptionFlags.js';
+import type { MqttError } from './mqttError.js';
 /**
  * A QoS 1 or QoS 2 publication the session had written when it ended before its publish promise settled. The publish
  * promise rejected with the session's error. Unless `acknowledged` is true, the broker may or may not have it. The client
@@ -277,6 +278,23 @@ export interface SubscribeResult {
   readonly reasonString?: string;
   readonly userProperties?: readonly UserProperty[];
 }
+
+/** The outcome of one filter of `subscribeMany`. */
+export type SubscribeOutcome = Readonly<
+  {
+    /** The topic filter. */
+    topic: string;
+  } & (
+    | {
+        /** The SUBACK result. */
+        result: SubscribeResult;
+      }
+    | {
+        /** The `ERR_MQTT_REFUSED` that `subscribe()` rejects with when the broker refused this filter. */
+        error: MqttError;
+      }
+  )
+>;
 
 export interface UnsubscribeResult {
   readonly reasonCode: 0 | 17;
