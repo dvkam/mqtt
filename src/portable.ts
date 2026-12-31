@@ -430,7 +430,61 @@ class PortableClient<Bytes extends Uint8Array> {
     this.#routes = options.session?.routes ?? new SubscriptionRoutes();
     const receive = (packet: ReceivedPacket<Bytes>, replay = false): void => {
       if (this.#failure) return;
-      if (packet.cmd === 'connack') {
+      const { cmd } = packet;
+      if (this.#authentication?.hold && !replay && cmd !== 'connack' && cmd !== 'disconnect' && cmd !== 'auth') {
+        this.#authentication.hold(packet, () => {
+          receive(packet, true);
+        });
+        return;
+      }
+      if (cmd === 'publish') {
+        // A resumed delivery can still need its PUBREC. New messages stay with the broker for the next resume.
+        if (
+          this.#closing &&
+          (this.#writesEnded || packet.qos !== 2 || !packet.dup || this.#inbound?.phase(packet.messageId) === undefined)
+        )
+          return;
+        if (this.#activation === 'opening') {
+          this.#rejectBeforeConnack(cmd);
+          return;
+        }
+        if (packet.qos === 0) {
+          this.#routeQosZero(packet);
+          return;
+        }
+        if (packet.qos > this.#maximumQos && packet.qos > (this.#subscriptionQos?.deliveryQos() ?? 0)) {
+          // MQTT 5 section 3.3.4 limits this check to unsolicited messages. Even a pending subscription can match.
+          this.#rejectProtocolInput(
+            new ProtocolInputError('Inbound QoS ' + String(packet.qos) + ' PUBLISH exceeds the broker Maximum QoS', 0x9b),
+          );
+          return;
+        }
+        const { messageId, dup } = packet;
+        if (!Number.isInteger(messageId) || messageId < 1 || messageId > 65_535 || typeof dup !== 'boolean') {
+          void this.abort(new MqttError('ERR_MQTT_PROTOCOL', 'Invalid inbound QoS ' + String(packet.qos) + ' PUBLISH')).catch(
+            () => {},
+          );
+          return;
+        }
+        this.#receiveQosOne(packet);
+        return;
+      }
+      if (cmd === 'puback') {
+        const { messageId, reasonCode: code } = packet;
+        if (!Number.isInteger(messageId) || messageId < 1 || messageId > 65_535) {
+          void this.abort(new MqttError('ERR_MQTT_PROTOCOL', 'Invalid PUBACK packet identifier')).catch(() => {});
+          return;
+        }
+        if (!isPubackReason(code)) {
+          void this.abort(new MqttError('ERR_MQTT_PROTOCOL', 'Invalid PUBACK reason code')).catch(() => {});
+          return;
+        }
+        const matched = this.#outbound?.accept(messageId, code, packet);
+        if (matched !== undefined) this.#session?.settle(messageId, code, matched === 'resent');
+        else if (this.#activation === 'opening') this.#rejectBeforeConnack(cmd);
+        return;
+      }
+      if (cmd === 'connack') {
         try {
           this.#receiveConnack(packet);
         } catch (cause) {
@@ -440,7 +494,7 @@ class PortableClient<Bytes extends Uint8Array> {
         }
         return;
       }
-      if (packet.cmd === 'disconnect') {
+      if (cmd === 'disconnect') {
         void this.abort(
           new MqttError('ERR_MQTT_BROKER_DISCONNECT', 'MQTT broker disconnected', {
             reasonCode: packet.reasonCode ?? 0,
@@ -451,20 +505,14 @@ class PortableClient<Bytes extends Uint8Array> {
         ).catch(() => {});
         return;
       }
-      if (packet.cmd === 'auth') {
+      if (cmd === 'auth') {
         if (this.#authentication === undefined) this.#rejectProtocolInput(new ProtocolInputError('Unexpected MQTT AUTH', 0x82));
         else this.#authentication.receive(packet);
         return;
       }
-      if (!replay && this.#authentication?.hold) {
-        this.#authentication.hold(packet, () => {
-          receive(packet, true);
-        });
-        return;
-      }
-      if (packet.cmd === 'suback' || packet.cmd === 'unsuback') {
+      if (cmd === 'suback' || cmd === 'unsuback') {
         if (this.#activation === 'opening') {
-          this.#rejectBeforeConnack(packet.cmd);
+          this.#rejectBeforeConnack(cmd);
           return;
         }
         try {
@@ -478,60 +526,12 @@ class PortableClient<Bytes extends Uint8Array> {
         }
         return;
       }
-      if (packet.cmd === 'puback') {
-        const { messageId, reasonCode: code } = packet;
-        if (!Number.isInteger(messageId) || messageId < 1 || messageId > 65_535) {
-          void this.abort(new MqttError('ERR_MQTT_PROTOCOL', 'Invalid PUBACK packet identifier')).catch(() => {});
-          return;
-        }
-        if (!isPubackReason(code)) {
-          void this.abort(new MqttError('ERR_MQTT_PROTOCOL', 'Invalid PUBACK reason code')).catch(() => {});
-          return;
-        }
-        const matched = this.#outbound?.accept(messageId, code, packet);
-        if (matched !== undefined) this.#session?.settle(messageId, code, matched === 'resent');
-        else if (this.#activation === 'opening') this.#rejectBeforeConnack(packet.cmd);
-        return;
-      }
-      if (packet.cmd === 'pingresp') {
-        if (this.#activation === 'opening') this.#rejectBeforeConnack(packet.cmd);
+      if (cmd === 'pingresp') {
+        if (this.#activation === 'opening') this.#rejectBeforeConnack(cmd);
         else this.#pendingAck?.(packet);
         return;
       }
-      if (packet.cmd !== 'publish') {
-        this.#receiveQosTwoControl(packet);
-        return;
-      }
-      // A resumed delivery can still need its PUBREC. New messages stay with the broker for the next resume.
-      if (
-        this.#closing &&
-        (this.#writesEnded || packet.qos !== 2 || !packet.dup || this.#inbound?.phase(packet.messageId) === undefined)
-      )
-        return;
-      if (packet.qos === 0) {
-        if (this.#activation === 'opening') this.#rejectBeforeConnack(packet.cmd);
-        else this.#routeQosZero(packet);
-        return;
-      }
-      if (this.#activation === 'opening') {
-        this.#rejectBeforeConnack(packet.cmd);
-        return;
-      }
-      if (packet.qos > this.#maximumQos && packet.qos > (this.#subscriptionQos?.deliveryQos() ?? 0)) {
-        // MQTT 5 section 3.3.4 limits this check to unsolicited messages. Even a pending subscription can match.
-        this.#rejectProtocolInput(
-          new ProtocolInputError('Inbound QoS ' + String(packet.qos) + ' PUBLISH exceeds the broker Maximum QoS', 0x9b),
-        );
-        return;
-      }
-      const { messageId, dup } = packet;
-      if (!Number.isInteger(messageId) || messageId < 1 || messageId > 65_535 || typeof dup !== 'boolean') {
-        void this.abort(new MqttError('ERR_MQTT_PROTOCOL', 'Invalid inbound QoS ' + String(packet.qos) + ' PUBLISH')).catch(
-          () => {},
-        );
-        return;
-      }
-      this.#receiveQosOne({ ...packet, messageId, dup });
+      this.#receiveQosTwoControl(packet);
     };
     this.#unlisten = transport.listen(
       packetReceiver(receive, this.#onDiagnostic, () => this.#failure === undefined),

@@ -37,6 +37,40 @@ test('the Node decoder gives Buffer views of one unpooled allocation', () => {
   expect(payload.buffer.byteLength).toBe(publication.length - 1);
 });
 
+test.each([
+  ['one byte', 2],
+  ['two bytes', 200],
+  ['three bytes', 20_000],
+])('the bytes before a packet body hold its Remaining Length of %s and nothing else', (_, bodyBytes) => {
+  // A PUBLISH to topic 't' without properties, so the body holds 4 bytes before the payload.
+  const remainingLength = bodyBytes + 4;
+  const prefix: number[] = [];
+  for (let rest = remainingLength; ;) {
+    const digit = rest % 128;
+    rest = Math.floor(rest / 128);
+    prefix.push(rest > 0 ? digit | 128 : digit);
+    if (rest === 0) break;
+  }
+  const frame = Uint8Array.of(0x30, ...prefix, 0, 1, 0x74, 0, ...new Uint8Array(bodyBytes).fill(0x78));
+  for (let split = 1; split <= prefix.length + 2; split++) {
+    const payloads: unknown[] = [];
+    // Allocators such as Buffer.allocUnsafeSlow return memory that still holds earlier data.
+    const allocate = (size: number) => new Uint8Array(size).fill(0xee);
+    const framer = new PacketFramer({
+      allocate,
+      onPacket(packet) {
+        if (packet.cmd === 'publish') payloads.push(packet.payload);
+      },
+    });
+    framer.push(frame.subarray(0, split));
+    framer.push(frame.subarray(split));
+    const [payload] = payloads;
+    if (!(payload instanceof Uint8Array)) throw new Error('Expected a payload');
+    expect([...new Uint8Array(payload.buffer, 0, prefix.length)]).toEqual(prefix);
+    expect(payload.buffer.byteLength).toBe(frame.length - 1);
+  }
+});
+
 test('the framer calls the injected allocator once per packet with the size after the fixed header', () => {
   const sizes: number[] = [];
   const allocate = (size: number) => {
