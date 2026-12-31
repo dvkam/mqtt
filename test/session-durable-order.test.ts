@@ -1071,11 +1071,7 @@ test('the time limit of a resent PUBREL ends with its PUBCOMP', async () => {
   peer.connection(0).end();
   await expect(interrupted.promise).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
   const reopened = store.reopen();
-  const resumed = connect(
-    reopened,
-    { connack: () => ({ sessionPresent: true }) },
-    { cleanStart: false, keepAliveSeconds: 0, timeoutMs: 1000 },
-  );
+  const resumed = connect(reopened, { connack: () => ({ sessionPresent: true }) }, { cleanStart: false, timeoutMs: 1000 });
   await settle();
   reopened.flush();
   await resumed.connecting.promise;
