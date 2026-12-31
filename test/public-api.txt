@@ -995,6 +995,7 @@ import type { PublishMessage } from './messageProperties.js';
 import type { PublicationTag } from './publication.js';
 import type { PublishProperties } from './publication.js';
 import type { SubscriptionFlags } from './subscriptionFlags.js';
+import type { MqttError } from './mqttError.js';
 export interface UncertainPublication {
     readonly topic: string;
     readonly messageId: number;
@@ -1070,7 +1071,6 @@ export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
     readonly connection: ConnectionInfo;
     readonly sessionState?: SessionState | undefined;
     subscribe(topic: string, options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeResult>;
-    subscribeMany?(topics: readonly string[], options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeOutcome[]>;
     unsubscribe(topic: string): Promise<UnsubscribeResult>;
     publish(topic: string, payload: string | Uint8Array, options?: Readonly<PublishOptions & {
         qos?: 0;
@@ -1124,7 +1124,7 @@ export type SubscribeOutcome = Readonly<{
 } & ({
     result: SubscribeResult;
 } | {
-    error: unknown;
+    error: MqttError;
 })>;
 export interface UnsubscribeResult {
     readonly reasonCode: 0 | 17;

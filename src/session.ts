@@ -3,6 +3,7 @@ import type { SessionState } from './sessionState.js';
 import type { PublishMessage } from './messageProperties.js';
 import type { PublicationTag, PublishProperties } from './publication.js';
 import type { SubscriptionFlags } from './subscriptionFlags.js';
+import type { MqttError } from './mqttError.js';
 /**
  * A QoS 1 or QoS 2 publication the session had written when it ended before its publish promise settled. The publish
  * promise rejected with the session's error. Unless `acknowledged` is true, the broker may or may not have it. The client
@@ -178,12 +179,6 @@ export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
   /** The supplied state, or the state the client made for a positive effective Session Expiry Interval. */
   readonly sessionState?: SessionState | undefined;
   subscribe(topic: string, options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeResult>;
-  /**
-   * Subscribe to several filters with the same options. Call it through `subscribeMany(session, topics, options)`, which
-   * also serves a session that has no such method. The built-in sessions have it. A session type of your own may leave it
-   * out.
-   */
-  subscribeMany?(topics: readonly string[], options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeOutcome[]>;
   unsubscribe(topic: string): Promise<UnsubscribeResult>;
   /**
    * Send a PUBLISH. A string payload is sent as UTF-8. A Uint8Array payload and Correlation Data are written as given, so
@@ -295,8 +290,8 @@ export type SubscribeOutcome = Readonly<
         result: SubscribeResult;
       }
     | {
-        /** What `subscribe()` would reject with for this filter, such as `ERR_MQTT_REFUSED` for a refused filter. */
-        error: unknown;
+        /** The `ERR_MQTT_REFUSED` that `subscribe()` rejects with when the broker refused this filter. */
+        error: MqttError;
       }
   )
 >;

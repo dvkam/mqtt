@@ -357,9 +357,9 @@ export function publishResults(session: Readonly<ClientSession>, qos: 0 | 1 | 2)
   return { plain, zero, one, two, dynamic, uncertain };
 }
 
-// A session type of your own needs no subscribeMany, and the function still accepts it.
-declare const ownSession: Omit<ClientSession<Buffer>, 'subscribeMany'>;
-export const ownSessionIsSession: ClientSession<Buffer> = ownSession;
+// The session type has no method for several filters, so a test double needs nothing new.
+// @ts-expect-error ClientSession declares no subscribeMany.
+export const noSubscribeMany: ClientSession['subscribeMany'] = undefined;
 export async function subscribeSeveral(session: Readonly<ClientSession<Buffer>>): Promise<number> {
   const outcomes: SubscribeOutcome[] = await subscribeMany(session, ['a', 'b'], {
     qos: 1,
@@ -372,6 +372,9 @@ export async function subscribeSeveral(session: Readonly<ClientSession<Buffer>>)
   for (const outcome of outcomes) {
     if ('result' in outcome) granted += outcome.result.grantedQos;
     else {
+      // The error of a refused filter is the MqttError that subscribe() rejects with.
+      const code: string = outcome.error.code;
+      granted += code.length;
       // @ts-expect-error The error of a refused filter is no result.
       const refused: SubscribeResult = outcome.error;
       granted += refused.grantedQos;

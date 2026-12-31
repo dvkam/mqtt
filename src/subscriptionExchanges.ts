@@ -79,38 +79,17 @@ export class SubscriptionExchanges {
     this.maximumPacketSize = Math.min(maximumPacketSize, maxMqttPacketBytes);
   }
 
-  /** `change` is the route change of the command. It settles, and `answered` runs, while the client reads the acknowledgment. */
-  reserve(
-    topic: string,
-    kind: SubscriptionAckKind = 'suback',
-    requestedQos: 0 | 1 | 2 = 0,
-    change?: Readonly<RouteChange>,
-    answered?: (reasonCode: number | undefined) => void,
-  ) {
-    return this.reserveMany(
-      [topic],
-      kind,
-      requestedQos,
-      change?.identifier ?? 0,
-      [change],
-      answered === undefined
-        ? undefined
-        : (reasonCodes) => {
-            answered(reasonCodes?.[0]);
-          },
-    );
-  }
-
   /**
-   * One command for several filters with one Subscription Identifier, 0 for none. Each filter takes a place of
+   * One command for `topics` with one Subscription Identifier, 0 for none. `changes` are the route changes of the filters.
+   * They settle, and `answered` runs, while the client reads the acknowledgment. Each filter takes a place of
    * `maxPendingSubscriptions`, because the client keeps a route change for each until the command settles.
    */
-  reserveMany(
+  reserve(
     topics: readonly string[],
-    kind: SubscriptionAckKind,
-    requestedQos: 0 | 1 | 2,
-    subscriptionIdentifier: number,
-    changes: readonly (Readonly<RouteChange> | undefined)[],
+    kind: SubscriptionAckKind = 'suback',
+    requestedQos: 0 | 1 | 2 = 0,
+    subscriptionIdentifier = 0,
+    changes: readonly (Readonly<RouteChange> | undefined)[] = [],
     answered?: (reasonCodes: readonly number[] | undefined) => void,
   ) {
     if (this.failure) throw this.failure;

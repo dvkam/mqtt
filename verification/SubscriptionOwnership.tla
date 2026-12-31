@@ -3,15 +3,15 @@
 \* Identifier until its write settled and its acknowledgment arrived. Only the expected acknowledgment type settles
 \* it. An invalid matching acknowledgment retires the session. A stale release does not free a reused identifier,
 \* and nothing is admitted after retirement.
-\* Source: src/subscriptionExchanges.ts (SubscriptionExchanges, reserve, reserveMany, accept, retire)
+\* Source: src/subscriptionExchanges.ts (SubscriptionExchanges, reserve, accept, retire)
 \* Source: src/packetIdentifiers.ts (PacketIdentifiers, reserve)
-\* Source: src/portable.ts (subscribe, unsubscribe, subscribeMany, command, sendIdentified, sendDurably, rejectProtocolInput)
+\* Source: src/portable.ts (changeSubscription, sendIdentified, sendDurably, rejectProtocolInput)
 \* Tests: test/subscription-exchanges.test.ts, test/concurrent-subscriptions.test.ts, test/unsubscribe.test.ts
-\* Tests: test/subscribe-many.test.ts
+\* Tests: test/subscribe-many.test.ts, test/subscribe-many-regressions.test.ts
 \* Tests: test/session-durable-order.test.ts
-\* Mapping: Reserve is reserveMany, with one filter for reserve. Send is the settlement of sendIdentified. While sendDurably waits for a commit,
+\* Mapping: Reserve is reserve, with one filter for subscribe() and unsubscribe() and several for a batch of subscribeMany(). Send is the settlement of sendIdentified. While sendDurably waits for a commit,
 \* the request stays held between Reserve and Send. Ack is accept. Release is the release function in the
-\* finally block of command. OldCleanup is a repeated call of a release function, which the entry
+\* finally block of changeSubscription. OldCleanup is a repeated call of a release function, which the entry
 \* identity check ignores. BadAck is accept returning a reason code, which the session's packet listener passes to
 \* rejectProtocolInput. Retire is retire.
 \* Not modeled: Reason code values, the granted QoS, Maximum Packet Size and shared subscriptions.

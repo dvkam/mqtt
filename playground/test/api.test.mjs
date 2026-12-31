@@ -559,3 +559,25 @@ await test('the handler limit must fit the receive window and applies to the nex
   await waitForState(api, (state) => state.logs.messages.length === 4);
   await api.disconnect();
 });
+
+await test('one subscribeMany() call subscribes to each filter in the field separated by spaces', async () => {
+  const api = createPlayground();
+  api.connect();
+  await waitForState(api, (state) => state.connectionState === 'connected');
+  api.setFilter('many/a many/b');
+  assert.deepEqual(await api.subscribeMany(), [
+    { ok: true, filter: 'many/a', grantedQos: 0 },
+    { ok: true, filter: 'many/b', grantedQos: 0 },
+  ]);
+  api.setFilter('playground/#');
+  await api.publish({ topic: 'many/b', payload: 'b' });
+  await waitForState(api, (state) => state.logs.messages.length > 0);
+  assert.equal(api.getState().logs.messages[0].text, 'many/b [QoS 0] b');
+  // The scripted broker supports no shared subscriptions, so the call sends nothing and every filter fails.
+  const refused = await api.subscribeMany(['many/c', '$share/group/c']);
+  assert.deepEqual(
+    refused.map((outcome) => outcome.ok),
+    [false, false],
+  );
+  await api.disconnect();
+});

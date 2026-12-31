@@ -52,24 +52,39 @@ for (const outcome of outcomes) {
 }
 ```
 
-An outcome has `topic` and either `result` or `error`. `result` is the `SubscribeResult` that `subscribe()` returns. For a filter that the broker refuses, `error` is the `MqttError` that `subscribe()` would reject with. Its code is `ERR_MQTT_REFUSED`, `fatal` is false and `reasonCode` is the reason code of the filter in the SUBACK. The other filters keep their grants. A SUBACK answers each filter on its own (MQTT 5 section 3.9.3), so the refusal of one filter does not fail the call, and the caller sees which filter the broker refused. The `connected` event of the [reconnecting client](reconnect.md) reports its `subscriptions` in the same form.
+An outcome has `topic` and either `result` or `error`. `result` is the `SubscribeResult` that `subscribe()` returns. For a filter that the broker refuses, `error` is the `MqttError` that `subscribe()` rejects with. Its code is `ERR_MQTT_REFUSED`, `fatal` is false and `reasonCode` is the reason code of the filter in the SUBACK. The other filters keep their grants. A SUBACK answers each filter on its own (MQTT 5 section 3.9.3), so the refusal of one filter does not fail the call, and the caller sees which filter the broker refused. The `connected` event of the [reconnecting client](reconnect.md) reports its `subscriptions` in a similar form, where `error` can be any rejection of `subscribe()`.
 
-The call rejects when the whole request fails. These failures reject before anything is sent:
+Every other error rejects the call. When several filters fail, the call rejects with the error of the first of them in `topics`, after every filter settled. A rejected call can therefore have subscribed some filters. These errors reject before anything is sent:
 
-- an invalid filter, or a filter that appears twice,
-- a filter that the CONNACK rules out, because the broker supports no wildcard or no shared subscriptions,
-- options that `subscribe()` would reject,
-- a request that exceeds a limit below, or a session that is closing or has ended.
+- a `topics` value that is no array, or a filter that appears twice,
+- an invalid filter, or a filter that the CONNACK rules out, because the broker supports no wildcard or no shared subscriptions,
+- options that `subscribe()` would reject.
 
-A filter that appears twice would replace its own subscription (MQTT 5 section 3.8.4), so its result would say nothing about the first one. The call also rejects when the session ends before the SUBACK arrives, as `subscribe()` does. An empty list resolves with an empty array and sends nothing.
+A filter that appears twice would replace its own subscription (MQTT 5 section 3.8.4), so its result would say nothing about the first one. An empty list resolves with an empty array and sends nothing. The call copies `topics` and reads each option once, so a change to the array or to the options during the call does not change what it sends.
 
-Without `onMessage` in the options, one SUBSCRIBE carries every filter (MQTT 5 section 3.8.3). The same holds with `onMessage` when the broker supports no Subscription Identifiers. Otherwise each filter needs a Subscription Identifier of its own, and a SUBSCRIBE carries at most one (MQTT 5 section 3.8.2.1.2). The client then sends one SUBSCRIBE for each filter, as separate `subscribe()` calls would. Filters that shared one identifier could not be told apart. A message that matches two of them, such as `a/b` for `a/+` and `a/b`, would reach the handler twice for each of its copies. Mosquitto 2.0.22 and EMQX 6.3.4 send a copy for each matching subscription, so it would arrive four times instead of twice.
+Without `onMessage` in the options, a built-in session sends one SUBSCRIBE that carries every filter (MQTT 5 section 3.8.3), with one Packet Identifier and one acknowledgment. When a filter of that SUBSCRIBE is invalid or the SUBSCRIBE does not fit a limit below, nothing is sent and no filter is subscribed.
 
-Each filter takes one place of `maxPendingSubscriptions` until the SUBACK arrives. The SUBSCRIBE counts toward `maxPendingSubscriptionBytes` and toward the broker's Maximum Packet Size as a whole. A list that does not fit rejects with `ERR_MQTT_CAPACITY`, so raise `maxPendingSubscriptions` for longer lists. Some brokers limit the filters in one SUBSCRIBE. AWS IoT Core, for example, documents 8. Split longer lists for such a broker.
+With `onMessage`, the call makes one `subscribe()` call for each filter, as separate calls would. Each filter then needs a Subscription Identifier of its own, and a SUBSCRIBE carries at most one (MQTT 5 section 3.8.2.1.2). Filters that shared one identifier could not be told apart. A message that matches two of them, such as `a/b` for `a/+` and `a/b`, would reach the handler twice for each of its copies. Mosquitto 2.0.22 and EMQX 6.3.4 send a copy for each matching subscription, so it would arrive four times instead of twice. Each `subscribe()` call checks its own filter and its own place, so the filters before an invalid one or before the limit is reached are subscribed.
+
+Each filter takes one place of `maxPendingSubscriptions`. A filter keeps its place until the broker answered it and the write of its SUBSCRIBE completed. A call that is refused before anything is sent holds no place and no Packet Identifier. With the default limit of 32 and no other pending subscription, 33 filters behave as follows:
+
+```ts
+import { createTcpClient, subscribeMany } from 'durable-mqtt';
+
+const client = await createTcpClient({ host: 'localhost', clientId: 'rooms', onMessage() {} }).connect();
+const rooms = Array.from({ length: 33 }, (_, index) => `rooms/${String(index)}/state`);
+// One SUBSCRIBE with 33 filters does not fit, so nothing is sent.
+await subscribeMany(client, rooms).catch((error: unknown) => console.warn('no filter subscribed', error));
+// 33 subscribe() calls: the first 32 are sent, and the last one rejects with ERR_MQTT_CAPACITY.
+await subscribeMany(client, rooms, { onMessage() {} }).catch((error: unknown) => console.warn('32 filters subscribed', error));
+await client.disconnect();
+```
+
+Raise `maxPendingSubscriptions` for longer lists. The SUBSCRIBE of a call without `onMessage` counts toward `maxPendingSubscriptionBytes` and toward the broker's Maximum Packet Size as a whole. Some brokers limit the filters in one SUBSCRIBE. AWS IoT Core, for example, documents 8. Split longer lists for such a broker.
 
 A filter that the broker granted is part of the session as if `subscribe()` had made it. A [session file](session-file.md) or session state records it in the same way. The reconnecting client still restores the entries of its `subscriptions` option one by one.
 
-`ClientSession` declares `subscribeMany` as an optional method. The built-in sessions have it, and a session type of your own may leave it out. Without the method, `subscribeMany(session, topics, options)` calls `subscribe()` once for each filter, and each error that leaves the session usable becomes the outcome of its filter. A wrapper that spreads a built-in session and replaces `subscribe()` should set `subscribeMany` to `undefined`. Otherwise the call uses the method of the built-in session and does not pass through the wrapper.
+`ClientSession` has no method for several filters, so a session type of your own or a test double needs nothing new. For such a session `subscribeMany()` calls its `subscribe()` once for each filter, also without `onMessage`. A built-in session sends one SUBSCRIBE only while its `subscribe` is the session's own function. A wrapper that replaces `subscribe()` therefore gets one call for each filter, and a copy that keeps `subscribe`, such as `{ ...session }`, still sends one SUBSCRIBE.
 
 MQTT.js 5.18.1 also sends several filters in one SUBSCRIBE, or in several with `subscribeBatchSize`. When the broker refuses any filter, it fails the whole call with the error of that reason code, and the caller has to read the SUBACK packet to find the filter. Eclipse Paho for Python 2 passes the list of reason codes, one for each filter, to `on_subscribe`.
 
@@ -96,7 +111,7 @@ With a [session file](session-file.md), a QoS 1 or 2 SUBSCRIBE waits for the fil
 
 A subscription change retains its identifier and byte charge until both its actual send and matching acknowledgment settle. Neither an early acknowledgment nor an early write callback releases capacity alone. A legal refusal rejects only that request after send settlement and exposes its numeric reason. A QoS 0 request accepts grant 0. A QoS 1 request with an [inbound handler](qos1-receive.md) accepts grant 0 or 1. UNSUBACK reason 0 or 17 succeeds.
 
-An invalid first matching SUBACK or UNSUBACK retires the session before admitting more work. An absent identifier or unreadable result shape uses Malformed Packet 0x81. A zero or out-of-range identifier, a nonempty result count other than one, a disallowed reason byte or a grant above the requested QoS uses Protocol Error 0x82. Identifier validation runs before matching. Unknown valid IDs, wrong ACK kinds and duplicate results for an already accepted lease do not complete a request. [MQTT 5 sections 2.2.1, 3.8–3.11 and 4.13](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)
+An invalid first matching SUBACK or UNSUBACK retires the session before admitting more work. An absent identifier or unreadable result shape uses Malformed Packet 0x81. A zero or out-of-range identifier, a nonempty result count other than the number of filters, a disallowed reason byte or a grant above the requested QoS uses Protocol Error 0x82. Identifier validation runs before matching. Unknown valid IDs, wrong ACK kinds and duplicate results for an already accepted lease do not complete a request. [MQTT 5 sections 2.2.1, 3.8–3.11 and 4.13](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)
 
 After accepting CONNACK, the client tries to write one reasoned DISCONNECT within the operation deadline before forced closure. While waiting for CONNACK it submits the notice and closes immediately. During the drain it can still report an error until it writes DISCONNECT. Pending callers retain the first Error instance.
 

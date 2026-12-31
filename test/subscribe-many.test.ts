@@ -116,11 +116,10 @@ test('overlapping filters call one handler as often as two subscribe() calls do'
   expect(together).toBe(4);
 });
 
-test('without Subscription Identifiers a handler subscription shares one SUBSCRIBE', async () => {
+test('with a handler, each filter gets a SUBSCRIBE of its own, also without Subscription Identifiers', async () => {
   const { session, remote } = await connect({}, { connack: () => ({ subscriptionIdentifiersAvailable: false }) });
   await subscribeMany(session, ['a', 'b'], { onMessage() {} });
-  expect(subscribes(remote)).toEqual([expect.objectContaining({ topics: ['a', 'b'] })]);
-  expect(subscribes(remote)[0]).not.toHaveProperty('subscriptionIdentifier');
+  expect(subscribes(remote)).toEqual([expect.objectContaining({ topics: ['a'] }), expect.objectContaining({ topics: ['b'] })]);
   await session.disconnect();
 });
 
@@ -169,6 +168,22 @@ test('each filter takes a place of maxPendingSubscriptions, and a call that does
   await held;
 });
 
+test('33 filters do not fit the default limit of 32, and with a handler the call subscribes 32 of them before it rejects', async () => {
+  const { session, remote } = await connect();
+  const topics = Array.from({ length: 33 }, (_, index) => `rooms/${String(index)}`);
+  await expect(subscribeMany(session, topics)).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+  expect(subscribes(remote)).toEqual([]);
+  // The refused call holds no place and no Packet Identifier.
+  await expect(session.subscribe('after')).resolves.toMatchObject({ reasonCode: 0 });
+  // Each filter calls subscribe() on its own, and the last one finds every place taken.
+  await expect(subscribeMany(session, topics, { onMessage() {} })).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+  expect(subscribes(remote).map((packet) => ('topics' in packet ? packet.topics : []))).toEqual([
+    ['after'],
+    ...topics.slice(0, 32).map((topic) => [topic]),
+  ]);
+  await session.disconnect();
+});
+
 test('the bytes of the whole SUBSCRIBE count against maxPendingSubscriptionBytes and the broker packet limit', async () => {
   // One filter of one byte takes 9 bytes in a SUBSCRIBE, and each further one 4 more.
   const small = await connect({ maxPendingSubscriptionBytes: 12 });
@@ -211,23 +226,29 @@ test('a durable session records each granted filter as subscribe() does', async 
   await session.disconnect();
 });
 
-test('a session without subscribeMany gets one subscribe() call for each filter', async () => {
+test('a session of your own gets one subscribe() call for each filter, and only a refusal becomes an outcome', async () => {
   const { session } = await connect({}, { suback: (topic, qos) => (topic === 'b' ? 0x87 : qos) });
   const subscribe = vi.fn<ClientSession['subscribe']>(async (topic, options) => session.subscribe(topic, options));
-  // A wrapper of its own, without the method of the built-in session.
-  const wrapped: ClientSession = { ...session, subscribe, subscribeMany: undefined };
-  const outcomes = await subscribeMany(wrapped, ['a', 'b'], { onMessage() {} });
+  const wrapped: ClientSession = { ...session, subscribe };
+  const outcomes = await subscribeMany(wrapped, ['a', 'b']);
   expect(subscribe.mock.calls.map(([topic]) => topic)).toEqual(['a', 'b']);
   expect(outcomes).toMatchObject([
     { topic: 'a', result: { reasonCode: 0 } },
     { topic: 'b', error: { code: 'ERR_MQTT_REFUSED', reasonCode: 0x87 } },
   ]);
-  const failure = new Error('ended');
+  // The first failure in the order of the filters rejects the call, after every call settled.
+  const order: string[] = [];
   const failing: ClientSession = {
     ...session,
-    subscribe: async () => Promise.reject(failure),
-    subscribeMany: undefined,
+    async subscribe(topic) {
+      await settle();
+      order.push(topic);
+      if (topic === 'c') throw new MqttError('ERR_MQTT_CAPACITY', 'MQTT subscription capacity exceeded');
+      if (topic === 'd') throw new Error('d failed');
+      return { grantedQos: 0, reasonCode: 0 };
+    },
   };
-  await expect(subscribeMany(failing, ['a'])).rejects.toBe(failure);
+  await expect(subscribeMany(failing, ['b', 'c', 'd'])).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+  expect(order).toEqual(['b', 'c', 'd']);
   await session.disconnect();
 });
