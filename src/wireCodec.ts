@@ -553,6 +553,45 @@ export function encodeQosZeroPublish(
   return frame;
 }
 
+/** Whether a QoS 0 PUBLISH that names its topic and binds an alias stays within the MQTT and broker packet limits. */
+export function qosZeroBindingFits(
+  topicBytes: number,
+  payloadBytes: number,
+  maximumPacketSize = Number.POSITIVE_INFINITY,
+): boolean {
+  const remaining = 6 + topicBytes + payloadBytes;
+  return remaining <= 268_435_455 && 1 + variableByteIntegerSize(remaining) + remaining <= maximumPacketSize;
+}
+
+/**
+ * Encode the QoS 0 PUBLISH of `encodeQosZeroPublish` with a Topic Alias. Without `topicName` the frame leaves out the
+ * topic that the alias names.
+ */
+export function encodeQosZeroAliasPublish(
+  topicName: string | undefined,
+  topicBytes: number,
+  payload: string | ReadonlyBytes,
+  payloadBytes: number,
+  alias: number,
+  allocate?: (size: number) => Uint8Array<ArrayBuffer>,
+): Uint8Array<ArrayBuffer> {
+  // The topic length, the Property Length and the 3 bytes of the Topic Alias property.
+  const remaining = 6 + (topicName === undefined ? 0 : topicBytes) + payloadBytes;
+  const writer = new FrameWriter(1 + variableByteIntegerSize(remaining) + remaining, allocate);
+  writer.byte(0x30);
+  writer.variable(remaining);
+  if (topicName === undefined) writer.uint16(0);
+  else writer.string(topicName);
+  writer.byte(3);
+  writer.byte(0x23);
+  writer.uint16(alias);
+  const { frame, offset } = writer;
+  if (typeof payload === 'string') {
+    for (let index = 0; index < payloadBytes; index++) frame[offset + index] = payload.charCodeAt(index);
+  } else frame.set(payload, offset);
+  return frame;
+}
+
 function encodeClient(
   packet: ReadonlyDeep<ClientPacket | AuthPacket>,
   sharedSubscriptions: boolean,
@@ -956,12 +995,9 @@ export function aliasPublishFrame(
   return writer.frame;
 }
 
-/** Encode a session PUBLISH whose topic is already bound on this connection. */
-export function encodePublishWithBoundAlias(
-  packet: ReadonlyDeep<Extract<ClientPacket, { cmd: 'publish' }>>,
-  alias: number,
-): Uint8Array<ArrayBuffer> {
-  if (
+/** Whether a session PUBLISH has a property that the encoders below do not write. */
+function hasProperties(packet: ReadonlyDeep<Extract<ClientPacket, { cmd: 'publish' }>>): boolean {
+  return (
     packet.userProperties !== undefined ||
     packet.payloadFormatIndicator !== undefined ||
     packet.messageExpiryInterval !== undefined ||
@@ -969,24 +1005,67 @@ export function encodePublishWithBoundAlias(
     packet.responseTopic !== undefined ||
     packet.correlationData !== undefined ||
     packet.subscriptionIdentifiers !== undefined
-  ) {
-    const frame = aliasPublishFrame(encodeFrame(packet, false), alias, true);
-    if (frame === undefined) throw new RangeError('MQTT PUBLISH with a bound alias is too large');
-    return frame;
-  }
+  );
+}
+
+/**
+ * Encode a session PUBLISH without other properties and with a Topic Alias in one pass. Without `name` the frame leaves
+ * out the topic that the alias names. Returns undefined when the frame would exceed `maximumPacketSize`.
+ */
+function aliasFrame(
+  packet: ReadonlyDeep<Extract<ClientPacket, { cmd: 'publish' }>>,
+  alias: number,
+  name: string | undefined,
+  topicSize: number,
+  maximumPacketSize: number,
+  allocate?: (size: number) => Uint8Array<ArrayBuffer>,
+): Uint8Array<ArrayBuffer> | undefined {
   const { qos, payload, retain, dup, messageId } = packet;
   const payloadSize = binarySize(payload, 268_435_455);
-  const remaining = 6 + (messageId === undefined ? 0 : 2) + payloadSize;
-  const writer = new FrameWriter(1 + variableSize(remaining) + remaining);
+  // The Property Length and the 3 bytes of the Topic Alias property.
+  const remaining = topicSize + (messageId === undefined ? 0 : 2) + 4 + payloadSize;
+  if (remaining > 268_435_455) return undefined;
+  const length = 1 + variableByteIntegerSize(remaining) + remaining;
+  if (length > maximumPacketSize) return undefined;
+  const writer = new FrameWriter(length, allocate);
   writer.byte(0x30 | ((qos ?? 0) << 1) | (retain === true ? 1 : 0) | (dup === true ? 8 : 0));
   writer.variable(remaining);
-  writer.uint16(0);
+  if (name === undefined) writer.uint16(0);
+  else writer.string(name);
   if (messageId !== undefined) writer.uint16(messageId);
   writer.byte(3);
   writer.byte(0x23);
   writer.uint16(alias);
   writer.bytes(payload, payloadSize);
   return writer.frame;
+}
+
+/** Encode a session PUBLISH that binds its topic to `alias`, or undefined when the alias makes it too large. */
+export function encodePublishBinding(
+  packet: ReadonlyDeep<Extract<ClientPacket, { cmd: 'publish' }>>,
+  alias: number,
+  maximumPacketSize = Number.POSITIVE_INFINITY,
+  allocate?: (size: number) => Uint8Array<ArrayBuffer>,
+  topicBytes?: number,
+): Uint8Array<ArrayBuffer> | undefined {
+  const { topic: name } = packet;
+  if (hasProperties(packet))
+    return aliasPublishFrame(encodeFrame(packet, false, undefined, topicBytes), alias, false, maximumPacketSize);
+  if (topicBytes === undefined) topic(name, false);
+  return aliasFrame(packet, alias, name, topicBytes === undefined ? stringSize(name) : 2 + topicBytes, maximumPacketSize, allocate);
+}
+
+/** Encode a session PUBLISH whose topic is already bound on this connection. */
+export function encodePublishWithBoundAlias(
+  packet: ReadonlyDeep<Extract<ClientPacket, { cmd: 'publish' }>>,
+  alias: number,
+  allocate?: (size: number) => Uint8Array<ArrayBuffer>,
+): Uint8Array<ArrayBuffer> {
+  const frame = hasProperties(packet)
+    ? aliasPublishFrame(encodeFrame(packet, false), alias, true)
+    : aliasFrame(packet, alias, undefined, 2, Number.POSITIVE_INFINITY, allocate);
+  if (frame === undefined) throw new RangeError('MQTT PUBLISH with a bound alias is too large');
+  return frame;
 }
 
 const publicHeaders: ReadonlySet<number> = new Set([
