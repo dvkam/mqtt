@@ -3,12 +3,12 @@
 \* limit. A frame without a topic reaches the broker after a binding of its alias to the same topic on the same
 \* network connection. This holds when adapter code publishes during the budget check and when a binding write fails.
 \* Source: src/outboundTopicAliases.ts (OutboundTopicAliases, lookup, boundTo, nextBindingId, commitBinding)
-\* Source: src/transportCore.ts (connectOverBytes, acceptConnection, send, fits)
+\* Source: src/transportCore.ts (connectOverBytes, acceptConnection, send, sendPublish, fits)
 \* Source: src/portable.ts (open)
-\* Source: src/wireCodec.ts (encodePublishBinding, encodePublishWithBoundAlias)
-\* Tests: test/outbound-topic-aliases.test.ts
+\* Source: src/wireCodec.ts (encodePublishBinding, encodePublishWithBoundAlias, encodeQosZeroAliasPublish)
+\* Tests: test/outbound-topic-aliases.test.ts, test/outbound-topic-alias-direct.test.ts
 \* Mapping: Connect allocates the table after CONNACK and before resuming. Prepare encodes a frame from the table and
-\* Hand runs the rest of send after fits. A Send between them is a publish from adapter code during fits, and a Send
+\* Hand runs the rest of send or sendPublish after fits. A Send between them is a publish from adapter code during fits, and a Send
 \* alone is an ordinary publish. A binding enters the table when its frame is handed over, and Refuse is a binding that
 \* the write budget refused, which leaves as a frame with its topic. The wire is the FIFO writer and Deliver is the broker
 \* reading it. Fail is a write that throws or rejects. The writer then rejects the writes after it until the client noticed the
@@ -42,12 +42,14 @@ Emit(f) == IF failed
                 /\ rejectedBinding' = (rejectedBinding \/ f.kind = "bind")
            ELSE /\ wire' = Append(wire, f)
                 /\ rejectedBinding' = rejectedBinding
-\* The rest of send for an encoded frame f0. A compact frame whose alias moved names its topic instead.
+\* The rest of send for an encoded frame f0. A compact frame whose alias moved names its topic instead, and so does a
+\* binding whose topic took an alias meanwhile.
 HandOver(f0, refused) ==
   LET f1 == IF f0.kind = "compact" /\ table[f0.alias] # f0.topic /\ Fault # "recheck" THEN Plain(f0.topic) ELSE f0
-      f == IF f1.kind = "bind" /\ refused THEN Plain(f1.topic) ELSE f1
-  IN /\ table' = IF f1.kind = "bind" /\ (~refused \/ Fault = "native") THEN Commit(table, f1) ELSE table
-     /\ retry' = (retry /\ ~(f1.kind = "bind" /\ refused /\ Fault = "native"))
+      f2 == IF f1.kind = "bind" /\ \E a \in Aliases: table[a] = f1.topic THEN Plain(f1.topic) ELSE f1
+      f == IF f2.kind = "bind" /\ refused THEN Plain(f2.topic) ELSE f2
+  IN /\ table' = IF f2.kind = "bind" /\ (~refused \/ Fault = "native") THEN Commit(table, f2) ELSE table
+     /\ retry' = (retry /\ ~(f2.kind = "bind" /\ refused /\ Fault = "native"))
      /\ Emit(f)
 
 \* The encoded frame records the limits and the broker size check.

@@ -35,17 +35,18 @@ The client writes a QoS 0 PUBLISH without options straight into its frame. A loo
 | Codec | 26,861 | 8,052 |
 | Node TCP | 104,934 | 31,881 |
 
-[Outbound Topic Aliases](outbound-topic-aliases.md) are off by default, but every client includes the code that assigns them, because the option is read at run time. Against `df83d39` the table, the send function that uses it and the encoder that writes a PUBLISH with an alias in one pass add 615 minified bytes to each client application and 173 to 204 gzip bytes. The codec application does not change. The gzip limits of the seven browser applications rise to the next 25 bytes above the new sizes:
+[Outbound Topic Aliases](outbound-topic-aliases.md) are off by default, but every client includes the code that assigns them, because the option is read at run time. Against `1001f21` the alias table, the send functions that use it on the packet path and on the direct QoS 0 path, and the encoders that write a PUBLISH with an alias in one pass add 1,459 to 1,463 minified bytes and 355 to 411 gzip bytes to each client application. The direct QoS 0 path with aliases takes about 845 minified and 180 gzip bytes of this. The codec application does not change. The limits rise to the next 50 minified bytes and the next 25 gzip bytes above the new sizes:
 
-| Application | Gzip bytes on `df83d39` | Gzip bytes with outbound aliases | Gzip limit |
-| --- | ---: | ---: | ---: |
-| Browser | 31,396 | 31,585 | 31,600 |
-| Browser with parallel delivery | 31,858 | 32,056 | 32,075 |
-| Browser with batches | 32,287 | 32,481 | 32,500 |
-| Browser with requests | 35,061 | 35,234 | 35,250 |
-| Browser with SCRAM | 34,251 | 34,440 | 34,450 |
-| Browser with authentication | 32,907 | 33,100 | 33,125 |
-| Reconnecting browser | 34,100 | 34,288 | 34,300 |
+| Application | Minified bytes on `1001f21` | Minified bytes with outbound aliases | Gzip bytes on `1001f21` | Gzip bytes with outbound aliases | New limits |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Browser | 105,434 | 106,894 | 31,788 | 32,160 | 106,900 and 32,175 |
+| Browser with parallel delivery | 107,049 | 108,512 | 32,248 | 32,610 | 108,550 and 32,625 |
+| Browser with batches | 108,421 | 109,883 | 32,674 | 33,047 | 109,900 and 33,050 |
+| Browser with requests | 116,764 | 118,223 | 35,422 | 35,833 | 118,250 and 35,850 |
+| Browser with SCRAM | 113,458 | 114,919 | 34,667 | 35,025 | 114,950 and 35,050 |
+| Browser with authentication | 110,288 | 111,749 | 33,329 | 33,684 | 111,750 and 33,700 |
+| Reconnecting browser | 113,844 | 115,305 | 34,470 | 34,866 | 115,350 and 34,875 |
+| Node TCP | 104,934 | 106,395 | 31,881 | 32,257 | 106,400 and 32,275 |
 
 In a separate build, an application that re-exports `createTransportClient` from `durable-mqtt/portable` took 107,513 minified bytes and 30,527 gzip bytes. Re-exporting [`withJoinedWrites`](byte-transport.md#join-writes) alongside it added 1,434 minified bytes and 512 gzip bytes. The nine applications above omit the helper.
 

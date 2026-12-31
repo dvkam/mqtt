@@ -1,4 +1,5 @@
 import { parser, type IPublishPacket, type Packet } from 'mqtt-packet';
+import { setImmediate as turn } from 'node:timers/promises';
 import { expect, test, vi } from 'vitest';
 import { createBrowserClient } from '../src/browser.js';
 import { encodePacket, type BrokerPacket } from '../src/codec.js';
@@ -551,18 +552,18 @@ test('a QoS 0 publish without options cannot pass a deferred write, with an alia
   await client.publish(topic, 'bind');
   const first = client.publish('x/one', '', { qos: 1 });
   const second = client.publish(other, 'waiting', { qos: 1, wait: true });
-  await new Promise((resolve) => setImmediate(resolve));
+  await turn();
   // Receive Maximum 1 releases the second publication while the budget is full, so its write waits for the drain.
   buffered = 112;
   acknowledge(1);
   await first;
-  await new Promise((resolve) => setImmediate(resolve));
+  await turn();
   // The small frames would fit now, but the deferred write was dispatched first.
   buffered = 0;
   await expect(client.publish(topic, 'compact')).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
   await expect(client.publish('sites/example/sensor/pressure', 'binding')).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
   wake?.();
-  await new Promise((resolve) => setImmediate(resolve));
+  await turn();
   acknowledge(2);
   await second;
   await client.publish(topic, 'after');
