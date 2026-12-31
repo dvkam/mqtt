@@ -32,7 +32,11 @@ export function resolveNativeWriteLimits(options: Readonly<NativeWriteLimits>) {
       'Native write limits require a positive safe budget and a reserve from zero through that budget',
     );
   }
-  return { maxBufferedBytes, reservedControlBytes };
+  return {
+    maxBufferedBytes,
+    reservedControlBytes,
+    publicationBudget: maxBufferedBytes - reservedControlBytes,
+  };
 }
 
 export function allowsNativeWrite(
@@ -45,7 +49,7 @@ export function allowsNativeWrite(
     return false;
   switch (traffic) {
     case 'publication':
-      return messageBytes <= limits.maxBufferedBytes - limits.reservedControlBytes - bufferedBytes;
+      return messageBytes <= limits.publicationBudget - bufferedBytes;
     case 'control':
       return messageBytes <= limits.maxBufferedBytes - bufferedBytes;
     default:

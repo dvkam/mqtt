@@ -12,6 +12,8 @@ Each option is an integer from 1 through 2,147,483,647 milliseconds. Zero, negat
 
 Each supported factory captures its timeout when connect starts and uses that value through the transport-to-session handoff. The shared session keeps its own validated numeric deadline. Changing the original options afterward does not change active operation timers. This is not a promise to snapshot every other option.
 
+When a session store commits a QoS 1 or QoS 2 publication, the commit has its own `timeoutMs`. The PUBLISH write and the wait for PUBACK or PUBREC share a fresh `timeoutMs`. At QoS 2 the PUBREC commit and the PUBREL exchange also have separate time limits.
+
 These are relative timeout budgets. They do not guarantee exact scheduling. `connectTimeoutMs` covers a whole attempt. A QoS 2 exchange and a graceful close have several steps, and each step can use `timeoutMs`. Event-loop stalls can delay timer callbacks.
 
 The validation review added failing-before tests for TCP endpoint access, opening a custom transport and fractional native WebSocket timeouts. It also caught a browser handoff leak introduced by revalidating caller-mutated options after opening the socket. A regression now changes timeoutMs during each adapter's handshake and checks that the original attempt completes and disconnects.

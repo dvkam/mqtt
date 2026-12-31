@@ -420,6 +420,33 @@ The table splits the sampled bytes before that change by the function that alloc
 | QoS 2 | Writes of PUBLISH and PUBREL, `sendIdentified` | 1,056 |
 | QoS 2 | Incoming PUBREC and PUBCOMP bytes, `packetFramer.push` | 1,027 |
 
+### Callbacks for pending writes
+
+A write and its acknowledgment can finish in either order. The client passes the same writable record to methods that update the phase, return the reservation and end the deadline. The common path reuses callbacks across writes. Giving each record its own callback would let that callback update the record without a writable parameter.
+
+On Node 26.13.0 on Linux x64, keeping one callback that captures a record retained about 96 extra bytes per record in six runs. This small example compares retained heap after garbage collection. It isolates the cost of the closure and its context. The packed client measurements include the rest of the publication.
+
+Run the example with `node --expose-gc`.
+
+```js
+const count = 100_000;
+function entry(index, callback) {
+  const state = { budget: index, flags: 1 };
+  return callback ? () => { state.flags = 0; state.budget = 0; } : state;
+}
+function retained(callback) {
+  const entries = Array.from({ length: count }, (_, index) => entry(index, callback));
+  globalThis.gc();
+  const used = process.memoryUsage().heapUsed;
+  if (entries.length !== count) throw Error();
+  return used;
+}
+for (let run = 0; run < 6; run++) {
+  const direct = retained(false);
+  console.log((retained(true) - direct) / count);
+}
+```
+
 ### Short acknowledgments
 
 On 29 December 2026 the byte clients started reading PUBACK, PUBREC, PUBREL and PUBCOMP directly when the Remaining Length is 2 or 3 and the body arrives with it. These packets contain only numbers. A split body or a property section still goes through packet assembly. Both paths use the same Packet Identifier and reason code checks.
@@ -547,7 +574,7 @@ A second workload, measured on `6eb995e`, published bursts of 32 to Mosquitto 2.
 
 ### When the browser sends a burst
 
-The browser client sends the first joined WebSocket message of a turn once it holds eight chunks or reaches 16 KiB. Later messages in the same turn use only the byte limit. Each publication counts as one chunk. A [group of acknowledgments](#joined-acknowledgments) also counts as one. If the first publication leaves at once, a burst of 32 small publications uses three writes of 1, 8 and 23 packets. When the [first publication waits](#one-write-for-the-packets-of-one-turn), it uses two writes of 8 and 24.
+The browser client sends the first joined WebSocket message of a turn once it holds eight chunks or reaches 16 KiB. The limit of eight chunks applies only if the broker sent something since the previous turn that wrote. A page that publishes at QoS 0 and receives nothing uses only the byte limit. Later messages in the same turn also use only the byte limit. Each publication counts as one chunk. A [group of acknowledgments](#joined-acknowledgments) also counts as one. If the broker sent something and the first publication leaves at once, a burst of 32 small publications uses three writes of 1, 8 and 23 packets. When the [first publication waits](#one-write-for-the-packets-of-one-turn), it uses two writes of 8 and 24.
 
 The first experiment sent every group after eight chunks. On 29 and 30 December 2026 a OnePlus 2 with Android 11 and Chromium 162 published bursts of 32 over WebSocket. The page waited for every publish and all 32 echoes before starting the next burst. Each 64-byte payload included a sequence number. The comparison used the client from `4ce9615`, which has the same source as `905c979`. Each round ran the variants in random order for three seconds each after warmup. The table gives median echoes per second with the range for all eight rounds with the broker on the phone and all 12 over USB. Each percentage compares eight chunks with the earlier rule in the same round.
 

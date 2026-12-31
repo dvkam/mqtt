@@ -145,26 +145,7 @@ test('reserves before reentrant transport work and snapshots configuration', asy
 });
 
 test('timeout keeps the reservation until the actual send settles', async () => {
-  // oxlint-disable-next-line typescript/unbound-method -- Removing it would cost developer experience. The spy forwards to the original `PublicationAdmission.reserve` with `reserve.call(this)`, which needs the method without a receiver. The form the rule accepts for that read is `Reflect.get`, which returns `any`, so the forwarded call would lose its receiver and result types.
-  const reserve = PublicationAdmission.prototype.reserve;
-  const released = vi.fn<() => void>();
-  vi.spyOn(PublicationAdmission.prototype, 'reserve').mockImplementation(function (
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The spy calls the original `PublicationAdmission.reserve` on `this` with `reserve.call(this)`, and `reserve` changes the object it is called on, which is the state this test fills. The rule accepts only a read-only type, and that would be false for this parameter.
-    this: PublicationAdmission,
-    topic,
-    payloadBytes,
-    propertyBytes,
-    qos,
-    wait,
-    signal,
-  ) {
-    const release = reserve.call(this, topic, payloadBytes, propertyBytes, qos, wait, signal);
-    if (typeof release !== 'function') throw new Error('Expected immediate admission');
-    return () => {
-      released();
-      release();
-    };
-  });
+  const released = vi.spyOn(PublicationAdmission.prototype, 'release');
   const broker = peer();
   const client = await connectPortable(broker.transport, { clientId: 'timeout-reservation', timeoutMs: 100 });
   const pending = client.publish('a', 'held').catch((reason: unknown) => reason);
