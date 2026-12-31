@@ -4,17 +4,17 @@ Set `outboundTopicAliasMaximum` on a TCP, Node WebSocket, browser or custom byte
 
 ## How the client assigns aliases
 
-Free aliases from 1 up to the negotiated limit fill first. A topic of at least 7 UTF-8 bytes takes an alias on its first publish, and a topic of 4 to 6 bytes on its second. A topic of 3 bytes or fewer never takes one, because the Topic Alias property itself takes 3 bytes.
+Free aliases from 1 up to the negotiated limit fill first. A topic of at least 7 UTF-8 bytes takes an alias on its first publish, and a topic of 4 to 6 bytes on a later publish while the client still remembers it. A topic of 3 bytes or fewer never takes one, because the Topic Alias property itself takes 3 bytes.
 
-When every alias is taken, a topic without an alias takes the least recently used alias on its second publish. For this the client remembers up to `Math.min(maximum * 4, 256)` topics that it saw once. A topic that appears only once therefore never evicts a topic in use, and a new working set takes over the aliases after two rounds.
+When every alias is taken, a topic without an alias takes the least recently used alias when the client publishes it again while it still remembers it. For this the client remembers up to `Math.min(maximum * 4, 256)` topics that it saw without an alias, and a new one replaces the oldest. A topic that appears only once therefore never evicts a topic in use. A new working set takes over the aliases after two rounds when its topics without an alias fit into the remembered topics. A rotation through more topics can forget each one before it comes back and then never takes an alias.
 
-The binding frame carries the full topic and the alias. The PUBLISH packets after it carry only the alias as soon as the transport took the binding frame, without waiting for its write to settle. A byte writer writes in call order ([byte transport contract](byte-transport.md#contract)), so the broker reads the binding first (MQTT 5 section 3.3.2.3.4).
+A QoS 0 `publish(topic, payload)` without options encodes the binding and the frames after it straight into the transport's buffer, as it does without aliases, and follows the same rules. The binding frame carries the full topic and the alias. The PUBLISH packets after it carry only the alias as soon as the transport took the binding frame, without waiting for its write to settle. A byte writer writes in call order ([byte transport contract](byte-transport.md#contract)), so the broker reads the binding first (MQTT 5 section 3.3.2.3.4).
 
 ## When the client sends the full topic
 
 The client checks the full topic for publication admission, so a packet cannot depend on a binding to fit. If adding a binding would exceed the broker's Maximum Packet Size, or if the native write budget refuses a binding before the transport accepts any bytes, the client sends the ordinary PUBLISH and keeps the alias table as it was.
 
-The budget check reads `bufferedBytes` and can call the transport's flush. If code there publishes and moves an alias to another topic, a frame that was about to use that alias goes out with its full topic instead. The broker uses the latest binding of an alias, so the old alias would name the wrong topic.
+The budget check reads `bufferedBytes` and can call the transport's flush. If code there publishes and moves an alias to another topic, a frame that was about to use that alias goes out with its full topic instead. The broker uses the latest binding of an alias, so the old alias would name the wrong topic. If that code binds the topic itself, the frame that was about to bind it also goes out with its full topic, so the table and the broker keep the same bindings.
 
 If the write of a binding frame throws or rejects later, the connection ends with that error. Frames after the binding may already carry only the alias, and a broker without the binding would answer them with a Protocol Error or route them to the topic that the alias named before. The built-in transports end the connection after any failed write. A [reconnecting client](reconnect.md) opens a new connection, and each new network connection starts with no bindings, also when an MQTT session resumes. The session state and journal keep full topics, never aliases.
 

@@ -553,6 +553,35 @@ export function encodeQosZeroPublish(
   return frame;
 }
 
+/**
+ * Encode the QoS 0 PUBLISH of `encodeQosZeroPublish` with a Topic Alias. Without `topicName` the frame leaves out the
+ * topic that the alias names.
+ */
+export function encodeQosZeroAliasPublish(
+  topicName: string | undefined,
+  topicBytes: number,
+  payload: string | ReadonlyBytes,
+  payloadBytes: number,
+  alias: number,
+  allocate?: (size: number) => Uint8Array<ArrayBuffer>,
+): Uint8Array<ArrayBuffer> {
+  // The topic length, the Property Length and the 3 bytes of the Topic Alias property.
+  const remaining = 6 + (topicName === undefined ? 0 : topicBytes) + payloadBytes;
+  const writer = new FrameWriter(1 + variableByteIntegerSize(remaining) + remaining, allocate);
+  writer.byte(0x30);
+  writer.variable(remaining);
+  if (topicName === undefined) writer.uint16(0);
+  else writer.string(topicName);
+  writer.byte(3);
+  writer.byte(0x23);
+  writer.uint16(alias);
+  const { frame, offset } = writer;
+  if (typeof payload === 'string') {
+    for (let index = 0; index < payloadBytes; index++) frame[offset + index] = payload.charCodeAt(index);
+  } else frame.set(payload, offset);
+  return frame;
+}
+
 function encodeClient(
   packet: ReadonlyDeep<ClientPacket | AuthPacket>,
   sharedSubscriptions: boolean,

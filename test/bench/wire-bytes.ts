@@ -273,11 +273,18 @@ async function run(label: string, shape: readonly Shape[]) {
     for (const name of ['PUBREC', 'PUBREL', 'PUBCOMP'] as const) assert.equal(report.packets[name]?.count ?? 0, totals[2]);
   }
   const slots = Math.min(cap, brokerAliasMaximum);
-  const expectedBindings = Math.min(slots, shape.length);
-  // With fewer slots than topics, the least recently used binding moves to a topic that the client saw twice.
-  if (slots >= shape.length) assert.equal(sent.aliases.bindings, expectedBindings);
-  else assert.ok(sent.aliases.bindings >= expectedBindings);
-  if (expectedBindings > 0 && messages > shape.length) assert.ok(sent.aliases.compact > 0);
+  if (slots === 0) {
+    assert.equal(sent.aliases.bindings, 0);
+    assert.equal(sent.aliases.compact, 0);
+  } else if (slots >= shape.length) {
+    assert.equal(sent.aliases.bindings, shape.length);
+    if (messages > shape.length) assert.ok(sent.aliases.compact > 0);
+  } else {
+    assert.ok(sent.aliases.bindings >= slots);
+    // In the second round each topic without an alias is still remembered, so it takes the least recently used alias.
+    if (messages >= 2 * shape.length && shape.length - slots <= Math.min(slots * 4, 256))
+      assert.ok(sent.aliases.bindings > slots, 'no alias moved to another topic');
+  }
   if (inboundCap === 0) {
     assert.equal(received.aliases.bindings, 0);
     assert.equal(received.aliases.compact, 0);

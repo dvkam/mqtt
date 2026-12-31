@@ -35,6 +35,7 @@ import {
   encodeFrame,
   encodePublishBinding,
   encodePublishWithBoundAlias,
+  encodeQosZeroAliasPublish,
   encodeQosZeroPublish,
   encodeWithInboundTopicAliasMaximum,
   type ClientPacket,
@@ -534,10 +535,50 @@ async function connectOverBytes<Bytes extends Uint8Array>(
             const maximum = Math.min(connection.topicAliasMaximum, aliasMaximum);
             encodePacket = encodeFrame;
             if (maximum === 0) return;
-            packets.sendPublish = undefined;
             const aliases = new OutboundTopicAliases(maximum);
-            const send = packets.send;
-            // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every packet. docs/measurements.md#fewer-objects-per-publish records the cost.
+            // Later frames can already use the alias, also frames that the writer took during the write of the binding.
+            // Without the binding the broker would answer them with a Protocol Error or route them to the topic that the
+            // alias named before (MQTT 5 section 3.3.2.3.4), so the connection ends.
+            const bindingFailed = async (cause: unknown): Promise<never> => {
+              inbound.fail(transportFailure(cause, name + ' write failed'));
+              return rejected(cause);
+            };
+            // The same rules as the publish case of `send` below, for the direct QoS 0 path of `sendPublish`.
+            if (packets.sendPublish !== undefined)
+              // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and a suspended call for every QoS 0 publish. docs/measurements.md#forwarded-and-async-promises records the cost.
+              packets.sendPublish = (topic, topicBytes, payload, payloadBytes) => {
+                try {
+                  const bound = aliases.lookup(topic);
+                  if (bound === undefined) {
+                    const id = nativeDrain.busy ? 0 : aliases.nextBindingId(topic, topicBytes);
+                    if (id !== 0) {
+                      const binding = encodeQosZeroAliasPublish(topic, topicBytes, payload, payloadBytes, id, allocate);
+                      if (
+                        binding.length <= (connection.maximumPacketSize ?? Number.POSITIVE_INFINITY) &&
+                        fits(binding.length, 'publication') &&
+                        !nativeDrain.busy &&
+                        aliases.boundTo(topic) === undefined
+                      ) {
+                        aliases.commitBinding(topic, id);
+                        try {
+                          return Promise.resolve(opened.write(binding)).catch(bindingFailed);
+                        } catch (cause) {
+                          return bindingFailed(cause);
+                        }
+                      }
+                    }
+                    return sendPublish(topic, topicBytes, payload, payloadBytes);
+                  }
+                  const bytes = encodeQosZeroAliasPublish(undefined, 0, payload, payloadBytes, bound, allocate);
+                  const fitting = fits(bytes.length, 'publication');
+                  if (aliases.boundTo(topic) !== bound) return sendPublish(topic, topicBytes, payload, payloadBytes);
+                  if (!fitting || nativeDrain.busy) throw writeBudgetExceeded(name, 'publication');
+                  return Promise.resolve(opened.write(bytes));
+                } catch (reason) {
+                  return rejected(reason);
+                }
+              };
+            // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and a suspended call for every packet. docs/measurements.md#forwarded-and-async-promises records the cost.
             packets.send = (packet, wait, topicBytes) => {
               if (packet.cmd !== 'publish') return send(packet, wait, topicBytes);
               try {
@@ -549,22 +590,19 @@ async function connectOverBytes<Bytes extends Uint8Array>(
                   const binding =
                     id === 0 ? undefined : encodePublishBinding(packet, id, connection.maximumPacketSize, allocate, topicBytes);
                   // `fits` can run adapter code that publishes. The table takes the binding only after it, and not when that
-                  // code left a deferred write, which would then follow the binding.
-                  if (binding !== undefined && fits(binding.length, 'publication') && !nativeDrain.busy) {
+                  // code left a deferred write, which would then follow the binding, or bound the topic itself.
+                  if (
+                    binding !== undefined &&
+                    fits(binding.length, 'publication') &&
+                    !nativeDrain.busy &&
+                    aliases.boundTo(topic) === undefined
+                  ) {
                     aliases.commitBinding(topic, id);
-                    let written: Promise<void>;
                     try {
-                      written = Promise.resolve(opened.write(binding));
+                      return Promise.resolve(opened.write(binding)).catch(bindingFailed);
                     } catch (cause) {
-                      written = rejected(cause);
+                      return bindingFailed(cause);
                     }
-                    // Later frames can already use the alias, also frames that the writer took during this call. Without
-                    // the binding the broker would answer them with a Protocol Error or route them to the topic that the
-                    // alias named before (MQTT 5 section 3.3.2.3.4), so the connection ends.
-                    return written.catch(async (cause: unknown) => {
-                      inbound.fail(transportFailure(cause, name + ' write failed'));
-                      return rejected(cause);
-                    });
                   }
                 }
                 let bytes =

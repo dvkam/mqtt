@@ -250,19 +250,22 @@ test.each([-1, 65_536, 1.5, Number.NaN])('rejects outbound alias cap %s before o
   expect(open).not.toHaveBeenCalled();
 });
 
-test('pipelines compact frames across a burst before the binding write promise settles', async () => {
+test.each([
+  ['without options', undefined],
+  ['with options', { qos: 0 }],
+] as const)('pipelines compact frames across a burst before the binding write promise settles, %s', async (_, options) => {
   const peer = broker(() => ({ topicAliasMaximum: 1 }));
   const client = await createTransportClient(peer.transport, { clientId: 'alias', outboundTopicAliasMaximum: 1 }).connect();
   const held = Promise.withResolvers<void>();
   peer.holdWrite(async () => {
     await held.promise;
   });
-  const first = client.publish(topic, 'first');
-  const second = client.publish(topic, 'second');
-  const third = client.publish(topic, 'third');
+  const first = client.publish(topic, 'first', options);
+  const second = client.publish(topic, 'second', options);
+  const third = client.publish(topic, 'third', options);
   held.resolve();
   await Promise.all([first, second, third]);
-  await client.publish(topic, 'fourth');
+  await client.publish(topic, 'fourth', options);
   expect(names(peer.connection(0).publish)).toEqual([
     [topic, 1],
     ['', 1],
@@ -272,28 +275,69 @@ test('pipelines compact frames across a burst before the binding write promise s
   await client.disconnect();
 });
 
-test('a compact frame does not leave with an alias that a callback rebound during the budget check', async () => {
-  const peer = broker(() => ({ topicAliasMaximum: 1 }));
-  const client = await createTransportClient(peer.transport, { clientId: 'alias-rebind', outboundTopicAliasMaximum: 1 }).connect();
-  await client.publish(topic, 'A');
-  await client.publish(other, 'B');
-  let nested: Promise<unknown> | undefined;
-  // The second sight of `other` takes alias 1 from `topic` while the client checks the budget for the compact frame.
+test.each([
+  ['without options', undefined],
+  ['with options', { qos: 0 }],
+] as const)(
+  'a compact frame does not leave with an alias that a callback rebound during the budget check, %s',
+  async (_, options) => {
+    const peer = broker(() => ({ topicAliasMaximum: 1 }));
+    const client = await createTransportClient(peer.transport, {
+      clientId: 'alias-rebind',
+      outboundTopicAliasMaximum: 1,
+    }).connect();
+    await client.publish(topic, 'A', options);
+    await client.publish(other, 'B', options);
+    let nested: Promise<unknown> | undefined;
+    // The second sight of `other` takes alias 1 from `topic` while the client checks the budget for the compact frame.
+    peer.duringBufferedBytes(() => {
+      nested = client.publish(other, 'B', options);
+    });
+    await client.publish(topic, 'A', options);
+    await nested;
+    expect(routed(peer.connection(0).publish)).toEqual([
+      [topic, 'A'],
+      [other, 'B'],
+      [other, 'B'],
+      [topic, 'A'],
+    ]);
+    await client.disconnect();
+  },
+);
+
+test.each([
+  ['without options', undefined],
+  ['with options', { qos: 0 }],
+] as const)('a binding keeps its alias when a callback bound the same topic during the budget check, %s', async (_, options) => {
+  const peer = broker(() => ({ topicAliasMaximum: 2 }));
+  const client = await createTransportClient(peer.transport, { clientId: 'alias-nested', outboundTopicAliasMaximum: 8 }).connect();
+  const [a, b, c] = ['route/A', 'route/B', 'route/C'];
+  const nested: Promise<unknown>[] = [];
+  // The outer publish of B chose alias 1. Meanwhile A takes alias 1 and B alias 2, so the outer B leaves without one.
   peer.duringBufferedBytes(() => {
-    nested = client.publish(other, 'B');
+    nested.push(client.publish(a, a, options), client.publish(b, b, options));
   });
-  await client.publish(topic, 'A');
-  await nested;
-  expect(routed(peer.connection(0).publish)).toEqual([
-    [topic, 'A'],
-    [other, 'B'],
-    [other, 'B'],
-    [topic, 'A'],
+  await client.publish(b, b, options);
+  await Promise.all(nested);
+  for (const name of [c, c, b, c]) await client.publish(name, name, options);
+  const { publish } = peer.connection(0);
+  expect(routed(publish).map(([name, payload]) => name === payload)).toEqual(Array.from({ length: 7 }, () => true));
+  expect(names(publish)).toEqual([
+    [a, 1],
+    [b, 2],
+    [b, undefined],
+    [c, undefined],
+    [c, 1],
+    ['', 2],
+    ['', 1],
   ]);
   await client.disconnect();
 });
 
-test('a binding write that rejects later ends the connection, so that no PUBLISH uses its alias', async () => {
+test.each([
+  ['without options', undefined],
+  ['with options', { qos: 0 }],
+] as const)('a binding write that rejects later ends the connection, so that no PUBLISH uses its alias, %s', async (_, options) => {
   const peer = broker(() => ({ topicAliasMaximum: 1 }));
   const ends: string[] = [];
   const client = await createTransportClient(peer.transport, {
@@ -304,34 +348,40 @@ test('a binding write that rejects later ends the connection, so that no PUBLISH
     },
   }).connect();
   peer.rejectNextPublish(() => new Error('binding write failed'));
-  await expect(client.publish(topic, 'first')).rejects.toThrow('binding write failed');
-  await expect(client.publish(topic, 'second')).rejects.toThrow('binding write failed');
+  await expect(client.publish(topic, 'first', options)).rejects.toThrow('binding write failed');
+  await expect(client.publish(topic, 'second', options)).rejects.toThrow('binding write failed');
   expect(ends).toEqual(['error']);
   expect(names(peer.connection(0).publish)).toEqual([]);
 });
 
-test('a binding write that throws ends the connection, also when the binding evicted another topic', async () => {
-  const peer = broker(() => ({ topicAliasMaximum: 1 }));
-  const ends: string[] = [];
-  const client = await createTransportClient(peer.transport, {
-    clientId: 'alias-throw',
-    outboundTopicAliasMaximum: 1,
-    onSessionEnd(event) {
-      ends.push(event.kind);
-    },
-  }).connect();
-  await client.publish(topic, 'A');
-  await client.publish(other, 'seen');
-  // The second sight of `other` moves alias 1 from `topic`, and the write of that binding throws.
-  peer.failNextPublishSync(() => new Error('binding write failed'));
-  await expect(client.publish(other, 'evict')).rejects.toThrow('binding write failed');
-  await expect(client.publish(topic, 'later')).rejects.toThrow('binding write failed');
-  expect(ends).toEqual(['error']);
-  expect(routed(peer.connection(0).publish)).toEqual([
-    [topic, 'A'],
-    [other, 'seen'],
-  ]);
-});
+test.each([
+  ['without options', undefined],
+  ['with options', { qos: 0 }],
+] as const)(
+  'a binding write that throws ends the connection, also when the binding evicted another topic, %s',
+  async (_, options) => {
+    const peer = broker(() => ({ topicAliasMaximum: 1 }));
+    const ends: string[] = [];
+    const client = await createTransportClient(peer.transport, {
+      clientId: 'alias-throw',
+      outboundTopicAliasMaximum: 1,
+      onSessionEnd(event) {
+        ends.push(event.kind);
+      },
+    }).connect();
+    await client.publish(topic, 'A', options);
+    await client.publish(other, 'seen', options);
+    // The second sight of `other` moves alias 1 from `topic`, and the write of that binding throws.
+    peer.failNextPublishSync(() => new Error('binding write failed'));
+    await expect(client.publish(other, 'evict', options)).rejects.toThrow('binding write failed');
+    await expect(client.publish(topic, 'later', options)).rejects.toThrow('binding write failed');
+    expect(ends).toEqual(['error']);
+    expect(routed(peer.connection(0).publish)).toEqual([
+      [topic, 'A'],
+      [other, 'seen'],
+    ]);
+  },
+);
 
 test('evicts the least recently used alias only on second sight and resists one-shot thrashing', async () => {
   const peer = broker(() => ({ topicAliasMaximum: 2 }));
@@ -454,6 +504,101 @@ test('single-pass encoding preserves all PUBLISH properties on binding and bound
   await propClient.disconnect();
 });
 
+test('a QoS 0 publish without options cannot pass a deferred write, with an alias or a new binding', async () => {
+  let wake: (() => void) | undefined;
+  let buffered = 0;
+  let input: ByteInbound | undefined;
+  const published: [string, number | undefined][] = [];
+  const transport: ByteTransport = {
+    name: 'deferred alias peer',
+    async open(inbound: ByteInbound) {
+      input = inbound;
+      const decoder = parser({ protocolVersion: 5 });
+      decoder.on('packet', (packet: ReadonlyDeep<Packet>) => {
+        if (packet.cmd === 'connect')
+          inbound.bytes(
+            encodePacket({ cmd: 'connack', sessionPresent: false, reasonCode: 0, receiveMaximum: 1, topicAliasMaximum: 2 }),
+          );
+        else if (packet.cmd === 'publish') published.push([packet.topic, packet.properties?.topicAlias]);
+      });
+      return Promise.resolve({
+        get bufferedBytes() {
+          return buffered;
+        },
+        onDrain(listener) {
+          wake = listener;
+          return () => {
+            wake = undefined;
+          };
+        },
+        async write(bytes: ReadonlyBytes) {
+          decoder.parse(Buffer.from(bytes));
+          await Promise.resolve();
+        },
+        async close() {},
+      });
+    },
+  };
+  const acknowledge = (messageId: number) => {
+    input?.bytes(encodePacket({ cmd: 'puback', messageId, reasonCode: 0 }));
+  };
+  const client = await createTransportClient(transport, {
+    clientId: 'alias-busy',
+    outboundTopicAliasMaximum: 2,
+    maxBufferedBytes: 128,
+    reservedControlBytes: 16,
+  }).connect();
+  await client.publish(topic, 'bind');
+  const first = client.publish('x/one', '', { qos: 1 });
+  const second = client.publish(other, 'waiting', { qos: 1, wait: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  // Receive Maximum 1 releases the second publication while the budget is full, so its write waits for the drain.
+  buffered = 112;
+  acknowledge(1);
+  await first;
+  await new Promise((resolve) => setImmediate(resolve));
+  // The small frames would fit now, but the deferred write was dispatched first.
+  buffered = 0;
+  await expect(client.publish(topic, 'compact')).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+  await expect(client.publish('sites/example/sensor/pressure', 'binding')).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+  wake?.();
+  await new Promise((resolve) => setImmediate(resolve));
+  acknowledge(2);
+  await second;
+  await client.publish(topic, 'after');
+  expect(published).toEqual([
+    [topic, 1],
+    ['x/one', undefined],
+    [other, undefined],
+    ['', 1],
+  ]);
+  await client.disconnect();
+});
+
+test('a diagnostic observer sees each QoS 0 PUBLISH without options while aliases are agreed', async () => {
+  const peer = broker(() => ({ topicAliasMaximum: 1 }));
+  const events: unknown[] = [];
+  const client = await createTransportClient(peer.transport, {
+    clientId: 'alias-observed',
+    outboundTopicAliasMaximum: 1,
+    onDiagnostic(event) {
+      events.push(event);
+    },
+  }).connect();
+  events.length = 0;
+  await client.publish(topic, 'bind');
+  await client.publish(topic, 'compact');
+  expect(events).toEqual([
+    { kind: 'packet', direction: 'outbound', command: 'publish' },
+    { kind: 'packet', direction: 'outbound', command: 'publish' },
+  ]);
+  expect(names(peer.connection(0).publish)).toEqual([
+    [topic, 1],
+    ['', 1],
+  ]);
+  await client.disconnect();
+});
+
 test('bounds candidate tracking and preserves deferred publish ordering while native drain is busy', async () => {
   let wake: (() => void) | undefined;
   let buffered = 0;
@@ -512,7 +657,10 @@ test('bounds candidate tracking and preserves deferred publish ordering while na
   await client.disconnect();
 });
 
-test('releases a binding refused by the native write budget and charges the compact frame', async () => {
+test.each([
+  ['without options', undefined],
+  ['with options', { qos: 0 }],
+] as const)('releases a binding refused by the native write budget and charges the compact frame, %s', async (_, options) => {
   const peer = broker(() => ({ topicAliasMaximum: 1 }));
   const client = await createTransportClient(peer.transport, {
     clientId: 'alias',
@@ -521,11 +669,11 @@ test('releases a binding refused by the native write budget and charges the comp
     reservedControlBytes: 0,
   }).connect();
   peer.bufferedBytes(100);
-  await expect(client.publish(topic, 'first')).rejects.toThrow('write budget exceeded');
+  await expect(client.publish(topic, 'first', options)).rejects.toThrow('write budget exceeded');
   peer.bufferedBytes(0);
-  await client.publish(other, 'second');
+  await client.publish(other, 'second', options);
   peer.bufferedBytes(85);
-  await client.publish(other, 'third');
+  await client.publish(other, 'third', options);
   expect(names(peer.connection(0).publish)).toEqual([
     [other, 1],
     ['', 1],
@@ -622,13 +770,16 @@ test('preserves properties and payload across a Property Length width change', a
   await client.disconnect();
 });
 
-test('falls back when adding a binding would exceed the broker Maximum Packet Size', async () => {
+test.each([
+  ['without options', undefined],
+  ['with options', { qos: 0 }],
+] as const)('falls back when adding a binding would exceed the broker Maximum Packet Size, %s', async (_, options) => {
   const peer = broker(() => ({ topicAliasMaximum: 1, maximumPacketSize: 132 }));
   const client = await createTransportClient(peer.transport, { clientId: 'alias', outboundTopicAliasMaximum: 1 }).connect();
   const payload = new Uint8Array(127 - 3 - Buffer.byteLength(topic));
-  await client.publish(topic, payload);
-  await client.publish(topic, 'short');
-  await client.publish(topic, payload);
+  await client.publish(topic, payload, options);
+  await client.publish(topic, 'short', options);
+  await client.publish(topic, payload, options);
   const { frames, publish } = peer.connection(0);
   expect(names(publish)).toEqual([
     [topic, undefined],
