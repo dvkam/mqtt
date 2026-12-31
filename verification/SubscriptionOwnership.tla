@@ -5,7 +5,7 @@
 \* and nothing is admitted after retirement.
 \* Source: src/subscriptionExchanges.ts (SubscriptionExchanges, reserve, reserveMany, accept, retire)
 \* Source: src/packetIdentifiers.ts (PacketIdentifiers, reserve)
-\* Source: src/portable.ts (changeSubscription, subscribeMany, command, sendIdentified, sendDurably, rejectProtocolInput)
+\* Source: src/portable.ts (subscribe, unsubscribe, subscribeMany, command, sendIdentified, sendDurably, rejectProtocolInput)
 \* Tests: test/subscription-exchanges.test.ts, test/concurrent-subscriptions.test.ts, test/unsubscribe.test.ts
 \* Tests: test/subscribe-many.test.ts
 \* Tests: test/session-durable-order.test.ts

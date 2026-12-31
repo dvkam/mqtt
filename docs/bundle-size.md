@@ -19,6 +19,8 @@ The following sizes include the changes to [the first connection](measurements.m
 
 Sending the [first group of eight chunks](measurements.md#when-the-browser-sends-a-burst) early adds 39 minified bytes and 22 gzip bytes to the basic browser application compared with `905c979`. The Node TCP application uses the same writer and adds 37 minified bytes and 20 gzip bytes. The checks for [Web Crypto](recipes/react-native.md#which-entries-work) add 118 minified bytes and 23 gzip bytes to the application with requests, and 56 and 25 to the one with SCRAM. The limits round each application up to the next 50 minified bytes and 25 gzip bytes.
 
+`subscribeMany` adds 1,358 minified bytes to each client application compared with `a0c8e16`, and 410 to 437 gzip bytes. The session object has the method, so a bundler cannot leave it out. `subscribe()` now uses the same code with one filter. A first version that kept a separate implementation for `subscribe()` added 1,938 minified bytes and 644 gzip bytes to the basic browser application. The gzip limits of the client applications round the new sizes up to the next 25 bytes. The minified limits still have room.
+
 The basic browser client omits the encoders for CONNACK, SUBACK, UNSUBACK and PINGRESP. This saves 1,939 minified bytes and 347 gzip bytes. With enhanced authentication the client still uses the last three to measure queued packets while it verifies the broker proof. The public codec can encode every packet. Its separate entry points into the shared encoder cost 191 minified bytes and 93 gzip bytes.
 
 | Application | Minified bytes | Gzip bytes |
