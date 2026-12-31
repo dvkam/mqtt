@@ -1,6 +1,7 @@
 import type { NativeDrain } from './nativeDrain.js';
 import { MqttError } from './mqttError.js';
 import type { SessionStatus } from './session.js';
+import { variableByteIntegerSize } from './util/bytes.js';
 import { utf8Length } from './util/utf8.js';
 
 export interface PublicationLimits {
@@ -41,9 +42,7 @@ export const maxMqttPacketBytes = 268_435_460;
  */
 export function publishSize(topicBytes: number, payloadBytes: number, propertyBytes: number, qos: 0 | 1 | 2): number {
   const remaining = 2 + topicBytes + (qos === 0 ? 0 : 2) + propertyBytes + payloadBytes;
-  let lengthBytes = 1;
-  for (let value = remaining; value >= 128; value = Math.floor(value / 128)) lengthBytes++;
-  return 1 + lengthBytes + remaining;
+  return 1 + variableByteIntegerSize(remaining) + remaining;
 }
 
 export function capacityExceeded(): MqttError {
@@ -113,6 +112,17 @@ export class PublicationAdmission {
    * `propertyBytes` is the encoded property section with its length. An empty section is one byte. A publication larger
    * than the packet limit rejects before the slot and byte checks, because no later retry can send it.
    */
+  reserve(topicBytes: number, payloadBytes: number, propertyBytes: number): () => void;
+  reserve(
+    topicBytes: number,
+    payloadBytes: number,
+    propertyBytes: number,
+    qos: 0 | 1 | 2,
+    wait?: boolean,
+    signal?: Readonly<AbortSignal>,
+    // Only the outbox can place one head behind direct work with a full public wait queue.
+    internal?: true,
+  ): (() => void) | Waiting;
   reserve(
     topicBytes: number,
     payloadBytes: number,
@@ -120,7 +130,6 @@ export class PublicationAdmission {
     qos: 0 | 1 | 2 = 0,
     wait = false,
     signal?: Readonly<AbortSignal>,
-    // Only the outbox can place one head behind direct work with a full public wait queue.
     internal?: true,
   ): (() => void) | Waiting {
     const size = publishSize(topicBytes, payloadBytes, propertyBytes, qos);

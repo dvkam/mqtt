@@ -1,7 +1,7 @@
 const codes = new Set([0, 16, 128, 131, 135, 144, 145, 151, 153]);
 
 export function isPubackReason(code: number): boolean {
-  return codes.has(code);
+  return code === 0 || codes.has(code);
 }
 
 /**
@@ -9,5 +9,5 @@ export function isPubackReason(code: number): boolean {
  * PUBCOMP carry 0, or 0x92 for a Packet Identifier the sender does not know.
  */
 export function isAcknowledgmentReason(cmd: 'puback' | 'pubrec' | 'pubrel' | 'pubcomp', code: number): boolean {
-  return cmd === 'puback' || cmd === 'pubrec' ? codes.has(code) : code === 0 || code === 0x92;
+  return code === 0 || (cmd === 'puback' || cmd === 'pubrec' ? codes.has(code) : code === 0x92);
 }

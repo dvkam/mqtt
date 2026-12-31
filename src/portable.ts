@@ -35,7 +35,7 @@ import { topicNameBytes, validateTopic } from './util/validateTopic.js';
 import { resolveConnectTimeout, resolveTimeout } from './timeout.js';
 import { isAbortSignal } from './util/signal.js';
 import { rejected } from './util/rejected.js';
-import { capturePublication, type OutgoingPublication } from './publication.js';
+import { capturePublication, directPayloadBytes, type OutgoingPublication } from './publication.js';
 import type { NativeDrain } from './nativeDrain.js';
 import { PublicationAdmission, type PublicationLimits } from './publicationAdmission.js';
 import { SubscriptionExchanges, type SubscriptionLimits } from './subscriptionExchanges.js';
@@ -59,7 +59,7 @@ import {
   type RouteTarget,
   type SessionRoutes,
 } from './subscriptionRoutes.js';
-import type { ReadonlyDeep } from './util/bytes.js';
+import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 
 export type { ClientDiagnostic, DiagnosticObserver } from './diagnostics.js';
 export type { SessionEnd, SessionEndObserver } from './session.js';
@@ -86,6 +86,10 @@ export interface PacketTransport<Bytes extends Uint8Array = Uint8Array> {
   readonly supportsSharedSubscriptions?: boolean;
   /** Write `packet`. The built-in adapters record a write-budget refusal against this same object. */
   send(packet: ClientPacket, wait?: boolean, topicBytes?: number): Promise<void>;
+  /** Internal fast path for byte transports that encode a plain QoS 0 PUBLISH directly. */
+  sendPublish?:
+    | ((topic: string, topicBytes: number, payload: string | ReadonlyBytes, payloadBytes: number) => Promise<void>)
+    | undefined;
   /**
    * Writes several PUBACKs in one piece. An entry is a Packet Identifier, negative for a refusal. Without this field each
    * PUBACK goes through `send`.
@@ -353,6 +357,8 @@ class PortableClient<Bytes extends Uint8Array> {
   private readonly handlers: Operations | undefined;
   private readonly publications: PublicationAdmission;
   private readonly qosZeroWrites: QosZeroWrites;
+  private lastTopic = '';
+  private lastTopicBytes = 0;
 
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The client calls `send`, `listen` and `close` on `transport`, which write to and end the connection, and it calls the methods of `options.session`, which change the stored session. Read-only parameter types would be false for both.
   constructor(transport: PacketTransport<Bytes>, options: PortableOptions<Bytes>) {
@@ -1278,8 +1284,28 @@ class PortableClient<Bytes extends Uint8Array> {
     try {
       if (this.closing) throw closingError();
       if (this.failure) throw this.failure;
-      const topicBytes = topicNameBytes(topic);
-      if (topicBytes === undefined) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT topic name');
+      let topicBytes: number | undefined;
+      if (this.lastTopicBytes !== 0 && topic === this.lastTopic) topicBytes = this.lastTopicBytes;
+      else {
+        topicBytes = topicNameBytes(topic);
+        if (topicBytes === undefined) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT topic name');
+        this.lastTopic = topic;
+        this.lastTopicBytes = topicBytes;
+      }
+      const { byteLimit, packetLimit } = this.publications;
+      const direct =
+        options === undefined && !this.onDiagnostic && !this.resendPhase && !this.session?.commit
+          ? this.transport.sendPublish
+          : undefined;
+      if (direct !== undefined) {
+        const payloadBytes = directPayloadBytes(payload, byteLimit, packetLimit);
+        if (payloadBytes >= 0)
+          return this.qosZeroWrites.run(
+            // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async arrow allocates a second promise for every QoS 0 publish. test/bench/promise-forwarding.ts measures about 97 bytes and 41 to 57 ns more for each awaited call (docs/measurements.md).
+            () => direct(topic, topicBytes, payload, payloadBytes),
+            this.publications.reserve(topicBytes, payloadBytes, 1),
+          );
+      }
       const qos: unknown = options?.qos ?? 0;
       if (qos !== 0 && qos !== 1 && qos !== 2) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported MQTT publish QoS');
       const wait: unknown = options?.wait;
@@ -1296,8 +1322,8 @@ class PortableClient<Bytes extends Uint8Array> {
         // A JavaScript caller can pass null. It means no options here, as it does for subscribe and disconnect.
         options ?? undefined,
         this.retainAvailable,
-        this.publications.byteLimit,
-        this.publications.packetLimit,
+        byteLimit,
+        packetLimit,
         qos,
         topicBytes,
       );
@@ -2010,38 +2036,12 @@ class PortableClient<Bytes extends Uint8Array> {
 // Each PUBLISH with properties has every property key, set or undefined, so the encoder sees one object shape for them.
 function publishPacket(publication: OutgoingPublication, messageId?: number, dup = false): ClientPacket {
   const { topic, payload, retain, properties: p } = publication;
-  if (messageId === undefined) {
-    if (p === undefined) return { cmd: 'publish', topic, payload, retain };
-    return {
-      cmd: 'publish',
-      topic,
-      payload,
-      retain,
-      payloadFormatIndicator: p.payloadFormatIndicator,
-      messageExpiryInterval: p.messageExpiryInterval,
-      contentType: p.contentType,
-      responseTopic: p.responseTopic,
-      correlationData: p.correlationData,
-      userProperties: p.userProperties,
-    };
-  }
+  if (messageId === undefined)
+    return p === undefined ? { cmd: 'publish', topic, payload, retain } : { cmd: 'publish', topic, payload, retain, ...p };
   const qos = publication.qos ?? 1;
-  if (p === undefined) return { cmd: 'publish', topic, payload, qos, messageId, dup, retain };
-  return {
-    cmd: 'publish',
-    topic,
-    payload,
-    qos,
-    messageId,
-    dup,
-    retain,
-    payloadFormatIndicator: p.payloadFormatIndicator,
-    messageExpiryInterval: p.messageExpiryInterval,
-    contentType: p.contentType,
-    responseTopic: p.responseTopic,
-    correlationData: p.correlationData,
-    userProperties: p.userProperties,
-  };
+  return p === undefined
+    ? { cmd: 'publish', topic, payload, qos, messageId, dup, retain }
+    : { cmd: 'publish', topic, payload, qos, messageId, dup, retain, ...p };
 }
 
 type Transmit = ConstructorParameters<typeof OutboundQosOne<OutgoingPublication>>[2];

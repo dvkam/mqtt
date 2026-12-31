@@ -263,14 +263,9 @@ function binary(value: ReadonlyBytes): Uint8Array<ArrayBuffer> {
 }
 
 function variable(value: number): Uint8Array<ArrayBuffer> {
-  integer(value, 268_435_455);
-  const bytes = [];
-  do {
-    const digit = value % 128;
-    value = Math.floor(value / 128);
-    bytes.push(digit | (value > 0 ? 128 : 0));
-  } while (value > 0);
-  return Uint8Array.from(bytes);
+  const writer = new FrameWriter(variableSize(value));
+  writer.variable(value);
+  return writer.frame;
 }
 
 function join(parts: readonly ReadonlyBytes[]): Uint8Array<ArrayBuffer> {
@@ -308,8 +303,6 @@ function binarySize(value: unknown, maximum: number): number {
   return integer(ownByteLength(value), maximum);
 }
 
-const none: readonly never[] = [];
-
 /** Writes one frame into a single allocation. The caller sizes the frame first and checks each value it writes. */
 class FrameWriter {
   readonly frame: Uint8Array<ArrayBuffer>;
@@ -325,13 +318,13 @@ class FrameWriter {
 
   uint16(value: number): void {
     this.frame[this.offset++] = value >> 8;
-    this.frame[this.offset++] = value & 255;
+    this.frame[this.offset++] = value;
   }
 
   variable(value: number): void {
     do {
-      const digit = value % 128;
-      value = Math.floor(value / 128);
+      const digit = value & 0x7f;
+      value >>>= 7;
       this.frame[this.offset++] = digit | (value > 0 ? 128 : 0);
     } while (value > 0);
   }
@@ -351,7 +344,7 @@ class FrameWriter {
     }
     const length = index - start - 2;
     frame[start] = length >> 8;
-    frame[start + 1] = length & 255;
+    frame[start + 1] = length;
     this.offset = index;
   }
 
@@ -496,6 +489,7 @@ export function encodePacket(
       join([Uint8Array.of(packet.sessionPresent ? 1 : 0, packet.reasonCode), properties(packet, connackProperties)]),
     );
   }
+  checkFields(packet, packetFields[cmd] ?? brokerFields[cmd]);
   return encodeAfterConnack(packet, sharedSubscriptions);
 }
 
@@ -505,7 +499,6 @@ export function encodeAfterConnack(
   sharedSubscriptions = false,
 ): Uint8Array<ArrayBuffer> {
   const cmd = packet.cmd;
-  checkFields(packet, packetFields[cmd] ?? brokerFields[cmd]);
   if (cmd === 'suback' || cmd === 'unsuback') {
     integer(packet.messageId, 65_535, 1);
     if (packet.granted.length === 0 || packet.granted.some((code) => !isSubscriptionReason(packet.cmd, code)))
@@ -534,8 +527,28 @@ export function encodeFrame(
   // Only the session can supply the length of a checked topic. The public codec always checks its own input.
   topicBytes?: number,
 ): Uint8Array<ArrayBuffer> {
-  checkFields(packet, packetFields[packet.cmd]);
   return encodeClient(packet, sharedSubscriptions, allocate, topicBytes);
+}
+
+/** Encode a validated QoS 0 PUBLISH without properties and with an ASCII string or checked byte payload in one allocation. */
+export function encodeQosZeroPublish(
+  topicName: string,
+  topicBytes: number,
+  payload: string | ReadonlyBytes,
+  payloadBytes: number,
+  allocate?: (size: number) => Uint8Array<ArrayBuffer>,
+): Uint8Array<ArrayBuffer> {
+  const remaining = 3 + topicBytes + payloadBytes;
+  const writer = new FrameWriter(1 + variableByteIntegerSize(remaining) + remaining, allocate);
+  writer.byte(0x30);
+  writer.variable(remaining);
+  writer.string(topicName);
+  writer.byte(0);
+  const { frame, offset } = writer;
+  if (typeof payload === 'string') {
+    for (let index = 0; index < payloadBytes; index++) frame[offset + index] = payload.charCodeAt(index);
+  } else frame.set(payload, offset);
+  return frame;
 }
 
 function encodeClient(
@@ -588,18 +601,25 @@ function encodeClient(
       } = packet;
       if (topicBytes === undefined) topic(name, false);
       header = 0x30 | (retain === true ? 1 : 0);
-      integer(qos ?? 0, 2);
-      if (qos === 1 || qos === 2) header |= (qos << 1) | (dup === true ? 8 : 0);
-      else if ('messageId' in packet || 'dup' in packet) throw new Error('Unsupported QoS 0 PUBLISH field');
+      let messageId: number | undefined;
+      if (qos === 1 || qos === 2) {
+        header |= (qos << 1) | (dup === true ? 8 : 0);
+        messageId = integer(packet.messageId, 65_535, 1);
+      } else {
+        if (qos !== undefined) integer(qos, 0);
+        if (topicBytes === undefined && ('messageId' in packet || 'dup' in packet))
+          throw new Error('Unsupported QoS 0 PUBLISH field');
+      }
       const topicSize = topicBytes === undefined ? stringSize(name) : 2 + topicBytes;
-      const messageId = qos === 1 || qos === 2 ? integer(packet.messageId, 65_535, 1) : undefined;
       let propertySize = 0;
-      // Key, value, key, value. Allocated only when the packet has User Properties. `??` treats a null from a JavaScript
-      // caller as empty, as the other packets do.
+      // Key, value, key, value. Allocated only when the packet has User Properties. Truthy check treats null from a
+      // JavaScript caller as empty, as the other packets do.
       let strings: string[] | undefined;
-      for (const [key, value] of pairs ?? none) {
-        propertySize += 1 + stringSize(key) + stringSize(value);
-        (strings ??= []).push(key, value);
+      if (pairs) {
+        for (const [key, value] of pairs) {
+          propertySize += 1 + stringSize(key) + stringSize(value);
+          (strings ??= []).push(key, value);
+        }
       }
       if (payloadFormatIndicator !== undefined) {
         integer(payloadFormatIndicator, 1);
@@ -615,65 +635,81 @@ function encodeClient(
       const correlationSize = correlationData === undefined ? 0 : binarySize(correlationData, 65_535);
       if (correlationData !== undefined) propertySize += 3 + correlationSize;
       let identifiers: number[] | undefined;
-      for (const identifier of identifiersIn ?? none) {
-        propertySize += 1 + variableSize(integer(identifier, 268_435_455, 1));
-        (identifiers ??= []).push(identifier);
+      if (identifiersIn) {
+        for (const identifier of identifiersIn) {
+          propertySize += 1 + variableSize(integer(identifier, 268_435_455, 1));
+          (identifiers ??= []).push(identifier);
+        }
       }
       const payloadSize = binarySize(payload, 268_435_455);
-      const remaining = topicSize + (messageId === undefined ? 0 : 2) + variableSize(propertySize) + propertySize + payloadSize;
+      const remaining =
+        topicSize + (messageId === undefined ? 0 : 2) + variableByteIntegerSize(propertySize) + propertySize + payloadSize;
       const writer = new FrameWriter(1 + variableSize(remaining) + remaining, allocate);
       writer.byte(header);
       writer.variable(remaining);
       writer.string(name);
       if (messageId !== undefined) writer.uint16(messageId);
       writer.variable(propertySize);
-      for (let index = 0; index < (strings?.length ?? 0); index += 2) {
-        writer.byte(0x26);
-        writer.string(strings?.[index] ?? '');
-        writer.string(strings?.[index + 1] ?? '');
+      if (propertySize !== 0) {
+        if (strings) {
+          for (let index = 0; index < strings.length; index += 2) {
+            writer.byte(0x26);
+            writer.string(strings[index] ?? '');
+            writer.string(strings[index + 1] ?? '');
+          }
+        }
+        if (payloadFormatIndicator !== undefined) {
+          writer.byte(0x01);
+          writer.byte(payloadFormatIndicator);
+        }
+        if (messageExpiryInterval !== undefined) {
+          writer.byte(0x02);
+          writer.uint16(messageExpiryInterval >>> 16);
+          writer.uint16(messageExpiryInterval & 0xffff);
+        }
+        if (contentType !== undefined) {
+          writer.byte(0x03);
+          writer.string(contentType);
+        }
+        if (reply !== undefined) {
+          writer.byte(0x08);
+          writer.string(reply);
+        }
+        if (correlationData !== undefined) {
+          writer.byte(0x09);
+          writer.uint16(correlationSize);
+          writer.bytes(correlationData, correlationSize);
+        }
+        if (identifiers) {
+          for (const identifier of identifiers) {
+            writer.byte(0x0b);
+            writer.variable(identifier);
+          }
+        }
       }
-      if (payloadFormatIndicator !== undefined) {
-        writer.byte(0x01);
-        writer.byte(payloadFormatIndicator);
-      }
-      if (messageExpiryInterval !== undefined) {
-        writer.byte(0x02);
-        writer.uint16(Math.floor(messageExpiryInterval / 65_536));
-        writer.uint16(messageExpiryInterval % 65_536);
-      }
-      if (contentType !== undefined) {
-        writer.byte(0x03);
-        writer.string(contentType);
-      }
-      if (reply !== undefined) {
-        writer.byte(0x08);
-        writer.string(reply);
-      }
-      if (correlationData !== undefined) {
-        writer.byte(0x09);
-        writer.uint16(correlationSize);
-        writer.bytes(correlationData, correlationSize);
-      }
-      for (const identifier of identifiers ?? none) {
-        writer.byte(0x0b);
-        writer.variable(identifier);
-      }
-      writer.bytes(payload, payloadSize);
+      writer.frame.set(payload, writer.offset);
       return writer.frame;
     }
     case 'puback':
     case 'pubrec':
     case 'pubrel':
     case 'pubcomp': {
-      const { cmd, reasonCode } = packet;
+      const { cmd, reasonCode, reasonString, userProperties } = packet;
       const messageId = integer(packet.messageId, 65_535, 1);
       if (!isAcknowledgmentReason(cmd, reasonCode)) throw new Error('Invalid ' + cmd.toUpperCase() + ' reason code');
       header = cmd === 'puback' ? 0x40 : cmd === 'pubrec' ? 0x50 : cmd === 'pubrel' ? 0x62 : 0x70;
-      const encodedProperties = properties(packet);
+      const props = reasonString === undefined && !userProperties ? undefined : properties(packet);
       // The common case, written in one piece. MQTT 5 section 3.4.2.1 lets it leave out the reason code.
-      if (reasonCode === 0 && encodedProperties.length === 1) return Uint8Array.of(header, 2, messageId >> 8, messageId & 255);
-      const start = Uint8Array.of(messageId >> 8, messageId & 255, reasonCode);
-      body = encodedProperties.length > 1 ? join([start, encodedProperties]) : start;
+      if (props === undefined || props.length === 1) {
+        const out = new Uint8Array(reasonCode === 0 ? 4 : 5);
+        out[0] = header;
+        out[1] = out.length - 2;
+        out[2] = messageId >> 8;
+        out[3] = messageId;
+        if (reasonCode !== 0) out[4] = reasonCode;
+        return out;
+      }
+      body = join([Uint8Array.of(messageId >> 8, messageId, reasonCode), props]);
       break;
     }
     case 'subscribe':

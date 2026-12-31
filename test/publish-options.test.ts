@@ -302,3 +302,80 @@ test('checked topic lengths agree with the wire through the MQTT string limit', 
     await session.disconnect();
   }
 });
+
+test('direct QoS 0 encoding matches encodePacket across repeated topics, boundaries and UTF-8 fallbacks', async () => {
+  const broker = exchangeBroker({ answer: acknowledge });
+  const session = await createTransportClient(broker.transport, { clientId: 'direct-qos0' }).connect();
+  const wire = broker.connection(0);
+  try {
+    // Reject invalid topics before and after priming the single-entry topic cache.
+    for (const invalid of ['', '\u0000', 'a/+', 'a/#']) {
+      await expect(session.publish(invalid, 'x')).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+    }
+    const cases: readonly (readonly [string, string | Uint8Array])[] = [
+      ['bench/qos0', ''],
+      ['bench/qos0', '1234567890abcdef'],
+      ['bench/qos0', 'a'.repeat(128)],
+      ['bench/qos0', 'b'.repeat(16_384)],
+      ['bench/qos0', 'héllo/温度/🚀'],
+      ['bench/qos0', 'ascii-then-€'],
+      ['meter/温度/🚀', 'ascii-payload'],
+      ['meter/温度/🚀', Uint8Array.of(0, 1, 2, 255)],
+      ['other/topic', Uint8Array.of(9, 8, 7).subarray(1, 3)],
+      ['bench/qos0', new Uint8Array(130).fill(0x5a)],
+    ];
+    for (const [topic, payload] of cases) {
+      const bytes = typeof payload === 'string' ? new TextEncoder().encode(payload) : payload;
+      const expected = encodePacket({ cmd: 'publish', topic, payload: bytes });
+      await session.publish(topic, payload);
+      expect(Uint8Array.from(wire.frames.at(-1) ?? [])).toEqual(expected);
+    }
+    for (const invalid of ['', '\u0000', 'a/+', 'a/#']) {
+      await expect(session.publish(invalid, 'x')).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+    }
+    await expect(session.publish('bench/qos0', 'ok\uD800')).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+    await expect(session.publish('bench/qos0', '\uDC00')).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+    await session.publish('bench/qos0', 'still-active');
+    expect(Uint8Array.from(wire.frames.at(-1) ?? [])).toEqual(
+      encodePacket({ cmd: 'publish', topic: 'bench/qos0', payload: new TextEncoder().encode('still-active') }),
+    );
+  } finally {
+    await session.disconnect();
+  }
+});
+
+test('direct QoS 0 path enforces admission and native write budget limits', async () => {
+  const broker = exchangeBroker({ answer: acknowledge });
+  const session = await createTransportClient(broker.transport, {
+    clientId: 'direct-limits',
+    maxPendingPublishBytes: 100,
+    maxBufferedBytes: 50,
+  }).connect();
+  try {
+    // 2 (header) + 3 (topic 'a') + 1 (props) + 95 (payload) = 101 > 100 admission limit.
+    await expect(session.publish('a', 'x'.repeat(95))).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+    await expect(session.publish('a', new Uint8Array(95))).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+    // 2 + 3 + 1 + 45 = 51 > 50 native write budget, <= 100 admission limit.
+    await expect(session.publish('a', 'x'.repeat(45))).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+    await expect(session.publish('a', new Uint8Array(45))).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+    await session.publish('a', 'ok');
+  } finally {
+    await session.disconnect();
+  }
+});
+
+test('acknowledgment fast path preserves 4-byte, 5-byte and empty-property encodings', () => {
+  for (const [cmd, header, reason] of [
+    ['puback', 0x40, 0x97],
+    ['pubrec', 0x50, 0x97],
+    ['pubrel', 0x62, 0x92],
+    ['pubcomp', 0x70, 0x92],
+  ] as const) {
+    expect(encodePacket({ cmd, messageId: 0x0102, reasonCode: 0 })).toEqual(Uint8Array.of(header, 2, 1, 2));
+    expect(encodePacket({ cmd, messageId: 0x0102, reasonCode: 0, userProperties: [] })).toEqual(Uint8Array.of(header, 2, 1, 2));
+    expect(encodePacket({ cmd, messageId: 0x0102, reasonCode: reason })).toEqual(Uint8Array.of(header, 3, 1, 2, reason));
+    expect(encodePacket({ cmd, messageId: 0x0102, reasonCode: reason, userProperties: [] })).toEqual(
+      Uint8Array.of(header, 3, 1, 2, reason),
+    );
+  }
+});
