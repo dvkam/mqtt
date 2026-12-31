@@ -1,3 +1,4 @@
+import type { ReceivedMessage } from './session.js';
 import type { FramedPacket, UserProperty } from './wireCodec.js';
 
 /** The PUBLISH properties a broker sent. A property the broker left out is an absent key. */
@@ -25,21 +26,21 @@ export interface PublishMessage<Bytes extends Uint8Array = Uint8Array> extends M
   retain: boolean;
 }
 
-/** Build the received message for a decoded PUBLISH. A QoS 1 caller adds `qos`, `messageId` and `dup`. */
+/** Build the received message for a decoded PUBLISH at QoS 0, 1 or 2 without an intermediate copy. */
 export function publishMessage<Bytes extends Uint8Array>(
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The message keeps the payload and Correlation Data of `packet` without a copy, and the application receives it as its own writable payload (the handlers in test/types/public-client-types.ts fill it). A read-only parameter type would be false for bytes that are handed on as writable.
   packet: Extract<FramedPacket, { cmd: 'publish' }>,
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `bytes` returns the memory of `value` as `Bytes`, and the application receives it as its own writable payload (the handlers in test/types/public-client-types.ts fill it). A read-only parameter type would be false for bytes that are handed on as writable.
   bytes: (value: Uint8Array) => Bytes,
-): PublishMessage<Bytes> {
-  const message: PublishMessage<Bytes> = {
-    cmd: 'publish',
-    topic: packet.topic,
-    payload: bytes(packet.payload),
-    qos: 0,
-    dup: false,
-    retain: packet.retain ?? false,
-  };
+): ReceivedMessage<Bytes> {
+  const { topic, retain = false } = packet;
+  const payload = bytes(packet.payload);
+  const message: ReceivedMessage<Bytes> =
+    packet.qos === 1
+      ? { cmd: 'publish', topic, payload, qos: 1, messageId: packet.messageId, dup: packet.dup ?? false, retain }
+      : packet.qos === 2
+        ? { cmd: 'publish', topic, payload, qos: 2, messageId: packet.messageId, dup: packet.dup ?? false, retain }
+        : { cmd: 'publish', topic, payload, qos: 0, dup: false, retain };
   if (packet.payloadFormatIndicator !== undefined) message.payloadFormatIndicator = packet.payloadFormatIndicator;
   if (packet.messageExpiryInterval !== undefined) message.messageExpiryInterval = packet.messageExpiryInterval;
   if (packet.contentType !== undefined) message.contentType = packet.contentType;
