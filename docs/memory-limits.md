@@ -11,7 +11,7 @@ Every place where the client can hold data for a peer or an application that is 
 | Node outbox additions waiting for space | `maxWaitingAdds`, 1,024 | `maxWaitingBytes`, 4 MiB | A new entry rejects with `ERR_MQTT_CAPACITY`. |
 | Calls of `publish()` with `wait: true` | `maxWaitingPublishes`, 1,024 | `maxWaitingPublishBytes`, 1 MiB | `publish()` rejects with `ERR_MQTT_CAPACITY`. |
 | QoS 1 and QoS 2 publications that the broker has not acknowledged | The smaller of `maxPendingPublishes` and the broker's Receive Maximum | Part of `maxPendingPublishBytes` | The next publication waits for an acknowledgment (MQTT-3.3.4-7). |
-| `subscribe()` and `unsubscribe()` calls without an answer | `maxPendingSubscriptions`, 32 | `maxPendingSubscriptionBytes`, 1 MiB | The call rejects with `ERR_MQTT_CAPACITY`. |
+| Filters of `subscribe()`, `subscribeMany()` and `unsubscribe()` calls without an answer | `maxPendingSubscriptions`, 32 | `maxPendingSubscriptionBytes`, 1 MiB | The call rejects with `ERR_MQTT_CAPACITY`. A `subscribeMany()` call takes one place for each filter. |
 | Pings | 1 | 2 bytes | A second `ping()` rejects with `ERR_MQTT_CAPACITY`. While the client pings by itself, `ping()` shares that answer. |
 | Packet Identifiers of unfinished QoS 1, QoS 2, SUBSCRIBE and UNSUBSCRIBE exchanges | 65,535 | A number for each | The call rejects with `ERR_MQTT_CAPACITY`. |
 | Topic names behind outgoing Topic Aliases | `outboundTopicAliasMaximum`, 0, and at most the broker's Topic Alias Maximum | 65,535 for each name | The client sends the full topic name. |

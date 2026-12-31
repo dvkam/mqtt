@@ -188,9 +188,9 @@ export function exchangeBroker(script: Readonly<ExchangeScript> = {}) {
             if (packet.cmd === 'subscribe') {
               const [topic = ''] = packet.topics;
               const requested = packet.qos ?? 0;
-              const granted = script.suback?.(topic, requested) ?? requested;
+              const granted = packet.topics.map((filter) => script.suback?.(filter, requested) ?? requested);
               if (script.withholdSuback?.(topic) !== true)
-                reply(encodePacket({ cmd: 'suback', messageId: packet.messageId, granted: [granted] }));
+                reply(encodePacket({ cmd: 'suback', messageId: packet.messageId, granted }));
             }
             if (packet.cmd === 'pingreq') reply(encodePacket({ cmd: 'pingresp' }));
             for (const answer of answers) reply(encode(answer));

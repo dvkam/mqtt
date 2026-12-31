@@ -1,4 +1,10 @@
-import { createReconnectingClient, createSessionState, createTcpClient, type ReconnectEvent } from '../../dist/index.js';
+import {
+  createReconnectingClient,
+  createSessionState,
+  createTcpClient,
+  subscribeMany,
+  type ReconnectEvent,
+} from '../../dist/index.js';
 import { createWebSocketClient, type WebSocketClientOptions } from '../../dist/ws.js';
 import type {
   MessageHandler,
@@ -11,6 +17,8 @@ import type {
   NodeMessage,
   SessionEnd,
   SessionState,
+  SubscribeOutcome,
+  SubscribeResult,
   TcpClientOptions,
   UncertainPublication,
   UserProperty,
@@ -347,4 +355,31 @@ export function publishResults(session: Readonly<ClientSession>, qos: 0 | 1 | 2)
   // @ts-expect-error The selected QoS can be zero.
   const uncertain: Promise<PublishResult> = session.publish('topic', 'text', { qos });
   return { plain, zero, one, two, dynamic, uncertain };
+}
+
+// A session type of your own needs no subscribeMany, and the function still accepts it.
+declare const ownSession: Omit<ClientSession<Buffer>, 'subscribeMany'>;
+export const ownSessionIsSession: ClientSession<Buffer> = ownSession;
+export async function subscribeSeveral(session: Readonly<ClientSession<Buffer>>): Promise<number> {
+  const outcomes: SubscribeOutcome[] = await subscribeMany(session, ['a', 'b'], {
+    qos: 1,
+    onMessage(message) {
+      const payload: Buffer = message.payload;
+      payload.fill(0);
+    },
+  });
+  let granted = 0;
+  for (const outcome of outcomes) {
+    if ('result' in outcome) granted += outcome.result.grantedQos;
+    else {
+      // @ts-expect-error The error of a refused filter is no result.
+      const refused: SubscribeResult = outcome.error;
+      granted += refused.grantedQos;
+    }
+  }
+  return granted;
+}
+export async function subscribePortable(session: Readonly<ClientSession>) {
+  // @ts-expect-error The handlers of a browser or portable session receive no Buffer.
+  return subscribeMany(session, ['a'], { onMessage: bufferHandler });
 }

@@ -1,6 +1,7 @@
 import type { ByteTransport } from './byteTransport.js';
 import { portablePlatform } from './portablePlatform.js';
 import type { ClientFactory } from './session.js';
+export { subscribeMany } from './subscribeMany.js';
 import { createByteClient, type ByteClientOptions } from './transportCore.js';
 
 export type { PublicationTag, PublishProperties } from './publication.js';
@@ -31,6 +32,7 @@ export type {
   SessionEndObserver,
   SessionStatus,
   SubscribeOptions,
+  SubscribeOutcome,
   SubscribeResult,
   MessageHandler,
   ReceivedMessage,

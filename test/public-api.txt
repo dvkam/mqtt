@@ -78,6 +78,7 @@ durable-mqtt SessionOptions
 durable-mqtt SessionState
 durable-mqtt SessionStatus
 durable-mqtt SubscribeOptions
+durable-mqtt SubscribeOutcome
 durable-mqtt SubscribeResult
 durable-mqtt SubscriptionIntent
 durable-mqtt SubscriptionRestore
@@ -92,6 +93,7 @@ durable-mqtt createSessionState
 durable-mqtt createTcpClient
 durable-mqtt createTransportClient
 durable-mqtt isMqttError
+durable-mqtt subscribeMany
 durable-mqtt withJoinedWrites
 durable-mqtt/auth Authentication
 durable-mqtt/auth AuthenticationExchange
@@ -137,6 +139,7 @@ durable-mqtt/browser SessionOptions
 durable-mqtt/browser SessionState
 durable-mqtt/browser SessionStatus
 durable-mqtt/browser SubscribeOptions
+durable-mqtt/browser SubscribeOutcome
 durable-mqtt/browser SubscribeResult
 durable-mqtt/browser SubscriptionIntent
 durable-mqtt/browser SubscriptionRestore
@@ -148,6 +151,7 @@ durable-mqtt/browser createBrowserClient
 durable-mqtt/browser createReconnectingClient
 durable-mqtt/browser createSessionState
 durable-mqtt/browser isMqttError
+durable-mqtt/browser subscribeMany
 durable-mqtt/browser watchPageLifecycle
 durable-mqtt/codec AuthPacket
 durable-mqtt/codec BrokerPacket
@@ -216,6 +220,7 @@ durable-mqtt/portable SessionOptions
 durable-mqtt/portable SessionState
 durable-mqtt/portable SessionStatus
 durable-mqtt/portable SubscribeOptions
+durable-mqtt/portable SubscribeOutcome
 durable-mqtt/portable SubscribeResult
 durable-mqtt/portable SubscriptionIntent
 durable-mqtt/portable SubscriptionRestore
@@ -226,6 +231,7 @@ durable-mqtt/portable createReconnectingClient
 durable-mqtt/portable createSessionState
 durable-mqtt/portable createTransportClient
 durable-mqtt/portable isMqttError
+durable-mqtt/portable subscribeMany
 durable-mqtt/portable withJoinedWrites
 durable-mqtt/request Reply
 durable-mqtt/request ReplyClient
@@ -326,12 +332,14 @@ export type { SessionEnd } from './session.js';
 export type { SessionEndObserver } from './session.js';
 export type { SessionStatus } from './session.js';
 export type { SubscribeOptions } from './session.js';
+export type { SubscribeOutcome } from './session.js';
 export type { SubscribeResult } from './session.js';
 export type { MessageHandler } from './session.js';
 export type { ReceivedMessage } from './session.js';
 export type { UncertainPublication } from './session.js';
 export type { DroppedPublication } from './session.js';
 export type { UnsubscribeResult } from './session.js';
+export { subscribeMany } from './subscribeMany.js';
 export { createReconnectingClient } from './reconnect.js';
 export { createSessionState } from './sessionState.js';
 export type { SessionState } from './sessionState.js';
@@ -396,6 +404,7 @@ declare const unavailable: never;
 export { unavailable as createTcpClient };
 export { unavailable as createTransportClient };
 export { unavailable as withJoinedWrites };
+export { unavailable as subscribeMany };
 export { unavailable as createSessionState };
 export { unavailable as createReconnectingClient };
 export { unavailable as MqttError };
@@ -479,6 +488,7 @@ export type DiagnosticObserver = (this: void, event: ClientDiagnostic) => void |
 ## index.d.ts
 import type { ByteTransport } from './byteTransport.js';
 import type { ClientFactory } from './session.js';
+export { subscribeMany } from './subscribeMany.js';
 import { type ByteClientOptions } from './transportCore.js';
 export { createTcpClient } from './tcpClient.js';
 export type { TcpClientOptions } from './tcpClient.js';
@@ -505,6 +515,7 @@ export type { SessionEnd } from './session.js';
 export type { SessionEndObserver } from './session.js';
 export type { SessionStatus } from './session.js';
 export type { SubscribeOptions } from './session.js';
+export type { SubscribeOutcome } from './session.js';
 export type { SubscribeResult } from './session.js';
 export type { MessageHandler } from './session.js';
 export type { ReceivedMessage } from './session.js';
@@ -717,6 +728,7 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
 ## portableClient.d.ts
 import type { ByteTransport } from './byteTransport.js';
 import type { ClientFactory } from './session.js';
+export { subscribeMany } from './subscribeMany.js';
 import { type ByteClientOptions } from './transportCore.js';
 export type { PublicationTag } from './publication.js';
 export type { PublishProperties } from './publication.js';
@@ -754,6 +766,7 @@ export type { SessionEnd } from './session.js';
 export type { SessionEndObserver } from './session.js';
 export type { SessionStatus } from './session.js';
 export type { SubscribeOptions } from './session.js';
+export type { SubscribeOutcome } from './session.js';
 export type { SubscribeResult } from './session.js';
 export type { MessageHandler } from './session.js';
 export type { ReceivedMessage } from './session.js';
@@ -1057,6 +1070,7 @@ export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
     readonly connection: ConnectionInfo;
     readonly sessionState?: SessionState | undefined;
     subscribe(topic: string, options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeResult>;
+    subscribeMany?(topics: readonly string[], options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeOutcome[]>;
     unsubscribe(topic: string): Promise<UnsubscribeResult>;
     publish(topic: string, payload: string | Uint8Array, options?: Readonly<PublishOptions & {
         qos?: 0;
@@ -1105,6 +1119,13 @@ export interface SubscribeResult {
     readonly reasonString?: string;
     readonly userProperties?: readonly UserProperty[];
 }
+export type SubscribeOutcome = Readonly<{
+    topic: string;
+} & ({
+    result: SubscribeResult;
+} | {
+    error: unknown;
+})>;
 export interface UnsubscribeResult {
     readonly reasonCode: 0 | 17;
     readonly reasonString?: string;
@@ -1142,6 +1163,12 @@ export interface SessionState {
     readonly inFlight: readonly UncertainPublication[];
 }
 export declare function createSessionState(): SessionState;
+
+## subscribeMany.d.ts
+import type { ClientSession } from './session.js';
+import type { SubscribeOptions } from './session.js';
+import type { SubscribeOutcome } from './session.js';
+export declare function subscribeMany<Bytes extends Uint8Array>(session: Readonly<ClientSession<Bytes>>, topics: readonly string[], options?: Readonly<SubscribeOptions<NoInfer<Bytes>>>): Promise<SubscribeOutcome[]>;
 
 ## subscriptionExchanges.d.ts
 export interface SubscriptionLimits {

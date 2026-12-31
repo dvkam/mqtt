@@ -17,6 +17,7 @@ export type {
   SessionEndObserver,
   SessionStatus,
   SubscribeOptions,
+  SubscribeOutcome,
   SubscribeResult,
   MessageHandler,
   ReceivedMessage,
@@ -24,6 +25,7 @@ export type {
   DroppedPublication,
   UnsubscribeResult,
 } from './session.js';
+export { subscribeMany } from './subscribeMany.js';
 export { createReconnectingClient } from './reconnect.js';
 export { createSessionState } from './sessionState.js';
 export type { SessionState } from './sessionState.js';

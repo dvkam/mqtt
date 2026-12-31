@@ -8,6 +8,7 @@
 import type { ByteTransport } from './byteTransport.js';
 import { nodePlatform } from './nodePlatform.js';
 import type { ClientFactory } from './session.js';
+export { subscribeMany } from './subscribeMany.js';
 import { createByteClient, type ByteClientOptions } from './transportCore.js';
 
 export { createTcpClient } from './tcpClient.js';
@@ -31,6 +32,7 @@ export type {
   SessionEndObserver,
   SessionStatus,
   SubscribeOptions,
+  SubscribeOutcome,
   SubscribeResult,
   MessageHandler,
   ReceivedMessage,

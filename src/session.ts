@@ -178,6 +178,12 @@ export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
   /** The supplied state, or the state the client made for a positive effective Session Expiry Interval. */
   readonly sessionState?: SessionState | undefined;
   subscribe(topic: string, options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeResult>;
+  /**
+   * Subscribe to several filters with the same options. Call it through `subscribeMany(session, topics, options)`, which
+   * also serves a session that has no such method. The built-in sessions have it. A session type of your own may leave it
+   * out.
+   */
+  subscribeMany?(topics: readonly string[], options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeOutcome[]>;
   unsubscribe(topic: string): Promise<UnsubscribeResult>;
   /**
    * Send a PUBLISH. A string payload is sent as UTF-8. A Uint8Array payload and Correlation Data are written as given, so
@@ -277,6 +283,23 @@ export interface SubscribeResult {
   readonly reasonString?: string;
   readonly userProperties?: readonly UserProperty[];
 }
+
+/** The outcome of one filter of `subscribeMany`. */
+export type SubscribeOutcome = Readonly<
+  {
+    /** The topic filter. */
+    topic: string;
+  } & (
+    | {
+        /** The SUBACK result. */
+        result: SubscribeResult;
+      }
+    | {
+        /** What `subscribe()` would reject with for this filter, such as `ERR_MQTT_REFUSED` for a refused filter. */
+        error: unknown;
+      }
+  )
+>;
 
 export interface UnsubscribeResult {
   readonly reasonCode: 0 | 17;

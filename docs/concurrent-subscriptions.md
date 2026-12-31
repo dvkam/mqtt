@@ -37,20 +37,56 @@ await client.subscribe('rooms/+/state', { retainHandling: 1, noLocal: true });
 
 The CONNACK can say that the broker supports no wildcard filters or no shared subscriptions. `subscribe()` then rejects such a filter with `ERR_MQTT_INVALID_ARGUMENT` and sends nothing. `session.connection.wildcardSubscriptionAvailable` and `sharedSubscriptionAvailable` have the values.
 
+## Several filters in one call
+
+`subscribeMany(session, topics, options)` subscribes to several filters with the same options. It resolves with one outcome for each filter, in the order of `topics`. Import it from `durable-mqtt`, `durable-mqtt/browser` or `durable-mqtt/portable`.
+
+```ts
+import { createTcpClient, subscribeMany } from 'durable-mqtt';
+
+const client = await createTcpClient({ host: 'localhost', clientId: 'dashboard', onMessage() {} }).connect();
+const outcomes = await subscribeMany(client, ['sensors/+/temperature', 'sensors/+/humidity'], { qos: 1 });
+for (const outcome of outcomes) {
+  if ('error' in outcome) console.warn(`${outcome.topic} was refused`, outcome.error);
+  else console.log(`${outcome.topic} got QoS ${String(outcome.result.grantedQos)}`);
+}
+```
+
+An outcome has `topic` and either `result` or `error`. `result` is the `SubscribeResult` that `subscribe()` returns. For a filter that the broker refuses, `error` is the `MqttError` that `subscribe()` would reject with. Its code is `ERR_MQTT_REFUSED`, `fatal` is false and `reasonCode` is the reason code of the filter in the SUBACK. The other filters keep their grants. A SUBACK answers each filter on its own (MQTT 5 section 3.9.3), so the refusal of one filter does not fail the call, and the caller sees which filter the broker refused. The `connected` event of the [reconnecting client](reconnect.md) reports its `subscriptions` in the same form.
+
+The call rejects when the whole request fails. These failures reject before anything is sent:
+
+- an invalid filter, or a filter that appears twice,
+- a filter that the CONNACK rules out, because the broker supports no wildcard or no shared subscriptions,
+- options that `subscribe()` would reject,
+- a request that exceeds a limit below, or a session that is closing or has ended.
+
+A filter that appears twice would replace its own subscription (MQTT 5 section 3.8.4), so its result would say nothing about the first one. The call also rejects when the session ends before the SUBACK arrives, as `subscribe()` does. An empty list resolves with an empty array and sends nothing.
+
+Without `onMessage` in the options, one SUBSCRIBE carries every filter (MQTT 5 section 3.8.3). The same holds with `onMessage` when the broker supports no Subscription Identifiers. Otherwise each filter needs a Subscription Identifier of its own, and a SUBSCRIBE carries at most one (MQTT 5 section 3.8.2.1.2). The client then sends one SUBSCRIBE for each filter, as separate `subscribe()` calls would. Filters that shared one identifier could not be told apart. A message that matches two of them, such as `a/b` for `a/+` and `a/b`, would reach the handler twice for each of its copies. Mosquitto 2.0.22 and EMQX 6.3.4 send a copy for each matching subscription, so it would arrive four times instead of twice.
+
+Each filter takes one place of `maxPendingSubscriptions` until the SUBACK arrives. The SUBSCRIBE counts toward `maxPendingSubscriptionBytes` and toward the broker's Maximum Packet Size as a whole. A list that does not fit rejects with `ERR_MQTT_CAPACITY`, so raise `maxPendingSubscriptions` for longer lists. Some brokers limit the filters in one SUBSCRIBE. AWS IoT Core, for example, documents 8. Split longer lists for such a broker.
+
+A filter that the broker granted is part of the session as if `subscribe()` had made it. A [session file](session-file.md) or session state records it in the same way. The reconnecting client still restores the entries of its `subscriptions` option one by one.
+
+`ClientSession` declares `subscribeMany` as an optional method. The built-in sessions have it, and a session type of your own may leave it out. Without the method, `subscribeMany(session, topics, options)` calls `subscribe()` once for each filter, and each error that leaves the session usable becomes the outcome of its filter. A wrapper that spreads a built-in session and replaces `subscribe()` should set `subscribeMany` to `undefined`. Otherwise the call uses the method of the built-in session and does not pass through the wrapper.
+
+MQTT.js 5.18.1 also sends several filters in one SUBSCRIBE, or in several with `subscribeBatchSize`. When the broker refuses any filter, it fails the whole call with the error of that reason code, and the caller has to read the SUBACK packet to find the filter. Eclipse Paho for Python 2 passes the list of reason codes, one for each filter, to `on_subscribe`.
+
 ## Limits
 
 | Option                      | Default | Meaning                                                                      |
 | --------------------------- | ------: | ---------------------------------------------------------------------------- |
-| maxPendingSubscriptions     |      32 | Maximum reserved subscription exchanges, from 1 through 65,535               |
+| maxPendingSubscriptions     |      32 | Maximum filters in reserved subscription exchanges, from 1 through 65,535    |
 | maxPendingSubscriptionBytes | 1048576 | Sum of their complete encoded MQTT 5 SUBSCRIBE and UNSUBSCRIBE request sizes |
 
 Both values must be safe integers within their stated range. The byte limit must be positive. Factories validate and capture the values when connection starts, before native resource acquisition. Mutating the caller's settings during opening does not change them. Custom byte transport factories validate before calling `open`.
 
 An excess request rejects with an `MqttError` whose code is `ERR_MQTT_CAPACITY` and whose `fatal` is `false`. It reserves no identifier, creates no operation timer and does not call the packet transport. There is no waiting queue. Other exchanges continue, and the caller may retry when capacity becomes available.
 
-Ordinary filter validation runs first. An established terminal failure or an already-started disconnect retains its existing precedence. Validation can allocate temporary encoded strings and filter levels. These limits describe retained encoded request bytes and exchange count, not JavaScript heap usage or total allocation.
+Ordinary filter validation runs first. An established terminal failure or an already-started disconnect retains its existing precedence. Validation can allocate temporary encoded strings and filter levels. These limits describe retained encoded request bytes and the count of filters, not JavaScript heap usage or total allocation.
 
-For the one-filter SUBSCRIBE profile, Remaining Length is six plus the filter's UTF-8 byte length. For UNSUBSCRIBE it is five plus the filter's UTF-8 byte length because it has no subscription options byte. The complete charge adds the first header byte and Remaining Length encoding. It includes the packet identifier, Property Length, Topic Filter length and subscription options byte. A subscription with a [handler](subscription-handlers.md) adds a Subscription Identifier of two to five bytes. The accounting excludes TLS/WS framing, broker properties, native queues and application-held data. Those resources have separate limits.
+For the one-filter SUBSCRIBE profile, Remaining Length is six plus the filter's UTF-8 byte length. For UNSUBSCRIBE it is five plus the filter's UTF-8 byte length because it has no subscription options byte. The complete charge adds the first header byte and Remaining Length encoding. It includes the packet identifier, Property Length, Topic Filter length and subscription options byte. A SUBSCRIBE with several filters has three bytes for the packet identifier and Property Length, and three bytes plus the UTF-8 byte length for each filter. A subscription with a [handler](subscription-handlers.md) adds a Subscription Identifier of two to five bytes. The accounting excludes TLS/WS framing, broker properties, native queues and application-held data. Those resources have separate limits.
 
 ## Completion and failure
 

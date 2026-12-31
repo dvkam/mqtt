@@ -70,7 +70,7 @@ test('snapshots the first matching result and ignores unknown and duplicate ackn
   registry.accept({ cmd: 'suback', messageId: reservation.messageId, granted: granted });
   granted[0] = 0;
   registry.accept({ cmd: 'suback', messageId: reservation.messageId, granted: [0] });
-  expect(await reservation.acknowledged).toEqual({ reasonCode: 128 });
+  expect(await reservation.acknowledged).toEqual({ reasonCodes: [128] });
   reservation.release();
 });
 
