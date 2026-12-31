@@ -446,7 +446,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
         return rejected(reason);
       }
     };
-    // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and a suspended call for every QoS 0 publish. docs/measurements.md#fewer-objects-per-publish records the cost.
+    // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and a suspended call for every QoS 0 publish. docs/measurements.md#forwarded-and-async-promises records the cost.
     const sendPublish = (
       topic: string,
       topicBytes: number,

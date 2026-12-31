@@ -632,11 +632,16 @@ test.each(acknowledgmentHeaders)('checks the User Properties of %s as a list', (
   expect(Reflect.apply(encodePacket, undefined, [empty])).toEqual(Uint8Array.of(header, 2, 0, 1));
 });
 
-function changingCommand(first: string, later: string, fields: Readonly<Record<string, unknown>>): Record<string, unknown> {
+function changingCommand(
+  first: string,
+  later: string,
+  fields: Readonly<Record<string, unknown>>,
+  stableReads = 1,
+): Record<string, unknown> {
   let reads = 0;
   return {
     get cmd() {
-      return ++reads === 1 ? first : later;
+      return ++reads <= stableReads ? first : later;
     },
     ...fields,
   };
@@ -649,15 +654,28 @@ test.each([
   ['puback', 'pubrel', { messageId: 1, reasonCode: 0 }],
   ['pubrel', 'pubcomp', { messageId: 1, reasonCode: 0 }],
   ['subscribe', 'unsubscribe', { messageId: 1, topics: ['a'] }],
+  ['unsuback', 'suback', { messageId: 1, granted: [0] }],
+  ['suback', 'subscribe', { messageId: 1, granted: [0], reasonString: 'r' }],
+  ['connack', 'pingresp', { sessionPresent: false, reasonCode: 0, receiveMaximum: 5 }],
 ])('rejects a cmd getter that says %s for the field check and %s afterwards', (first, later, fields) => {
   expect(() => {
     Reflect.apply(encodePacket, undefined, [changingCommand(first, later, fields)]);
   }).toThrow('Unsupported MQTT encoder field or packet');
 });
 
-test('encodes the packet whose fields it checked when a cmd getter names another broker packet afterwards', () => {
-  const unsuback = changingCommand('unsuback', 'suback', { messageId: 1, granted: [0] });
-  expect(Reflect.apply(encodePacket, undefined, [unsuback])).toEqual(Uint8Array.of(0xb0, 4, 0, 1, 0, 0));
+test.each([
+  ['subscribe', 'unsubscribe', { messageId: 1, topics: ['a'], subscriptionIdentifier: 5 }],
+  ['auth', 'disconnect', { reasonCode: 0x18, authenticationMethod: 'm' }],
+  ['disconnect', 'puback', { reasonCode: 0, serverReference: 's' }],
+])('rejects a cmd getter that says %s twice and %s when the properties are chosen', (first, later, fields) => {
+  expect(() => {
+    Reflect.apply(encodePacket, undefined, [changingCommand(first, later, fields, 2)]);
+  }).toThrow('Unsupported MQTT encoder field or packet');
+});
+
+test('a SUBACK keeps its Reason String and a PINGRESP ignores a later cmd', () => {
+  const suback = { cmd: 'suback', messageId: 1, granted: [0], reasonString: 'r' };
+  expect(Reflect.apply(encodePacket, undefined, [suback])).toEqual(Uint8Array.of(0x90, 8, 0, 1, 4, 0x1f, 0, 1, 114, 0));
   const pingresp = changingCommand('pingresp', 'publish', {});
   expect(Reflect.apply(encodePacket, undefined, [pingresp])).toEqual(Uint8Array.of(0xd0, 0));
 });

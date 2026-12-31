@@ -433,29 +433,27 @@ function connackProperties(packet: Connack): Uint8Array[] {
 
 function properties(
   packet: ReadonlyDeep<Exclude<WirePacket, { cmd: 'pingreq' | 'pingresp' }>>,
+  // The command that chose the header. A getter can name another packet on a later read.
+  header: WirePacket['cmd'],
   connack?: (packet: Connack) => Uint8Array[],
 ): Uint8Array<ArrayBuffer> {
+  const cmd = packet.cmd;
+  if (cmd !== header) throw new Error('Unsupported MQTT encoder field or packet');
   const parts: Uint8Array[] = [];
   for (const [key, value] of packet.userProperties ?? []) parts.push(Uint8Array.of(0x26), utf8(key), utf8(value));
-  if ((packet.cmd === 'connect' || packet.cmd === 'connack') && packet.receiveMaximum !== undefined)
+  if ((cmd === 'connect' || cmd === 'connack') && packet.receiveMaximum !== undefined)
     parts.push(Uint8Array.of(0x21), uint16(integer(packet.receiveMaximum, 65_535, 1)));
-  if (packet.cmd === 'connect') {
+  if (cmd === 'connect') {
     if (packet.maximumPacketSize !== undefined) parts.push(Uint8Array.of(0x27), uint32(packet.maximumPacketSize, 1));
     if (packet.sessionExpiryInterval !== undefined) parts.push(Uint8Array.of(0x11), uint32(packet.sessionExpiryInterval));
   }
-  if (packet.cmd === 'connack' && connack) parts.push(...connack(packet));
-  if (packet.cmd === 'auth' || packet.cmd === 'connect') parts.push(...authenticationProperties(packet));
-  if (packet.cmd === 'subscribe' && packet.subscriptionIdentifier !== undefined)
+  if (cmd === 'connack' && connack) parts.push(...connack(packet));
+  if (cmd === 'auth' || cmd === 'connect') parts.push(...authenticationProperties(packet));
+  if (cmd === 'subscribe' && packet.subscriptionIdentifier !== undefined)
     parts.push(Uint8Array.of(0x0b), variable(integer(packet.subscriptionIdentifier, 268_435_455, 1)));
-  if ((packet.cmd === 'connack' || packet.cmd === 'disconnect') && packet.serverReference !== undefined)
+  if ((cmd === 'connack' || cmd === 'disconnect') && packet.serverReference !== undefined)
     parts.push(Uint8Array.of(0x1c), utf8(packet.serverReference));
-  if (
-    packet.cmd !== 'connect' &&
-    packet.cmd !== 'publish' &&
-    packet.cmd !== 'subscribe' &&
-    packet.cmd !== 'unsubscribe' &&
-    packet.reasonString !== undefined
-  )
+  if (cmd !== 'connect' && cmd !== 'publish' && cmd !== 'subscribe' && cmd !== 'unsubscribe' && packet.reasonString !== undefined)
     parts.push(Uint8Array.of(0x1f), utf8(packet.reasonString));
   return propertySection(parts);
 }
@@ -483,7 +481,7 @@ export function encodePacket(
       throw new Error('Invalid CONNACK');
     return frame(
       0x20,
-      join([Uint8Array.of(packet.sessionPresent ? 1 : 0, packet.reasonCode), properties(packet, connackProperties)]),
+      join([Uint8Array.of(packet.sessionPresent ? 1 : 0, packet.reasonCode), properties(packet, cmd, connackProperties)]),
     );
   }
   checkFields(packet, packetFields[cmd] ?? brokerFields[cmd]);
@@ -512,7 +510,7 @@ function encodeSubscriptionAcknowledgment(
     throw new Error('Invalid ' + cmd.toUpperCase());
   return frame(
     cmd === 'suback' ? 0x90 : 0xb0,
-    join([uint16(packet.messageId), properties(packet), Uint8Array.from(packet.granted)]),
+    join([uint16(packet.messageId), properties(packet, cmd), Uint8Array.from(packet.granted)]),
   );
 }
 
@@ -579,7 +577,7 @@ function encodeClient(
       const parts = [
         Uint8Array.of(0, 4, 77, 81, 84, 84, 5, flags),
         uint16(packet.keepAlive ?? 0),
-        properties(packet),
+        properties(packet, cmd),
         utf8(packet.clientId),
       ];
       if (will !== undefined) parts.push(encodeWill(will));
@@ -620,10 +618,11 @@ function encodeClient(
       }
       const topicSize = topicBytes === undefined ? stringSize(name) : 2 + topicBytes;
       let propertySize = 0;
-      // Key, value, key, value. Allocated only when the packet has User Properties.
+      // Key, value, key, value. Allocated only when the packet has User Properties. `!= null` treats a null from a
+      // JavaScript caller as empty, as the other packets do. Any other value that cannot be iterated throws.
       let strings: string[] | undefined;
-      if (pairs !== undefined) {
-        for (const [key, value] of listed(pairs)) {
+      if (pairs != null) {
+        for (const [key, value] of pairs) {
           propertySize += 1 + stringSize(key) + stringSize(value);
           (strings ??= []).push(key, value);
         }
@@ -642,8 +641,8 @@ function encodeClient(
       const correlationSize = correlationData === undefined ? 0 : binarySize(correlationData, 65_535);
       if (correlationData !== undefined) propertySize += 3 + correlationSize;
       let identifiers: number[] | undefined;
-      if (identifiersIn !== undefined) {
-        for (const identifier of listed(identifiersIn)) {
+      if (identifiersIn != null) {
+        for (const identifier of identifiersIn) {
           propertySize += 1 + variableSize(integer(identifier, 268_435_455, 1));
           (identifiers ??= []).push(identifier);
         }
@@ -733,7 +732,7 @@ function encodeClient(
       const subscriptionOptions = cmd === 'subscribe' ? subscriptionByte(packet, topics) : 0;
       body = join([
         uint16(packet.messageId),
-        properties(packet),
+        properties(packet, cmd),
         ...topics.map((value) => {
           topic(value, true, sharedSubscriptions);
           const filter = utf8(value);
@@ -746,26 +745,18 @@ function encodeClient(
       return Uint8Array.of(0xc0, 0);
     case 'auth':
       header = 0xf0;
-      body = join([Uint8Array.of(authReason(packet.reasonCode)), properties(packet)]);
+      body = join([Uint8Array.of(authReason(packet.reasonCode)), properties(packet, cmd)]);
       break;
     case 'disconnect': {
       const reasonCode = packet.reasonCode ?? 0;
       if (reasonCode !== 0 && !disconnectReasons.has(reasonCode)) throw new Error('Invalid DISCONNECT reason code');
-      const encodedProperties = properties(packet);
+      const encodedProperties = properties(packet, cmd);
       if (encodedProperties.length > 1)
         return join([Uint8Array.of(0xe0), variable(1 + encodedProperties.length), Uint8Array.of(reasonCode), encodedProperties]);
       return reasonCode === 0 ? Uint8Array.of(0xe0, 0) : Uint8Array.of(0xe0, 1, reasonCode);
     }
   }
   return frame(header, body);
-}
-
-/**
- * The list of a PUBLISH property. A null from a JavaScript caller counts as empty, as on the other packets, and any other
- * value that is not a list fails when the caller iterates it.
- */
-function listed<Item>(list: readonly Item[] | undefined): readonly Item[] {
-  return list ?? none;
 }
 
 /** The properties of PUBACK, PUBREC, PUBREL and PUBCOMP in the order that `properties` writes them. */
