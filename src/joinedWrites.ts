@@ -15,38 +15,43 @@ export function joinWrites<Chunk extends ReadonlyBytes>(
   send: (chunk: Chunk) => Promise<void>,
   join: (chunks: readonly ReadonlyBytes[], size: number) => Chunk,
   firstGroupSize?: number,
+  adaptive = false,
 ) {
   // The chunks of this turn and of the last turn that wrote any.
   let written = 0;
   let writtenBefore = 0;
   let sentGroup = false;
+  let limit = adaptive ? undefined : firstGroupSize;
   let chunks: Chunk[] = [];
   let size = 0;
   let sent: Promise<void> | undefined;
   let settle = (_sent: Readonly<PromiseLike<void>>) => {};
-  /** Empty the state and return the function that sends what it held. */
-  const release = () => {
-    const [first] = chunks;
-    if (first === undefined) return undefined;
+  const dispatch = (held: readonly Chunk[], heldSize: number, heldSettle: (sent: Readonly<PromiseLike<void>>) => void) => {
+    const [first] = held;
+    if (first !== undefined) heldSettle(send(held.length === 1 ? first : join(held, heldSize)));
+  };
+  const flush = () => {
+    if (chunks.length === 0) return;
     sentGroup = true;
-    const held = { chunks, size, settle };
+    const held = chunks;
+    const heldSize = size;
+    const heldSettle = settle;
     chunks = [];
     size = 0;
     sent = undefined;
-    return () => {
-      held.settle(send(held.chunks.length === 1 ? first : join(held.chunks, held.size)));
-    };
-  };
-  const flush = () => {
-    release()?.();
+    dispatch(held, heldSize, heldSettle);
   };
   const endBurst = () => {
     writtenBefore = written;
     written = 0;
     flush();
+    if (adaptive) limit = undefined;
   };
   return {
     flush,
+    onInbound: () => {
+      limit = firstGroupSize;
+    },
     /** Bytes accepted here that the socket does not count yet. */
     waitingBytes: () => size,
     // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function that returns the promise of `send` allocates a second one, about 49 bytes and 40 ns for every packet (test/bench/promise-forwarding.ts, recorded in docs/measurements.md).
@@ -56,15 +61,25 @@ export function joinWrites<Chunk extends ReadonlyBytes>(
         queueMicrotask(endBurst);
         if (writtenBefore < 2) return send(chunk);
       }
-      const full = size + chunk.length > joinedBytes ? release() : undefined;
+      let prev: Chunk[] | undefined;
+      let prevSize = 0;
+      const prevSettle = settle;
+      if (size + chunk.length > joinedBytes && chunks.length > 0) {
+        prev = chunks;
+        prevSize = size;
+        sentGroup = true;
+        chunks = [];
+        size = 0;
+        sent = undefined;
+      }
       chunks.push(chunk);
       size += chunk.length;
       const joined = (sent ??= new Promise((resolve) => {
         settle = resolve;
       }));
-      full?.();
+      if (prev !== undefined) dispatch(prev, prevSize, prevSettle);
       // A long packet gains nothing from waiting, and it would hold back the write budget until the turn ends.
-      if (size >= joinedBytes || (!sentGroup && chunks.length === firstGroupSize)) flush();
+      if (size >= joinedBytes || (!sentGroup && chunks.length === limit)) flush();
       return joined;
     },
   };
