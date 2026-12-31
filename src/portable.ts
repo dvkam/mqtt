@@ -841,23 +841,36 @@ class PortableClient<Bytes extends Uint8Array> {
     return connection;
   }
 
-  changeSubscription(topic: string, command: 'subscribe', options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeResult>;
-  changeSubscription(topic: string, command: 'unsubscribe'): Promise<UnsubscribeResult>;
+  // subscribe() and unsubscribe() pass their argument as the only element of a new list, so the checks below refuse any
+  // value that is no string. Only the batch of subscribeMany() passes its list of filters, and only it sets `batch`.
+  changeSubscription(
+    topics: readonly [string],
+    command: 'subscribe',
+    options: Readonly<SubscribeOptions<Bytes>> | undefined,
+    batch: false,
+  ): Promise<SubscribeResult>;
+  changeSubscription(
+    topics: readonly [string],
+    command: 'unsubscribe',
+    options: undefined,
+    batch: false,
+  ): Promise<UnsubscribeResult>;
   /** One SUBSCRIBE for several filters. Without a handler none of them needs a Subscription Identifier of its own. */
   changeSubscription(
     topics: readonly string[],
     command: 'subscribe',
     options: Readonly<Omit<SubscribeOptions<Bytes>, 'onMessage'>>,
+    batch: true,
   ): Promise<BatchAnswer>;
   async changeSubscription(
-    filter: string | readonly string[],
+    topics: readonly string[],
     command: 'subscribe' | 'unsubscribe',
-    options?: Readonly<SubscribeOptions<Bytes>>,
+    options: Readonly<SubscribeOptions<Bytes>> | undefined,
+    batch: boolean,
   ): Promise<SubscribeResult | UnsubscribeResult | BatchAnswer> {
     const { onMessage, noLocal, retainAsPublished, retainHandling } = options ?? {};
     // A JavaScript caller can pass any value. Only a missing QoS means 0.
     const { qos = 0 }: Readonly<{ qos?: number }> = options ?? {};
-    const topics = typeof filter === 'string' ? [filter] : filter;
     const subscribing = command === 'subscribe';
     for (const topic of topics) {
       if (this.#closing) throw closingError();
@@ -924,7 +937,7 @@ class PortableClient<Bytes extends Uint8Array> {
       try {
         const sent = this.#sendIdentified(packet, subscribing ? 'MQTT subscription send failed' : 'MQTT unsubscribe send failed');
         const [acknowledgment] = await Promise.all([reservation.acknowledged, sent]);
-        if (typeof filter !== 'string') return acknowledgment;
+        if (batch) return acknowledgment;
         const {
           reasonCodes: [reasonCode],
           reasonString,
@@ -2124,12 +2137,12 @@ export async function connectPortable<Bytes extends Uint8Array = Uint8Array>(
     throw failure;
   }
   const subscribe = async (topic: string, options?: Readonly<SubscribeOptions<Bytes>>) =>
-    client.changeSubscription(topic, 'subscribe', options);
+    client.changeSubscription([topic], 'subscribe', options, false);
   const session: ClientSession<Bytes> = {
     connection,
     sessionState: client.sessionState,
     subscribe,
-    unsubscribe: async (topic: string) => client.changeSubscription(topic, 'unsubscribe'),
+    unsubscribe: async (topic: string) => client.changeSubscription([topic], 'unsubscribe', undefined, false),
     publish: client.publish.bind(client),
     reauthenticate: client.reauthenticate.bind(client),
     ping: client.ping.bind(client),
@@ -2137,6 +2150,6 @@ export async function connectPortable<Bytes extends Uint8Array = Uint8Array>(
     disconnect: client.disconnect.bind(client),
   };
   Object.defineProperty(session, 'connection', { value: connection, enumerable: true, writable: false, configurable: false });
-  subscriptionBatches.set(subscribe, async (topics, options) => client.changeSubscription(topics, 'subscribe', options));
+  subscriptionBatches.set(subscribe, async (topics, options) => client.changeSubscription(topics, 'subscribe', options, true));
   return session;
 }

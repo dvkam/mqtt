@@ -243,3 +243,20 @@ test('subscribe() settles before a ping that follows its SUBACK, as separate exc
   expect(events).toEqual(['subscribe', 'ping']);
   await session.disconnect();
 });
+
+const notFilters: readonly unknown[] = [['a', 'b'], ['a'], [], undefined, null, 123, {}, new Set(['a']), new String('a')];
+
+test.each(['subscribe', 'unsubscribe'] as const)(
+  '%s() refuses every value that is no string as main does, sends nothing and holds no place',
+  async (method) => {
+    const { session, remote } = await connect({ maxPendingSubscriptions: 1 });
+    for (const value of notFilters) {
+      // A JavaScript caller can pass any value.
+      const call: unknown = Reflect.apply(session[method], session, [value]);
+      await expect(call).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT', message: 'Invalid MQTT topic filter' });
+    }
+    expect(remote.packets.filter((packet) => packet.cmd === 'subscribe' || packet.cmd === 'unsubscribe')).toEqual([]);
+    await expect(session.subscribe('after')).resolves.toMatchObject({ reasonCode: 0 });
+    await session.disconnect();
+  },
+);

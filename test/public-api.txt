@@ -488,7 +488,6 @@ export type DiagnosticObserver = (this: void, event: ClientDiagnostic) => void |
 ## index.d.ts
 import type { ByteTransport } from './byteTransport.js';
 import type { ClientFactory } from './session.js';
-export { subscribeMany } from './subscribeMany.js';
 import { type ByteClientOptions } from './transportCore.js';
 export { createTcpClient } from './tcpClient.js';
 export type { TcpClientOptions } from './tcpClient.js';
@@ -498,6 +497,7 @@ export type { ByteTransport } from './byteTransport.js';
 export type { ByteWriter } from './byteTransport.js';
 export type { OpenContext } from './byteTransport.js';
 export { withJoinedWrites } from './withJoinedWrites.js';
+export { subscribeMany } from './subscribeMany.js';
 export type { ReadonlyBytes } from './util/bytes.js';
 export type { ByteClientOptions } from './transportCore.js';
 export type { SessionOptions } from './transportCore.js';
@@ -728,7 +728,6 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
 ## portableClient.d.ts
 import type { ByteTransport } from './byteTransport.js';
 import type { ClientFactory } from './session.js';
-export { subscribeMany } from './subscribeMany.js';
 import { type ByteClientOptions } from './transportCore.js';
 export type { PublicationTag } from './publication.js';
 export type { PublishProperties } from './publication.js';
@@ -737,6 +736,7 @@ export type { ByteTransport } from './byteTransport.js';
 export type { ByteWriter } from './byteTransport.js';
 export type { OpenContext } from './byteTransport.js';
 export { withJoinedWrites } from './withJoinedWrites.js';
+export { subscribeMany } from './subscribeMany.js';
 export type { ReadonlyBytes } from './util/bytes.js';
 export type { ByteClientOptions } from './transportCore.js';
 export type { SessionOptions } from './transportCore.js';

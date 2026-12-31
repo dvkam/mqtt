@@ -134,6 +134,17 @@ try {
     await page.click('#request');
     await results.getByText('request playground/echo answered: Echo: who is there').waitFor();
 
+    // One subscribeMany() call for two filters in the field.
+    await page.fill('#filter', `playground-many/${process.pid}/a playground-many/${process.pid}/b`);
+    await page.selectOption('#subscribe-qos', '0');
+    await page.click('#subscribe-many');
+    await results.getByText(`subscribed playground-many/${process.pid}/a: granted QoS 0`).waitFor();
+    await results.getByText(`subscribed playground-many/${process.pid}/b: granted QoS 0`).waitFor();
+    await page.fill('#topic', `playground-many/${process.pid}/b`);
+    await page.fill('#payload', 'for two filters');
+    await page.click('#publish');
+    await messages.getByText(`playground-many/${process.pid}/b [QoS 0] for two filters`).waitFor();
+
     // A handler for one filter, more copies than the client accepts at once, and the end of the subscription.
     await page.fill('#filter', `playground-own/${process.pid}`);
     await page.selectOption('#subscribe-qos', '0');
@@ -277,7 +288,7 @@ try {
     assert.equal(await page.inputValue('#password'), '', 'a reload drops the password');
     assert.deepEqual((await page.pageErrors()).map(String), []);
     console.log(
-      `Playground ${mode} mode connected, subscribed, published at QoS 0, 1 and 2, used a handler for one filter, waited for a place, unsubscribed, received and removed a retained message${scripted ? ', reconnected at once with the recovery button after a drop, received the retained Will' : ''}, reported a page return, kept the session after an invalid topic and disconnected in Chromium`,
+      `Playground ${mode} mode connected, subscribed, published at QoS 0, 1 and 2, used a handler for one filter, subscribed to two filters in one call, waited for a place, unsubscribed, received and removed a retained message${scripted ? ', reconnected at once with the recovery button after a drop, received the retained Will' : ''}, reported a page return, kept the session after an invalid topic and disconnected in Chromium`,
     );
     await context.close();
   }
