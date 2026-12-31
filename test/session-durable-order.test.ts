@@ -1059,6 +1059,34 @@ test.each(['puback', 'pubrec', 'pubcomp'] as const)('the wait for %s expires one
   await expect(publishing.promise).rejects.toMatchObject({ code: 'ERR_MQTT_TIMEOUT' });
 });
 
+test('the time limit of a resent PUBREL ends with its PUBCOMP', async () => {
+  const { store, peer, session } = await open({}, { timeoutMs: 1000 });
+  const interrupted = track(session.publish('a', 'x', { qos: 2 }));
+  store.flush();
+  await settle();
+  peer.connection(0).deliver({ cmd: 'pubrec', messageId: 1, reasonCode: 0 });
+  await settle();
+  store.flush();
+  await settle();
+  peer.connection(0).end();
+  await expect(interrupted.promise).rejects.toMatchObject({ code: 'ERR_MQTT_TRANSPORT' });
+  const reopened = store.reopen();
+  const resumed = connect(
+    reopened,
+    { connack: () => ({ sessionPresent: true }) },
+    { cleanStart: false, keepAliveSeconds: 0, timeoutMs: 1000 },
+  );
+  await settle();
+  reopened.flush();
+  await resumed.connecting.promise;
+  expect(resumed.peer.sent(0)).toEqual(['pubrel 1']);
+  await vi.advanceTimersByTimeAsync(700);
+  resumed.peer.connection(0).deliver({ cmd: 'pubcomp', messageId: 1, reasonCode: 0 });
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(resumed.ends).toEqual([]);
+  expect(reopened.binding.state.inFlight).toEqual([]);
+});
+
 test('a commit that outlasts the operation timeout ends the session, and no PUBLISH is written', async () => {
   const { store, session, ends, sent } = await open({ answer: acknowledge }, { timeoutMs: 50 });
   const publishing = track(session.publish('a', 'x', { qos: 1 }));
