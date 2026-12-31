@@ -156,7 +156,10 @@ export class PacketFramer {
         // The allocator is caller code and can stop the framer.
         this.assertOpen();
         if (region.length !== size - 1) throw new RangeError('MQTT packet allocator returned the wrong size');
-        // Keep the Remaining Length prefix reserved so the allocation stays `size - 1` bytes; decodeFramedPacket starts at `lengthCount`.
+        // The packet body starts at `lengthCount`. The application can read the bytes before it through `payload.buffer`,
+        // and an allocator may return memory that still holds earlier data. So write the Remaining Length there.
+        for (let i = 0, rest = remainingLength; i < lengthCount; i++, rest >>>= 7)
+          region[i] = i + 1 < lengthCount ? (rest & 127) | 128 : rest;
         this.remainder = region;
         this.lengthCount = lengthCount;
         this.offset = lengthCount;
