@@ -22,8 +22,8 @@ export function parallel(concurrency: number): DeliveryPolicy {
 
 interface Reply {
   // Undefined waits for an outcome. Null means disconnect abandoned the delivery without an answer.
-  write?: WriteReply | number | null;
-  readonly repeat?: number;
+  write: WriteReply | number | null | undefined;
+  readonly repeat: number | undefined;
 }
 
 function order<Bytes extends Uint8Array>(limit: number, host: DeliveryHost<Bytes>): DeliveryOrder<Bytes> {
@@ -93,7 +93,7 @@ function order<Bytes extends Uint8Array>(limit: number, host: DeliveryHost<Bytes
 
   function schedule(packet: AcknowledgedMessage<Bytes>): void {
     if (retired) return;
-    const reply: Reply = {};
+    const reply: Reply = { write: undefined, repeat: undefined };
     append(reply);
     waiting.push((discard) => {
       if (discard) {
@@ -148,7 +148,7 @@ function order<Bytes extends Uint8Array>(limit: number, host: DeliveryHost<Bytes
       // A repeated PUBLISH after PUBREC must not pass an earlier pending reply. One more PUBREC covers
       // all copies until submission. PUBREL can end the exchange and free its identifier in the meantime.
       if (repeats.has(messageId) || retired) return;
-      const reply: Reply = { repeat: messageId };
+      const reply: Reply = { write: undefined, repeat: messageId };
       repeats.set(messageId, reply);
       append(reply);
       if (head === reply) void drain();

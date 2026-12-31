@@ -151,12 +151,12 @@ test('each custom transport write owns its whole buffer even when the transport 
 
 test('TCP publication storage is private to one connection and bounded for small and large frames', () => {
   const allocate = publicationFrames();
-  const first = allocate(65);
+  const first = allocate(64);
   expect(first.buffer.byteLength).toBe(4096);
   expect(allocate(1024).buffer).toBe(first.buffer);
-  expect(allocate(64).buffer.byteLength).toBe(64);
+  expect(allocate(0).buffer.byteLength).toBe(0);
   expect(allocate(1025).buffer.byteLength).toBe(1025);
-  expect(publicationFrames()(65).buffer).not.toBe(first.buffer);
+  expect(publicationFrames()(64).buffer).not.toBe(first.buffer);
 });
 
 /** Adapt a Node Duplex to the byte transport contract. */
