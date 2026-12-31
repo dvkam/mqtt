@@ -1,6 +1,6 @@
 import { acknowledge, exchangeBroker } from './experiments/exchange-broker.js';
 import { createTransportClient } from '../src/portableClient.js';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { encodePacket, PacketDecoder, type ClientPacket } from '../src/codec.js';
 import { connectPortable, type PacketTransport } from '../src/portable.js';
 import { capturePublication, type PublishProperties } from '../src/publication.js';
@@ -301,4 +301,198 @@ test('checked topic lengths agree with the wire through the MQTT string limit', 
   } finally {
     await session.disconnect();
   }
+});
+
+test('direct QoS 0 encoding matches encodePacket across repeated topics, boundaries and UTF-8 fallbacks', async () => {
+  const broker = exchangeBroker({ answer: acknowledge });
+  const session = await createTransportClient(broker.transport, { clientId: 'direct-qos0' }).connect();
+  const wire = broker.connection(0);
+  try {
+    // Reject invalid topics before and after priming the single-entry topic cache.
+    for (const invalid of ['', '\u0000', 'a/+', 'a/#']) {
+      await expect(session.publish(invalid, 'x')).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+    }
+    const cases: readonly (readonly [string, string | Uint8Array])[] = [
+      ['bench/qos0', ''],
+      ['bench/qos0', '1234567890abcdef'],
+      ['bench/qos0', 'a'.repeat(128)],
+      ['bench/qos0', 'b'.repeat(16_384)],
+      ['bench/qos0', 'héllo/温度/🚀'],
+      ['bench/qos0', 'ascii-then-€'],
+      ['meter/温度/🚀', 'ascii-payload'],
+      ['meter/温度/🚀', Uint8Array.of(0, 1, 2, 255)],
+      ['other/topic', Uint8Array.of(9, 8, 7).subarray(1, 3)],
+      ['bench/qos0', new Uint8Array(130).fill(0x5a)],
+    ];
+    for (const [topic, payload] of cases) {
+      const bytes = typeof payload === 'string' ? new TextEncoder().encode(payload) : payload;
+      const expected = encodePacket({ cmd: 'publish', topic, payload: bytes });
+      await session.publish(topic, payload);
+      expect(Uint8Array.from(wire.frames.at(-1) ?? [])).toEqual(expected);
+    }
+    for (const invalid of ['', '\u0000', 'a/+', 'a/#']) {
+      await expect(session.publish(invalid, 'x')).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+    }
+    await expect(session.publish('bench/qos0', 'ok\uD800')).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+    await expect(session.publish('bench/qos0', '\uDC00')).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+    await session.publish('bench/qos0', 'still-active');
+    expect(Uint8Array.from(wire.frames.at(-1) ?? [])).toEqual(
+      encodePacket({ cmd: 'publish', topic: 'bench/qos0', payload: new TextEncoder().encode('still-active') }),
+    );
+  } finally {
+    await session.disconnect();
+  }
+});
+
+test('an invalid topic is refused each time it is published without options', async () => {
+  const broker = exchangeBroker({ answer: acknowledge });
+  const session = await createTransportClient(broker.transport, { clientId: 'invalid-topic' }).connect();
+  try {
+    for (let attempt = 0; attempt < 2; attempt++)
+      await expect(session.publish('a/+', 'x')).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+    expect(broker.connection(0).frames).toEqual([]);
+  } finally {
+    await session.disconnect();
+  }
+});
+
+test('a diagnostic observer sees a QoS 0 PUBLISH without options', async () => {
+  const broker = exchangeBroker({ answer: acknowledge });
+  const events: unknown[] = [];
+  const session = await createTransportClient(broker.transport, {
+    clientId: 'observed-qos0',
+    onDiagnostic(event) {
+      events.push(event);
+    },
+  }).connect();
+  try {
+    events.length = 0;
+    await session.publish('a', 'x');
+    expect(events).toEqual([{ kind: 'packet', direction: 'outbound', command: 'publish' }]);
+  } finally {
+    await session.disconnect();
+  }
+});
+
+test('direct QoS 0 path enforces admission and native write budget limits', async () => {
+  const broker = exchangeBroker({ answer: acknowledge });
+  const session = await createTransportClient(broker.transport, {
+    clientId: 'direct-limits',
+    maxPendingPublishBytes: 100,
+    maxBufferedBytes: 50,
+  }).connect();
+  try {
+    // 2 (header) + 3 (topic 'a') + 1 (props) + 95 (payload) = 101 > 100 admission limit.
+    await expect(session.publish('a', 'x'.repeat(95))).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+    await expect(session.publish('a', new Uint8Array(95))).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+    // 2 + 3 + 1 + 45 = 51 > 50 native write budget, <= 100 admission limit.
+    await expect(session.publish('a', 'x'.repeat(45))).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+    await expect(session.publish('a', new Uint8Array(45))).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+    await session.publish('a', 'ok');
+  } finally {
+    await session.disconnect();
+  }
+});
+
+test('acknowledgment fast path preserves 4-byte, 5-byte and empty-property encodings', () => {
+  for (const [cmd, header, reason] of [
+    ['puback', 0x40, 0x97],
+    ['pubrec', 0x50, 0x97],
+    ['pubrel', 0x62, 0x92],
+    ['pubcomp', 0x70, 0x92],
+  ] as const) {
+    expect(encodePacket({ cmd, messageId: 0x0102, reasonCode: 0 })).toEqual(Uint8Array.of(header, 2, 1, 2));
+    expect(encodePacket({ cmd, messageId: 0x0102, reasonCode: 0, userProperties: [] })).toEqual(Uint8Array.of(header, 2, 1, 2));
+    expect(encodePacket({ cmd, messageId: 0x0102, reasonCode: reason })).toEqual(Uint8Array.of(header, 3, 1, 2, reason));
+    expect(encodePacket({ cmd, messageId: 0x0102, reasonCode: reason, userProperties: [] })).toEqual(
+      Uint8Array.of(header, 3, 1, 2, reason),
+    );
+  }
+});
+
+test.each([
+  ['publish(topic, payload)', undefined],
+  ['publish(topic, payload, { qos: 0 })', { qos: 0 }],
+] as const)('%s keeps its admission until a refused native write has settled', async (_name, options) => {
+  const broker = exchangeBroker({ answer: acknowledge });
+  const session = await createTransportClient(broker.transport, {
+    clientId: 'refused-write',
+    maxBufferedBytes: 50,
+    maxPendingPublishes: 1,
+  }).connect();
+  try {
+    for (const large of ['x'.repeat(45), new Uint8Array(45)]) {
+      // The first PUBLISH has 51 bytes, one more than the write budget. Its place is not free in the same turn.
+      const results = await Promise.allSettled([session.publish('a', large, options), session.publish('a', 'y', options)]);
+      expect(results.map((result) => (result.status === 'rejected' ? String(result.reason) : result.status))).toEqual([
+        'MqttError: Exchange broker write budget exceeded',
+        'MqttError: MQTT publication capacity exceeded',
+      ]);
+    }
+    expect(broker.connection(0).frames).toEqual([]);
+    await session.publish('a', 'later', options);
+    expect(broker.connection(0).frames).toHaveLength(1);
+  } finally {
+    await session.disconnect();
+  }
+});
+
+test('encodes text of up to 64 UTF-16 code units itself and longer text with TextEncoder', async () => {
+  const broker = exchangeBroker({ answer: acknowledge });
+  const session = await createTransportClient(broker.transport, { clientId: 'text-limit' }).connect();
+  const wire = broker.connection(0);
+  const encode = vi.spyOn(TextEncoder.prototype, 'encode');
+  try {
+    const cases: readonly (readonly [string, number])[] = [
+      ['', 0],
+      ['a'.repeat(63), 0],
+      ['b'.repeat(64), 0],
+      ['c'.repeat(65), 1],
+      ['d'.repeat(4096), 1],
+      ['e'.repeat(63) + 'é', 1],
+      ['é' + 'f'.repeat(20), 1],
+      ['g'.repeat(64) + '€', 1],
+      ['😀'.repeat(32), 1],
+    ];
+    for (const options of [undefined, { qos: 0 }, { qos: 1 }] as const) {
+      for (const [text, calls] of cases) {
+        // The expected bytes come first, so that their use of TextEncoder does not count.
+        const payload = new TextEncoder().encode(text);
+        const qos = options?.qos ?? 0;
+        encode.mockClear();
+        await session.publish('limit', text, options);
+        expect([text.length, qos, encode.mock.calls.length]).toEqual([text.length, qos, calls]);
+        const frame = Uint8Array.from(wire.frames.at(-1) ?? []);
+        const [sent] = new PacketDecoder().push(frame);
+        if (sent?.cmd !== 'publish') throw new Error('Expected a PUBLISH');
+        expect(sent.qos ?? 0).toBe(qos);
+        // The session chose the Packet Identifier, so the expected QoS 1 frame takes it from the wire.
+        expect(frame).toEqual(
+          encodePacket(
+            sent.qos === 1
+              ? { cmd: 'publish', topic: 'limit', payload, qos: 1, messageId: sent.messageId, dup: false }
+              : { cmd: 'publish', topic: 'limit', payload },
+          ),
+        );
+      }
+      for (const lone of ['h'.repeat(10) + '\uD800', 'i'.repeat(64) + '\uD800', '\uDC00' + 'j'.repeat(80)]) {
+        await expect(session.publish('limit', lone, options)).rejects.toMatchObject({
+          code: 'ERR_MQTT_INVALID_ARGUMENT',
+          message: 'MQTT publish payload is not well-formed UTF-16',
+        });
+      }
+    }
+  } finally {
+    encode.mockRestore();
+    await session.disconnect();
+  }
+});
+
+test('short text payloads of consecutive publications do not share bytes', () => {
+  const first = capturePublication('t', 'first', undefined, true, 1000, 1000, 1).payload;
+  const second = capturePublication('t', 'other', undefined, true, 1000, 1000, 1).payload;
+  expect(new TextDecoder().decode(first)).toBe('first');
+  expect(new TextDecoder().decode(second)).toBe('other');
+  expect(first.buffer).not.toBe(second.buffer);
+  expect(first.buffer.byteLength).toBe(5);
 });
