@@ -96,6 +96,7 @@ export const messagePath: Readonly<Record<string, readonly string[]>> = {
     'encodeQosZeroPublish',
     'encodeQosZeroAliasPublish',
     'encodePublishBinding',
+    'qosZeroBindingFits',
     'encodePublishWithBoundAlias',
     'hasProperties',
     'aliasFrame',

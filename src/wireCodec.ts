@@ -553,6 +553,16 @@ export function encodeQosZeroPublish(
   return frame;
 }
 
+/** Whether a QoS 0 PUBLISH that names its topic and binds an alias stays within the MQTT and broker packet limits. */
+export function qosZeroBindingFits(
+  topicBytes: number,
+  payloadBytes: number,
+  maximumPacketSize = Number.POSITIVE_INFINITY,
+): boolean {
+  const remaining = 6 + topicBytes + payloadBytes;
+  return remaining <= 268_435_455 && 1 + variableByteIntegerSize(remaining) + remaining <= maximumPacketSize;
+}
+
 /**
  * Encode the QoS 0 PUBLISH of `encodeQosZeroPublish` with a Topic Alias. Without `topicName` the frame leaves out the
  * topic that the alias names.

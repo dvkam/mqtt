@@ -38,6 +38,7 @@ import {
   encodeQosZeroAliasPublish,
   encodeQosZeroPublish,
   encodeWithInboundTopicAliasMaximum,
+  qosZeroBindingFits,
   type ClientPacket,
 } from './wireCodec.js';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
@@ -551,14 +552,10 @@ async function connectOverBytes<Bytes extends Uint8Array>(
                   const bound = aliases.lookup(topic);
                   if (bound === undefined) {
                     const id = nativeDrain.busy ? 0 : aliases.nextBindingId(topic, topicBytes);
-                    if (id !== 0) {
+                    // The three alias bytes can take a frame over a limit that the plain frame meets.
+                    if (id !== 0 && qosZeroBindingFits(topicBytes, payloadBytes, connection.maximumPacketSize)) {
                       const binding = encodeQosZeroAliasPublish(topic, topicBytes, payload, payloadBytes, id, allocate);
-                      if (
-                        binding.length <= (connection.maximumPacketSize ?? Number.POSITIVE_INFINITY) &&
-                        fits(binding.length, 'publication') &&
-                        !nativeDrain.busy &&
-                        aliases.boundTo(topic) === undefined
-                      ) {
+                      if (fits(binding.length, 'publication') && !nativeDrain.busy && aliases.boundTo(topic) === undefined) {
                         aliases.commitBinding(topic, id);
                         try {
                           return Promise.resolve(opened.write(binding)).catch(bindingFailed);

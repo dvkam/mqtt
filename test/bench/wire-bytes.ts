@@ -278,13 +278,13 @@ async function run(label: string, shape: readonly Shape[]) {
     assert.equal(sent.aliases.compact, 0);
   } else if (slots >= shape.length) {
     assert.equal(sent.aliases.bindings, shape.length);
-    if (messages > shape.length) assert.ok(sent.aliases.compact > 0);
   } else {
     assert.ok(sent.aliases.bindings >= slots);
     // In the second round each topic without an alias is still remembered, so it takes the least recently used alias.
     if (messages >= 2 * shape.length && shape.length - slots <= Math.min(slots * 4, 256))
       assert.ok(sent.aliases.bindings > slots, 'no alias moved to another topic');
   }
+  if (slots > 0 && messages > shape.length) assert.ok(sent.aliases.compact > 0, 'no publish used an alias without its topic');
   if (inboundCap === 0) {
     assert.equal(received.aliases.bindings, 0);
     assert.equal(received.aliases.compact, 0);
