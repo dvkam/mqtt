@@ -33,6 +33,18 @@ The basic browser client omits the encoders for CONNACK, SUBACK, UNSUBACK and PI
 | Codec | 27,267 | 7,987 |
 | Node TCP | 110,566 | 31,719 |
 
+[Outbound Topic Aliases](outbound-topic-aliases.md) are off by default, but every client includes the code that assigns them, because the option is read at run time. Against `df83d39` the table, the send function that uses it and the encoder that writes a PUBLISH with an alias in one pass add 615 minified bytes to each client application and 173 to 204 gzip bytes. The codec application does not change. The gzip limits of the seven browser applications rise to the next 25 bytes above the new sizes:
+
+| Application | Gzip bytes on `df83d39` | Gzip bytes with outbound aliases | Gzip limit |
+| --- | ---: | ---: | ---: |
+| Browser | 31,396 | 31,585 | 31,600 |
+| Browser with parallel delivery | 31,858 | 32,056 | 32,075 |
+| Browser with batches | 32,287 | 32,481 | 32,500 |
+| Browser with requests | 35,061 | 35,234 | 35,250 |
+| Browser with SCRAM | 34,251 | 34,440 | 34,450 |
+| Browser with authentication | 32,907 | 33,100 | 33,125 |
+| Reconnecting browser | 34,100 | 34,288 | 34,300 |
+
 In a separate build, an application that re-exports `createTransportClient` from `durable-mqtt/portable` took 107,513 minified bytes and 30,527 gzip bytes. Re-exporting [`withJoinedWrites`](byte-transport.md#join-writes) alongside it added 1,434 minified bytes and 512 gzip bytes. The nine applications above omit the helper.
 
 For comparison, MQTT.js 5.18.1 took **337,514 minified bytes and 99,959 gzip bytes** in a separate browser build with the same settings. Vite resolved its default import to the published `dist/mqtt.esm.js`, which includes automatic reconnection. CI skips this comparison. The application used the following code.

@@ -89,7 +89,7 @@ function broker(
           callback?.();
           return buffered;
         },
-        // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost developer experience. The rollback test exercises synchronous throws from a custom ByteWriter.write, which an async method would convert into a rejected promise instead of throwing synchronously.
+        // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost developer experience. A test exercises synchronous throws from a custom ByteWriter.write, which an async method would convert into a rejected promise instead of throwing synchronously.
         write(bytes: ReadonlyBytes) {
           const isPublish = (bytes[0] ?? 0) >> 4 === 3;
           if (isPublish && syncThrow !== undefined) {
@@ -310,30 +310,27 @@ test('a binding write that rejects later ends the connection, so that no PUBLISH
   expect(names(peer.connection(0).publish)).toEqual([]);
 });
 
-test('rolls back a binding when write throws synchronously, for both a free slot and an eviction', async () => {
+test('a binding write that throws ends the connection, also when the binding evicted another topic', async () => {
   const peer = broker(() => ({ topicAliasMaximum: 1 }));
+  const ends: string[] = [];
   const client = await createTransportClient(peer.transport, {
-    clientId: 'alias-rollback',
+    clientId: 'alias-throw',
     outboundTopicAliasMaximum: 1,
+    onSessionEnd(event) {
+      ends.push(event.kind);
+    },
   }).connect();
-  // Synchronous throw on initial free-slot binding rolls back slot 1.
-  peer.failNextPublishSync(() => new Error('sync write failure'));
-  await expect(client.publish(topic, 'failed')).rejects.toThrow('sync write failure');
-  await client.publish(topic, 'retry');
-  await client.publish(topic, 'compact');
-  // See `other` once (candidate), then trigger eviction on 2nd sight with a synchronous throw.
-  await client.publish(other, 'seen-once');
-  peer.failNextPublishSync(() => new Error('evict write failure'));
-  await expect(client.publish(other, 'evict-failed')).rejects.toThrow('evict write failure');
-  // Because eviction rolled back, `topic` is still bound to alias 1.
-  await client.publish(topic, 'still-bound');
-  expect(names(peer.connection(0).publish)).toEqual([
-    [topic, 1],
-    ['', 1],
-    [other, undefined],
-    ['', 1],
+  await client.publish(topic, 'A');
+  await client.publish(other, 'seen');
+  // The second sight of `other` moves alias 1 from `topic`, and the write of that binding throws.
+  peer.failNextPublishSync(() => new Error('binding write failed'));
+  await expect(client.publish(other, 'evict')).rejects.toThrow('binding write failed');
+  await expect(client.publish(topic, 'later')).rejects.toThrow('binding write failed');
+  expect(ends).toEqual(['error']);
+  expect(routed(peer.connection(0).publish)).toEqual([
+    [topic, 'A'],
+    [other, 'seen'],
   ]);
-  await client.disconnect();
 });
 
 test('evicts the least recently used alias only on second sight and resists one-shot thrashing', async () => {

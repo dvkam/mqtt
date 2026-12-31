@@ -9,14 +9,15 @@ export function resolveOutboundTopicAliasMaximum(value: unknown): number {
 }
 
 /**
- * Connection-local outbound Topic Alias table with 2-hit LRU eviction.
- * Free slots 1..maximum fill first (eagerly for topics of at least 7 UTF-8 bytes and on 2nd sight for 4 to 6 bytes).
- * Once full, a topic must appear in the bounded candidate set before evicting the least recently used binding.
+ * The outbound Topic Aliases of one connection. Free aliases go to topics of at least 7 UTF-8 bytes on the first publish
+ * and to topics of 4 to 6 bytes on the second. When every alias is taken, a topic that the table remembers from an
+ * earlier publish takes the alias that was used least recently.
  */
 export class OutboundTopicAliases {
+  // In order of use, so that the first entry was used least recently.
   private readonly bindings = new Map<string, number>();
+  // Topics that waited for an alias, oldest first.
   private readonly candidates = new Set<string>();
-  private readonly recycled: number[] = [];
   private readonly maximum: number;
   private readonly candidateLimit: number;
   private next = 1;
@@ -42,69 +43,29 @@ export class OutboundTopicAliases {
     return this.bindings.get(topic);
   }
 
+  /** The alias that `topic` would take now, or 0 when it takes none. */
   nextBindingId(topic: string, topicBytes?: number): number {
     const length = topicBytes ?? utf8Length(topic, 7);
     // A Topic Alias property takes 3 bytes, so topics of 3 bytes or fewer never save bytes.
     if (length < 4) return 0;
-    const free = this.recycled.at(-1) ?? (this.next <= this.maximum ? this.next : 0);
-    if (free !== 0) {
-      if (length >= 7 || this.candidates.has(topic)) return free;
-      this.rememberCandidate(topic);
-      return 0;
-    }
-    if (!this.candidates.has(topic)) {
-      this.rememberCandidate(topic);
-      return 0;
-    }
-    return this.bindings.values().next().value ?? 0;
+    const free = this.next <= this.maximum;
+    if (this.candidates.has(topic) || (free && length >= 7)) return free ? this.next : (this.bindings.values().next().value ?? 0);
+    if (this.candidates.size >= this.candidateLimit) this.candidates.delete(this.candidates.values().next().value ?? topic);
+    this.candidates.add(topic);
+    return 0;
   }
 
-  commitBinding(topic: string, id: number): string | undefined {
+  /** Bind `topic` to `id` from `nextBindingId`. */
+  commitBinding(topic: string, id: number): void {
     this.candidates.delete(topic);
-    let evicted: string | undefined;
-    if (this.recycled.at(-1) === id) {
-      this.recycled.pop();
-    } else if (this.next === id && this.next <= this.maximum) {
-      this.next++;
-    } else {
-      const oldest = this.bindings.entries().next();
-      if (oldest.done !== true && oldest.value[1] === id) {
-        const [evictedTopic] = oldest.value;
-        this.bindings.delete(evictedTopic);
-        evicted = evictedTopic;
-      } else {
-        for (const [key, value] of this.bindings) {
-          if (value === id) {
-            this.bindings.delete(key);
-            evicted = key;
-            break;
-          }
+    if (this.next === id) this.next++;
+    else
+      for (const [key, value] of this.bindings)
+        if (value === id) {
+          this.bindings.delete(key);
+          break;
         }
-      }
-    }
-    this.bindings.delete(topic);
     this.bindings.set(topic, id);
     this.mruTopic = topic;
-    return evicted;
-  }
-
-  rollbackBinding(topic: string, id: number, evicted: string | undefined): void {
-    if (this.bindings.get(topic) !== id) return;
-    this.bindings.delete(topic);
-    if (evicted !== undefined) {
-      this.bindings.set(evicted, id);
-      this.mruTopic = evicted;
-    } else {
-      if (this.mruTopic === topic) this.mruTopic = undefined;
-      this.recycled.push(id);
-    }
-  }
-
-  private rememberCandidate(topic: string): void {
-    if (this.candidates.size >= this.candidateLimit) {
-      const oldest = this.candidates.values().next().value;
-      if (oldest !== undefined) this.candidates.delete(oldest);
-    }
-    this.candidates.add(topic);
   }
 }

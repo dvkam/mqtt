@@ -2,7 +2,7 @@
 \* Rule: Each outbound Topic Alias is within both limits and starts with a full topic that fits the broker packet
 \* limit. A frame without a topic reaches the broker after a binding of its alias to the same topic on the same
 \* network connection. This holds when adapter code publishes during the budget check and when a binding write fails.
-\* Source: src/outboundTopicAliases.ts (OutboundTopicAliases, lookup, boundTo, nextBindingId, commitBinding, rollbackBinding)
+\* Source: src/outboundTopicAliases.ts (OutboundTopicAliases, lookup, boundTo, nextBindingId, commitBinding)
 \* Source: src/transportCore.ts (connectOverBytes, acceptConnection, send, fits)
 \* Source: src/portable.ts (open)
 \* Source: src/wireCodec.ts (encodePublishBinding, encodePublishWithBoundAlias)
@@ -11,7 +11,7 @@
 \* Hand runs the rest of send after fits. A Send between them is a publish from adapter code during fits, and a Send
 \* alone is an ordinary publish. A binding enters the table when its frame is handed over, and Refuse is a binding that
 \* the write budget refused, which leaves as a frame with its topic. The wire is the FIFO writer and Deliver is the broker
-\* reading it. Fail is a write that rejects. The writer then rejects the writes after it until the client noticed the
+\* reading it. Fail is a write that throws or rejects. The writer then rejects the writes after it until the client noticed the
 \* failure, and Notice ends the connection when a binding write failed.
 \* Not modeled: Exact byte lengths, packet identifiers, deferred native writes, candidate tracking and LRU order.
 EXTENDS Integers, Sequences

@@ -536,16 +536,16 @@ async function connectOverBytes<Bytes extends Uint8Array>(
                   // `fits` can run adapter code that publishes. The table takes the binding only after it, and not when that
                   // code left a deferred write, which would then follow the binding.
                   if (binding !== undefined && fits(binding.length, 'publication') && !nativeDrain.busy) {
-                    const evicted = aliases.commitBinding(topic, id);
+                    aliases.commitBinding(topic, id);
                     let written: Promise<void>;
                     try {
                       written = Promise.resolve(opened.write(binding));
                     } catch (cause) {
-                      aliases.rollbackBinding(topic, id, evicted);
-                      throw cause;
+                      written = rejected(cause);
                     }
-                    // Later frames can already use the alias. Without the binding the broker would answer them with a
-                    // Protocol Error (MQTT 5 section 3.3.2.3.4), so the connection ends.
+                    // Later frames can already use the alias, also frames that the writer took during this call. Without
+                    // the binding the broker would answer them with a Protocol Error or route them to the topic that the
+                    // alias named before (MQTT 5 section 3.3.2.3.4), so the connection ends.
                     return written.catch(async (cause: unknown) => {
                       inbound.fail(transportFailure(cause, name + ' write failed'));
                       return rejected(cause);

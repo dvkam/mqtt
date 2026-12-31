@@ -12,11 +12,11 @@ The binding frame carries the full topic and the alias. The PUBLISH packets afte
 
 ## When the client sends the full topic
 
-The client checks the full topic for publication admission, so a packet cannot depend on a binding to fit. If adding a binding would exceed the broker's Maximum Packet Size, or if the native write budget refuses a binding before the transport accepts any bytes, the client sends the ordinary PUBLISH and keeps the alias table as it was. If the transport throws while it takes a binding frame, the client removes the binding again.
+The client checks the full topic for publication admission, so a packet cannot depend on a binding to fit. If adding a binding would exceed the broker's Maximum Packet Size, or if the native write budget refuses a binding before the transport accepts any bytes, the client sends the ordinary PUBLISH and keeps the alias table as it was.
 
 The budget check reads `bufferedBytes` and can call the transport's flush. If code there publishes and moves an alias to another topic, a frame that was about to use that alias goes out with its full topic instead. The broker uses the latest binding of an alias, so the old alias would name the wrong topic.
 
-If the write of a binding frame rejects later, the connection ends with that error. Frames after the binding may already carry only the alias, and a broker without the binding would answer them with a Protocol Error. The built-in transports end the connection after any failed write. A [reconnecting client](reconnect.md) opens a new connection, and each new network connection starts with no bindings, also when an MQTT session resumes. The session state and journal keep full topics, never aliases.
+If the write of a binding frame throws or rejects later, the connection ends with that error. Frames after the binding may already carry only the alias, and a broker without the binding would answer them with a Protocol Error or route them to the topic that the alias named before. The built-in transports end the connection after any failed write. A [reconnecting client](reconnect.md) opens a new connection, and each new network connection starts with no bindings, also when an MQTT session resumes. The session state and journal keep full topics, never aliases.
 
 ## When aliases help
 
