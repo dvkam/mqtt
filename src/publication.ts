@@ -200,11 +200,19 @@ function validatedProperties(
   };
 }
 
-/** Return the byte length when `payload` is an in-bounds ASCII string or a byte view, or -1 to fall back. */
+/**
+ * The longest text, in UTF-16 code units, that a loop reads character by character. Each character costs such a loop
+ * about as many instructions as the last one, while TextEncoder costs little more for a long text than for a short one.
+ * Without a limit, a QoS 0 publication on the direct path took 42% fewer instructions than through TextEncoder with 16
+ * characters and 12% fewer with 64. It took 16% more with 128 characters and almost five times as many with 1,024.
+ */
+export const shortTextLength = 64;
+
+/** Return the byte length when `payload` is a short in-bounds ASCII string or a byte view, or -1 to fall back. */
 export function directPayloadBytes(payload: unknown, maxBytes: number, packetLimit: number): number {
   if (typeof payload === 'string') {
     const { length } = payload;
-    if (length > packetLimit || length > maxBytes) return -1;
+    if (length > shortTextLength || length > packetLimit || length > maxBytes) return -1;
     for (let index = 0; index < length; index++) if (payload.charCodeAt(index) > 0x7f) return -1;
     return length;
   }
@@ -215,19 +223,29 @@ function checkUtf16(payload: string): void {
   if (loneSurrogate.test(payload)) throw invalid('MQTT publish payload is not well-formed UTF-16');
 }
 
-/** Encode ASCII directly without crossing into TextEncoder, proving no lone surrogates in the same pass. */
+/**
+ * Holds the bytes of a short text while its characters are checked, so that a text with a later character outside ASCII
+ * leaves no array behind.
+ */
+const shortText = new Uint8Array(shortTextLength);
+
+/**
+ * Encode a short ASCII text in one pass, which also shows that it has no lone surrogate. Any other text gets one check
+ * for lone surrogates and goes through TextEncoder.
+ */
 function encodeTextPayload(payload: string): Uint8Array {
   const { length } = payload;
-  const bytes = new Uint8Array(length);
-  for (let index = 0; index < length; index++) {
-    const code = payload.charCodeAt(index);
-    if (code > 0x7f) {
-      checkUtf16(payload);
-      return payloadEncoder.encode(payload);
+  if (length <= shortTextLength) {
+    let index = 0;
+    for (; index < length; index++) {
+      const code = payload.charCodeAt(index);
+      if (code > 0x7f) break;
+      shortText[index] = code;
     }
-    bytes[index] = code;
+    if (index === length) return shortText.slice(0, length);
   }
-  return bytes;
+  checkUtf16(payload);
+  return payloadEncoder.encode(payload);
 }
 
 /**

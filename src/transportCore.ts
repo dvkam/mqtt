@@ -32,7 +32,7 @@ import { capturePassword } from './password.js';
 import { captureWill, type WillMessage, type WillOptions } from './will.js';
 import { isSessionExpiryInterval, sessionBinding, type SessionLease, type SessionState } from './sessionState.js';
 import { encodeFrame, encodeQosZeroPublish, encodeWithInboundTopicAliasMaximum, type ClientPacket } from './wireCodec.js';
-import type { ReadonlyDeep } from './util/bytes.js';
+import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 import { rejected } from './util/rejected.js';
 import { checkConnectionSignal } from './util/signal.js';
 import { validateMqttString } from './util/validateTopic.js';
@@ -446,20 +446,29 @@ async function connectOverBytes<Bytes extends Uint8Array>(
         return rejected(reason);
       }
     };
+    // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and a suspended call for every QoS 0 publish. docs/measurements.md#fewer-objects-per-publish records the cost.
+    const sendPublish = (
+      topic: string,
+      topicBytes: number,
+      payload: string | ReadonlyBytes,
+      payloadBytes: number,
+    ): Promise<void> => {
+      try {
+        const bytes = encodeQosZeroPublish(topic, topicBytes, payload, payloadBytes, allocate);
+        if (!fits(bytes.length, 'publication') || nativeDrain.busy) throw writeBudgetExceeded(name, 'publication');
+        return Promise.resolve(opened.write(bytes));
+      } catch (reason) {
+        // As in `send`, a refused write settles later, so the publication keeps its place until then.
+        return rejected(reason);
+      }
+    };
     const packets: PacketTransport<Bytes> = {
       nativeDrain,
       watchSubscribe(onWrite) {
         onSubscribeWrite = onWrite;
       },
       supportsSharedSubscriptions,
-      sendPublish: sender
-        ? undefined
-        : // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and a suspended call for every QoS 0 publish. docs/measurements.md#fewer-objects-per-publish records the cost.
-          (topic, topicBytes, payload, payloadBytes) => {
-            const bytes = encodeQosZeroPublish(topic, topicBytes, payload, payloadBytes, allocate);
-            if (!fits(bytes.length, 'publication') || nativeDrain.busy) throw writeBudgetExceeded(name, 'publication');
-            return Promise.resolve(opened.write(bytes));
-          },
+      sendPublish: sender ? undefined : sendPublish,
       acknowledgments: {
         room(entries, closing) {
           let count = entries.length;

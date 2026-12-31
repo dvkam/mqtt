@@ -1,6 +1,6 @@
 import { acknowledge, exchangeBroker } from './experiments/exchange-broker.js';
 import { createTransportClient } from '../src/portableClient.js';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import { encodePacket, PacketDecoder, type ClientPacket } from '../src/codec.js';
 import { connectPortable, type PacketTransport } from '../src/portable.js';
 import { capturePublication, type PublishProperties } from '../src/publication.js';
@@ -378,4 +378,91 @@ test('acknowledgment fast path preserves 4-byte, 5-byte and empty-property encod
       Uint8Array.of(header, 3, 1, 2, reason),
     );
   }
+});
+
+test.each([
+  ['publish(topic, payload)', undefined],
+  ['publish(topic, payload, { qos: 0 })', { qos: 0 }],
+] as const)('%s keeps its admission until a refused native write has settled', async (_name, options) => {
+  const broker = exchangeBroker({ answer: acknowledge });
+  const session = await createTransportClient(broker.transport, {
+    clientId: 'refused-write',
+    maxBufferedBytes: 50,
+    maxPendingPublishes: 1,
+  }).connect();
+  try {
+    for (const large of ['x'.repeat(45), new Uint8Array(45)]) {
+      // The first PUBLISH has 51 bytes, one more than the write budget. Its place is not free in the same turn.
+      const results = await Promise.allSettled([session.publish('a', large, options), session.publish('a', 'y', options)]);
+      expect(results.map((result) => (result.status === 'rejected' ? String(result.reason) : result.status))).toEqual([
+        'MqttError: Exchange broker write budget exceeded',
+        'MqttError: MQTT publication capacity exceeded',
+      ]);
+    }
+    expect(broker.connection(0).frames).toEqual([]);
+    await session.publish('a', 'later', options);
+    expect(broker.connection(0).frames).toHaveLength(1);
+  } finally {
+    await session.disconnect();
+  }
+});
+
+test('encodes text of up to 64 UTF-16 code units itself and longer text with TextEncoder', async () => {
+  const broker = exchangeBroker({ answer: acknowledge });
+  const session = await createTransportClient(broker.transport, { clientId: 'text-limit' }).connect();
+  const wire = broker.connection(0);
+  const encode = vi.spyOn(TextEncoder.prototype, 'encode');
+  try {
+    const cases: readonly (readonly [string, number])[] = [
+      ['', 0],
+      ['a'.repeat(63), 0],
+      ['b'.repeat(64), 0],
+      ['c'.repeat(65), 1],
+      ['d'.repeat(4096), 1],
+      ['e'.repeat(63) + 'é', 1],
+      ['é' + 'f'.repeat(20), 1],
+      ['g'.repeat(64) + '€', 1],
+      ['😀'.repeat(32), 1],
+    ];
+    for (const options of [undefined, { qos: 0 }, { qos: 1 }] as const) {
+      for (const [text, calls] of cases) {
+        // The expected bytes come first, so that their use of TextEncoder does not count.
+        const payload = new TextEncoder().encode(text);
+        const qos = options?.qos ?? 0;
+        encode.mockClear();
+        await session.publish('limit', text, options);
+        expect([text.length, qos, encode.mock.calls.length]).toEqual([text.length, qos, calls]);
+        const frame = Uint8Array.from(wire.frames.at(-1) ?? []);
+        const [sent] = new PacketDecoder().push(frame);
+        if (sent?.cmd !== 'publish') throw new Error('Expected a PUBLISH');
+        expect(sent.qos ?? 0).toBe(qos);
+        // The session chose the Packet Identifier, so the expected QoS 1 frame takes it from the wire.
+        expect(frame).toEqual(
+          encodePacket(
+            sent.qos === 1
+              ? { cmd: 'publish', topic: 'limit', payload, qos: 1, messageId: sent.messageId, dup: false }
+              : { cmd: 'publish', topic: 'limit', payload },
+          ),
+        );
+      }
+      for (const lone of ['h'.repeat(10) + '\uD800', 'i'.repeat(64) + '\uD800', '\uDC00' + 'j'.repeat(80)]) {
+        await expect(session.publish('limit', lone, options)).rejects.toMatchObject({
+          code: 'ERR_MQTT_INVALID_ARGUMENT',
+          message: 'MQTT publish payload is not well-formed UTF-16',
+        });
+      }
+    }
+  } finally {
+    encode.mockRestore();
+    await session.disconnect();
+  }
+});
+
+test('short text payloads of consecutive publications do not share bytes', () => {
+  const first = capturePublication('t', 'first', undefined, true, 1000, 1000, 1).payload;
+  const second = capturePublication('t', 'other', undefined, true, 1000, 1000, 1).payload;
+  expect(new TextDecoder().decode(first)).toBe('first');
+  expect(new TextDecoder().decode(second)).toBe('other');
+  expect(first.buffer).not.toBe(second.buffer);
+  expect(first.buffer.byteLength).toBe(5);
 });

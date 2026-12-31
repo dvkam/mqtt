@@ -303,6 +303,8 @@ function binarySize(value: unknown, maximum: number): number {
   return integer(ownByteLength(value), maximum);
 }
 
+const none: readonly never[] = [];
+
 /** Writes one frame into a single allocation. The caller sizes the frame first and checks each value it writes. */
 class FrameWriter {
   readonly frame: Uint8Array<ArrayBuffer>;
@@ -490,7 +492,9 @@ export function encodePacket(
     );
   }
   checkFields(packet, packetFields[cmd] ?? brokerFields[cmd]);
-  return encodeAfterConnack(packet, sharedSubscriptions);
+  if (cmd === 'suback' || cmd === 'unsuback') return encodeSubscriptionAcknowledgment(packet, cmd);
+  if (cmd === 'pingresp') return Uint8Array.of(0xd0, 0);
+  return encodeClient(packet, sharedSubscriptions, undefined, undefined, cmd);
 }
 
 /** The authentication queue can hold control packets after CONNACK while it verifies the broker proof. */
@@ -499,17 +503,22 @@ export function encodeAfterConnack(
   sharedSubscriptions = false,
 ): Uint8Array<ArrayBuffer> {
   const cmd = packet.cmd;
-  if (cmd === 'suback' || cmd === 'unsuback') {
-    integer(packet.messageId, 65_535, 1);
-    if (packet.granted.length === 0 || packet.granted.some((code) => !isSubscriptionReason(packet.cmd, code)))
-      throw new Error('Invalid ' + packet.cmd.toUpperCase());
-    return frame(
-      cmd === 'suback' ? 0x90 : 0xb0,
-      join([uint16(packet.messageId), properties(packet), Uint8Array.from(packet.granted)]),
-    );
-  }
+  if (cmd === 'suback' || cmd === 'unsuback') return encodeSubscriptionAcknowledgment(packet, cmd);
   if (cmd === 'pingresp') return Uint8Array.of(0xd0, 0);
   return encodeClient(packet, sharedSubscriptions);
+}
+
+function encodeSubscriptionAcknowledgment(
+  packet: ReadonlyDeep<Extract<WirePacket, { cmd: 'suback' | 'unsuback' }>>,
+  cmd: 'suback' | 'unsuback',
+): Uint8Array<ArrayBuffer> {
+  integer(packet.messageId, 65_535, 1);
+  if (packet.granted.length === 0 || packet.granted.some((code) => !isSubscriptionReason(cmd, code)))
+    throw new Error('Invalid ' + cmd.toUpperCase());
+  return frame(
+    cmd === 'suback' ? 0x90 : 0xb0,
+    join([uint16(packet.messageId), properties(packet), Uint8Array.from(packet.granted)]),
+  );
 }
 
 function checkFields(packet: ReadonlyDeep<WirePacket>, fields: readonly string[] | undefined): void {
@@ -556,10 +565,14 @@ function encodeClient(
   sharedSubscriptions: boolean,
   allocate?: (size: number) => Uint8Array<ArrayBuffer>,
   topicBytes?: number,
+  // The command whose fields the public encoder checked. A getter can name another packet on a later read.
+  checked?: WirePacket['cmd'],
 ): Uint8Array<ArrayBuffer> {
   let header: number;
   let body: Uint8Array;
-  switch (packet.cmd) {
+  const cmd = packet.cmd;
+  if (checked !== undefined && cmd !== checked) throw new Error('Unsupported MQTT encoder field or packet');
+  switch (cmd) {
     case 'connect': {
       const will = captureWill(packet.will, false);
       const willFlags = will === undefined ? 0 : 4 | ((will.qos ?? 0) << 3) | (will.retain === true ? 32 : 0);
@@ -605,17 +618,17 @@ function encodeClient(
         header |= (qos << 1) | (dup === true ? 8 : 0);
         messageId = integer(packet.messageId, 65_535, 1);
       } else {
-        if (qos !== undefined) integer(qos, 0);
+        // `??` treats a null from a JavaScript caller as QoS 0.
+        integer(qos ?? 0, 0);
         if (topicBytes === undefined && ('messageId' in packet || 'dup' in packet))
           throw new Error('Unsupported QoS 0 PUBLISH field');
       }
       const topicSize = topicBytes === undefined ? stringSize(name) : 2 + topicBytes;
       let propertySize = 0;
-      // Key, value, key, value. Allocated only when the packet has User Properties. Truthy check treats null from a
-      // JavaScript caller as empty, as the other packets do.
+      // Key, value, key, value. Allocated only when the packet has User Properties.
       let strings: string[] | undefined;
-      if (pairs) {
-        for (const [key, value] of pairs) {
+      if (pairs !== undefined) {
+        for (const [key, value] of listed(pairs)) {
           propertySize += 1 + stringSize(key) + stringSize(value);
           (strings ??= []).push(key, value);
         }
@@ -634,8 +647,8 @@ function encodeClient(
       const correlationSize = correlationData === undefined ? 0 : binarySize(correlationData, 65_535);
       if (correlationData !== undefined) propertySize += 3 + correlationSize;
       let identifiers: number[] | undefined;
-      if (identifiersIn) {
-        for (const identifier of identifiersIn) {
+      if (identifiersIn !== undefined) {
+        for (const identifier of listed(identifiersIn)) {
           propertySize += 1 + variableSize(integer(identifier, 268_435_455, 1));
           (identifiers ??= []).push(identifier);
         }
@@ -693,11 +706,15 @@ function encodeClient(
     case 'pubrec':
     case 'pubrel':
     case 'pubcomp': {
-      const { cmd, reasonCode, reasonString, userProperties } = packet;
+      // Every field is read once, so the properties that go out are the ones that chose the short form.
+      const { reasonCode, reasonString, userProperties } = packet;
       const messageId = integer(packet.messageId, 65_535, 1);
       if (!isAcknowledgmentReason(cmd, reasonCode)) throw new Error('Invalid ' + cmd.toUpperCase() + ' reason code');
       header = cmd === 'puback' ? 0x40 : cmd === 'pubrec' ? 0x50 : cmd === 'pubrel' ? 0x62 : 0x70;
-      const props = reasonString === undefined && !userProperties ? undefined : properties(packet);
+      const props =
+        reasonString === undefined && userProperties === undefined
+          ? undefined
+          : acknowledgmentProperties(userProperties, reasonString);
       // The common case, written in one piece. MQTT 5 section 3.4.2.1 lets it leave out the reason code.
       if (props === undefined || props.length === 1) {
         const out = new Uint8Array(reasonCode === 0 ? 4 : 5);
@@ -716,16 +733,16 @@ function encodeClient(
       integer(packet.messageId, 65_535, 1);
       // Read once, so the filters that go out are the ones the options were checked against.
       const topics = [...packet.topics];
-      if (topics.length === 0) throw new Error('Empty ' + packet.cmd.toUpperCase());
-      header = packet.cmd === 'subscribe' ? 0x82 : 0xa2;
-      const subscriptionOptions = packet.cmd === 'subscribe' ? subscriptionByte(packet, topics) : 0;
+      if (topics.length === 0) throw new Error('Empty ' + cmd.toUpperCase());
+      header = cmd === 'subscribe' ? 0x82 : 0xa2;
+      const subscriptionOptions = cmd === 'subscribe' ? subscriptionByte(packet, topics) : 0;
       body = join([
         uint16(packet.messageId),
         properties(packet),
         ...topics.map((value) => {
           topic(value, true, sharedSubscriptions);
           const filter = utf8(value);
-          return packet.cmd === 'subscribe' ? join([filter, Uint8Array.of(subscriptionOptions)]) : filter;
+          return cmd === 'subscribe' ? join([filter, Uint8Array.of(subscriptionOptions)]) : filter;
         }),
       ]);
       break;
@@ -746,6 +763,25 @@ function encodeClient(
     }
   }
   return frame(header, body);
+}
+
+/**
+ * The list of a PUBLISH property. A null from a JavaScript caller counts as empty, as on the other packets, and any other
+ * value that is not a list fails when the caller iterates it.
+ */
+function listed<Item>(list: readonly Item[] | undefined): readonly Item[] {
+  return list ?? none;
+}
+
+/** The properties of PUBACK, PUBREC, PUBREL and PUBCOMP in the order that `properties` writes them. */
+function acknowledgmentProperties(
+  userProperties: ReadonlyDeep<UserProperty[]> | undefined,
+  reasonString: string | undefined,
+): Uint8Array<ArrayBuffer> {
+  const parts: Uint8Array[] = [];
+  for (const [key, value] of userProperties ?? none) parts.push(Uint8Array.of(0x26), utf8(key), utf8(value));
+  if (reasonString !== undefined) parts.push(Uint8Array.of(0x1f), utf8(reasonString));
+  return propertySection(parts);
 }
 
 function frame(header: number, body: ReadonlyBytes): Uint8Array<ArrayBuffer> {
