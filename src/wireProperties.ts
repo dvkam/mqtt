@@ -106,7 +106,7 @@ const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const asciiFastPathBytes = 64;
 /** Reused packed buffers per length so ASCII topic strings allocate one flat string with no ConsString chain. */
 const asciiCodeBuffers: (number[] | undefined)[] = [];
-const emptyProperties: DecodedProperties = {};
+const emptyProperties: Readonly<DecodedProperties> = {};
 
 /**
  * Decode an MQTT UTF-8 string (MQTT 5 section 1.5.4) from `bytes[start..end)`.
@@ -235,7 +235,7 @@ function checkOnce(section: Readonly<Section>, existing: unknown): void {
   if (existing !== undefined) throw section.duplicate();
 }
 
-export type PropertySection = Readonly<{ properties: DecodedProperties; end: number }>;
+export type PropertySection = Readonly<{ properties: Readonly<DecodedProperties>; end: number }>;
 
 /**
  * Read the Property Length at `start` and the properties after it. `bytes.length` is the end of the packet.
