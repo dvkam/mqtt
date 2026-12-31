@@ -31,8 +31,8 @@ import { invalidOption, MqttError, transportFailure } from './mqttError.js';
 import { capturePassword } from './password.js';
 import { captureWill, type WillMessage, type WillOptions } from './will.js';
 import { isSessionExpiryInterval, sessionBinding, type SessionLease, type SessionState } from './sessionState.js';
-import { encodeFrame, encodeWithInboundTopicAliasMaximum, type ClientPacket } from './wireCodec.js';
-import type { ReadonlyDeep } from './util/bytes.js';
+import { encodeFrame, encodeQosZeroPublish, encodeWithInboundTopicAliasMaximum, type ClientPacket } from './wireCodec.js';
+import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 import { rejected } from './util/rejected.js';
 import { checkConnectionSignal } from './util/signal.js';
 import { validateMqttString } from './util/validateTopic.js';
@@ -412,12 +412,63 @@ async function connectOverBytes<Bytes extends Uint8Array>(
     };
     const allocate = platform.publicationFrames?.();
     let onSubscribeWrite: ((messageId: number) => void) | undefined;
-    const packets = {
+    const sender = sessionOptions.session?.sender;
+    // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and a suspended call for every packet. docs/measurements.md#fewer-objects-per-publish records the cost.
+    const send = (packet: ReadonlyDeep<ClientPacket>, wait?: boolean, topicBytes?: number): Promise<void> => {
+      try {
+        const bytes = encodePacket(packet, supportsSharedSubscriptions, allocate, topicBytes);
+        const traffic = packet.cmd === 'publish' ? 'publication' : 'control';
+        if (!fits(bytes.length, traffic) || (traffic === 'publication' && nativeDrain.busy)) {
+          if (wait === true && traffic === 'publication') {
+            // A function that uses `bytes` itself would cost every packet an object, not only the ones that wait.
+            const delayed = bytes;
+            return nativeDrain.defer(delayed.length, packet, async () => opened.write(delayed));
+          }
+          throw recordNativeBudgetFailure(packet, writeBudgetExceeded(name, traffic));
+        }
+        if (packet.cmd === 'subscribe') onSubscribeWrite?.(packet.messageId);
+        // A custom transport written in JavaScript can return something other than a promise.
+        if (packet.cmd !== 'connect') return Promise.resolve(opened.write(bytes));
+        const connectBytes = bytes;
+        const writeConnect = async (): Promise<void> => {
+          try {
+            if (sessionOptions.cleanStart) sessionOptions.session?.setCleanStartPending(true);
+            await opened.write(connectBytes);
+          } catch (cause) {
+            // A failed CONNECT write must stop accepted input before the exchange unwinds.
+            if (cause instanceof Error) input.retire('error', cause);
+            else input.detachCore();
+            throw cause;
+          }
+        };
+        return writeConnect();
+      } catch (reason) {
+        return rejected(reason);
+      }
+    };
+    // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and a suspended call for every QoS 0 publish. docs/measurements.md#forwarded-and-async-promises records the cost.
+    const sendPublish = (
+      topic: string,
+      topicBytes: number,
+      payload: string | ReadonlyBytes,
+      payloadBytes: number,
+    ): Promise<void> => {
+      try {
+        const bytes = encodeQosZeroPublish(topic, topicBytes, payload, payloadBytes, allocate);
+        if (!fits(bytes.length, 'publication') || nativeDrain.busy) throw writeBudgetExceeded(name, 'publication');
+        return Promise.resolve(opened.write(bytes));
+      } catch (reason) {
+        // As in `send`, a refused write settles later, so the publication keeps its place until then.
+        return rejected(reason);
+      }
+    };
+    const packets: PacketTransport<Bytes> = {
       nativeDrain,
       watchSubscribe(onWrite) {
         onSubscribeWrite = onWrite;
       },
       supportsSharedSubscriptions,
+      sendPublish: sender ? undefined : sendPublish,
       acknowledgments: {
         room(entries, closing) {
           let count = entries.length;
@@ -450,45 +501,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
           }
         },
       },
-      // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every packet. docs/measurements.md#fewer-objects-per-publish records the cost.
-      send(this: void, packet: ReadonlyDeep<ClientPacket>, wait?: boolean, topicBytes?: number): Promise<void> {
-        try {
-          const bytes = encodePacket(packet, supportsSharedSubscriptions, allocate, topicBytes);
-          const wireBytes = bytes.length + (opened.frameOverhead?.(bytes.length) ?? 0);
-          const traffic = packet.cmd === 'publish' ? 'publication' : 'control';
-          let allowed = allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, traffic);
-          if (!allowed && opened[flushNativeWrites] !== undefined) {
-            opened[flushNativeWrites]();
-            allowed = allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, traffic);
-          }
-          if (!allowed || (traffic === 'publication' && nativeDrain.busy)) {
-            if (wait === true && traffic === 'publication') {
-              // A function that uses `bytes` itself would cost every packet an object, not only the ones that wait.
-              const delayed = bytes;
-              return nativeDrain.defer(delayed.length, packet, async () => opened.write(delayed));
-            }
-            throw recordNativeBudgetFailure(packet, writeBudgetExceeded(name, traffic));
-          }
-          if (packet.cmd === 'subscribe') onSubscribeWrite?.(packet.messageId);
-          // A custom transport written in JavaScript can return something other than a promise.
-          if (packet.cmd !== 'connect') return Promise.resolve(opened.write(bytes));
-          const connectBytes = bytes;
-          const writeConnect = async (): Promise<void> => {
-            try {
-              if (sessionOptions.cleanStart) sessionOptions.session?.setCleanStartPending(true);
-              await opened.write(connectBytes);
-            } catch (cause) {
-              // A failed CONNECT write must stop accepted input before the exchange unwinds.
-              if (cause instanceof Error) input.retire('error', cause);
-              else input.detachCore();
-              throw cause;
-            }
-          };
-          return writeConnect();
-        } catch (reason) {
-          return rejected(reason);
-        }
-      },
+      send,
       listen(onPacket, onClose, onProtocolError) {
         return input.listen(onPacket, onClose, onProtocolError);
       },
@@ -506,7 +519,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
           release();
         }
       },
-    } satisfies PacketTransport<Bytes>;
+    };
     const acceptConnection =
       aliasMaximum === 0 && inboundAliasMaximum === 0
         ? undefined
@@ -514,8 +527,8 @@ async function connectOverBytes<Bytes extends Uint8Array>(
             const maximum = Math.min(connection.topicAliasMaximum, aliasMaximum);
             encodePacket = encodeFrame;
             if (maximum === 0) return;
+            packets.sendPublish = undefined;
             const aliases = new OutboundTopicAliases(maximum, connection.maximumPacketSize);
-            const send = packets.send;
             packets.send = async (packet, wait) => {
               if (packet.cmd !== 'publish') return send(packet);
               try {
@@ -541,7 +554,6 @@ async function connectOverBytes<Bytes extends Uint8Array>(
           };
     // If the transport ended or failed while it opened, `listen` reports that at once and the session fails before it writes.
     try {
-      const sender = sessionOptions.session?.sender;
       const client = await connectPortable(
         sender ? { ...packets, send: sender.wrap(packets, nativeDrain, opened.write.bind(opened)) } : packets,
         {
