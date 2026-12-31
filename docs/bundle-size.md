@@ -21,17 +21,19 @@ Sending the [first group of eight chunks](measurements.md#when-the-browser-sends
 
 The basic browser client omits the encoders for CONNACK, SUBACK, UNSUBACK and PINGRESP. This saves 1,939 minified bytes and 347 gzip bytes. With enhanced authentication the client still uses the last three to measure queued packets while it verifies the broker proof. The public codec can encode every packet. Its separate entry points into the shared encoder cost 191 minified bytes and 93 gzip bytes.
 
+The client writes a QoS 0 PUBLISH without options straight into its frame. A loop encodes a text payload of up to 64 UTF-16 code units, and an acknowledgment without properties leaves in one piece. A QoS 0 publish of a 16-character text takes about 40% fewer instructions in return. This adds 594 minified bytes and 392 gzip bytes to the basic browser application compared with `df83d39`, and 593 and 393 to the Node TCP application. The public codec adds 254 minified bytes and 71 gzip bytes, mainly because it reads the properties of an acknowledgment once, rejects a packet whose command changes between two reads and rejects a property list that is neither null nor iterable. Each limit is again the size rounded up to the next 50 minified bytes and 25 gzip bytes.
+
 | Application | Minified bytes | Gzip bytes |
 | --- | ---: | ---: |
-| Browser | 110,553 | 31,430 |
-| Browser with parallel delivery | 112,131 | 31,901 |
-| Browser with batches | 113,503 | 32,321 |
-| Browser with requests | 121,883 | 35,119 |
-| Browser with SCRAM | 118,675 | 34,325 |
-| Browser with authentication | 115,504 | 32,992 |
-| Reconnecting browser | 118,965 | 34,166 |
-| Codec | 27,267 | 7,987 |
-| Node TCP | 110,566 | 31,719 |
+| Browser | 105,434 | 31,788 |
+| Browser with parallel delivery | 107,049 | 32,248 |
+| Browser with batches | 108,421 | 32,674 |
+| Browser with requests | 116,764 | 35,422 |
+| Browser with SCRAM | 113,458 | 34,667 |
+| Browser with authentication | 110,288 | 33,329 |
+| Reconnecting browser | 113,844 | 34,470 |
+| Codec | 26,861 | 8,052 |
+| Node TCP | 104,934 | 31,881 |
 
 In a separate build, an application that re-exports `createTransportClient` from `durable-mqtt/portable` took 107,513 minified bytes and 30,527 gzip bytes. Re-exporting [`withJoinedWrites`](byte-transport.md#join-writes) alongside it added 1,434 minified bytes and 512 gzip bytes. The nine applications above omit the helper.
 

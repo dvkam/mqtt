@@ -572,6 +572,114 @@ test('treats a null User Property list from a JavaScript caller as empty', () =>
   expect(Reflect.apply(encodePacket, undefined, [packet])).toEqual(Uint8Array.of(0x30, 5, 0, 1, 97, 0, 1));
 });
 
+test('treats a null QoS and a null Subscription Identifier list from a JavaScript caller as absent', () => {
+  const packet: Record<string, unknown> = {
+    cmd: 'publish',
+    topic: 'a',
+    payload: Uint8Array.of(1),
+    qos: null,
+    subscriptionIdentifiers: null,
+  };
+  expect(Reflect.apply(encodePacket, undefined, [packet])).toEqual(Uint8Array.of(0x30, 5, 0, 1, 97, 0, 1));
+});
+
+test.each([
+  ['userProperties', false],
+  ['userProperties', 0],
+  ['subscriptionIdentifiers', false],
+  ['subscriptionIdentifiers', 0],
+])('rejects PUBLISH %s that is %s instead of a list', (field, value) => {
+  // The test passes a value the types exclude, as a JavaScript caller could.
+  const packet: Record<string, unknown> = { cmd: 'publish', topic: 'a', payload: Uint8Array.of(1), [field]: value };
+  expect(() => {
+    Reflect.apply(encodePacket, undefined, [packet]);
+  }).toThrow(TypeError);
+});
+
+const acknowledgmentHeaders = [
+  ['puback', 0x40],
+  ['pubrec', 0x50],
+  ['pubrel', 0x62],
+  ['pubcomp', 0x70],
+] as const;
+
+test.each(acknowledgmentHeaders)('reads the User Properties and the Reason String of %s once', (cmd, header) => {
+  let propertyReads = 0;
+  let reasonReads = 0;
+  const packet = {
+    cmd,
+    messageId: 1,
+    reasonCode: 0,
+    get userProperties(): [string, string][] {
+      return ++propertyReads === 1 ? [['k', 'v']] : [];
+    },
+    get reasonString(): string | undefined {
+      return ++reasonReads === 1 ? 'r' : undefined;
+    },
+  };
+  // Packet Identifier, reason code, property length, then the User Property and the Reason String of the first read.
+  expect(encodePacket(packet)).toEqual(Uint8Array.of(header, 15, 0, 1, 0, 11, 0x26, 0, 1, 107, 0, 1, 118, 0x1f, 0, 1, 114));
+  expect([propertyReads, reasonReads]).toEqual([1, 1]);
+});
+
+test.each(acknowledgmentHeaders)('checks the User Properties of %s as a list', (cmd, header) => {
+  // The test passes values the types exclude, as a JavaScript caller could.
+  const invalid: Record<string, unknown> = { cmd, messageId: 1, reasonCode: 0, userProperties: false };
+  expect(() => {
+    Reflect.apply(encodePacket, undefined, [invalid]);
+  }).toThrow(TypeError);
+  const empty: Record<string, unknown> = { cmd, messageId: 1, reasonCode: 0, userProperties: null };
+  expect(Reflect.apply(encodePacket, undefined, [empty])).toEqual(Uint8Array.of(header, 2, 0, 1));
+});
+
+function changingCommand(
+  first: string,
+  later: string,
+  fields: Readonly<Record<string, unknown>>,
+  stableReads = 1,
+): Record<string, unknown> {
+  let reads = 0;
+  return {
+    get cmd() {
+      return ++reads <= stableReads ? first : later;
+    },
+    ...fields,
+  };
+}
+
+test.each([
+  ['publish', 'pingresp', { topic: 't', payload: new Uint8Array() }],
+  ['publish', 'pingreq', { topic: 't', payload: new Uint8Array() }],
+  ['pingreq', 'publish', {}],
+  ['puback', 'pubrel', { messageId: 1, reasonCode: 0 }],
+  ['pubrel', 'pubcomp', { messageId: 1, reasonCode: 0 }],
+  ['subscribe', 'unsubscribe', { messageId: 1, topics: ['a'] }],
+  ['unsuback', 'suback', { messageId: 1, granted: [0] }],
+  ['suback', 'subscribe', { messageId: 1, granted: [0], reasonString: 'r' }],
+  ['connack', 'pingresp', { sessionPresent: false, reasonCode: 0, receiveMaximum: 5 }],
+])('rejects a cmd getter that says %s for the field check and %s afterwards', (first, later, fields) => {
+  expect(() => {
+    Reflect.apply(encodePacket, undefined, [changingCommand(first, later, fields)]);
+  }).toThrow('Unsupported MQTT encoder field or packet');
+});
+
+test.each([
+  ['subscribe', 'unsubscribe', { messageId: 1, topics: ['a'], subscriptionIdentifier: 5 }],
+  ['auth', 'disconnect', { reasonCode: 0x18, authenticationMethod: 'm' }],
+  ['disconnect', 'puback', { reasonCode: 0, serverReference: 's' }],
+])('rejects a cmd getter that says %s twice and %s when the properties are chosen', (first, later, fields) => {
+  expect(() => {
+    Reflect.apply(encodePacket, undefined, [changingCommand(first, later, fields, 2)]);
+  }).toThrow('Unsupported MQTT encoder field or packet');
+});
+
+test('a SUBACK keeps its Reason String and a PINGRESP ignores a later cmd', () => {
+  const suback = { cmd: 'suback', messageId: 1, granted: [0], reasonString: 'r' };
+  expect(Reflect.apply(encodePacket, undefined, [suback])).toEqual(Uint8Array.of(0x90, 8, 0, 1, 4, 0x1f, 0, 1, 114, 0));
+  const pingresp = changingCommand('pingresp', 'publish', {});
+  expect(Reflect.apply(encodePacket, undefined, [pingresp])).toEqual(Uint8Array.of(0xd0, 0));
+});
+
 test.each([
   ['a string', (): unknown => 'abc'],
   ['a DataView', (): unknown => new DataView(new ArrayBuffer(2))],

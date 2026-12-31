@@ -66,6 +66,26 @@ test('drain admits the oldest waiter that fits and leaves the control reserve fr
   await client.disconnect();
 });
 
+test('a QoS 0 publish without options cannot pass a write that was deferred at dispatch', async () => {
+  const { opening, broker, set, drain } = fixture(1);
+  const client = await opening;
+  const first = client.publish('a', '', { qos: 1, wait: true });
+  const second = client.publish('b', 'x'.repeat(30), { qos: 1, wait: true });
+  set(48);
+  broker.connection(0).deliver({ cmd: 'puback', messageId: 1, reasonCode: 0 });
+  await first;
+  await settle();
+  // The small packet would fit now. The larger one that was dispatched before it still waits for the drain.
+  set(30);
+  await expect(client.publish('c', '')).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY' });
+  drain(0);
+  await settle();
+  expect(broker.sent(0)).toEqual(['publish a qos 1 id 1', 'publish b qos 1 id 2']);
+  broker.connection(0).deliver({ cmd: 'puback', messageId: 2, reasonCode: 0 });
+  await second;
+  await client.disconnect();
+});
+
 test('abort and disconnect remove native waiters without dispatch', async () => {
   const { opening, broker, set, drain, listening } = fixture();
   const client = await opening;
