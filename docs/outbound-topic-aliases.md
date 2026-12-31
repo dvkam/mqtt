@@ -30,7 +30,7 @@ The saving depends on how long the topic is compared with the payload and how of
 | 40 topics in rotation                   |        -2% |
 | 1,000 different topics                  |         0% |
 
-Aliases pay off for a few long topics with small payloads, for example telemetry on a metered or slow link. For JSON payloads of a few hundred bytes, or for many topics, they save little, and the client still keeps the alias table and the remembered topics in memory. That is why the option is off by default.
+Aliases pay off for a few long topics with small payloads, for example telemetry on a metered or slow link. For JSON payloads of a few hundred bytes, or for many topics, they save little, and the client still keeps the alias table and the remembered topics in memory. Aliases can also cost bytes. For example, with one alias, rotating four topics of 4 or 5 bytes at QoS 1 with 8-byte payloads sends about 1 byte more for each publish on average. That is why the option is off by default.
 
 MQTT.js 5.18.1 also assigns aliases only when `autoAssignTopicAlias` is set. When its aliases are all taken, it overwrites the least recently used one on the first sight of a new topic.
 
