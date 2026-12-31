@@ -250,6 +250,7 @@ durable-mqtt/ws ReceivedMessage
 durable-mqtt/ws SubscribeResult
 durable-mqtt/ws UnsubscribeResult
 durable-mqtt/ws WebSocketClientOptions
+durable-mqtt/ws WebSocketCompressionOptions
 durable-mqtt/ws WillOptions
 durable-mqtt/ws createWebSocketClient
 
@@ -1201,12 +1202,21 @@ import { type ByteClientOptions } from './transportCore.js';
 type NoTopLevelTls = {
     [K in keyof TcpTlsOptions]?: never;
 };
+export interface WebSocketCompressionOptions {
+    threshold?: number;
+    clientNoContextTakeover?: boolean;
+    serverNoContextTakeover?: boolean;
+    clientMaxWindowBits?: number;
+    serverMaxWindowBits?: number;
+    concurrencyLimit?: number;
+}
 export interface WebSocketClientOptions extends ByteClientOptions<Buffer>, NoTopLevelTls {
     tls?: TcpTlsOptions;
     url: string | URL;
     agent?: Agent;
     headers?: Record<string, string>;
     maxWebSocketMessageBytes?: number;
+    perMessageDeflate?: boolean | WebSocketCompressionOptions;
 }
 export declare function createWebSocketClient(options: Readonly<WebSocketClientOptions>): ClientFactory<Buffer>;
 
@@ -1387,6 +1397,7 @@ export declare function createTcpClient(options: Readonly<TcpClientOptions>): Cl
 ## ws.d.ts
 export { createWebSocketClient } from './websocketClient.js';
 export type { WebSocketClientOptions } from './websocketClient.js';
+export type { WebSocketCompressionOptions } from './websocketClient.js';
 export type { WillOptions } from './will.js';
 export type { ConnectionInfo } from './session.js';
 export type { PublishResult } from './session.js';

@@ -38,6 +38,7 @@ The `authenticationMethod` and `authenticationData` fields of the [codec](codec.
 | `handlerTimeoutMs` | None | No | Limit for one handler call at QoS 1 or QoS 2 in milliseconds | |
 | `maxPacketBytes` | 1 MiB | No | The largest [incoming packet](tcp-packet-input.md) | |
 | `maxWebSocketMessageBytes` | twice `maxPacketBytes` | No | The largest [incoming WebSocket message](websocket-packet-input.md) | WebSocket, browser |
+| `perMessageDeflate` | false | No | Enable [RFC 7692 permessage-deflate compression](websocket-comparison.md#permessage-deflate-compression) for WebSocket messages | WebSocket |
 | `maxPendingPublishes` | 32 | No | [Publications](outgoing-admission.md) that are accepted and not finished | |
 | `maxPendingPublishBytes` | 1 MiB | No | The sum of their packet sizes | |
 | `maxWaitingPublishes` | 1,024 | No | Calls with `wait: true` that [wait for a place](outgoing-admission.md#waiting-for-admission) | |

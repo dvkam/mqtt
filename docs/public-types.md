@@ -91,7 +91,7 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `AuthPacket` | `durable-mqtt/codec` | An AUTH packet in either direction, including the required Authentication Method. |
 | `BrokerPacket`, `ClientPacket` | `durable-mqtt/portable`, `durable-mqtt` in React Native, `durable-mqtt/codec` | Packets sent by the broker and by the client, respectively. |
 | `PacketDecoder`, `encodePacket`, `WirePacket`, `WillMessage` | `durable-mqtt/codec` | Incremental decoding, packet encoding, the packet union and the Will carried by CONNECT. |
-| `WebSocketClientOptions` | `durable-mqtt/ws` | Pass the URL, optional `tls` and `agent`, session options and local write budget here. |
+| `WebSocketClientOptions`, `WebSocketCompressionOptions` | `durable-mqtt/ws` | Pass the URL, optional `tls`, `agent`, `perMessageDeflate`, session options and local write budget here. |
 | `NodeMessage` | `durable-mqtt` | A received message of any QoS with a mutable Buffer payload, short for `ReceivedMessage<Buffer>` |
 | `BrowserClientOptions` | `durable-mqtt/browser` | URL, session options, cancellation and independent byte and packet budgets |
 | `BrowserMessage` | `durable-mqtt/browser` | A received message of any QoS with a mutable Uint8Array payload, short for `ReceivedMessage` |
