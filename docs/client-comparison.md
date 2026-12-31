@@ -143,7 +143,7 @@ Both CPU columns give changes in CPU time per message during bursts. The first c
 
 ### Sending without a subscription
 
-At QoS 0 durable-mqtt was about level with MQTT.js on throughput, but used 18.7% more CPU time per message across the renderer and browser. It used more in all nine usable pairs. At QoS 1 it sent more messages per second than MQTT.js and u8-mqtt in every round and more than Opifex in 11 of 12.
+At QoS 0 durable-mqtt was about level with MQTT.js on throughput, but used 18.7% more CPU time per message across the renderer and browser. It used more in all nine usable pairs. A [later build](#after-later-changes) sends faster than MQTT.js and uses less. At QoS 1 it sent more messages per second than MQTT.js and u8-mqtt in every round and more than Opifex in 11 of 12.
 
 The broker ran on the phone. After two seconds of warmup, the page sent bursts of 32 for 3.5 seconds, starting each burst in a new task after the preceding publishes finished. At QoS 0 it also waited for a QoS 1 acknowledgment every 2,048 messages so the broker could catch up.
 
@@ -173,6 +173,36 @@ Pairing starts at the same QoS in the same round gives these changes in time to 
 | --- | ---: | ---: | ---: |
 | USB | -10.4% (33 of 36) | +10.3% (1 of 24) | +12.8% (6 of 36) |
 | Local | -64.5% (36 of 36) | +35.1% (1 of 24) | +37.1% (0 of 36) |
+
+### After later changes
+
+On 31 December 2026 the same phone compared a [later build](https://github.com/dvkam/mqtt/tree/1001f21abdca909d262af245909b0c4dcbcc2241) of durable-mqtt with the [build before it](https://github.com/dvkam/mqtt/tree/3534386) and with the same versions of the other clients. The later build encodes a QoS 0 PUBLISH and acknowledgments directly and allocates less for each message. The method is the one described above, with eight rounds for the broker on the phone and six rounds over USB. This series has no QoS 1 send test and no QoS 2 test over USB. The [212 runs](baseline/phone-comparison-1001f21.jsonl) include rates before rounding.
+
+At QoS 0 the later build sent about 40% more messages per second than the build before it, with about 29% less CPU time on the main thread. It is no longer level with MQTT.js there but ahead of it in seven of eight rounds. In that one round the phone ran durable-mqtt on its slower cores. An echo gained little, because the browser and the WebSocket take most of its time. The range covers runs on the slower and on the faster cores, so the change within each round is the better comparison.
+
+| Test | QoS | Later build | Build before | MQTT.js | u8-mqtt | Opifex |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Local send | 0 | 42,012 (17,103 to 42,430) | 29,346 (21,416 to 30,060) | 30,680 (18,578 to 31,075) | 7,146 (6,555 to 7,241) | 7,387 (2,862 to 7,460) |
+| Local echo | 0 | 4,297 (2,075 to 5,626) | 4,261 (1,702 to 5,311) | 3,290 (1,104 to 4,014) | 2,624 (718 to 2,703) | 3,032 (1,468 to 4,270) |
+| Local echo | 1 | 2,563 (875 to 2,735) | 2,463 (758 to 2,520) | 1,411 (442 to 1,519) | 1,462 (393 to 1,491) | 2,253 (731 to 2,342) |
+| Local echo | 2 | 1,315 (406 to 1,347) | 1,242 (979 to 1,267) | 562 (406 to 572) | n/a | 1,192 (370 to 1,212) |
+| USB echo | 0 | 515 (504 to 529) | 518 (504 to 534) | 477 (446 to 489) | 461 (441 to 490) | 468 (453 to 483) |
+| USB echo | 1 | 746 (740 to 2,218) | 1,329 (690 to 2,084) | 466 (425 to 1,499) | 376 (343 to 1,539) | 1,402 (627 to 2,210) |
+
+Each cell of the next table is the median change of messages per second within a round, from the other client to the later build. The parentheses count the rounds where the later build did better.
+
+| Test | QoS | Build before | MQTT.js | u8-mqtt | Opifex |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Local send | 0 | +40.1% (7 of 8) | +36.6% (7 of 8) | +488.0% (8 of 8) | +470.2% (8 of 8) |
+| Local echo | 0 | +0.3% (4 of 8) | +39.4% (7 of 8) | +73.0% (7 of 8) | +39.1% (7 of 8) |
+| Local echo | 1 | +3.8% (8 of 8) | +81.5% (8 of 8) | +75.3% (8 of 8) | +13.0% (8 of 8) |
+| Local echo | 2 | +5.3% (5 of 8) | +133.2% (7 of 8) | n/a | +10.2% (5 of 8) |
+| USB echo | 0 | -2.2% (2 of 6) | +7.7% (6 of 6) | +11.6% (6 of 6) | +11.1% (6 of 6) |
+| USB echo | 1 | +4.7% (4 of 6) | +59.9% (6 of 6) | +98.5% (6 of 6) | +6.1% (4 of 6) |
+
+The CPU time per message fell most for sending. Against the build before it, the later build took 28.6% less on the main thread and 34.6% less in the renderer and browser together. Against MQTT.js it took 26.6% and 19.3% less. For echoes at QoS 0 and 1 the main thread changed by -0.3% to -4.8% against the build before it.
+
+The cold start did not improve. The first PUBACK came after 87 ms with the broker on the phone, and after 84 ms with the build before it. Within a round the later build was 3.3% slower in the median and faster in ten of 24 starts, so the difference is within the noise. The first echo still takes longer than with u8-mqtt and Opifex.
 
 ## In React Native
 
