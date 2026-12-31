@@ -23,19 +23,17 @@ The basic browser client omits the encoders for CONNACK, SUBACK, UNSUBACK and PI
 
 The client writes a QoS 0 PUBLISH without options straight into its frame. A loop encodes a text payload of up to 64 UTF-16 code units, and an acknowledgment without properties leaves in one piece. A QoS 0 publish of a 16-character text takes about 40% fewer instructions in return. This adds 594 minified bytes and 392 gzip bytes to the basic browser application compared with `df83d39`, and 593 and 393 to the Node TCP application. The public codec adds 254 minified bytes and 71 gzip bytes, mainly because it reads the properties of an acknowledgment once, rejects a packet whose command changes between two reads and rejects a property list that is neither null nor iterable. Each limit is again the size rounded up to the next 50 minified bytes and 25 gzip bytes.
 
-`subscribeMany` adds 418 to 424 minified bytes and 148 to 168 gzip bytes to each client application compared with `1001f21`, also to an application that does not import it. That is the code in the client that sends several filters in one SUBSCRIBE and counts each filter of a pending exchange. The function itself and the outcomes it builds stay out of an application that does not import it. Importing it added about 1,275 minified bytes and 355 gzip bytes to the basic browser application in a separate build with the same settings. An earlier version, in which each session object had the method, added 1,358 minified bytes and 410 to 437 gzip bytes to each client application. The limits round the new sizes up to the next 50 minified bytes and 25 gzip bytes.
-
 | Application | Minified bytes | Gzip bytes |
 | --- | ---: | ---: |
-| Browser | 105,855 | 31,939 |
-| Browser with parallel delivery | 107,472 | 32,409 |
-| Browser with batches | 108,844 | 32,833 |
-| Browser with requests | 117,182 | 35,586 |
-| Browser with SCRAM | 113,880 | 34,821 |
-| Browser with authentication | 110,709 | 33,489 |
-| Reconnecting browser | 114,263 | 34,638 |
+| Browser | 105,434 | 31,788 |
+| Browser with parallel delivery | 107,049 | 32,248 |
+| Browser with batches | 108,421 | 32,674 |
+| Browser with requests | 116,764 | 35,422 |
+| Browser with SCRAM | 113,458 | 34,667 |
+| Browser with authentication | 110,288 | 33,329 |
+| Reconnecting browser | 113,844 | 34,470 |
 | Codec | 26,861 | 8,052 |
-| Node TCP | 105,358 | 32,029 |
+| Node TCP | 104,934 | 31,881 |
 
 [Outbound Topic Aliases](outbound-topic-aliases.md) are off by default, but every client includes the code that assigns them, because the option is read at run time. Against `1001f21` the alias table, the send functions that use it on the packet path and on the direct QoS 0 path, and the encoders that write a PUBLISH with an alias in one pass add 1,518 to 1,522 minified bytes and 383 to 444 gzip bytes to each client application. The direct QoS 0 path with aliases takes about 905 minified and 205 gzip bytes of this. The codec application does not change. The limits rise to the next 50 minified bytes and the next 25 gzip bytes above the new sizes:
 
@@ -49,6 +47,19 @@ The client writes a QoS 0 PUBLISH without options straight into its frame. A loo
 | Browser with authentication | 110,288 | 111,808 | 33,329 | 33,718 | 111,850 and 33,725 |
 | Reconnecting browser | 113,844 | 115,366 | 34,470 | 34,899 | 115,400 and 34,900 |
 | Node TCP | 104,934 | 106,454 | 31,881 | 32,286 | 106,500 and 32,300 |
+
+`subscribeMany` adds 418 to 426 minified bytes and 155 to 176 gzip bytes to each client application compared with `ad3b7a9`, also to an application that does not import it. That is the code in the client that sends several filters in one SUBSCRIBE and counts each filter of a pending exchange. The function itself and the outcomes it builds stay out of an application that does not import it. Importing it added 1,340 minified bytes and 383 gzip bytes to the basic browser application in a separate build with the same settings. An earlier version, in which each session object had the method, added 1,358 minified bytes and 410 to 437 gzip bytes to each client application. The limits rise to the next 50 minified bytes and the next 25 gzip bytes above the new sizes:
+
+| Application | Minified bytes on `ad3b7a9` | Minified bytes with `subscribeMany` | Gzip bytes on `ad3b7a9` | Gzip bytes with `subscribeMany` | New limits |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Browser | 106,953 | 107,376 | 32,176 | 32,338 | 107,400 and 32,350 |
+| Browser with parallel delivery | 108,571 | 108,996 | 32,634 | 32,801 | 109,000 and 32,825 |
+| Browser with batches | 109,942 | 110,368 | 33,057 | 33,224 | 110,400 and 33,225 |
+| Browser with requests | 118,282 | 118,700 | 35,866 | 36,042 | 118,750 and 36,050 |
+| Browser with SCRAM | 114,978 | 115,401 | 35,060 | 35,216 | 115,450 and 35,225 |
+| Browser with authentication | 111,808 | 112,229 | 33,718 | 33,873 | 112,250 and 33,875 |
+| Reconnecting browser | 115,366 | 115,784 | 34,899 | 35,065 | 115,800 and 35,075 |
+| Node TCP | 106,454 | 106,879 | 32,286 | 32,442 | 106,900 and 32,450 |
 
 In a separate build, an application that re-exports `createTransportClient` from `durable-mqtt/portable` took 107,513 minified bytes and 30,527 gzip bytes. Re-exporting [`withJoinedWrites`](byte-transport.md#join-writes) alongside it added 1,434 minified bytes and 512 gzip bytes. The nine applications above omit the helper.
 
