@@ -1,7 +1,15 @@
 import { MqttError } from './mqttError.js';
 import type { ClientSession, SubscribeOptions, SubscribeOutcome } from './session.js';
+import type { UserProperty } from './wireProperties.js';
 
-type Batch = (topics: readonly string[], options: Readonly<Omit<SubscribeOptions, 'onMessage'>>) => Promise<SubscribeOutcome[]>;
+/** The SUBACK of one SUBSCRIBE with several filters, with a reason code for each filter in their order. */
+export type BatchAnswer = Readonly<{
+  reasonCodes: readonly number[];
+  reasonString?: string | undefined;
+  userProperties?: readonly UserProperty[] | undefined;
+}>;
+
+type Batch = (topics: readonly string[], options: Readonly<Omit<SubscribeOptions, 'onMessage'>>) => Promise<BatchAnswer>;
 
 /**
  * The one-SUBSCRIBE form of each built-in session, keyed by the session's own `subscribe` function. A wrapper that
@@ -40,7 +48,29 @@ export async function subscribeMany<Bytes extends Uint8Array>(
   if (retainHandling !== undefined) captured.retainHandling = retainHandling;
   if (qos !== undefined) captured.qos = qos;
   const batch = onMessage === undefined && filters.length > 0 ? subscriptionBatches.get(session.subscribe) : undefined;
-  if (batch !== undefined) return batch(filters, captured);
+  if (batch !== undefined) {
+    // The outcomes are built here, so that an application without subscribeMany() does not carry this code.
+    const { reasonCodes, reasonString, userProperties } = await batch(filters, captured);
+    const details = {
+      ...(reasonString === undefined ? {} : { reasonString }),
+      ...(userProperties === undefined ? {} : { userProperties }),
+    };
+    return filters.map((topic, index): SubscribeOutcome => {
+      const reasonCode = reasonCodes[index];
+      // The session already ended for a grant above the requested QoS, so a code up to 2 is a grant.
+      if (reasonCode === 0 || reasonCode === 1 || reasonCode === 2)
+        return { topic, result: { grantedQos: reasonCode, reasonCode, ...details } };
+      return {
+        topic,
+        error: new MqttError('ERR_MQTT_REFUSED', 'MQTT acknowledgment refused', {
+          fatal: false,
+          reasonCode,
+          reasonString,
+          userProperties,
+        }),
+      };
+    });
+  }
   if (onMessage !== undefined) captured.onMessage = onMessage;
   const settled = await Promise.all(
     filters.map(async (topic) => {

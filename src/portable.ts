@@ -26,7 +26,6 @@ import type {
   SessionEndObserver,
   SessionStatus,
   SubscribeOptions,
-  SubscribeOutcome,
   SubscribeResult,
   MessageHandler,
   UncertainPublication,
@@ -39,7 +38,7 @@ import { rejected } from './util/rejected.js';
 import { capturePublication, directPayloadBytes, type OutgoingPublication } from './publication.js';
 import type { NativeDrain } from './nativeDrain.js';
 import { PublicationAdmission, type PublicationLimits } from './publicationAdmission.js';
-import { subscriptionBatches } from './subscribeMany.js';
+import { subscriptionBatches, type BatchAnswer } from './subscribeMany.js';
 import { SubscriptionExchanges, type SubscriptionLimits } from './subscriptionExchanges.js';
 import { subscriptionFlagsProblem } from './subscriptionFlags.js';
 import { PacketIdentifiers } from './packetIdentifiers.js';
@@ -849,12 +848,12 @@ class PortableClient<Bytes extends Uint8Array> {
     topics: readonly string[],
     command: 'subscribe',
     options: Readonly<Omit<SubscribeOptions<Bytes>, 'onMessage'>>,
-  ): Promise<SubscribeOutcome[]>;
+  ): Promise<BatchAnswer>;
   async changeSubscription(
     filter: string | readonly string[],
     command: 'subscribe' | 'unsubscribe',
     options?: Readonly<SubscribeOptions<Bytes>>,
-  ): Promise<SubscribeResult | UnsubscribeResult | SubscribeOutcome[]> {
+  ): Promise<SubscribeResult | UnsubscribeResult | BatchAnswer> {
     const { onMessage, noLocal, retainAsPublished, retainHandling } = options ?? {};
     // A JavaScript caller can pass any value. Only a missing QoS means 0.
     const { qos = 0 }: Readonly<{ qos?: number }> = options ?? {};
@@ -924,32 +923,24 @@ class PortableClient<Bytes extends Uint8Array> {
     return this.operations.run(async () => {
       try {
         const sent = this.#sendIdentified(packet, subscribing ? 'MQTT subscription send failed' : 'MQTT unsubscribe send failed');
-        const [{ reasonCodes, reasonString, userProperties }] = await Promise.all([reservation.acknowledged, sent]);
+        const [acknowledgment] = await Promise.all([reservation.acknowledged, sent]);
+        if (typeof filter !== 'string') return acknowledgment;
+        const {
+          reasonCodes: [reasonCode],
+          reasonString,
+          userProperties,
+        } = acknowledgment;
         const details = reasonString === undefined ? {} : { reasonString };
-        const refusal = (reasonCode: number | undefined) =>
-          new MqttError('ERR_MQTT_REFUSED', 'MQTT acknowledgment refused', {
-            fatal: false,
-            reasonCode,
-            reasonString,
-            userProperties,
-          });
-        if (subscribing) {
-          const grant = (reasonCode: number | undefined): SubscribeResult | undefined =>
-            (reasonCode === 0 || reasonCode === 1 || reasonCode === 2) && reasonCode <= requested
-              ? { grantedQos: reasonCode, reasonCode, ...details, ...(userProperties === undefined ? {} : { userProperties }) }
-              : undefined;
-          if (typeof filter !== 'string')
-            return topics.map((topic, index): SubscribeOutcome => {
-              const result = grant(reasonCodes[index]);
-              return result === undefined ? { topic, error: refusal(reasonCodes[index]) } : { topic, result };
-            });
-          const result = grant(reasonCodes[0]);
-          if (result !== undefined) return result;
-        } else {
-          const [reasonCode] = reasonCodes;
-          if (reasonCode === 0 || reasonCode === 17) return { reasonCode, ...details };
+        if (subscribing && (reasonCode === 0 || reasonCode === 1 || reasonCode === 2) && reasonCode <= requested) {
+          return { grantedQos: reasonCode, reasonCode, ...details, ...(userProperties === undefined ? {} : { userProperties }) };
         }
-        throw refusal(reasonCodes[0]);
+        if (!subscribing && (reasonCode === 0 || reasonCode === 17)) return { reasonCode, ...details };
+        throw new MqttError('ERR_MQTT_REFUSED', 'MQTT acknowledgment refused', {
+          fatal: false,
+          reasonCode,
+          reasonString,
+          userProperties,
+        });
       } finally {
         reservation.release();
       }

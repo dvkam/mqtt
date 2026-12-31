@@ -19,23 +19,23 @@ The following sizes include the changes to [the first connection](measurements.m
 
 Sending the [first group of eight chunks](measurements.md#when-the-browser-sends-a-burst) early adds 39 minified bytes and 22 gzip bytes to the basic browser application compared with `905c979`. The Node TCP application uses the same writer and adds 37 minified bytes and 20 gzip bytes. The checks for [Web Crypto](recipes/react-native.md#which-entries-work) add 118 minified bytes and 23 gzip bytes to the application with requests, and 56 and 25 to the one with SCRAM. The limits round each application up to the next 50 minified bytes and 25 gzip bytes.
 
-`subscribeMany` adds 1,358 minified bytes to each client application compared with `a0c8e16`, and 410 to 437 gzip bytes. The session object has the method, so a bundler cannot leave it out. `subscribe()` now uses the same code with one filter. A first version that kept a separate implementation for `subscribe()` added 1,938 minified bytes and 644 gzip bytes to the basic browser application. The gzip limits of the client applications round the new sizes up to the next 25 bytes. The minified limits still have room.
-
 The basic browser client omits the encoders for CONNACK, SUBACK, UNSUBACK and PINGRESP. This saves 1,939 minified bytes and 347 gzip bytes. With enhanced authentication the client still uses the last three to measure queued packets while it verifies the broker proof. The public codec can encode every packet. Its separate entry points into the shared encoder cost 191 minified bytes and 93 gzip bytes.
 
 The client writes a QoS 0 PUBLISH without options straight into its frame. A loop encodes a text payload of up to 64 UTF-16 code units, and an acknowledgment without properties leaves in one piece. A QoS 0 publish of a 16-character text takes about 40% fewer instructions in return. This adds 594 minified bytes and 392 gzip bytes to the basic browser application compared with `df83d39`, and 593 and 393 to the Node TCP application. The public codec adds 254 minified bytes and 71 gzip bytes, mainly because it reads the properties of an acknowledgment once, rejects a packet whose command changes between two reads and rejects a property list that is neither null nor iterable. Each limit is again the size rounded up to the next 50 minified bytes and 25 gzip bytes.
 
+`subscribeMany` adds 440 to 446 minified bytes and 146 to 165 gzip bytes to each client application compared with `1001f21`, also to an application that does not import it. That is the code in the client that sends several filters in one SUBSCRIBE and counts each filter of a pending exchange. The function itself and the outcomes it builds stay out of an application that does not import it. Importing it added about 1,275 minified bytes and 355 gzip bytes to the basic browser application in a separate build with the same settings. An earlier version, in which each session object had the method, added 1,358 minified bytes and 410 to 437 gzip bytes to each client application. The limits round the new sizes up to the next 50 minified bytes and 25 gzip bytes.
+
 | Application | Minified bytes | Gzip bytes |
 | --- | ---: | ---: |
-| Browser | 105,434 | 31,788 |
-| Browser with parallel delivery | 107,049 | 32,248 |
-| Browser with batches | 108,421 | 32,674 |
-| Browser with requests | 116,764 | 35,422 |
-| Browser with SCRAM | 113,458 | 34,667 |
-| Browser with authentication | 110,288 | 33,329 |
-| Reconnecting browser | 113,844 | 34,470 |
+| Browser | 105,877 | 31,934 |
+| Browser with parallel delivery | 107,494 | 32,403 |
+| Browser with batches | 108,866 | 32,826 |
+| Browser with requests | 117,204 | 35,585 |
+| Browser with SCRAM | 113,902 | 34,819 |
+| Browser with authentication | 110,731 | 33,485 |
+| Reconnecting browser | 114,285 | 34,635 |
 | Codec | 26,861 | 8,052 |
-| Node TCP | 104,934 | 31,881 |
+| Node TCP | 105,380 | 32,033 |
 
 In a separate build, an application that re-exports `createTransportClient` from `durable-mqtt/portable` took 107,513 minified bytes and 30,527 gzip bytes. Re-exporting [`withJoinedWrites`](byte-transport.md#join-writes) alongside it added 1,434 minified bytes and 512 gzip bytes. The nine applications above omit the helper.
 
