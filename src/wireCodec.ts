@@ -569,8 +569,7 @@ function encodeClient(
         (packet.password === undefined ? 0 : 64) |
         willFlags;
       const parts = [
-        utf8('MQTT'),
-        Uint8Array.of(5, flags),
+        Uint8Array.of(0, 4, 77, 81, 84, 84, 5, flags),
         uint16(packet.keepAlive ?? 0),
         properties(packet),
         utf8(packet.clientId),
