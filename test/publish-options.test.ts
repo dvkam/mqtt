@@ -344,6 +344,36 @@ test('direct QoS 0 encoding matches encodePacket across repeated topics, boundar
   }
 });
 
+test('an invalid topic is refused each time it is published without options', async () => {
+  const broker = exchangeBroker({ answer: acknowledge });
+  const session = await createTransportClient(broker.transport, { clientId: 'invalid-topic' }).connect();
+  try {
+    for (let attempt = 0; attempt < 2; attempt++)
+      await expect(session.publish('a/+', 'x')).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+    expect(broker.connection(0).frames).toEqual([]);
+  } finally {
+    await session.disconnect();
+  }
+});
+
+test('a diagnostic observer sees a QoS 0 PUBLISH without options', async () => {
+  const broker = exchangeBroker({ answer: acknowledge });
+  const events: unknown[] = [];
+  const session = await createTransportClient(broker.transport, {
+    clientId: 'observed-qos0',
+    onDiagnostic(event) {
+      events.push(event);
+    },
+  }).connect();
+  try {
+    events.length = 0;
+    await session.publish('a', 'x');
+    expect(events).toEqual([{ kind: 'packet', direction: 'outbound', command: 'publish' }]);
+  } finally {
+    await session.disconnect();
+  }
+});
+
 test('direct QoS 0 path enforces admission and native write budget limits', async () => {
   const broker = exchangeBroker({ answer: acknowledge });
   const session = await createTransportClient(broker.transport, {
