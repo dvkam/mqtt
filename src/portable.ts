@@ -1237,6 +1237,7 @@ class PortableClient<Bytes extends Uint8Array> {
   #answerUnknown(packet: Readonly<Extract<ClientPacket, { cmd: 'pubrel' | 'pubcomp' }>>): void {
     // An unknown identifier changes no stored state. Only an earlier PUBREL can hold its reply back.
     if (this.#releaseTurn === undefined) {
+      if (packet.cmd === 'pubrel') this.#outbound?.closeReleaseBatch();
       void this.answer(packet);
       return;
     }
@@ -1402,6 +1403,7 @@ class PortableClient<Bytes extends Uint8Array> {
     }
     // MQTT-3.14.4-1: nothing follows a DISCONNECT that became due during the wait. The record stays for a resume.
     if (this.#writesEnded) throw this.#writesEnded;
+    this.#outbound?.publishing(messageId);
     try {
       await this.#sendIdentified(
         publishPacket(stored, messageId),

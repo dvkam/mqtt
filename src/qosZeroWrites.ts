@@ -56,13 +56,13 @@ export class QosZeroWrites<Item> {
   readonly #soloDone = (): void => {
     const pending = this.#solo;
     this.#solo = undefined;
-    if (pending !== undefined) this.#done(pending);
+    if (pending !== undefined) this.#settle(pending, true);
   };
 
   readonly #soloFail = (reason: unknown): void => {
     const pending = this.#solo;
     this.#solo = undefined;
-    if (pending !== undefined) this.#fail(pending, reason);
+    if (pending !== undefined) this.#settle(pending, false, reason);
   };
 
   // oxlint-disable-next-line typescript/promise-function-async -- Removing this suppression would cost performance, because an async method would allocate a second promise around this one for every QoS 0 publish. docs/measurements.md#fewer-objects-per-publish records the cost.
@@ -103,42 +103,32 @@ export class QosZeroWrites<Item> {
       sent = this.#send(item);
     } catch (reason) {
       if (this.#solo === pending) this.#solo = undefined;
-      this.#fail(pending, reason);
+      this.#settle(pending, false, reason);
       return promise;
     }
     if (useSolo) void sent.then(this.#soloDone, this.#soloFail);
     else
       void sent.then(
         () => {
-          this.#done(pending);
+          this.#settle(pending, true);
         },
         (reason: unknown) => {
-          this.#fail(pending, reason);
+          this.#settle(pending, false, reason);
         },
       );
     return promise;
   }
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. This method mutates `pending` via `#settle` to avoid allocating per-write closures for every QoS 0 publish.
-  #done(pending: PendingWrite): void {
-    this.wrote = true;
-    if (this.#settle(pending)) pending.resolve();
-  }
-
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. This method mutates `pending` via `#settle` to avoid allocating per-write closures for every QoS 0 publish.
-  #fail(pending: PendingWrite, reason: unknown): void {
-    if (this.#settle(pending)) pending.reject(reason);
-  }
-
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. This method writes `pending`. A per-write settle closure would allocate another closure and context for every QoS 0 publish.
-  #settle(pending: PendingWrite): boolean {
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. Returning this write's budget changes its record. A closure over the record costs about 96 bytes (docs/measurements.md#callbacks-for-pending-writes).
+  #settle(pending: PendingWrite, success: boolean, reason?: unknown): void {
+    if (success) this.wrote = true;
     if (this.#first !== undefined && this.#first.expiry <= performance.now()) this.#onTimeout();
     const { budget } = pending;
     if (budget > 0) {
       pending.budget = 0;
       this.#publications.release(budget);
     }
-    if (pending.settled) return false;
+    if (pending.settled) return;
     pending.settled = true;
     const { previous, next } = pending;
     if (previous === undefined) this.#first = next;
@@ -150,7 +140,8 @@ export class QosZeroWrites<Item> {
       this.#timer.wake = undefined;
       if (typeof this.#timer.handle === 'object') this.#timer.handle.unref();
     }
-    return true;
+    if (success) pending.resolve();
+    else pending.reject(reason);
   }
 
   retire(reason: Readonly<Error>): void {

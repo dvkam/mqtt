@@ -89,7 +89,7 @@ export class Operations {
     return operation;
   }
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. This method writes `operation`. A closure over it would cost every QoS 1 and QoS 2 message another object.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. Removing the operation updates its neighbors. A closure over the record costs about 96 bytes (docs/measurements.md#callbacks-for-pending-writes).
   end(operation: Operation): void {
     // `retire` dropped the list.
     if (this.#stopped) return;

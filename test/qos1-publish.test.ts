@@ -10,6 +10,8 @@ import { Operations } from '../src/operations.js';
 import type { PublishResult } from '../src/session.js';
 import { OutboundQosOne } from '../src/outboundQosOne.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
+import { createTransportClient, type SessionEnd } from '../src/portableClient.js';
+import { acknowledge, exchangeBroker, settle } from './experiments/exchange-broker.js';
 import { entryAt } from './experiments/entry.js';
 
 /** The scripted transport. Its `send` only reads the packet, so an override may forward the read-only view to it. */
@@ -59,6 +61,68 @@ async function peer(
   const commands = () => packets.map(({ cmd }: Readonly<{ cmd: string }>) => cmd);
   return { client, transport, packets, published, commands, receive, retire };
 }
+
+test('a later write failure leaves an acknowledged publication out of the uncertain list', async () => {
+  const failure = new Error('second write failed');
+  const broker = exchangeBroker({
+    answer: acknowledge,
+    fail: ({ topic }) => (topic === 'b' ? failure : undefined),
+  });
+  const ends: SessionEnd[] = [];
+  const session = await createTransportClient(broker.transport, {
+    clientId: 'publisher',
+    onSessionEnd(event) {
+      ends.push(event);
+    },
+  }).connect();
+  const results = await Promise.allSettled([session.publish('a', '1', qosOne), session.publish('b', '2', qosOne)]);
+  await settle();
+  expect(results).toEqual([
+    { status: 'fulfilled', value: { reasonCode: 0 } },
+    { status: 'rejected', reason: failure },
+  ]);
+  expect(ends).toMatchObject([{ kind: 'error', error: failure, uncertain: [{ topic: 'b', messageId: 2, acknowledged: true }] }]);
+});
+
+test('two PUBACKs in one turn settle together before an abort queued between them', async () => {
+  const broker = await peer();
+  const controller = new AbortController();
+  const first = broker.client.publish('a', '1', qosOne);
+  const second = broker.client.publish('a', '2', { qos: 1, signal: controller.signal });
+  await setImmediate();
+  broker.receive({ cmd: 'puback', messageId: 1, reasonCode: 0 });
+  queueMicrotask(() => {
+    controller.abort();
+  });
+  broker.receive({ cmd: 'puback', messageId: 2, reasonCode: 0 });
+  await expect(Promise.all([first, second])).resolves.toEqual([{ reasonCode: 0 }, { reasonCode: 0 }]);
+  await broker.client.disconnect();
+});
+
+test.each(['synchronous', 'asynchronous'] as const)(
+  '%s cancellation between PUBACKs checks whether the call dispatched',
+  async (timing) => {
+    const broker = await peer({ receiveMaximum: 2 });
+    const controller = new AbortController();
+    const reason = new Error('cancelled');
+    const sent = ['1', '2', '3'].map(async (value) => broker.client.publish('a', value, qosOne));
+    const last = broker.client.publish('a', '4', { qos: 1, signal: controller.signal });
+    await setImmediate();
+    broker.receive({ cmd: 'puback', messageId: 1, reasonCode: 0 });
+    if (timing === 'synchronous') controller.abort(reason);
+    else
+      queueMicrotask(() => {
+        controller.abort(reason);
+      });
+    broker.receive({ cmd: 'puback', messageId: 2, reasonCode: 0 });
+    await expect(last).rejects.toBe(reason);
+    const count = timing === 'synchronous' ? 3 : 4;
+    expect(broker.published()).toHaveLength(count);
+    for (let messageId = 3; messageId <= count; messageId++) broker.receive({ cmd: 'puback', messageId, reasonCode: 0 });
+    await Promise.all(sent);
+    await broker.client.disconnect();
+  },
+);
 
 test('holds quota one through send and matching PUBACK while subscription and ping proceed', async () => {
   const broker = await peer({ receiveMaximum: 1 });

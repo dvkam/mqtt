@@ -139,6 +139,7 @@ export class OutboundQosOne<Item, Packet = unknown> {
   #settleScheduled = false;
   readonly #toRelease: (Exchange<Item, Packet> | undefined)[] = [];
   #releaseScheduled = false;
+  #releaseBatchClosed = false;
 
   constructor(
     quota: number,
@@ -184,16 +185,18 @@ export class OutboundQosOne<Item, Packet = unknown> {
 
   readonly #flushSettle = (): void => {
     this.#settleScheduled = false;
-    this.#drainQueue(this.#toSettle, false);
+    this.#drainQueue(false);
   };
 
   readonly #flushRelease = (): void => {
     this.#releaseScheduled = false;
-    this.#drainQueue(this.#toRelease, true);
+    this.#releaseBatchClosed = false;
+    this.#drainQueue(true);
   };
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. Draining the shared microtask queue in place avoids per-turn array allocations.
-  #drainQueue(list: (Exchange<Item, Packet> | undefined)[], forRelease: boolean): void {
+  #drainQueue(forRelease: boolean): void {
+    const list = forRelease ? this.#toRelease : this.#toSettle;
+    // A write can deliver another acknowledgment. Its reply belongs to the next microtask.
     const count = list.length;
     for (let index = 0; index < count; index++) {
       const entry = list[index];
@@ -333,21 +336,37 @@ export class OutboundQosOne<Item, Packet = unknown> {
       if ((exchange.flags & flagWritten) !== 0) this.#scheduleSettle(exchange);
     } else {
       exchange.phase = phaseAccepted;
-      exchange.relDeadline = this.#operations.publicationDeadline();
       // MQTT-4.6.0-4: each PUBREL goes out when its PUBREC arrives, so in PUBREC order, also while a PUBLISH write is pending.
       const durable = this.#driver.durable;
       if (durable !== undefined) {
         exchange.flags = (exchange.flags | flagReleaseStarted) & ~flagDirectRelease;
         this.#attachRelease(exchange, durable(undefined, messageId));
-      } else this.#scheduleRelease(exchange);
+      } else {
+        exchange.relDeadline = this.#operations.publicationDeadline();
+        this.#scheduleRelease(exchange);
+      }
     }
     return (exchange.flags & flagResent) !== 0 ? 'resent' : 'sent';
+  }
+
+  /** A reply for an unknown identifier has its own microtask. Later PUBRELs must follow that reply. */
+  closeReleaseBatch(): void {
+    if (this.#releaseScheduled) this.#releaseBatchClosed = true;
+  }
+
+  /** The commit has its own deadline. Start the exchange deadline only when the durable PUBLISH can leave. */
+  publishing(messageId: number): void {
+    const exchange = this.#active.get(messageId);
+    if (exchange !== undefined) exchange.pubDeadline = this.#operations.publicationDeadline();
   }
 
   /** The PUBREL of an exchange is about to reach the transport, so a PUBCOMP can answer it from now on. */
   released(messageId: number): void {
     const exchange = this.#active.get(messageId);
-    if (exchange?.phase === phaseAccepted) exchange.phase = phaseRelease;
+    if (exchange?.phase !== phaseAccepted) return;
+    // A resumed PUBREL already has a deadline. A new durable PUBREL has just finished waiting for its commit.
+    exchange.relDeadline ??= this.#operations.publicationDeadline();
+    exchange.phase = phaseRelease;
   }
 
   /** Returns `resent` or `sent` when the PUBCOMP answers the PUBREL of an active QoS 2 exchange, and undefined otherwise. */
@@ -575,7 +594,7 @@ export class OutboundQosOne<Item, Packet = unknown> {
     if (useSolo) this.#soloPublish = exchange;
     let sent: Promise<void>;
     try {
-      exchange.pubDeadline = this.#operations.publicationDeadline();
+      if (directPublish || resent) exchange.pubDeadline = this.#operations.publicationDeadline();
       if (directPublish) {
         const packet = driver.packet(outgoing, messageId);
         exchange.packet = packet;
@@ -600,7 +619,7 @@ export class OutboundQosOne<Item, Packet = unknown> {
       );
   }
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. Mutating `exchange` in place avoids allocating per-publish closures for QoS 2 exchanges.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The write callbacks update the exchange they receive. A closure over the record costs about 96 bytes (docs/measurements.md#callbacks-for-pending-writes).
   #attachRelease(exchange: Exchange<Item, Packet>, sent: Readonly<Promise<void>>): void {
     if (this.#soloRelease === undefined) {
       this.#soloRelease = exchange;
@@ -616,7 +635,7 @@ export class OutboundQosOne<Item, Packet = unknown> {
       );
   }
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. Mutating `exchange` in place avoids allocating per-publish closures for QoS 1 and QoS 2 exchanges.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. Clearing the handle prevents ending the same deadline twice. A closure over the record costs about 96 bytes (docs/measurements.md#callbacks-for-pending-writes).
   #endDeadline(exchange: Exchange<Item, Packet>, forRelease: boolean): void {
     const deadline = forRelease ? exchange.relDeadline : exchange.pubDeadline;
     if (deadline === undefined) return;
@@ -625,7 +644,7 @@ export class OutboundQosOne<Item, Packet = unknown> {
     this.#operations.end(deadline);
   }
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. Mutating `exchange` in place avoids allocating per-publish closures for QoS 1 and QoS 2 exchanges.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The queue flag prevents settling an exchange twice. A closure over the record costs about 96 bytes (docs/measurements.md#callbacks-for-pending-writes).
   #scheduleSettle(exchange: Exchange<Item, Packet>): void {
     if ((exchange.flags & (flagQueuedSettle | flagFinished)) !== 0) return;
     exchange.flags |= flagQueuedSettle;
@@ -636,8 +655,12 @@ export class OutboundQosOne<Item, Packet = unknown> {
     }
   }
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. Queuing `exchange` directly avoids allocating a closure per PUBREC.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The queued write advances this exchange to the release phase. A closure over the record costs about 96 bytes (docs/measurements.md#callbacks-for-pending-writes).
   #scheduleRelease(exchange: Exchange<Item, Packet>): void {
+    if (this.#releaseBatchClosed) {
+      queueMicrotask(this.#sendDirectRelease.bind(this, exchange));
+      return;
+    }
     this.#toRelease.push(exchange);
     if (!this.#releaseScheduled) {
       this.#releaseScheduled = true;
@@ -645,7 +668,7 @@ export class OutboundQosOne<Item, Packet = unknown> {
     }
   }
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. Mutating `exchange` in place avoids allocating per-publish closures for QoS 1 and QoS 2 exchanges.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The write callback records completion before testing for an acknowledgment. A closure over the record costs about 96 bytes (docs/measurements.md#callbacks-for-pending-writes).
   #onPublishWritten(exchange: Exchange<Item, Packet>): void {
     if ((exchange.flags & flagDirectPublish) !== 0) this.#driver.wrote();
     exchange.flags |= flagWritten;
@@ -668,7 +691,7 @@ export class OutboundQosOne<Item, Packet = unknown> {
     }
   }
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. Mutating `exchange` in place avoids allocating per-publish closures for QoS 1 and QoS 2 exchanges.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. A failed write changes the exchange and ends its deadlines. A closure over the record costs about 96 bytes (docs/measurements.md#callbacks-for-pending-writes).
   #failPublish(exchange: Exchange<Item, Packet>, reason: unknown): void {
     exchange.flags |= flagFailed | flagWritten;
     this.#endDeadline(exchange, false);
@@ -681,7 +704,7 @@ export class OutboundQosOne<Item, Packet = unknown> {
     if ((exchange.flags & flagReleaseStarted) === 0 || (exchange.flags & flagReleaseWritten) !== 0) this.#settleDirect(exchange);
   }
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. Mutating `exchange` in place avoids allocating a closure per PUBREC.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The phase must change before a synchronous PUBCOMP can arrive. A closure over the record costs about 96 bytes (docs/measurements.md#callbacks-for-pending-writes).
   #sendDirectRelease(exchange: Exchange<Item, Packet>): void {
     if ((exchange.flags & (flagRetired | flagFailed)) !== 0) {
       this.#endDeadline(exchange, true);
@@ -707,7 +730,7 @@ export class OutboundQosOne<Item, Packet = unknown> {
     }
   }
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. Mutating `exchange` in place avoids allocating per-publish closures for QoS 2 exchanges.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The write callback records completion before testing for PUBCOMP. A closure over the record costs about 96 bytes (docs/measurements.md#callbacks-for-pending-writes).
   #onReleaseWritten(exchange: Exchange<Item, Packet>): void {
     if ((exchange.flags & flagDirectRelease) !== 0) this.#driver.wrote();
     exchange.flags |= flagReleaseWritten;
@@ -717,7 +740,7 @@ export class OutboundQosOne<Item, Packet = unknown> {
     }
   }
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. Mutating `exchange` in place avoids allocating per-publish closures for QoS 2 exchanges.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The write failure must survive until the PUBLISH write settles. A closure over the record costs about 96 bytes (docs/measurements.md#callbacks-for-pending-writes).
   #failRelease(exchange: Exchange<Item, Packet>, reason: unknown): void {
     exchange.flags |= flagReleaseWritten;
     this.#endDeadline(exchange, true);
@@ -729,7 +752,7 @@ export class OutboundQosOne<Item, Packet = unknown> {
     if ((exchange.flags & flagWritten) !== 0) this.#settleDirect(exchange);
   }
 
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. Mutating `exchange` in place avoids allocating per-publish closures for QoS 1 and QoS 2 exchanges.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. Marking the exchange finished prevents a second settlement. A closure over the record costs about 96 bytes (docs/measurements.md#callbacks-for-pending-writes).
   #settleDirect(exchange: Exchange<Item, Packet>): void {
     if ((exchange.flags & flagFinished) !== 0) return;
     exchange.flags |= flagFinished;
@@ -756,7 +779,7 @@ export class OutboundQosOne<Item, Packet = unknown> {
   }
 
   /** Return what a settled exchange held, and dispatch what waited for its quota slot. */
-  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. Clearing `budget` and `flagIdHeld` in place avoids per-publish release closures.
+  // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. Clearing the byte count and identifier flag prevents a second release. A closure over the record costs about 96 bytes (docs/measurements.md#callbacks-for-pending-writes).
   #finish(exchange: Exchange<Item, Packet>): void {
     exchange.cancellation?.detach();
     const { budget } = exchange;

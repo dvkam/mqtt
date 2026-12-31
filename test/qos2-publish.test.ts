@@ -204,6 +204,23 @@ test('a PUBREC for an unknown Packet Identifier gets PUBREL with reason 0x92 onl
   await session.disconnect();
 });
 
+test('MQTT-4.6.0-4: PUBREL keeps the order of known and unknown PUBRECs in one read', async () => {
+  const { session, connection } = await publisher();
+  const published = Promise.all([session.publish('a', '1', qosTwo), session.publish('b', '2', qosTwo)]);
+  await settle();
+  connection.deliverBytes([1, 99, 2].flatMap((id) => [0x50, 2, 0, id]));
+  await settle();
+  expect(connection.frames.slice(2)).toEqual([
+    [0x62, 2, 0, 1],
+    [0x62, 3, 0, 99, 0x92],
+    [0x62, 2, 0, 2],
+  ]);
+  connection.deliver(pubcomp(1));
+  connection.deliver(pubcomp(2));
+  await published;
+  await session.disconnect();
+});
+
 test('a PUBCOMP before PUBREC and a PUBCOMP for an unknown Packet Identifier leave the exchange pending', async () => {
   const { session, connection, sent } = await publisher();
   const publishing = session.publish('a', 'hi', qosTwo);
