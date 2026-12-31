@@ -170,9 +170,8 @@ export class SubscriptionExchanges {
     entry.resolve({
       reasonCodes,
       reasonString: packet.reasonString,
-      // An UnsubscribeResult has no User Properties, so an UNSUBACK passes them on only for a refusal.
-      userProperties:
-        kind === 'suback' || reasonCodes.some((code) => code >= 128) ? copyUserProperties(packet.userProperties) : undefined,
+      // An UnsubscribeResult has no User Properties. The caller reads them only for a SUBACK or a refusal.
+      userProperties: copyUserProperties(packet.userProperties),
     });
     return undefined;
   }

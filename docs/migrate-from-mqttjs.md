@@ -141,7 +141,7 @@ order 7 at QoS 1
 
 MQTT.js `publishAsync()` returns a packet or `undefined`. Here `publish()` returns `undefined` at QoS 0 or a [`PublishResult`](publishing.md#the-brokers-answer) at QoS 1 and 2. Read `reasonCode` directly on the result.
 
-`subscribe()` takes one filter. It rejects with `ERR_MQTT_REFUSED` when the broker refuses that filter. The broker sends up to 16 QoS 1 and QoS 2 messages before it waits for an acknowledgment. MQTT.js names no limit in CONNECT unless you set one, and MQTT 5 then allows 65,535. Raise `receiveMaximum` for a fast stream over a connection with delay when the [memory it can take](qos1-receive.md#choosing-a-receive-maximum) is acceptable.
+`subscribe()` takes one filter. It rejects with `ERR_MQTT_REFUSED` when the broker refuses that filter. [`subscribeMany()`](concurrent-subscriptions.md#several-filters-in-one-call) takes several filters and resolves with one outcome for each. A refused filter is an `error` in its outcome and does not reject the call, so read the outcomes. The broker sends up to 16 QoS 1 and QoS 2 messages before it waits for an acknowledgment. MQTT.js names no limit in CONNECT unless you set one, and MQTT 5 then allows 65,535. Raise `receiveMaximum` for a fast stream over a connection with delay when the [memory it can take](qos1-receive.md#choosing-a-receive-maximum) is acceptable.
 
 ## Reconnect
 
@@ -318,7 +318,7 @@ For several requests in flight, the [requester](request-response.md) matches rep
 | --- | --- |
 | `publish(topic, payload, { properties: { contentType } })` | `publish(topic, payload, { contentType })`. Every property is a field of the options |
 | `properties.userProperties: { a: '1' }` | `userProperties: [['a', '1']]`, in the order you send them |
-| `subscribe([a, b])` | One `subscribe()` for each filter |
+| `subscribe([a, b])` | `subscribeMany(session, [a, b])`. Read the outcomes, because a refused filter does not reject the call |
 | `subscribe(topic, { nl, rap, rh })` | `subscribe(topic, { noLocal, retainAsPublished, retainHandling })` |
 | `packet.properties.contentType` on a received message | `message.contentType` |
 | `end()` | `disconnect()`. It waits for your QoS 1 and QoS 2 publishes in flight, and not for the handlers of received messages |

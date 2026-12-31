@@ -20,7 +20,15 @@ function isRefusal(error: unknown): error is MqttError {
   );
 }
 
-type Batch = (topics: readonly string[], options: Readonly<Omit<SubscribeOptions, 'onMessage'>>) => Promise<BatchAnswer>;
+/** The part of a built-in client that sends one SUBSCRIBE for several filters. */
+type Batch = Readonly<{
+  changeSubscription: (
+    topics: readonly string[],
+    command: 'subscribe',
+    options: Readonly<Omit<SubscribeOptions, 'onMessage'>>,
+    batch: true,
+  ) => Promise<BatchAnswer>;
+}>;
 
 /**
  * The one-SUBSCRIBE form of each built-in session, keyed by the session's own `subscribe` function. A wrapper that
@@ -61,7 +69,7 @@ export async function subscribeMany<Bytes extends Uint8Array>(
   const batch = onMessage === undefined && filters.length > 0 ? subscriptionBatches.get(session.subscribe) : undefined;
   if (batch !== undefined) {
     // The outcomes are built here, so that an application without subscribeMany() does not carry this code.
-    const { reasonCodes, reasonString, userProperties } = await batch(filters, captured);
+    const { reasonCodes, reasonString, userProperties } = await batch.changeSubscription(filters, 'subscribe', captured, true);
     const details = {
       ...(reasonString === undefined ? {} : { reasonString }),
       ...(userProperties === undefined ? {} : { userProperties }),

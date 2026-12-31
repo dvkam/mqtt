@@ -2150,6 +2150,6 @@ export async function connectPortable<Bytes extends Uint8Array = Uint8Array>(
     disconnect: client.disconnect.bind(client),
   };
   Object.defineProperty(session, 'connection', { value: connection, enumerable: true, writable: false, configurable: false });
-  subscriptionBatches.set(subscribe, async (topics, options) => client.changeSubscription(topics, 'subscribe', options, true));
+  subscriptionBatches.set(subscribe, client);
   return session;
 }
