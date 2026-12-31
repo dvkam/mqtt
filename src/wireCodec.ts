@@ -137,17 +137,12 @@ export const clientOnlyCommands = [
 
 /** The packets only a broker sends. */
 export const brokerOnlyCommands = ['connack', 'suback', 'unsuback', 'pingresp'] as const satisfies readonly WirePacket['cmd'][];
-const clientOnly: ReadonlySet<string> = new Set(clientOnlyCommands);
 
 /** Every packet a client may write. `encodePacket` accepts each member. */
 export type ClientPacket = Exclude<WirePacket, { cmd: (typeof brokerOnlyCommands)[number] } | { cmd: 'auth'; reasonCode: 0 }>;
 
 /** Every packet a broker may send inside the public codec profile. */
 export type BrokerPacket = Exclude<WirePacket, { cmd: (typeof clientOnlyCommands)[number] } | { cmd: 'auth'; reasonCode: 0x19 }>;
-
-export function isClientOnlyCommand(command: string): command is (typeof clientOnlyCommands)[number] {
-  return clientOnly.has(command);
-}
 
 const encoder = new TextEncoder();
 const connackCodes = new Set([
@@ -794,13 +789,13 @@ class Reader {
   }
   variable(): number {
     let value = 0;
-    for (let index = 0; index < 4; index++) {
+    for (let shift = 0; shift <= 21; shift += 7) {
       const digit = this.byte();
-      value += (digit & 127) * 128 ** index;
-      if ((digit & 128) === 0) {
-        if (index > 0 && value < 128 ** index) throw new Error('Non-canonical MQTT variable integer');
-        return value;
+      if (digit < 128) {
+        if (shift > 0 && digit === 0) throw new Error('Non-canonical MQTT variable integer');
+        return value + (digit << shift);
       }
+      value += (digit & 127) << shift;
     }
     throw new Error('Malformed MQTT variable integer');
   }
@@ -1025,18 +1020,22 @@ function decodeFrame(frame: Uint8Array): WirePacket {
 /**
  * Decode one packet from its fixed-header byte and the bytes that follow it, starting at the Remaining Length.
  * The caller owns the fixed-header checks, the direction check and the Topic Alias policy.
+ * When `bodyStart` is given, the framer already validated the Remaining Length ending at `bodyStart`.
  */
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The decoder returns views of these bytes as the payload, password, Will payload, Correlation Data and Authentication Data that the application owns and may write, so a read-only type would be false, and a true one needs a copy of every such field. test/bench/payload-view.ts measures about 15 ns and 128 bytes more for a 16-byte field and more than 1 microsecond for a 256-byte field (docs/measurements.md).
-export function decodeFramedPacket(header: number, lengthAndBody: Uint8Array): FramedPacket {
-  return decodeBody(header, lengthAndBody, 0, false);
+export function decodeFramedPacket(header: number, lengthAndBody: Uint8Array, bodyStart?: number): FramedPacket {
+  return decodeBody(header, lengthAndBody, bodyStart === undefined ? 0 : ~bodyStart, false);
 }
 
-/** Decode the packet whose Remaining Length starts at `start`. */
+/** Decode the packet whose Remaining Length starts at `start`, or whose body starts at `~start` when negative. */
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The decoder returns views of these bytes as the payload, password, Will payload, Correlation Data and Authentication Data that the application owns and may write, so a read-only type would be false, and a true one needs a copy of every such field. test/bench/payload-view.ts measures about 15 ns and 128 bytes more for a 16-byte field and more than 1 microsecond for a 256-byte field (docs/measurements.md).
 function decodeBody(header: number, bytes: Uint8Array, start: number, checkInboundTopic: boolean): FramedPacket {
   const reader = new Reader(bytes);
-  reader.offset = start;
-  reader.variable();
+  if (start < 0) reader.offset = ~start;
+  else {
+    reader.offset = start;
+    reader.variable();
+  }
   let packet: FramedPacket;
   switch (header) {
     case 0x20: {
@@ -1062,20 +1061,25 @@ function decodeBody(header: number, bytes: Uint8Array, start: number, checkInbou
     case 0x35:
     case 0x3c:
     case 0x3d: {
-      const name = reader.publishTopic();
+      const topic = reader.publishTopic();
       const messageId = (header & 6) === 0 ? undefined : packetIdentifier(reader.uint16());
-      const props = reader.properties('publish');
+      const retain = (header & 1) !== 0;
+      const qos = (header & 4) === 0 ? 1 : 2;
+      const dup = (header & 8) !== 0;
+      let props: DecodedProperties | undefined;
+      if (bytes[reader.offset] === 0 && reader.offset < bytes.length) reader.offset++;
+      else props = reader.properties('publish');
       // The public decoder rejects any Topic Alias here. The framed decode leaves that policy to its caller.
-      if (checkInboundTopic) validateInboundTopic(name, props.topicAlias !== undefined);
-      const fields = {
-        cmd: 'publish' as const,
-        topic: name,
-        payload: reader.take(reader.remaining),
-        retain: (header & 1) !== 0,
-        ...props,
-      };
+      if (checkInboundTopic) validateInboundTopic(topic, props?.topicAlias !== undefined);
+      const payload = reader.take(reader.remaining);
       packet =
-        messageId === undefined ? fields : { ...fields, qos: (header & 4) === 0 ? 1 : 2, messageId, dup: (header & 8) !== 0 };
+        props === undefined
+          ? messageId === undefined
+            ? { cmd: 'publish', topic, payload, retain }
+            : { cmd: 'publish', topic, payload, retain, qos, messageId, dup }
+          : messageId === undefined
+            ? { cmd: 'publish', topic, payload, retain, ...props }
+            : { cmd: 'publish', topic, payload, retain, ...props, qos, messageId, dup };
       break;
     }
     case 0x90:

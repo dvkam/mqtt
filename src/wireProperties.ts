@@ -34,79 +34,97 @@ export interface DecodedProperties {
 }
 
 /** Each packet that carries a property section. The uppercase name appears in error messages. */
+const kConnect = 1;
+const kConnack = 2;
+const kPublish = 4;
+const kPuback = 8;
+const kPubrec = 16;
+const kPubrel = 32;
+const kPubcomp = 64;
+const kSubscribe = 128;
+const kSuback = 256;
+const kUnsubscribe = 512;
+const kUnsuback = 1024;
+const kDisconnect = 2048;
+const kWill = 4096;
+const kAuth = 8192;
+
 const kinds = {
-  connect: 1,
-  connack: 2,
-  publish: 4,
-  puback: 8,
-  pubrec: 16,
-  pubrel: 32,
-  pubcomp: 64,
-  subscribe: 128,
-  suback: 256,
-  unsubscribe: 512,
-  unsuback: 1024,
-  disconnect: 2048,
-  will: 4096,
-  auth: 8192,
+  connect: kConnect,
+  connack: kConnack,
+  publish: kPublish,
+  puback: kPuback,
+  pubrec: kPubrec,
+  pubrel: kPubrel,
+  pubcomp: kPubcomp,
+  subscribe: kSubscribe,
+  suback: kSuback,
+  unsubscribe: kUnsubscribe,
+  unsuback: kUnsuback,
+  disconnect: kDisconnect,
+  will: kWill,
+  auth: kAuth,
 } as const;
 export type PropertyKind = keyof typeof kinds;
 
 /** A packet with a payload after its properties. Any other packet must end where its Property Length ends. */
-const withPayload =
-  kinds.connect | kinds.publish | kinds.subscribe | kinds.suback | kinds.unsubscribe | kinds.unsuback | kinds.will;
-const acknowledgments = kinds.puback | kinds.pubrec | kinds.pubrel | kinds.pubcomp | kinds.suback | kinds.unsuback;
-const everyKind = withPayload | acknowledgments | kinds.connack | kinds.disconnect | kinds.auth;
+const withPayload = kConnect | kPublish | kSubscribe | kSuback | kUnsubscribe | kUnsuback | kWill;
+const acknowledgments = kPuback | kPubrec | kPubrel | kPubcomp | kSuback | kUnsuback;
+const everyKind = withPayload | acknowledgments | kConnack | kDisconnect | kAuth;
 
 /** The packets MQTT 5 section 2.2.2.2 assigns each property identifier to, within this codec's profile. */
 const assignedKinds: Readonly<Record<number, number>> = {
-  0x01: kinds.publish | kinds.will,
-  0x02: kinds.publish | kinds.will,
-  0x03: kinds.publish | kinds.will,
-  0x08: kinds.publish | kinds.will,
-  0x09: kinds.publish | kinds.will,
-  0x0b: kinds.publish | kinds.subscribe,
-  0x11: kinds.connect | kinds.connack,
-  0x12: kinds.connack,
-  0x13: kinds.connack,
-  0x15: kinds.connect | kinds.connack | kinds.auth,
-  0x16: kinds.connect | kinds.connack | kinds.auth,
-  0x18: kinds.will,
-  0x1a: kinds.connack,
-  0x1c: kinds.connack | kinds.disconnect,
-  0x1f: kinds.connack | kinds.disconnect | kinds.auth | acknowledgments,
-  0x21: kinds.connect | kinds.connack,
-  0x22: kinds.connack,
-  0x23: kinds.publish,
-  0x24: kinds.connack,
-  0x25: kinds.connack,
+  0x01: kPublish | kWill,
+  0x02: kPublish | kWill,
+  0x03: kPublish | kWill,
+  0x08: kPublish | kWill,
+  0x09: kPublish | kWill,
+  0x0b: kPublish | kSubscribe,
+  0x11: kConnect | kConnack,
+  0x12: kConnack,
+  0x13: kConnack,
+  0x15: kConnect | kConnack | kAuth,
+  0x16: kConnect | kConnack | kAuth,
+  0x18: kWill,
+  0x1a: kConnack,
+  0x1c: kConnack | kDisconnect,
+  0x1f: kConnack | kDisconnect | kAuth | acknowledgments,
+  0x21: kConnect | kConnack,
+  0x22: kConnack,
+  0x23: kPublish,
+  0x24: kConnack,
+  0x25: kConnack,
   0x26: everyKind,
-  0x27: kinds.connect | kinds.connack,
-  0x28: kinds.connack,
-  0x29: kinds.connack,
-  0x2a: kinds.connack,
+  0x27: kConnect | kConnack,
+  0x28: kConnack,
+  0x29: kConnack,
+  0x2a: kConnack,
 };
 
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-/** Longer ASCII strings decode faster through TextDecoder than by concatenation. */
+/** Longer ASCII strings decode faster through TextDecoder than through a code buffer. */
 const asciiFastPathBytes = 64;
+/** Reused packed buffers per length so ASCII topic strings allocate one flat string with no ConsString chain. */
+const asciiCodeBuffers: (number[] | undefined)[] = [];
+const emptyProperties: DecodedProperties = {};
 
 /**
  * Decode an MQTT UTF-8 string (MQTT 5 section 1.5.4) from `bytes[start..end)`.
  * Returns undefined for ill-formed UTF-8 or U+0000. It never throws.
  */
 export function decodeUtf8(bytes: ReadonlyBytes, start: number, end: number): string | undefined {
-  if (end - start <= asciiFastPathBytes) {
-    let text = '';
-    let index = start;
-    for (; index < end; index++) {
-      const byte = bytes[index];
+  const length = end - start;
+  if (length >= 0 && length <= asciiFastPathBytes) {
+    const codes = (asciiCodeBuffers[length] ??= []);
+    let index = 0;
+    for (; index < length; index++) {
+      const byte = bytes[start + index];
       // A byte view yields undefined only past its end, which is no text. In well-formed UTF-8 a zero byte is always U+0000.
       if (byte === undefined || byte === 0) return undefined;
       if (byte > 127) break;
-      text += String.fromCharCode(byte);
+      codes[index] = byte;
     }
-    if (index === end) return text;
+    if (index === length) return String.fromCharCode(...codes);
   }
   let text: string;
   try {
@@ -174,14 +192,13 @@ class Section {
 
   variable(): number {
     let value = 0;
-    for (let index = 0; index < 4; index++) {
+    for (let shift = 0; shift <= 21; shift += 7) {
       const digit = this.byte();
-      value += (digit & 127) * 128 ** index;
-      if ((digit & 128) === 0) {
-        if (index > 0 && value < 128 ** index)
-          throw new ProtocolInputError('Non-canonical MQTT ' + this.name + ' property integer', 0x81);
-        return value;
+      if (digit < 128) {
+        if (shift > 0 && digit === 0) throw new ProtocolInputError('Non-canonical MQTT ' + this.name + ' property integer', 0x81);
+        return value + (digit << shift);
       }
+      value += (digit & 127) << shift;
     }
     throw new ProtocolInputError('Malformed MQTT ' + this.name + ' property integer', 0x81);
   }
@@ -214,6 +231,10 @@ class Section {
   }
 }
 
+function checkOnce(section: Readonly<Section>, existing: unknown): void {
+  if (existing !== undefined) throw section.duplicate();
+}
+
 export type PropertySection = Readonly<{ properties: DecodedProperties; end: number }>;
 
 /**
@@ -223,8 +244,11 @@ export type PropertySection = Readonly<{ properties: DecodedProperties; end: num
  */
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost performance. The decoder returns views of these bytes as the payload, password, Will payload, Correlation Data and Authentication Data that the application owns and may write, so a read-only type would be false, and a true one needs a copy of every such field. test/bench/payload-view.ts measures about 15 ns and 128 bytes more for a 16-byte field and more than 1 microsecond for a 256-byte field (docs/measurements.md).
 export function readProperties(bytes: Uint8Array, start: number, kind: PropertyKind): PropertySection {
-  const name = kind.toUpperCase();
   const bit = kinds[kind];
+  const next = start + 1;
+  if (bytes[start] === 0 && next <= bytes.length && ((withPayload & bit) !== 0 || next === bytes.length))
+    return { properties: emptyProperties, end: next };
+  const name = kind.toUpperCase();
   const section = new Section(bytes, start, name);
   const length = section.variable();
   const end = section.offset + length;
@@ -241,76 +265,76 @@ export function readProperties(bytes: Uint8Array, start: number, kind: PropertyK
     }
     switch (identifier) {
       case 0x01:
-        if (properties.payloadFormatIndicator !== undefined) throw section.duplicate();
+        checkOnce(section, properties.payloadFormatIndicator);
         properties.payloadFormatIndicator = section.flag();
         break;
       case 0x02:
-        if (properties.messageExpiryInterval !== undefined) throw section.duplicate();
+        checkOnce(section, properties.messageExpiryInterval);
         properties.messageExpiryInterval = section.uint32();
         break;
       case 0x03:
-        if (properties.contentType !== undefined) throw section.duplicate();
+        checkOnce(section, properties.contentType);
         properties.contentType = section.string();
         break;
       case 0x08:
-        if (properties.responseTopic !== undefined) throw section.duplicate();
+        checkOnce(section, properties.responseTopic);
         properties.responseTopic = responseTopic(section.string());
         break;
       case 0x09:
-        if (properties.correlationData !== undefined) throw section.duplicate();
+        checkOnce(section, properties.correlationData);
         properties.correlationData = section.binary();
         break;
       case 0x0b:
-        if (bit === kinds.subscribe) {
+        if (bit === kSubscribe) {
           // SUBSCRIBE carries one identifier, and PUBLISH one for each matching subscription.
-          if (properties.subscriptionIdentifier !== undefined) throw section.duplicate();
+          checkOnce(section, properties.subscriptionIdentifier);
           properties.subscriptionIdentifier = section.nonzero(section.variable());
           break;
         }
         (properties.subscriptionIdentifiers ??= []).push(section.nonzero(section.variable()));
         break;
       case 0x11:
-        if (properties.sessionExpiryInterval !== undefined) throw section.duplicate();
+        checkOnce(section, properties.sessionExpiryInterval);
         properties.sessionExpiryInterval = section.uint32();
         break;
       case 0x12:
-        if (properties.assignedClientIdentifier !== undefined) throw section.duplicate();
+        checkOnce(section, properties.assignedClientIdentifier);
         properties.assignedClientIdentifier = section.string();
         break;
       case 0x13:
-        if (properties.serverKeepAlive !== undefined) throw section.duplicate();
+        checkOnce(section, properties.serverKeepAlive);
         properties.serverKeepAlive = section.uint16();
         break;
       case 0x15:
-        if (properties.authenticationMethod !== undefined) throw section.duplicate();
+        checkOnce(section, properties.authenticationMethod);
         properties.authenticationMethod = section.string();
         break;
       case 0x16:
-        if (properties.authenticationData !== undefined) throw section.duplicate();
+        checkOnce(section, properties.authenticationData);
         properties.authenticationData = section.binary();
         break;
       case 0x18:
-        if (properties.delayInterval !== undefined) throw section.duplicate();
+        checkOnce(section, properties.delayInterval);
         properties.delayInterval = section.uint32();
         break;
       case 0x1a:
-        if (properties.responseInformation !== undefined) throw section.duplicate();
+        checkOnce(section, properties.responseInformation);
         properties.responseInformation = section.string();
         break;
       case 0x1c:
-        if (properties.serverReference !== undefined) throw section.duplicate();
+        checkOnce(section, properties.serverReference);
         properties.serverReference = section.string();
         break;
       case 0x1f:
-        if (properties.reasonString !== undefined) throw section.duplicate();
+        checkOnce(section, properties.reasonString);
         properties.reasonString = section.string();
         break;
       case 0x21:
-        if (properties.receiveMaximum !== undefined) throw section.duplicate();
+        checkOnce(section, properties.receiveMaximum);
         properties.receiveMaximum = section.nonzero(section.uint16());
         break;
       case 0x22:
-        if (properties.topicAliasMaximum !== undefined) throw section.duplicate();
+        checkOnce(section, properties.topicAliasMaximum);
         properties.topicAliasMaximum = section.uint16();
         break;
       case 0x23: {
@@ -321,11 +345,11 @@ export function readProperties(bytes: Uint8Array, start: number, kind: PropertyK
         break;
       }
       case 0x24:
-        if (properties.maximumQoS !== undefined) throw section.duplicate();
+        checkOnce(section, properties.maximumQoS);
         properties.maximumQoS = section.flag();
         break;
       case 0x25:
-        if (properties.retainAvailable !== undefined) throw section.duplicate();
+        checkOnce(section, properties.retainAvailable);
         properties.retainAvailable = section.flag() === 1;
         break;
       case 0x26: {
@@ -334,19 +358,19 @@ export function readProperties(bytes: Uint8Array, start: number, kind: PropertyK
         break;
       }
       case 0x27:
-        if (properties.maximumPacketSize !== undefined) throw section.duplicate();
+        checkOnce(section, properties.maximumPacketSize);
         properties.maximumPacketSize = section.nonzero(section.uint32());
         break;
       case 0x28:
-        if (properties.wildcardSubscriptionAvailable !== undefined) throw section.duplicate();
+        checkOnce(section, properties.wildcardSubscriptionAvailable);
         properties.wildcardSubscriptionAvailable = section.flag() === 1;
         break;
       case 0x29:
-        if (properties.subscriptionIdentifiersAvailable !== undefined) throw section.duplicate();
+        checkOnce(section, properties.subscriptionIdentifiersAvailable);
         properties.subscriptionIdentifiersAvailable = section.flag() === 1;
         break;
       case 0x2a:
-        if (properties.sharedSubscriptionAvailable !== undefined) throw section.duplicate();
+        checkOnce(section, properties.sharedSubscriptionAvailable);
         properties.sharedSubscriptionAvailable = section.flag() === 1;
         break;
       default:
