@@ -37,7 +37,7 @@ export interface BoxSender {
     connection: Readonly<import('./session.js').ConnectionInfo>,
     pool: Pick<
       import('./publicationAdmission.js').PublicationAdmission,
-      'reserve' | 'byteLimit' | 'packetLimit' | 'limits' | 'status'
+      'reserve' | 'release' | 'byteLimit' | 'packetLimit' | 'limits' | 'status'
     >,
     outbound: Pick<
       import('./outboundQosOne.js').OutboundQosOne<import('./publication.js').OutgoingPublication>,

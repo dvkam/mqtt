@@ -1,4 +1,4 @@
-import { decodeAcknowledgment, decodeFramedPacket, isClientOnlyCommand, type FramedPacket } from './wireCodec.ts';
+import { decodeAcknowledgment, decodeFramedPacket, type FramedPacket } from './wireCodec.ts';
 import { MqttError, PacketLimitError } from './mqttError.ts';
 import { brokerPacketDirectionError, ProtocolInputError } from './protocolInputError.ts';
 import type { ReadonlyBytes } from './util/bytes.js';
@@ -28,20 +28,17 @@ const packetNames = [
 function validateFixedHeader(header: number): void {
   const type = header >>> 4;
   const flags = header & 15;
-  if (type === 0) throw new ProtocolInputError('Not supported', 0x81);
-  if (type !== 3) {
-    const required = type === 6 || type === 8 || type === 10 ? 2 : 0;
-    if (flags !== required)
-      throw new ProtocolInputError(
-        'Invalid header flag bits, must be 0x' + required + ' for ' + packetNames[type] + ' packet',
-        0x81,
-      );
+  if (type === 3) {
+    if ((flags & 6) === 6) throw new ProtocolInputError('Packet must not have both QoS bits set to 1', 0x81);
+    // MQTT-3.3.1-2: a QoS 0 PUBLISH has DUP 0. Before the portable parse, mqtt-packet delivered it.
+    if ((flags & 0x0e) === 0x08) throw new ProtocolInputError('Invalid MQTT PUBLISH DUP flag for QoS 0', 0x81);
+    return;
   }
-  if (((header >>> 1) & 3) === 3) throw new ProtocolInputError('Packet must not have both QoS bits set to 1', 0x81);
-  // MQTT-3.3.1-2: a QoS 0 PUBLISH has DUP 0. Before the portable parse, mqtt-packet delivered it.
-  if (type === 3 && (header & 0x0e) === 0x08) throw new ProtocolInputError('Invalid MQTT PUBLISH DUP flag for QoS 0', 0x81);
-  const name = packetNames[type] ?? 'reserved';
-  if (isClientOnlyCommand(name)) throw brokerPacketDirectionError(name);
+  if (type === 0) throw new ProtocolInputError('Not supported', 0x81);
+  const required = type === 6 || type === 8 || type === 10 ? 2 : 0;
+  if (flags !== required)
+    throw new ProtocolInputError('Invalid header flag bits, must be 0x' + required + ' for ' + packetNames[type] + ' packet', 0x81);
+  if (type === 1 || type === 8 || type === 10 || type === 12) throw brokerPacketDirectionError(packetNames[type]);
 }
 
 /**
@@ -73,7 +70,8 @@ export class PacketFramer {
   private readonly allocate: PacketAllocator;
   readonly maxPacketBytes: number;
   private header: number | undefined;
-  private lengthBytes: number[] = [];
+  private lengthValue = 0;
+  private lengthCount = 0;
   private remainder: Uint8Array<ArrayBuffer> | undefined;
   private offset = 0;
   private failure: Error | undefined;
@@ -103,7 +101,8 @@ export class PacketFramer {
       while (index < bytes.length) {
         if (this.remainder) {
           const count = Math.min(this.remainder.length - this.offset, bytes.length - index);
-          const part = bytes.subarray(index, index + count);
+          const part =
+            index === 0 && count === bytes.length && bytes.byteLength === count ? bytes : bytes.subarray(index, index + count);
           this.remainder.set(part, this.offset);
           // A view never yields more bytes than it holds, so only the bytes that arrived fill the packet.
           this.offset += part.length;
@@ -119,22 +118,19 @@ export class PacketFramer {
           validateFixedHeader(digit);
           continue;
         }
-        const { lengthBytes, header } = this;
-        lengthBytes.push(digit);
+        const { header } = this;
+        const count = this.lengthCount;
         if (digit & 128) {
-          if (lengthBytes.length === 4) {
-            throw new ProtocolInputError('Malformed MQTT Remaining Length', 0x81);
-          }
+          if (count === 3) throw new ProtocolInputError('Malformed MQTT Remaining Length', 0x81);
+          this.lengthValue += (digit & 127) << (count * 7);
+          this.lengthCount = count + 1;
           continue;
         }
-        if (digit === 0 && lengthBytes.length > 1) throw new ProtocolInputError('Non-canonical MQTT Remaining Length', 0x81);
-        let remainingLength = 0;
-        let multiplier = 1;
-        for (const byte of lengthBytes) {
-          remainingLength += (byte & 127) * multiplier;
-          multiplier *= 128;
-        }
-        const size = 1 + lengthBytes.length + remainingLength;
+        if (digit === 0 && count > 0) throw new ProtocolInputError('Non-canonical MQTT Remaining Length', 0x81);
+        const remainingLength = count === 0 ? digit : this.lengthValue + (digit << (count * 7));
+        const lengthCount = count + 1;
+        this.lengthValue = 0;
+        const size = 1 + lengthCount + remainingLength;
         if (size > this.maxPacketBytes) throw new PacketLimitError();
         // These bodies contain only numbers. No view of the input chunk reaches the packet listener.
         if (
@@ -148,7 +144,7 @@ export class PacketFramer {
           const code = remainingLength === 2 ? 0 : bytes[index + 2];
           if (high !== undefined && low !== undefined && code !== undefined) {
             index += remainingLength;
-            lengthBytes.length = 0;
+            this.lengthCount = 0;
             this.header = undefined;
             this.assertOpen();
             this.onPacket(decodeAcknowledgment(header, high * 256 + low, code));
@@ -160,10 +156,14 @@ export class PacketFramer {
         // The allocator is caller code and can stop the framer.
         this.assertOpen();
         if (region.length !== size - 1) throw new RangeError('MQTT packet allocator returned the wrong size');
+        // The packet body starts at `lengthCount`. The application can read the bytes before it through `payload.buffer`,
+        // and an allocator may return memory that still holds earlier data. So write the Remaining Length there.
+        for (let i = 0, rest = remainingLength; i < lengthCount; i++, rest >>>= 7)
+          region[i] = i + 1 < lengthCount ? (rest & 127) | 128 : rest;
         this.remainder = region;
-        this.remainder.set(lengthBytes);
-        this.offset = lengthBytes.length;
-        this.flush();
+        this.lengthCount = lengthCount;
+        this.offset = lengthCount;
+        if (remainingLength === 0) this.flush();
       }
     } catch (reason) {
       throw this.reject(reason);
@@ -187,12 +187,14 @@ export class PacketFramer {
     if (this.header === undefined || !this.remainder || this.offset !== this.remainder.length) return;
     const completed = this.remainder;
     const header = this.header;
+    const bodyStart = this.lengthCount;
     this.remainder = undefined;
     this.offset = 0;
     this.header = undefined;
-    this.lengthBytes = [];
+    this.lengthValue = 0;
+    this.lengthCount = 0;
     this.assertOpen();
-    this.onPacket(decodeFramedPacket(header, completed));
+    this.onPacket(decodeFramedPacket(header, completed, bodyStart));
     this.assertOpen();
   }
 

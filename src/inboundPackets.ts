@@ -16,14 +16,7 @@ export function inboundPacketListener<Bytes extends Uint8Array>(
   return (packet: FramedPacket): void => {
     switch (packet.cmd) {
       case 'publish':
-        if (packet.qos === 1 || packet.qos === 2) {
-          const { messageId, dup = false } = packet;
-          onPacket(
-            packet.qos === 1
-              ? { ...publishMessage(packet, toBytes), qos: 1, messageId, dup }
-              : { ...publishMessage(packet, toBytes), qos: 2, messageId, dup },
-          );
-        } else onPacket(publishMessage(packet, toBytes));
+        onPacket(publishMessage(packet, toBytes));
         break;
       case 'auth':
         if (packet.reasonCode === 0x19) throw new ProtocolInputError('Unexpected MQTT AUTH', 0x82);

@@ -2,11 +2,11 @@
 \* Rule: A new publication enters only within the item and byte limits. A reservation is held until its write settled,
 \* also after retirement. A control packet needs no publication slot. Waiting calls have separate item and byte
 \* limits. Admission takes the oldest waiter first, and retirement drops the queue.
-\* Source: src/publicationAdmission.ts (PublicationAdmission, reserve, queue, remove, stop)
+\* Source: src/publicationAdmission.ts (PublicationAdmission, reserve, release, queue, remove, stop)
 \* Source: src/portable.ts (publish, fail)
-\* Source: src/qosZeroWrites.ts (QosZeroWrites, run, retire)
+\* Source: src/qosZeroWrites.ts (QosZeroWrites, run, settle, retire)
 \* Tests: test/outgoing-admission.test.ts, test/publish-wait.test.ts
-\* Mapping: Reserve is reserve in publish. Complete is the release function that run calls when the write settles.
+\* Mapping: Reserve is reserve in publish. Complete is settle returning the byte count to release.
 \* Retire is fail, where retire rejects the callers and each reservation still returns from its own write. Control
 \* is a ping or a subscription change, which never calls reserve.
 \* Wait adds a blocked publish. Cancel removes it on abort. Reserve covers both immediate admission and the head

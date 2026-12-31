@@ -63,7 +63,7 @@ interface StoredSize {
 
 interface Waiting {
   ready: Promise<void>;
-  claim: () => (() => void) | Waiting;
+  claim: () => number | Waiting;
 }
 
 interface Waiter {
@@ -76,15 +76,15 @@ interface Waiter {
 
 export class PublicationAdmission {
   nativeDrain: Pick<NativeDrain, 'ready' | 'watch'> | undefined;
-  private head?: Waiter;
-  private tail?: Waiter;
-  private waitingItems = 0;
-  private waitingBytes = 0;
-  private stopped?: Error;
+  #head?: Waiter;
+  #tail?: Waiter;
+  #waitingItems = 0;
+  #waitingBytes = 0;
+  #stopped?: Error;
   readonly limits: Readonly<ReturnType<typeof resolvePublicationLimits>>;
-  private items = 0;
-  private bytes = 0;
-  private maximumPacketSize = maxMqttPacketBytes;
+  #items = 0;
+  #bytes = 0;
+  #maximumPacketSize = maxMqttPacketBytes;
 
   constructor(options: Readonly<PublicationLimits>) {
     this.limits = resolvePublicationLimits(options);
@@ -97,22 +97,22 @@ export class PublicationAdmission {
 
   /** The largest packet the client may send: the broker's Maximum Packet Size, or the largest packet MQTT can frame. */
   get packetLimit(): number {
-    return this.maximumPacketSize;
+    return this.#maximumPacketSize;
   }
 
   get status(): Pick<SessionStatus['publishing'], 'pending' | 'pendingBytes' | 'waiting' | 'waitingBytes'> {
-    return { pending: this.items, pendingBytes: this.bytes, waiting: this.waitingItems, waitingBytes: this.waitingBytes };
+    return { pending: this.#items, pendingBytes: this.#bytes, waiting: this.#waitingItems, waitingBytes: this.#waitingBytes };
   }
 
   limitPacketSize(maximumPacketSize: number): void {
-    this.maximumPacketSize = Math.min(maximumPacketSize, maxMqttPacketBytes);
+    this.#maximumPacketSize = Math.min(maximumPacketSize, maxMqttPacketBytes);
   }
 
   /**
    * `propertyBytes` is the encoded property section with its length. An empty section is one byte. A publication larger
    * than the packet limit rejects before the slot and byte checks, because no later retry can send it.
    */
-  reserve(topicBytes: number, payloadBytes: number, propertyBytes: number): () => void;
+  reserve(topicBytes: number, payloadBytes: number, propertyBytes: number): number;
   reserve(
     topicBytes: number,
     payloadBytes: number,
@@ -122,7 +122,7 @@ export class PublicationAdmission {
     signal?: Readonly<AbortSignal>,
     // Only the outbox can place one head behind direct work with a full public wait queue.
     internal?: true,
-  ): (() => void) | Waiting;
+  ): number | Waiting;
   reserve(
     topicBytes: number,
     payloadBytes: number,
@@ -131,48 +131,56 @@ export class PublicationAdmission {
     wait = false,
     signal?: Readonly<AbortSignal>,
     internal?: true,
-  ): (() => void) | Waiting {
+  ): number | Waiting {
     const size = publishSize(topicBytes, payloadBytes, propertyBytes, qos);
-    if (size > this.maximumPacketSize) throw oversizedPacket();
+    if (size > this.#maximumPacketSize) throw oversizedPacket();
     const blocked = wait && this.nativeDrain?.ready(size) === false;
-    if (this.stopped) throw this.stopped;
+    if (this.#stopped) throw this.#stopped;
     if (wait) signal?.throwIfAborted();
-    if (this.head !== undefined || !this.fits(size) || blocked) {
+    if (this.#head !== undefined || !this.#fits(size) || blocked) {
       if (!wait || size > this.byteLimit) throw capacityExceeded();
-      return this.queue(size, signal, internal);
+      return this.#queue(size, signal, internal);
     }
-    return this.admit(size);
+    return this.#admit(size);
   }
 
   /**
    * Counts a publication that a resumed session continues. It gets its place and bytes even when the limits have no room,
    * because the broker may already hold it. New publications then wait or reject until enough exchanges ended.
    */
-  restore({ topic, payloadBytes, propertyBytes, qos = 1 }: Readonly<StoredSize>): () => void {
-    return this.admit(publishSize(utf8Length(topic), payloadBytes, propertyBytes, qos));
+  restore({ topic, payloadBytes, propertyBytes, qos = 1 }: Readonly<StoredSize>): number {
+    return this.#admit(publishSize(utf8Length(topic), payloadBytes, propertyBytes, qos));
+  }
+
+  /** Return the slot and bytes of one admitted publication. */
+  release(size: number): void {
+    if (size <= 0) return;
+    this.#items--;
+    this.#bytes -= size;
+    if (this.#head !== undefined) this.#wake();
   }
 
   stop(error: Readonly<Error>): void {
-    this.stopped ??= error;
-    for (let waiter = this.head; waiter !== undefined; waiter = waiter.next) {
+    this.#stopped ??= error;
+    for (let waiter = this.#head; waiter !== undefined; waiter = waiter.next) {
       waiter.detach();
       waiter.wake();
     }
     this.nativeDrain?.watch(undefined);
-    this.head = undefined;
-    this.tail = undefined;
-    this.waitingItems = 0;
-    this.waitingBytes = 0;
+    this.#head = undefined;
+    this.#tail = undefined;
+    this.#waitingItems = 0;
+    this.#waitingBytes = 0;
   }
 
-  private fits(size: number): boolean {
-    return this.items < this.limits.maxPendingPublishes && size <= this.byteLimit - this.bytes;
+  #fits(size: number): boolean {
+    return this.#items < this.limits.maxPendingPublishes && size <= this.byteLimit - this.#bytes;
   }
 
-  private queue(size: number, signal: Readonly<AbortSignal> | undefined, internal = false) {
+  #queue(size: number, signal: Readonly<AbortSignal> | undefined, internal = false) {
     if (
       !internal &&
-      (this.waitingItems >= this.limits.maxWaitingPublishes || size > this.limits.maxWaitingPublishBytes - this.waitingBytes)
+      (this.#waitingItems >= this.limits.maxWaitingPublishes || size > this.limits.maxWaitingPublishBytes - this.#waitingBytes)
     )
       throw capacityExceeded();
     let cancellation: AbortSignal | undefined;
@@ -180,18 +188,18 @@ export class PublicationAdmission {
     let cancelled = false;
     // A linked queue keeps both the head lookup and an abort anywhere in the queue constant in cost.
     const remove = () => {
-      if (waiter.previous === undefined) this.head = waiter.next;
+      if (waiter.previous === undefined) this.#head = waiter.next;
       else waiter.previous.next = waiter.next;
-      if (waiter.next === undefined) this.tail = waiter.previous;
+      if (waiter.next === undefined) this.#tail = waiter.previous;
       else waiter.next.previous = waiter.previous;
       waiter.previous = undefined;
       waiter.next = undefined;
-      this.waitingItems--;
-      this.waitingBytes -= size;
+      this.#waitingItems--;
+      this.#waitingBytes -= size;
       waiter.detach();
-      this.wake();
+      this.#wake();
     };
-    const ended = () => cancelled || this.stopped !== undefined;
+    const ended = () => cancelled || this.#stopped !== undefined;
     const cancel = () => {
       if (ended()) return;
       cancelled = true;
@@ -199,17 +207,17 @@ export class PublicationAdmission {
       waiter.wake();
     };
     const waiter: Waiter = {
-      previous: this.tail,
+      previous: this.#tail,
       next: undefined,
       size,
       wake: resolve,
       detach: () => cancellation?.removeEventListener('abort', cancel),
     };
-    if (this.tail === undefined) this.head = waiter;
-    else this.tail.next = waiter;
-    this.tail = waiter;
-    this.waitingItems++;
-    this.waitingBytes += size;
+    if (this.#tail === undefined) this.#head = waiter;
+    else this.#tail.next = waiter;
+    this.#tail = waiter;
+    this.#waitingItems++;
+    this.#waitingBytes += size;
     if (signal !== undefined) {
       // Signal registration can end the session. Link the waiter first so stop can find it.
       try {
@@ -218,15 +226,15 @@ export class PublicationAdmission {
       } catch (reason) {
         if (ended()) waiter.detach();
         else remove();
-        throw this.stopped ?? reason;
+        throw this.#stopped ?? reason;
       }
       if (ended()) waiter.detach();
       else if (cancellation.aborted) cancel();
     }
-    if (this.head === waiter) this.wake();
+    if (this.#head === waiter) this.#wake();
     const check = () => {
       if (cancelled) cancellation?.throwIfAborted();
-      if (this.stopped) throw this.stopped;
+      if (this.#stopped) throw this.#stopped;
     };
     const request: Waiting = {
       ready: promise,
@@ -248,10 +256,10 @@ export class PublicationAdmission {
           const next = Promise.withResolvers<void>();
           waiter.wake = next.resolve;
           request.ready = next.promise;
-          this.nativeDrain?.watch(this.onDrain);
+          this.nativeDrain?.watch(this.#onDrain);
           return request;
         }
-        const release = this.admit(size);
+        const release = this.#admit(size);
         remove();
         return release;
       },
@@ -259,27 +267,22 @@ export class PublicationAdmission {
     return request;
   }
 
-  private readonly onDrain = this.wake.bind(this);
+  readonly #onDrain = (): void => {
+    this.#wake();
+  };
 
-  private wake(): void {
-    const head = this.head;
-    if (head === undefined || !this.fits(head.size)) {
+  #wake(): void {
+    const head = this.#head;
+    if (head === undefined || !this.#fits(head.size)) {
       this.nativeDrain?.watch(undefined);
       return;
     }
     head.wake();
   }
 
-  private admit(size: number): () => void {
-    this.items++;
-    this.bytes += size;
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      this.items--;
-      this.bytes -= size;
-      if (this.head !== undefined) this.wake();
-    };
+  #admit(size: number): number {
+    this.#items++;
+    this.#bytes += size;
+    return size;
   }
 }

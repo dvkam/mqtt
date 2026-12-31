@@ -3,11 +3,11 @@
 \* or the drain deadline expired. At the deadline a publication keeps the outcome of a PUBACK that already arrived
 \* unless its refusal is still waiting to become durable.
 \* Source: src/portable.ts (disconnect, end, publish, fail)
-\* Source: src/outboundQosOne.ts (OutboundQosOne, stop, waitForActive, finishActive, accept)
+\* Source: src/outboundQosOne.ts (OutboundQosOne, stop, waitForActive, finishActive, settleDirect, accept)
 \* Tests: test/qos1-publish.test.ts, test/session-durable-order.test.ts
 \* Mapping: Send is publish. Start is disconnect setting closing and calling stop. ObserveAck is accept recording
 \* the reason code. Settle is the exchange completing. Expire is the timer in waitForActive, which calls
-\* finishActive and keeps recorded acknowledgments that are ready. Settle includes the wait in transmitDurable
+\* finishActive and keeps recorded acknowledgments that are ready. Settle includes the wait for commitRefusal in settleDirect
 \* before reporting a refusal. Disconnect is end writing DISCONNECT. Fail is fail calling
 \* retire.
 \* Not modeled: More than one publication, the resends that stop drops, keep alive during the drain, and QoS 0

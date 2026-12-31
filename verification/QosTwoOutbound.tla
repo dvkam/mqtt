@@ -3,16 +3,16 @@
 \* only after an accepting PUBREC and never writes the PUBLISH again afterwards, also on a resumed session. A resumed
 \* session writes every stored PUBREL whatever the quota is, and the open exchanges still hold back each PUBLISH. The
 \* publish promise resolves only on PUBCOMP, and nothing is written once DISCONNECT is due.
-\* Source: src/outboundQosOne.ts (startTwoPhase, received, completed, stop, waitForActive, finishActive, resume, drain)
+\* Source: src/outboundQosOne.ts (writeOne, received, sendDirectRelease, released, completed, stop, waitForActive, finishActive, resume, drain)
 \* Source: src/sessionState.ts (record, received, completed, resume)
-\* Source: src/portable.ts (releasePublication, answerPubrec, receiveQosTwoControl, endWrites, transmitDurable)
+\* Source: src/portable.ts (writePublication, answerPubrec, receiveQosTwoControl, endWrites, transmitDurable)
 \* Source: src/portable.ts (releaseDurable, afterReleaseCommit, answerUnknown)
 \* Tests: test/qos2-publish.test.ts, test/qos2-resume.test.ts, test/session-durable-order.test.ts
-\* Mapping: Dispatch is the identifier lease, record and the PUBLISH write in startTwoPhase, behind the quota test in
+\* Mapping: Dispatch is the identifier reservation, record and the PUBLISH write in writeOne, behind the quota test in
 \* drain. With a session state that makes its changes durable, Dispatch also takes the wait in transmitDurable for the
 \* commit of the record, which comes before the PUBLISH write. Accept is received with a reason below 0x80, which stores
-\* the release phase and writes PUBREL. For such a state, Accept also takes the wait in releaseDurable for the commit of
-\* the PUBREC, which comes before answerPubrec. Refuse is received with 0x80 or above. Complete is completed. Stop is
+\* the release phase and queues sendDirectRelease for a session without a commit. For a durable session, Accept waits in
+\* releaseDurable for the PUBREC commit before answerPubrec. Refuse is received with 0x80 or above. Complete is completed. Stop is
 \* stop. Expire is the drain deadline in waitForActive and finishActive. Disconnect is endWrites and the DISCONNECT
 \* write. LateAccept is a PUBREC that arrives once DISCONNECT is due. receiveQosTwoControl answers nothing while the
 \* session closes, and answerPubrec writes nothing after endWrites. Drop ends the connection. Resume is resume in the
@@ -25,7 +25,7 @@
 \* session state returns an error, which SessionHeld covers. The waits in transmitDurable and releaseDurable are no
 \* steps of their own, so the model leaves out a DISCONNECT that becomes due during a wait, the operation deadline of
 \* a wait, a store that fails, and the order that each chain of waits keeps, including unknown identifier replies
-\* behind the pending PUBREL.
+\* behind the pending PUBREL. DurableReleaseOrder covers those replies.
 EXTENDS Naturals, FiniteSets
 CONSTANT Fault
 VARIABLES connection, quota, phase, stored, outcome, accepted, completed, released, sealed, live, carried, drops
