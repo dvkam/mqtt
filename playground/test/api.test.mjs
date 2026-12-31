@@ -579,5 +579,24 @@ await test('one subscribeMany() call subscribes to each filter in the field sepa
     refused.map((outcome) => outcome.ok),
     [false, false],
   );
+  // The results name the filters of the call, also when the caller changes its array afterwards.
+  const changing = ['many/d', '$share/group/d'];
+  const pending = api.subscribeMany(changing);
+  changing.splice(0, 2, 'other');
+  assert.deepEqual(
+    (await pending).map((outcome) => outcome.filter),
+    ['many/d', '$share/group/d'],
+  );
+  // With a handler of its own each filter has its own SUBSCRIBE, so the valid ones are subscribed although the call fails.
+  api.setOwnHandler(true);
+  const partial = await api.subscribeMany(['many/first', 'bad/#/filter', 'many/last']);
+  assert.deepEqual(
+    partial.map((outcome) => outcome.ok),
+    [false, false, false],
+  );
+  assert.match(api.getState().logs.results[0].text, /the other filters can be subscribed anyway\.$/u);
+  api.setOwnHandler(false);
+  await api.publish({ topic: 'many/last', payload: 'last' });
+  await waitForState(api, (state) => state.logs.messages[0]?.text.startsWith('many/last') === true);
   await api.disconnect();
 });

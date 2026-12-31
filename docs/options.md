@@ -42,7 +42,7 @@ The `authenticationMethod` and `authenticationData` fields of the [codec](codec.
 | `maxPendingPublishBytes` | 1 MiB | No | The sum of their packet sizes | |
 | `maxWaitingPublishes` | 1,024 | No | Calls with `wait: true` that [wait for a place](outgoing-admission.md#waiting-for-admission) | |
 | `maxWaitingPublishBytes` | 1 MiB | No | The sum of their packet sizes | |
-| `maxPendingSubscriptions` | 32 | No | Filters of [`subscribe()`, `subscribeMany()` and `unsubscribe()` calls](concurrent-subscriptions.md) without an answer | |
+| `maxPendingSubscriptions` | 32 | No | Filters of [`subscribe()`, `subscribeMany()` and `unsubscribe()` calls](concurrent-subscriptions.md) that are not finished. A place is free once the SUBACK or UNSUBACK arrived and the write of the packet completed. | |
 | `maxPendingSubscriptionBytes` | 1 MiB | No | The sum of their packet sizes | |
 | `maxBufferedBytes` | 1 MiB | No | Bytes that the [socket has not sent](native-write-reserve.md) | |
 | `reservedControlBytes` | 128 KiB or a quarter of `maxBufferedBytes` | No | The part of that budget which publications cannot use. The default is the smaller of the two values. | |

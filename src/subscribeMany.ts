@@ -9,6 +9,17 @@ export type BatchAnswer = Readonly<{
   userProperties?: readonly UserProperty[] | undefined;
 }>;
 
+/**
+ * Whether `error` is the refusal of one filter that leaves the session usable. The check reads the fields instead of the
+ * class, because a session from another copy of the package rejects with the MqttError class of that copy. A fatal
+ * refusal ended the session, so it rejects the call.
+ */
+function isRefusal(error: unknown): error is MqttError {
+  return (
+    error instanceof Error && 'code' in error && error.code === 'ERR_MQTT_REFUSED' && 'fatal' in error && error.fatal === false
+  );
+}
+
 type Batch = (topics: readonly string[], options: Readonly<Omit<SubscribeOptions, 'onMessage'>>) => Promise<BatchAnswer>;
 
 /**
@@ -20,8 +31,8 @@ export const subscriptionBatches = new WeakMap<object, Batch>();
 
 /**
  * Subscribe to several topic filters with the same options and get one outcome for each, in the order of `topics`. A
- * filter that the broker refused has the `ERR_MQTT_REFUSED` error that `subscribe()` rejects with. Any other error rejects
- * the call, with the error of the first filter in `topics` that failed, and the broker can then have subscribed some of
+ * filter that the broker refused has the nonfatal `ERR_MQTT_REFUSED` error that `subscribe()` rejects with. Any other error
+ * rejects the call, with the error of the first filter in `topics` that failed, and the broker can then have subscribed some of
  * the filters.
  *
  * Without `onMessage` a built-in session sends one SUBSCRIBE that carries every filter. Otherwise, and for a session of
@@ -84,8 +95,7 @@ export async function subscribeMany<Bytes extends Uint8Array>(
   const outcomes: SubscribeOutcome[] = [];
   for (const outcome of settled) {
     if (outcome.result !== undefined) outcomes.push({ topic: outcome.topic, result: outcome.result });
-    else if (outcome.error instanceof MqttError && outcome.error.code === 'ERR_MQTT_REFUSED')
-      outcomes.push({ topic: outcome.topic, error: outcome.error });
+    else if (isRefusal(outcome.error)) outcomes.push({ topic: outcome.topic, error: outcome.error });
     else throw outcome.error;
   }
   return outcomes;

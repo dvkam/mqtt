@@ -228,7 +228,8 @@ export interface PlaygroundApi {
   subscribe(options?: Readonly<SubscribeInput>): Promise<SubscribeOutcome>;
   /**
    * Subscribes to `filters`, or to the filters in the field separated by spaces, with one `subscribeMany()` call and the
-   * options in the fields. Every outcome fails with the same error when the call rejects.
+   * options in the fields. When the call rejects, every outcome fails with its error. With a handler of its own each
+   * filter has its own SUBSCRIBE, so the other filters can still be subscribed, and the log says so.
    */
   subscribeMany(filters?: readonly string[]): Promise<SubscribeOutcome[]>;
   /** Ends the subscription of `filter`, or of the filter in the field. */
@@ -950,7 +951,8 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
       }
     },
     async subscribeMany(filters) {
-      const list = filters ?? fields.filter.split(' ').filter((each) => each !== '');
+      // A copy, so that a caller that changes its array afterwards does not change the filters that the results name.
+      const list = filters === undefined ? fields.filter.split(' ').filter((each) => each !== '') : [...filters];
       const label = list.join(' ');
       const { subscribeQos: qos, noLocal, retainAsPublished, retainHandling, ownHandler } = fields;
       const options: SubscribeOptions = {
@@ -966,8 +968,8 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
             }
           : {}),
       };
-      const failAll = (error: string): SubscribeOutcome[] => {
-        appendLog('results', `subscribe ${label} failed: ${error}`, 'error');
+      const failAll = (error: string, note = ''): SubscribeOutcome[] => {
+        appendLog('results', `subscribe ${label} failed: ${error}${note}`, 'error');
         emit();
         return list.map((filter) => ({ ok: false, filter, error }));
       };
@@ -992,7 +994,10 @@ export function createPlayground(options: Readonly<PlaygroundOptions> = {}): Pla
       } catch (error) {
         // The call can have subscribed some filters, but the page does not know which, so it restores none of them.
         for (const back of putBack) back();
-        return failAll(describeError(error));
+        return failAll(
+          describeError(error),
+          ownHandler ? '. Each filter had its own SUBSCRIBE, so the other filters can be subscribed anyway.' : '',
+        );
       }
     },
     async unsubscribe(filter) {

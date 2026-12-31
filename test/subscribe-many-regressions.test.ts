@@ -260,3 +260,50 @@ test.each(['subscribe', 'unsubscribe'] as const)(
     await session.disconnect();
   },
 );
+
+test('a fatal refusal ends the session, and a pending or later call with a handler rejects with it unchanged', async () => {
+  let session: ClientSession | undefined;
+  const connected = await connect(
+    {
+      // A handler that rethrows a refusal ends the session with a fatal copy of it.
+      async onMessage() {
+        await session?.subscribe('deny');
+      },
+    },
+    { suback: (topic, qos) => (topic === 'deny' ? 0x87 : qos), withholdSuback: (topic) => topic !== 'deny' },
+  );
+  ({ session } = connected);
+  const pending = subscribeMany(connected.session, ['a', 'b'], { onMessage() {} }).catch((error: unknown) => error);
+  await settle();
+  connected.remote.deliverBytes([...encodePacket({ cmd: 'publish', topic: 'other', payload: encoder.encode('x') })]);
+  const failure: unknown = await pending;
+  expect(failure).toMatchObject({ code: 'ERR_MQTT_REFUSED', fatal: true, reasonCode: 0x87 });
+  expect(connected.session.status().state).toBe('ended');
+  await expect(subscribeMany(connected.session, ['later'], { onMessage() {} })).rejects.toBe(failure);
+});
+
+test('a refusal from another copy of the package is an outcome, and other errors reject as they are', async () => {
+  const { session } = await connect();
+  // Another copy has its own MqttError class, so its errors are no instance of this one.
+  const foreign = Object.assign(new Error('MQTT acknowledgment refused'), {
+    code: 'ERR_MQTT_REFUSED',
+    fatal: false,
+    reasonCode: 0x87,
+  });
+  const fatal = Object.assign(new Error('MQTT acknowledgment refused'), { code: 'ERR_MQTT_REFUSED', fatal: true });
+  const shaped = { code: 'ERR_MQTT_REFUSED', fatal: false };
+  const failing = (error: unknown): ClientSession => ({
+    ...session,
+    async subscribe(topic) {
+      await settle();
+      if (topic === 'deny') throw error;
+      return { grantedQos: 0, reasonCode: 0 };
+    },
+  });
+  const outcomes = await subscribeMany(failing(foreign), ['ok', 'deny']);
+  expect(outcomes).toMatchObject([{ topic: 'ok', result: { reasonCode: 0 } }, { topic: 'deny' }]);
+  expect(outcomes[1] !== undefined && 'error' in outcomes[1] ? outcomes[1].error : undefined).toBe(foreign);
+  await expect(subscribeMany(failing(fatal), ['ok', 'deny'])).rejects.toBe(fatal);
+  await expect(subscribeMany(failing(shaped), ['ok', 'deny'])).rejects.toBe(shaped);
+  await session.disconnect();
+});
