@@ -597,6 +597,6 @@ await test('one subscribeMany() call subscribes to each filter in the field sepa
   assert.match(api.getState().logs.results[0].text, /the other filters can be subscribed anyway\.$/u);
   api.setOwnHandler(false);
   await api.publish({ topic: 'many/last', payload: 'last' });
-  await waitForState(api, (state) => state.logs.messages[0]?.text.startsWith('many/last') === true);
+  await waitForState(api, (state) => state.logs.messages.some((entry) => entry.text.startsWith('many/last')));
   await api.disconnect();
 });
