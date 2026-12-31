@@ -237,7 +237,7 @@ const clients: readonly (readonly [string, Create, number, readonly number[]])[]
   ['the browser client', createBrowser, 10, [1, 8, 1]],
 ];
 
-test('only the first joined group of a browser burst leaves after eight chunks', async () => {
+test('a browser burst skips the early eight-chunk split when no inbound traffic arrived', async () => {
   const peer = await broker();
   try {
     const session = await createBrowser({ url: peer.url, clientId: 'burst' }).client.connect();
@@ -247,7 +247,47 @@ test('only the first joined group of a browser burst leaves after eight chunks',
     }
     await session.disconnect();
     await expect.poll(() => peer.messages.flat()).toEqual(['connect', ...packets, 'disconnect']);
+    expect(peer.messages.map((group: readonly string[]) => group.length)).toEqual([1, 1, 8, 23, 32, 1]);
+  } finally {
+    peer.server.close();
+  }
+});
+
+test('only the first joined group of a browser burst leaves after eight chunks when replies arrive', async () => {
+  const peer = await broker();
+  try {
+    const arrived = Promise.withResolvers<void>();
+    const session = await createBrowserClient({
+      url: peer.url,
+      clientId: 'burst-replies',
+      onMessage() {
+        arrived.resolve();
+      },
+    }).connect();
+    const packets = Array.from({ length: 64 }, (_, index) => String(index));
+    await Promise.all(packets.slice(0, 32).map(async (value) => session.publish('t', value)));
+    for (const socket of peer.server.clients) socket.send(Uint8Array.of(0x30, 4, 0, 1, 97, 0));
+    await arrived.promise;
+    await Promise.all(packets.slice(32).map(async (value) => session.publish('t', value)));
+    await session.disconnect();
+    await expect.poll(() => peer.messages.flat()).toEqual(['connect', ...packets, 'disconnect']);
     expect(peer.messages.map((group: readonly string[]) => group.length)).toEqual([1, 1, 8, 23, 8, 24, 1]);
+  } finally {
+    peer.server.close();
+  }
+});
+
+test('a browser burst caches socket.bufferedAmount until send or turn end', async () => {
+  const peer = await broker();
+  try {
+    const session = await createBrowser({ url: peer.url, clientId: 'cached-buffered' }).client.connect();
+    const reads = vi.spyOn(WebSocket.prototype, 'bufferedAmount', 'get');
+    // Warm up into steady-state burst joining with no inbound traffic.
+    await Promise.all(Array.from({ length: 32 }, async (_, index) => session.publish('t', String(index))));
+    reads.mockClear();
+    await Promise.all(Array.from({ length: 32 }, async (_, index) => session.publish('t', String(index))));
+    expect(reads).toHaveBeenCalledTimes(1);
+    await session.disconnect();
   } finally {
     peer.server.close();
   }

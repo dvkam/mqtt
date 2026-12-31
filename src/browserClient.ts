@@ -2,7 +2,7 @@ import type { DeliveryOptions } from './deliveryBinding.js';
 import type { ByteInbound, ByteWriter, OpenContext } from './byteTransport.js';
 import type { DiagnosticObserver } from './diagnostics.js';
 import type { NativeWriteLimits } from './nativeWriteBudget.js';
-import { portablePlatform } from './portablePlatform.js';
+import { portablePlatform, publicationFrames } from './portablePlatform.js';
 import type { PublicationLimits } from './publicationAdmission.js';
 import type { ClientFactory, ClientSession, MessageHandler, ReceivedMessage, SessionEndObserver } from './session.js';
 import type { SubscriptionLimits } from './subscriptionExchanges.js';
@@ -12,7 +12,7 @@ import { resolveWebSocketMessageLimit } from './websocketLimits.js';
 import { joinWrites } from './joinedWrites.js';
 import { MqttError } from './mqttError.js';
 import type { WillOptions } from './will.js';
-import type { ReadonlyDeep } from './util/bytes.js';
+import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 
 /** A received PUBLISH in the browser, at any QoS, with a Uint8Array payload. */
 export type BrowserMessage = ReceivedMessage;
@@ -94,8 +94,30 @@ export function createBrowserClient(options: BrowserClientOptions): ClientFactor
       },
     },
     options,
-    portablePlatform,
+    { ...portablePlatform, publicationFrames },
   );
+}
+
+/** The frames of one burst usually lie next to each other in memory. One view then covers them without a copy. */
+function joinFrames(chunks: readonly ReadonlyBytes[], size: number): Uint8Array<ArrayBuffer> {
+  const [first] = chunks;
+  if (first === undefined) return new Uint8Array();
+  const { buffer, byteOffset } = first;
+  if (buffer instanceof ArrayBuffer) {
+    let end = byteOffset;
+    for (const chunk of chunks) {
+      if (chunk.byteOffset !== end || chunk.buffer !== buffer) break;
+      end += chunk.length;
+    }
+    if (end - byteOffset === size) return new Uint8Array(buffer, byteOffset, size);
+  }
+  const joined = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    joined.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return joined;
 }
 
 /** Open a native WebSocket with the `mqtt` subprotocol and adapt it to the byte transport contract. */
@@ -111,6 +133,20 @@ async function openBrowserSocket(
   const closed = new Promise<void>((resolve) => {
     closeSeen = resolve;
   });
+  let buffered: number | undefined;
+  const writes = joinWrites(
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types, typescript/require-await -- Removing it would cost performance. `WebSocket.send` takes a writable view over an `ArrayBuffer` and rejects `ReadonlyBytes` (TS2345), so a read-only `bytes` would need a copy for every packet, and `WriterBytesAreWritable` in test/types/mutable-contracts.ts pins the writable type. The method is async without an await so that a closed socket rejects through the returned promise. Returning a promise from it costs about 49 bytes and 40 ns more for every packet (test/bench/promise-forwarding.ts, recorded in docs/measurements.md).
+    async (bytes: Uint8Array<ArrayBuffer>) => {
+      buffered = undefined;
+      // send() on a closing socket drops the data without an error.
+      if (socket.readyState !== WebSocket.OPEN) throw new MqttError('ERR_MQTT_TRANSPORT', 'MQTT WebSocket closed');
+      socket.send(bytes);
+    },
+    joinFrames,
+    // Let the broker start on eight chunks while the page publishes the rest of a burst that expects replies.
+    8,
+    true,
+  );
   const message = (event: Readonly<{ data: unknown }>) => {
     if (!(event.data instanceof ArrayBuffer)) {
       inbound.fail(new MqttError('ERR_MQTT_TRANSPORT', 'MQTT WebSocket requires binary messages'));
@@ -120,6 +156,7 @@ async function openBrowserSocket(
       inbound.fail(new MqttError('ERR_MQTT_RECEIVE_LIMIT', 'WebSocket receive message limit exceeded'));
       return;
     }
+    writes.onInbound();
     inbound.bytes(new Uint8Array(event.data));
   };
   const errored = () => {
@@ -143,29 +180,11 @@ async function openBrowserSocket(
   };
   socket.addEventListener('close', nativeClosed);
 
-  const writes = joinWrites(
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types, typescript/require-await -- Removing it would cost performance. `WebSocket.send` takes a writable view over an `ArrayBuffer` and rejects `ReadonlyBytes` (TS2345), so a read-only `bytes` would need a copy for every packet, and `WriterBytesAreWritable` in test/types/mutable-contracts.ts pins the writable type. The method is async without an await so that a closed socket rejects through the returned promise. Returning a promise from it costs about 49 bytes and 40 ns more for every packet (test/bench/promise-forwarding.ts, recorded in docs/measurements.md).
-    async (bytes: Uint8Array<ArrayBuffer>) => {
-      // send() on a closing socket drops the data without an error.
-      if (socket.readyState !== WebSocket.OPEN) throw new MqttError('ERR_MQTT_TRANSPORT', 'MQTT WebSocket closed');
-      socket.send(bytes);
-    },
-    (chunks, size) => {
-      const joined = new Uint8Array(size);
-      let offset = 0;
-      for (const chunk of chunks) {
-        joined.set(chunk, offset);
-        offset += chunk.length;
-      }
-      return joined;
-    },
-    // Let the broker start on eight chunks while the page publishes the rest of the burst.
-    8,
-  );
-
   return {
     get bufferedBytes() {
-      return socket.bufferedAmount + writes.waitingBytes();
+      const waiting = writes.waitingBytes();
+      if (waiting === 0) return (buffered = socket.bufferedAmount);
+      return (buffered ??= socket.bufferedAmount) + waiting;
     },
     write: writes.write,
     async close(force) {

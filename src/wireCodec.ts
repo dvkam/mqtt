@@ -491,6 +491,7 @@ export function encodePacket(
       join([Uint8Array.of(packet.sessionPresent ? 1 : 0, packet.reasonCode), properties(packet, connackProperties)]),
     );
   }
+  checkFields(packet, packetFields[cmd] ?? brokerFields[cmd]);
   return encodeAfterConnack(packet, sharedSubscriptions);
 }
 
@@ -500,7 +501,6 @@ export function encodeAfterConnack(
   sharedSubscriptions = false,
 ): Uint8Array<ArrayBuffer> {
   const cmd = packet.cmd;
-  checkFields(packet, packetFields[cmd] ?? brokerFields[cmd]);
   if (cmd === 'suback' || cmd === 'unsuback') {
     integer(packet.messageId, 65_535, 1);
     if (packet.granted.length === 0 || packet.granted.some((code) => !isSubscriptionReason(packet.cmd, code)))
@@ -529,7 +529,6 @@ export function encodeFrame(
   // Only the session can supply the length of a checked topic. The public codec always checks its own input.
   topicBytes?: number,
 ): Uint8Array<ArrayBuffer> {
-  checkFields(packet, packetFields[packet.cmd]);
   return encodeClient(packet, sharedSubscriptions, allocate, topicBytes);
 }
 
@@ -551,8 +550,7 @@ function encodeClient(
         (packet.password === undefined ? 0 : 64) |
         willFlags;
       const parts = [
-        utf8('MQTT'),
-        Uint8Array.of(5, flags),
+        Uint8Array.of(0, 4, 77, 81, 84, 84, 5, flags),
         uint16(packet.keepAlive ?? 0),
         properties(packet),
         utf8(packet.clientId),

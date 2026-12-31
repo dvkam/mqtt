@@ -31,7 +31,7 @@ import type {
   UncertainPublication,
   UnsubscribeResult,
 } from './session.js';
-import { topicNameBytes, validateTopic } from './util/validateTopic.js';
+import { topicNameBytes, validateMqttString, validateTopic } from './util/validateTopic.js';
 import { resolveConnectTimeout, resolveTimeout } from './timeout.js';
 import { isAbortSignal } from './util/signal.js';
 import { rejected } from './util/rejected.js';
@@ -590,10 +590,7 @@ class PortableClient<Bytes extends Uint8Array> {
       (assignedClientIdentifier !== undefined &&
         (typeof assignedClientIdentifier !== 'string' ||
           assignedClientIdentifier.length === 0 ||
-          assignedClientIdentifier.length > 65_535 ||
-          /[\uD800-\uDFFF]/u.test(assignedClientIdentifier) ||
-          assignedClientIdentifier.includes('\u0000') ||
-          new TextEncoder().encode(assignedClientIdentifier).byteLength > 65_535 ||
+          !validateMqttString(assignedClientIdentifier) ||
           (this.clientId !== '' && assignedClientIdentifier !== this.clientId)))
     ) {
       this.rejectProtocolInput(new ProtocolInputError('Invalid MQTT Assigned Client Identifier', 0x82));
