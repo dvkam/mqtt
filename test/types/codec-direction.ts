@@ -32,3 +32,12 @@ export type AuthCoversBothDirections = RequireTrue<Same<AuthPacket, Extract<Brok
 export type ClientAuthReasons = RequireTrue<Same<Extract<ClientPacket, { cmd: 'auth' }>['reasonCode'], 0x18 | 0x19>>;
 export type BrokerAuthReasons = RequireTrue<Same<Extract<BrokerPacket, { cmd: 'auth' }>['reasonCode'], 0 | 0x18>>;
 export type DirectionsCoverTheCodec = RequireTrue<Same<ClientPacket['cmd'] | BrokerPacket['cmd'], WirePacket['cmd']>>;
+
+/** The packet commands that declare `key`. `key in packet` narrows a WirePacket to these. */
+type Declaring<Packet, Key extends string> = Packet extends { cmd: infer Command }
+  ? Key extends keyof Packet
+    ? Command
+    : never
+  : never;
+// Only CONNACK carries Topic Alias Maximum, so `'topicAliasMaximum' in packet` selects CONNACK and its `sessionPresent`.
+export type TopicAliasMaximumIsConnackOnly = RequireTrue<Same<Declaring<WirePacket, 'topicAliasMaximum'>, 'connack'>>;

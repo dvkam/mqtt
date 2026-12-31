@@ -31,7 +31,16 @@ import { invalidOption, MqttError, transportFailure } from './mqttError.js';
 import { capturePassword } from './password.js';
 import { captureWill, type WillMessage, type WillOptions } from './will.js';
 import { isSessionExpiryInterval, sessionBinding, type SessionLease, type SessionState } from './sessionState.js';
-import { encodeFrame, encodeQosZeroPublish, encodeWithInboundTopicAliasMaximum, type ClientPacket } from './wireCodec.js';
+import {
+  encodeFrame,
+  encodePublishBinding,
+  encodePublishWithBoundAlias,
+  encodeQosZeroAliasPublish,
+  encodeQosZeroPublish,
+  encodeWithInboundTopicAliasMaximum,
+  qosZeroBindingFits,
+  type ClientPacket,
+} from './wireCodec.js';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 import { rejected } from './util/rejected.js';
 import { checkConnectionSignal } from './util/signal.js';
@@ -527,29 +536,92 @@ async function connectOverBytes<Bytes extends Uint8Array>(
             const maximum = Math.min(connection.topicAliasMaximum, aliasMaximum);
             encodePacket = encodeFrame;
             if (maximum === 0) return;
-            packets.sendPublish = undefined;
-            const aliases = new OutboundTopicAliases(maximum, connection.maximumPacketSize);
-            packets.send = async (packet, wait) => {
-              if (packet.cmd !== 'publish') return send(packet);
+            const aliases = new OutboundTopicAliases(maximum);
+            // Later frames can already use the alias, also frames that the writer took during the write of the binding.
+            // Without the binding the broker would answer them with a Protocol Error or route them to the topic that the
+            // alias named before (MQTT 5 section 3.3.2.3.4), so the connection ends.
+            const bindingFailed = async (cause: unknown): Promise<never> => {
+              inbound.fail(transportFailure(cause, name + ' write failed'));
+              return rejected(cause);
+            };
+            // The same rules as the publish case of `send` below, for the direct QoS 0 path of `sendPublish`.
+            if (packets.sendPublish !== undefined)
+              // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and a suspended call for every QoS 0 publish. docs/measurements.md#forwarded-and-async-promises records the cost.
+              packets.sendPublish = (topic, topicBytes, payload, payloadBytes) => {
+                try {
+                  const bound = aliases.lookup(topic);
+                  if (bound === undefined) {
+                    const id = nativeDrain.busy ? 0 : aliases.nextBindingId(topic, topicBytes);
+                    // The three alias bytes can take a frame over a limit that the plain frame meets.
+                    if (id !== 0 && qosZeroBindingFits(topicBytes, payloadBytes, connection.maximumPacketSize)) {
+                      const binding = encodeQosZeroAliasPublish(topic, topicBytes, payload, payloadBytes, id, allocate);
+                      if (fits(binding.length, 'publication') && !nativeDrain.busy && aliases.boundTo(topic) === undefined) {
+                        aliases.commitBinding(topic, id);
+                        try {
+                          return Promise.resolve(opened.write(binding)).catch(bindingFailed);
+                        } catch (cause) {
+                          return bindingFailed(cause);
+                        }
+                      }
+                    }
+                    return sendPublish(topic, topicBytes, payload, payloadBytes);
+                  }
+                  const bytes = encodeQosZeroAliasPublish(undefined, 0, payload, payloadBytes, bound, allocate);
+                  const fitting = fits(bytes.length, 'publication');
+                  if (aliases.boundTo(topic) !== bound) return sendPublish(topic, topicBytes, payload, payloadBytes);
+                  if (!fitting || nativeDrain.busy) throw writeBudgetExceeded(name, 'publication');
+                  return Promise.resolve(opened.write(bytes));
+                } catch (reason) {
+                  return rejected(reason);
+                }
+              };
+            // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and a suspended call for every packet. docs/measurements.md#forwarded-and-async-promises records the cost.
+            packets.send = (packet, wait, topicBytes) => {
+              if (packet.cmd !== 'publish') return send(packet, wait, topicBytes);
               try {
-                let bytes = aliases.encode(packet);
-                if (!fits(bytes.length, 'publication') || nativeDrain.busy) {
-                  const fallback = aliases.fallbackAfterRefusal(packet);
-                  if (fallback !== undefined) bytes = fallback;
-                  if (nativeDrain.busy || fallback === undefined || !fits(bytes.length, 'publication')) {
-                    if (wait !== true) throw recordNativeBudgetFailure(packet, writeBudgetExceeded(name, 'publication'));
-                    const delayed = bytes;
-                    await nativeDrain.defer(delayed.length, packet, async () => opened.write(delayed));
-                    return undefined;
+                const { topic } = packet;
+                const bound = aliases.lookup(topic);
+                if (bound === undefined) {
+                  // Deferred writes were encoded with the table as it was, so no binding starts while they wait.
+                  const id = nativeDrain.busy ? 0 : aliases.nextBindingId(topic, topicBytes);
+                  const binding =
+                    id === 0 ? undefined : encodePublishBinding(packet, id, connection.maximumPacketSize, allocate, topicBytes);
+                  // `fits` can run adapter code that publishes. The table takes the binding only after it, and not when that
+                  // code left a deferred write, which would then follow the binding, or bound the topic itself.
+                  if (
+                    binding !== undefined &&
+                    fits(binding.length, 'publication') &&
+                    !nativeDrain.busy &&
+                    aliases.boundTo(topic) === undefined
+                  ) {
+                    aliases.commitBinding(topic, id);
+                    try {
+                      return Promise.resolve(opened.write(binding)).catch(bindingFailed);
+                    } catch (cause) {
+                      return bindingFailed(cause);
+                    }
                   }
                 }
-                await opened.write(bytes);
-              } catch (cause) {
-                aliases.settle(packet, false);
-                throw cause;
+                let bytes =
+                  bound === undefined
+                    ? encodeFrame(packet, false, allocate, topicBytes)
+                    : encodePublishWithBoundAlias(packet, bound, allocate);
+                let fitting = fits(bytes.length, 'publication');
+                // `fits` can run adapter code that publishes and moves the alias to another topic. The broker uses the
+                // latest binding of an alias (MQTT 5 section 3.3.2.3.4), so the frame then names its topic.
+                if (bound !== undefined && aliases.boundTo(topic) !== bound) {
+                  bytes = encodeFrame(packet, false, allocate, topicBytes);
+                  fitting = fits(bytes.length, 'publication');
+                }
+                if (!fitting || nativeDrain.busy) {
+                  if (wait !== true) throw recordNativeBudgetFailure(packet, writeBudgetExceeded(name, 'publication'));
+                  const delayed = bytes;
+                  return nativeDrain.defer(delayed.length, packet, async () => opened.write(delayed));
+                }
+                return Promise.resolve(opened.write(bytes));
+              } catch (reason) {
+                return rejected(reason);
               }
-              aliases.settle(packet, true);
-              return undefined;
             };
           };
     // If the transport ended or failed while it opened, `listen` reports that at once and the session fails before it writes.

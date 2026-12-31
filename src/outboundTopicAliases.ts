@@ -1,10 +1,5 @@
 import { MqttError } from './mqttError.js';
-import type { ReadonlyDeep } from './util/bytes.js';
 import { utf8Length } from './util/utf8.js';
-import { aliasPublishFrame, encodeFrame, encodePublishWithBoundAlias, type WirePacket } from './wireCodec.js';
-
-type Publish = ReadonlyDeep<Extract<WirePacket, { cmd: 'publish' }>>;
-type Binding = { readonly id: number; pending: Publish | undefined };
 
 export function resolveOutboundTopicAliasMaximum(value: unknown): number {
   if (value === undefined) return 0;
@@ -13,50 +8,64 @@ export function resolveOutboundTopicAliasMaximum(value: unknown): number {
   return value;
 }
 
+/**
+ * The outbound Topic Aliases of one connection. Free aliases go to topics of at least 7 UTF-8 bytes on the first publish
+ * and to topics of 4 to 6 bytes on the second. When every alias is taken, a topic that the table remembers from an
+ * earlier publish takes the alias that was used least recently.
+ */
 export class OutboundTopicAliases {
-  private readonly bindings = new Map<string, Binding>();
-  private readonly recycled: number[] = [];
+  // In order of use, so that the first entry was used least recently.
+  private readonly bindings = new Map<string, number>();
+  // Topics that waited for an alias, oldest first.
+  private readonly candidates = new Set<string>();
   private readonly maximum: number;
-  private readonly maximumPacketSize: number | undefined;
+  private readonly candidateLimit: number;
   private next = 1;
+  private mruTopic: string | undefined;
 
-  constructor(maximum: number, maximumPacketSize: number | undefined) {
+  constructor(maximum: number) {
     this.maximum = maximum;
-    this.maximumPacketSize = maximumPacketSize;
+    this.candidateLimit = Math.min(maximum * 4, 256);
   }
 
-  encode(packet: Publish): Uint8Array<ArrayBuffer> {
-    const binding = this.bindings.get(packet.topic);
-    if (binding !== undefined) {
-      if (binding.pending === undefined) return encodePublishWithBoundAlias(packet, binding.id);
-      return encodeFrame(packet, false);
+  lookup(topic: string): number | undefined {
+    const id = this.bindings.get(topic);
+    if (id !== undefined && topic !== this.mruTopic) {
+      this.bindings.delete(topic);
+      this.bindings.set(topic, id);
+      this.mruTopic = topic;
     }
-    const id = this.recycled.at(-1) ?? this.next;
-    const original = encodeFrame(packet, false);
-    if (id > this.maximum || utf8Length(packet.topic, 8) < 8) return original;
-    const frame = aliasPublishFrame(original, id, false, this.maximumPacketSize);
-    if (frame === undefined) return original;
-    if (this.recycled.length === 0) this.next++;
-    else this.recycled.pop();
-    this.bindings.set(packet.topic, { id, pending: packet });
-    return frame;
+    return id;
   }
 
-  fallbackAfterRefusal(packet: Publish): Uint8Array<ArrayBuffer> | undefined {
-    const binding = this.bindings.get(packet.topic);
-    if (binding === undefined || (binding.pending !== undefined && binding.pending !== packet)) return undefined;
-    if (binding.pending === packet) this.settle(packet, false);
-    return encodeFrame(packet, false);
+  /** The alias of `topic`, without counting a use. */
+  boundTo(topic: string): number | undefined {
+    return this.bindings.get(topic);
   }
 
-  settle(packet: Publish, written: boolean): void {
-    const binding = this.bindings.get(packet.topic);
-    // A reentrant write can finish ahead of the write that owns the binding.
-    if (binding === undefined || binding.pending !== packet) return;
-    if (written) binding.pending = undefined;
-    else {
-      this.bindings.delete(packet.topic);
-      this.recycled.push(binding.id);
-    }
+  /** The alias that `topic` would take now, or 0 when it takes none. */
+  nextBindingId(topic: string, topicBytes?: number): number {
+    const length = topicBytes ?? utf8Length(topic, 7);
+    // A Topic Alias property takes 3 bytes, so topics of 3 bytes or fewer never save bytes.
+    if (length < 4) return 0;
+    const free = this.next <= this.maximum;
+    if (this.candidates.has(topic) || (free && length >= 7)) return free ? this.next : (this.bindings.values().next().value ?? 0);
+    if (this.candidates.size >= this.candidateLimit) this.candidates.delete(this.candidates.values().next().value ?? topic);
+    this.candidates.add(topic);
+    return 0;
+  }
+
+  /** Bind `topic` to `id` from `nextBindingId`. */
+  commitBinding(topic: string, id: number): void {
+    this.candidates.delete(topic);
+    if (this.next === id) this.next++;
+    else
+      for (const [key, value] of this.bindings)
+        if (value === id) {
+          this.bindings.delete(key);
+          break;
+        }
+    this.bindings.set(topic, id);
+    this.mruTopic = topic;
   }
 }
