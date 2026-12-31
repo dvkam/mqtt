@@ -420,6 +420,33 @@ The table splits the sampled bytes before that change by the function that alloc
 | QoS 2 | Writes of PUBLISH and PUBREL, `sendIdentified` | 1,056 |
 | QoS 2 | Incoming PUBREC and PUBCOMP bytes, `packetFramer.push` | 1,027 |
 
+### Callbacks for pending writes
+
+A write and its acknowledgment can finish in either order. The client passes the same writable record to methods that update the phase, return the reservation and end the deadline. The common path reuses callbacks across writes. Giving each record its own callback would let that callback update the record without a writable parameter.
+
+On Node 26.13.0 on Linux x64, keeping one callback that captures a record retained about 96 extra bytes per record in six runs. This small example compares retained heap after garbage collection. It isolates the cost of the closure and its context. The packed client measurements include the rest of the publication.
+
+Run the example with `node --expose-gc`.
+
+```js
+const count = 100_000;
+function entry(index, callback) {
+  const state = { budget: index, flags: 1 };
+  return callback ? () => { state.flags = 0; state.budget = 0; } : state;
+}
+function retained(callback) {
+  const entries = Array.from({ length: count }, (_, index) => entry(index, callback));
+  globalThis.gc();
+  const used = process.memoryUsage().heapUsed;
+  if (entries.length !== count) throw Error();
+  return used;
+}
+for (let run = 0; run < 6; run++) {
+  const direct = retained(false);
+  console.log((retained(true) - direct) / count);
+}
+```
+
 ### Short acknowledgments
 
 On 29 December 2026 the byte clients started reading PUBACK, PUBREC, PUBREL and PUBCOMP directly when the Remaining Length is 2 or 3 and the body arrives with it. These packets contain only numbers. A split body or a property section still goes through packet assembly. Both paths use the same Packet Identifier and reason code checks.

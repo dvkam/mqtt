@@ -439,7 +439,7 @@ test('rejects an unsent QoS 1 publication without retiring a corked TCP session'
     return undefined;
   });
   const writes = vi.spyOn(Socket.prototype, 'write');
-  const leases = vi.spyOn(PacketIdentifiers.prototype, 'reserve');
+  const released = vi.spyOn(PacketIdentifiers.prototype, 'releaseId');
   let owner: Socket | undefined;
   try {
     const client = await createTcpClient({
@@ -458,12 +458,9 @@ test('rejects an unsent QoS 1 publication without retiring a corked TCP session'
     const held = client.publish('a', 'x'.repeat(18)).catch((error: unknown) => error);
     expect(owner.writableLength).toBe(24);
     const refused = client.publish('a', 'refused', { qos: 1 });
-    const lease = leases.mock.results[0];
-    if (lease?.type !== 'return') throw new Error('Expected reserved packet identifier');
-    const release = vi.spyOn(lease.value, 'release');
     await expect(refused).rejects.toThrow('TCP write budget exceeded');
     expect(owner.writableLength).toBe(24);
-    expect(release).toHaveBeenCalledTimes(1);
+    expect(released).toHaveBeenCalledExactlyOnceWith(1);
     const ping = client.ping().catch((error: unknown) => error);
     expect(owner.writableLength).toBe(26);
     expect(peer.commands).toEqual(['connect']);
@@ -477,7 +474,7 @@ test('rejects an unsent QoS 1 publication without retiring a corked TCP session'
     expect(acceptedIdentifiers).toEqual([2]);
     expect(peer.commands).toEqual(['connect', 'publish', 'pingreq', 'publish', 'disconnect']);
   } finally {
-    leases.mockRestore();
+    released.mockRestore();
     writes.mockRestore();
     owner?.uncork();
     owner?.destroy();

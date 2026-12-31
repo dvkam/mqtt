@@ -6,9 +6,12 @@ import { expect, test, vi } from 'vitest';
 import { connectPortable, type PacketTransport, type PortableOptions } from '../src/portable.js';
 import { PublicationAdmission } from '../src/publicationAdmission.js';
 import { PacketIdentifiers } from '../src/packetIdentifiers.js';
+import { Operations } from '../src/operations.js';
 import type { PublishResult } from '../src/session.js';
 import { OutboundQosOne } from '../src/outboundQosOne.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
+import { createTransportClient, type SessionEnd } from '../src/portableClient.js';
+import { acknowledge, exchangeBroker, settle } from './experiments/exchange-broker.js';
 import { entryAt } from './experiments/entry.js';
 
 /** The scripted transport. Its `send` only reads the packet, so an override may forward the read-only view to it. */
@@ -58,6 +61,68 @@ async function peer(
   const commands = () => packets.map(({ cmd }: Readonly<{ cmd: string }>) => cmd);
   return { client, transport, packets, published, commands, receive, retire };
 }
+
+test('a later write failure leaves an acknowledged publication out of the uncertain list', async () => {
+  const failure = new Error('second write failed');
+  const broker = exchangeBroker({
+    answer: acknowledge,
+    fail: ({ topic }) => (topic === 'b' ? failure : undefined),
+  });
+  const ends: SessionEnd[] = [];
+  const session = await createTransportClient(broker.transport, {
+    clientId: 'publisher',
+    onSessionEnd(event) {
+      ends.push(event);
+    },
+  }).connect();
+  const results = await Promise.allSettled([session.publish('a', '1', qosOne), session.publish('b', '2', qosOne)]);
+  await settle();
+  expect(results).toEqual([
+    { status: 'fulfilled', value: { reasonCode: 0 } },
+    { status: 'rejected', reason: failure },
+  ]);
+  expect(ends).toMatchObject([{ kind: 'error', error: failure, uncertain: [{ topic: 'b', messageId: 2, acknowledged: true }] }]);
+});
+
+test('two PUBACKs in one turn settle together before an abort queued between them', async () => {
+  const broker = await peer();
+  const controller = new AbortController();
+  const first = broker.client.publish('a', '1', qosOne);
+  const second = broker.client.publish('a', '2', { qos: 1, signal: controller.signal });
+  await setImmediate();
+  broker.receive({ cmd: 'puback', messageId: 1, reasonCode: 0 });
+  queueMicrotask(() => {
+    controller.abort();
+  });
+  broker.receive({ cmd: 'puback', messageId: 2, reasonCode: 0 });
+  await expect(Promise.all([first, second])).resolves.toEqual([{ reasonCode: 0 }, { reasonCode: 0 }]);
+  await broker.client.disconnect();
+});
+
+test.each(['synchronous', 'asynchronous'] as const)(
+  '%s cancellation between PUBACKs checks whether the call dispatched',
+  async (timing) => {
+    const broker = await peer({ receiveMaximum: 2 });
+    const controller = new AbortController();
+    const reason = new Error('cancelled');
+    const sent = ['1', '2', '3'].map(async (value) => broker.client.publish('a', value, qosOne));
+    const last = broker.client.publish('a', '4', { qos: 1, signal: controller.signal });
+    await setImmediate();
+    broker.receive({ cmd: 'puback', messageId: 1, reasonCode: 0 });
+    if (timing === 'synchronous') controller.abort(reason);
+    else
+      queueMicrotask(() => {
+        controller.abort(reason);
+      });
+    broker.receive({ cmd: 'puback', messageId: 2, reasonCode: 0 });
+    await expect(last).rejects.toBe(reason);
+    const count = timing === 'synchronous' ? 3 : 4;
+    expect(broker.published()).toHaveLength(count);
+    for (let messageId = 3; messageId <= count; messageId++) broker.receive({ cmd: 'puback', messageId, reasonCode: 0 });
+    await Promise.all(sent);
+    await broker.client.disconnect();
+  },
+);
 
 test('holds quota one through send and matching PUBACK while subscription and ping proceed', async () => {
   const broker = await peer({ receiveMaximum: 1 });
@@ -457,9 +522,23 @@ test('pre-aborted QoS 1 publish consumes no capacity or packet identifier', asyn
 test.each(['any', 'addEventListener'] as const)(
   'settles a publication when AbortSignal %s ends the session before it returns',
   async (observing) => {
-    const transmit = vi.fn<() => Promise<number>>();
-    const release = vi.fn<() => Promise<number>>();
-    const outbound = new OutboundQosOne<string>(1, new PacketIdentifiers(), transmit, release, () => false);
+    const sendPublish = vi.fn<() => Promise<void>>();
+    const releaseBudget = vi.fn<(size: number) => void>();
+    const outbound = new OutboundQosOne<string, string>(
+      1,
+      new PacketIdentifiers(),
+      new Operations(1000, () => {}),
+      { release: releaseBudget },
+      {
+        packet: (outgoing) => outgoing,
+        publish: sendPublish,
+        wrote: () => {},
+        failed: (_packet, reason) => (reason instanceof Error ? reason : new Error('failed')),
+        ended: () => undefined,
+        release: async () => Promise.resolve(),
+      },
+      () => false,
+    );
     const terminal = new Error('session ended');
     const observed = new AbortController().signal;
     const any = vi.spyOn(AbortSignal, 'any').mockImplementation(() => {
@@ -474,11 +553,10 @@ test.each(['any', 'addEventListener'] as const)(
           return register;
         },
       });
-    const releaseBudget = vi.fn<() => void>();
     try {
-      await expect(outbound.enqueue('a', releaseBudget, new AbortController().signal)).rejects.toBe(terminal);
+      await expect(outbound.enqueue('a', 10, new AbortController().signal)).rejects.toBe(terminal);
       expect(releaseBudget).toHaveBeenCalledTimes(1);
-      expect(transmit).not.toHaveBeenCalled();
+      expect(sendPublish).not.toHaveBeenCalled();
       expect(getEventListeners(observed, 'abort')).toHaveLength(0);
     } finally {
       any.mockRestore();
@@ -492,26 +570,7 @@ test('holds actual-send bytes through terminal cleanup and removes the cancellat
   const controller = new AbortController();
   const removed = vi.spyOn(AbortSignal.prototype, 'removeEventListener');
   broker.transport.send = async () => write.promise;
-  const released = vi.fn<() => void>();
-  // oxlint-disable-next-line typescript/unbound-method -- Removing it would cost developer experience. The spy forwards to the original `PublicationAdmission.reserve` with `reserve.call(this)`, which needs the method without a receiver. The form the rule accepts for that read is `Reflect.get`, which returns `any`, so the forwarded call would lose its receiver and result types.
-  const reserve = PublicationAdmission.prototype.reserve;
-  const admission = vi.spyOn(PublicationAdmission.prototype, 'reserve').mockImplementation(function (
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The spy calls the original `PublicationAdmission.reserve` on `this` with `reserve.call(this)`, and `reserve` changes the object it is called on, which is the state this test fills. The rule accepts only a read-only type, and that would be false for this parameter.
-    this: PublicationAdmission,
-    topic,
-    payloadBytes,
-    propertyBytes,
-    qos,
-    wait,
-    signal,
-  ) {
-    const release = reserve.call(this, topic, payloadBytes, propertyBytes, qos, wait, signal);
-    if (typeof release !== 'function') throw new Error('Expected immediate admission');
-    return () => {
-      released();
-      release();
-    };
-  });
+  const released = vi.spyOn(PublicationAdmission.prototype, 'release');
   const publication = broker.client.publish('a', 'x', { qos: 1, signal: controller.signal });
   const outcome = Promise.allSettled([publication]);
   try {
@@ -526,26 +585,33 @@ test('holds actual-send bytes through terminal cleanup and removes the cancellat
     expect(released).toHaveBeenCalledTimes(1);
   } finally {
     removed.mockRestore();
-    admission.mockRestore();
+    released.mockRestore();
     write.release();
     await outcome;
   }
 });
 
 test('retirement after PUBACK returns the write budget and ends the deadline only once', async () => {
-  const end = vi.fn<() => void>();
-  const releaseBudget = vi.fn<() => void>();
-  const other = vi.fn<() => Promise<number>>();
-  const outbound = new OutboundQosOne<string>(
+  const operations = new Operations(1000, () => {});
+  const end = vi.spyOn(operations, 'end');
+  const releaseBudget = vi.fn<(size: number) => void>();
+  const sendRelease = vi.fn<() => Promise<void>>();
+  const outbound = new OutboundQosOne<string, string>(
     1,
     new PacketIdentifiers(),
-    other,
-    other,
+    operations,
+    { release: releaseBudget },
+    {
+      packet: (outgoing) => outgoing,
+      publish: async () => Promise.resolve(),
+      wrote: () => {},
+      failed: (_packet, reason) => (reason instanceof Error ? reason : new Error('failed')),
+      ended: () => undefined,
+      release: sendRelease,
+    },
     () => false,
-    undefined,
-    () => ({ sent: Promise.resolve(), end }),
   );
-  const pending = outbound.enqueue('a', releaseBudget);
+  const pending = outbound.enqueue('a', 10);
   await setImmediate();
   expect(end).not.toHaveBeenCalled();
   expect(releaseBudget).not.toHaveBeenCalled();
@@ -557,7 +623,7 @@ test('retirement after PUBACK returns the write budget and ends the deadline onl
   await setImmediate();
   expect(end).toHaveBeenCalledTimes(1);
   expect(releaseBudget).toHaveBeenCalledTimes(1);
-  expect(other).not.toHaveBeenCalled();
+  expect(sendRelease).not.toHaveBeenCalled();
 });
 
 test('a PUBACK releases the next write outside the packet callback even when it answers synchronously', async () => {
@@ -610,15 +676,15 @@ test('allocates before synchronous acknowledgments and keeps reentrant dispatch 
 
 test('rejects a local publication when all shared IDs are held and can retry after release', async () => {
   const broker = await peer({ receiveMaximum: 1 });
-  // oxlint-disable-next-line typescript/unbound-method -- Removing it would cost developer experience. The spy forwards to the original `PacketIdentifiers.reserve` with `reserve.call(this)`, which needs the method without a receiver. The form the rule accepts for that read is `Reflect.get`, which returns `any`, so the forwarded call would lose its receiver and result types.
-  const reserve = PacketIdentifiers.prototype.reserve;
-  const held: ReturnType<PacketIdentifiers['reserve']>[] = [];
-  const allocator = vi.spyOn(PacketIdentifiers.prototype, 'reserve').mockImplementation(function (
-    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The spy calls the original `PacketIdentifiers.reserve` on `this` with `reserve.call(this)`, and `reserve` changes the object it is called on, which is the state this test fills. The rule accepts only a read-only type, and that would be false for this parameter.
+  // oxlint-disable-next-line typescript/unbound-method -- Removing it would cost developer experience. The spy forwards to the original `PacketIdentifiers.reserveId` with `reserveId.call(this)`, which needs the method without a receiver. The form the rule accepts for that read is `Reflect.get`, which returns `any`, so the forwarded call would lose its receiver and result types.
+  const reserveId = PacketIdentifiers.prototype.reserveId;
+  const held: ReturnType<PacketIdentifiers['claim']>[] = [];
+  const allocator = vi.spyOn(PacketIdentifiers.prototype, 'reserveId').mockImplementation(function (
+    // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The spy calls the original `PacketIdentifiers.reserveId` on `this` with `reserveId.call(this)`, and `reserveId` changes the object it is called on, which is the state this test fills. The rule accepts only a read-only type, and that would be false for this parameter.
     this: PacketIdentifiers,
   ) {
-    for (let index = 0; index < 65_535; index++) held.push(reserve.call(this));
-    return reserve.call(this);
+    for (let index = 0; index < 65_535; index++) held.push(this.claim(reserveId.call(this)));
+    return reserveId.call(this);
   });
   try {
     await expect(broker.client.publish('a', 'x', qosOne)).rejects.toThrow('MQTT packet identifiers exhausted');

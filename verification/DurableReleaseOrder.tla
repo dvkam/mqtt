@@ -1,23 +1,27 @@
 ---------------------------- MODULE DurableReleaseOrder ----------------------------
-\* Rule: An unknown identifier reply does not pass the PUBREL that is waiting for its PUBREC to become durable.
+\* Rule: A PUBREL for an unknown identifier follows an earlier PUBREL and precedes a later one (MQTT-4.6.0-4).
 \* Source: src/portable.ts (releaseDurable, afterReleaseCommit, answerUnknown)
-\* Tests: test/session-durable-order.test.ts
-\* Mapping: The known PUBREC has arrived at initialization. Commit makes it durable. Arrive is answerUnknown
-\* queuing an unknown identifier reply. Write is afterReleaseCommit starting the write once its turn arrives.
-\* Not modeled: Completion of the writes, session shutdown, and further arrivals after the unknown identifier reply.
+\* Source: src/outboundQosOne.ts (received, closeReleaseBatch, scheduleRelease, flushRelease)
+\* Tests: test/session-durable-order.test.ts, test/qos2-publish.test.ts
+\* Mapping: The first PUBREC needs a commit or can be answered immediately. Arrive queues an unknown reply.
+\* Write follows afterReleaseCommit or the direct release queue. Later takes another PUBREC through its reply.
+\* Not modeled: Write completion, session shutdown, and a separate commit for the later PUBREC.
 CONSTANT Fault
-VARIABLES durable, unknownArrived, releaseWritten, unknownWritten
-vars == <<durable, unknownArrived, releaseWritten, unknownWritten>>
-Init == /\ durable = FALSE /\ unknownArrived = FALSE /\ releaseWritten = FALSE /\ unknownWritten = FALSE
+VARIABLES durable, unknownArrived, releaseWritten, unknownWritten, laterWritten
+vars == <<durable, unknownArrived, releaseWritten, unknownWritten, laterWritten>>
+Init == /\ durable \in BOOLEAN /\ unknownArrived = FALSE /\ releaseWritten = FALSE /\ unknownWritten = FALSE /\ laterWritten = FALSE
 Commit == /\ ~durable /\ durable' = TRUE
-          /\ UNCHANGED <<unknownArrived, releaseWritten, unknownWritten>>
+          /\ UNCHANGED <<unknownArrived, releaseWritten, unknownWritten, laterWritten>>
 Arrive == /\ ~unknownArrived /\ unknownArrived' = TRUE
-          /\ UNCHANGED <<durable, releaseWritten, unknownWritten>>
+          /\ UNCHANGED <<durable, releaseWritten, unknownWritten, laterWritten>>
 Write == \/ /\ durable /\ ~releaseWritten /\ releaseWritten' = TRUE
-            /\ UNCHANGED <<durable, unknownArrived, unknownWritten>>
+            /\ UNCHANGED <<durable, unknownArrived, unknownWritten, laterWritten>>
          \/ /\ unknownArrived /\ ~unknownWritten /\ (releaseWritten \/ Fault = "skipTurn")
-            /\ unknownWritten' = TRUE /\ UNCHANGED <<durable, unknownArrived, releaseWritten>>
-Next == Commit \/ Arrive \/ Write
+            /\ unknownWritten' = TRUE /\ UNCHANGED <<durable, unknownArrived, releaseWritten, laterWritten>>
+Later == /\ unknownArrived /\ releaseWritten /\ ~laterWritten
+         /\ (unknownWritten \/ Fault = "joinEarlierBatch")
+         /\ laterWritten' = TRUE /\ UNCHANGED <<durable, unknownArrived, releaseWritten, unknownWritten>>
+Next == Commit \/ Arrive \/ Write \/ Later
 Spec == Init /\ [][Next]_vars
-ReplyKeepsOrder == unknownWritten => releaseWritten
+ReplyKeepsOrder == (unknownWritten => releaseWritten) /\ (laterWritten => unknownWritten)
 ====================================================================================

@@ -41,7 +41,7 @@ import { PublicationAdmission, type PublicationLimits } from './publicationAdmis
 import { SubscriptionExchanges, type SubscriptionLimits } from './subscriptionExchanges.js';
 import { subscriptionFlagsProblem } from './subscriptionFlags.js';
 import { PacketIdentifiers } from './packetIdentifiers.js';
-import { OutboundQosOne, type Resumed } from './outboundQosOne.js';
+import { OutboundQosOne, type OutboundDriver, type Resumed } from './outboundQosOne.js';
 import { FifoQueue } from './fifoQueue.js';
 import { inboundQosTwo, type InboundQosTwo } from './inboundQosTwo.js';
 import { Operations, type DeadlineOwner } from './operations.js';
@@ -261,66 +261,68 @@ interface WaitingWrite {
 }
 
 class PortableClient<Bytes extends Uint8Array> {
-  private readonly transport: PacketTransport<Bytes>;
-  private readonly sendPacket: PacketTransport<Bytes>['send'];
-  private releaseTurn?: Promise<void>;
+  readonly #transport: PacketTransport<Bytes>;
+  readonly #sendPacket: PacketTransport<Bytes>['send'];
+  // The last durable commit wait for outgoing publications and PUBRELs so packets stay in record order.
+  #publishTurn?: Promise<void>;
+  #releaseTurn?: Promise<void>;
   // The drain can wait for a reply that already needs a commit without waiting for any handler.
-  private durableTurns?: { delivery: Promise<void> | undefined };
-  private readonly onDiagnostic: DiagnosticObserver | undefined;
-  private readonly onSessionEnd: SessionEndObserver | undefined;
-  private readonly options: PortableOptions<Bytes>;
-  private readonly clientId: string;
-  private readonly authentication?: AuthenticationFlow;
-  private refreshAuthentication?: (interval?: number) => void;
-  private readonly will: WillMessage | undefined;
-  private readonly cleanStart: boolean;
-  private readonly keepAliveSeconds: number;
-  private session: SessionLease | undefined;
+  #durableTurns?: { delivery: Promise<void> | undefined };
+  readonly #onDiagnostic: DiagnosticObserver | undefined;
+  readonly #onSessionEnd: SessionEndObserver | undefined;
+  readonly #options: PortableOptions<Bytes>;
+  readonly #clientId: string;
+  readonly #authentication?: AuthenticationFlow;
+  #refreshAuthentication?: (interval?: number) => void;
+  readonly #will: WillMessage | undefined;
+  readonly #cleanStart: boolean;
+  readonly #keepAliveSeconds: number;
+  #session: SessionLease | undefined;
   // The last commit of a session state that makes its changes durable, from the release of the lease.
-  private released?: Promise<void>;
-  private resending?: Promise<unknown>;
+  #released?: Promise<void>;
+  #resending?: Promise<unknown>;
   // Set while resends are unwritten: `unwritten` counts them, and `waiting` holds the QoS 0 publications that wait for
   // them. New QoS 1 and QoS 2 publications wait in the OutboundQosOne queue instead.
-  private resendPhase?: { readonly waiting: WaitingWrite[]; unwritten: number };
+  #resendPhase?: { readonly waiting: WaitingWrite[]; unwritten: number };
   // Set once DISCONNECT is about to be written or the session ended. No resend or waiting write goes out after it.
-  private writesEnded?: Error;
-  private pendingAck?: (packet: Acknowledgment) => void;
-  private keepAlive?: KeepAlive;
+  #writesEnded?: Error;
+  #pendingAck?: (packet: Acknowledgment) => void;
+  #keepAlive?: KeepAlive;
   // Whether a write completed since the last Keep Alive check. `qosZeroWrites` has the flag of the QoS 0 writes.
-  private wrote = false;
+  #wrote = false;
   // When the last PINGREQ write completed. A late check must not take the PINGREQ of a moment ago for an overdue one.
-  private pingAt = 0;
-  private automaticPing?: Promise<void>;
+  #pingAt = 0;
+  #automaticPing?: Promise<void>;
   readonly operations: Operations;
-  private failure?: Error;
-  private closing?: Promise<void>;
-  private drainingPublications = false;
-  private forcedClose?: Promise<void>;
-  private readonly unlisten: (() => void) | undefined;
-  private readonly subscriptions: SubscriptionExchanges;
-  private readonly identifiers = new PacketIdentifiers();
-  private outbound?: OutboundQosOne<OutgoingPublication>;
-  private activation: 'opening' | 'accepted' | 'active' = 'opening';
-  private retainAvailable = true;
-  private subscriptionQos?: Pick<SessionLease, 'requested' | 'answered' | 'granted' | 'deliveryQos'>;
-  private maximumQos: 0 | 1 | 2 = 2;
-  private connackReceived = false;
-  private readonly receiveMaximum: number;
+  #failure?: Error;
+  #closing?: Promise<void>;
+  #drainingPublications = false;
+  #forcedClose?: Promise<void>;
+  readonly #unlisten: (() => void) | undefined;
+  readonly #subscriptions: SubscriptionExchanges;
+  readonly #identifiers = new PacketIdentifiers();
+  #outbound?: OutboundQosOne<OutgoingPublication, ClientPacket>;
+  #activation: 'opening' | 'accepted' | 'active' = 'opening';
+  #retainAvailable = true;
+  #subscriptionQos?: Pick<SessionLease, 'requested' | 'answered' | 'granted' | 'deliveryQos'>;
+  #maximumQos: 0 | 1 | 2 = 2;
+  #connackReceived = false;
+  readonly #receiveMaximum: number;
   // The inbound publications that hold a place in the Receive Maximum. A QoS 1 publication leaves when its PUBACK is
   // submitted, and a QoS 2 publication when its PUBCOMP is.
-  private inboundOutstanding = 0;
-  private readonly delivery?: DeliveryOrder<Bytes>;
+  #inboundOutstanding = 0;
+  readonly #delivery?: DeliveryOrder<Bytes>;
   readonly acknowledgments = joinAcknowledgments({
-    busy: () => this.inboundUnsettled > 0,
+    busy: () => this.#inboundUnsettled > 0,
     room: (entries) =>
-      this.transport.acknowledgments?.room(entries, () => this.closing !== undefined || this.failure !== undefined) ?? 1,
+      this.#transport.acknowledgments?.room(entries, () => this.#closing !== undefined || this.#failure !== undefined) ?? 1,
     // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and a suspended call for every read that brings a QoS 1 message. docs/measurements.md#one-read-buffer-and-one-promise-for-each-write records the cost.
-    write: (entries) => this.operations.time(() => this.submitAcknowledgments(entries), 'inbound-publish'),
+    write: (entries) => this.operations.time(() => this.#submitAcknowledgments(entries), 'inbound-publish'),
     wrote: () => {
-      this.wrote = true;
+      this.#wrote = true;
     },
     resume: () => {
-      this.advanceInbound();
+      this.#advanceInbound();
     },
     fail: (reason) => {
       this.failInbound(reason);
@@ -328,101 +330,109 @@ class PortableClient<Bytes extends Uint8Array> {
   });
   // In serial mode a handler starts only after all earlier handlers, PUBREC writes and PUBCOMP writes settle.
   // Both modes order PUBACK and PUBREC by arrival (MQTT-4.6.0-2 and MQTT-4.6.0-3).
-  private inboundUnsettled = 0;
+  #inboundUnsettled = 0;
   // The publications that wait for their handler, in arrival order.
-  private readonly inboundQueue = new FifoQueue<AcknowledgedMessage<Bytes>>();
+  readonly #inboundQueue = new FifoQueue<AcknowledgedMessage<Bytes>>();
   // The subscription handlers of the publications that wait or whose delivery has not started, chosen when they arrived.
-  private readonly inboundRoutes = new Map<object, readonly Route[]>();
+  readonly #inboundRoutes = new Map<object, readonly Route[]>();
   // The subscription handlers of the session. A session state shares its own, so they outlive the connection.
-  private routes: SessionRoutes;
-  private subscriptionIdentifiers = true;
-  private wildcardSubscriptions = true;
-  private sharedSubscriptions = true;
+  #routes: SessionRoutes;
+  #subscriptionIdentifiers = true;
+  #wildcardSubscriptions = true;
+  #sharedSubscriptions = true;
   // The QoS 2 publications of this connection that hold a place in the Receive Maximum, by Packet Identifier.
-  private readonly inboundExchanges = new Map<number, InboundExchange>();
+  readonly #inboundExchanges = new Map<number, InboundExchange>();
   // The inbound QoS 2 publications whose exchange has not ended. A session state shares its own, so they outlive the
   // connection.
-  private inbound?: InboundQosTwo;
+  #inbound?: InboundQosTwo;
   // The handler for the messages that no subscription handler takes.
-  private readonly onMessage: MessageHandler<Bytes> | undefined;
-  private readonly timeoutMs: number;
-  private readonly connectTimeoutMs: number;
+  readonly #onMessage: MessageHandler<Bytes> | undefined;
+  readonly #timeoutMs: number;
+  readonly #connectTimeoutMs: number;
   /** Rejects the CONNECT exchange when the session ends. */
-  private endAttempt?: (reason: Readonly<Error>) => void;
+  #endAttempt?: (reason: Readonly<Error>) => void;
   // Set when the application limits its handlers.
-  private readonly handlers: Operations | undefined;
-  private readonly publications: PublicationAdmission;
-  private readonly qosZeroWrites: QosZeroWrites;
+  readonly #handlers: Operations | undefined;
+  readonly #publications: PublicationAdmission;
+  readonly #qosZeroWrites: QosZeroWrites<OutgoingPublication>;
 
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The client calls `send`, `listen` and `close` on `transport`, which write to and end the connection, and it calls the methods of `options.session`, which change the stored session. Read-only parameter types would be false for both.
   constructor(transport: PacketTransport<Bytes>, options: PortableOptions<Bytes>) {
-    this.timeoutMs = resolveTimeout(options.timeoutMs);
-    this.connectTimeoutMs = resolveConnectTimeout(options.connectTimeoutMs);
-    this.keepAliveSeconds = resolveKeepAlive(options.keepAlive);
-    this.receiveMaximum = resolveReceiveMaximum(options.receiveMaximum);
-    this.publications = new PublicationAdmission(options);
-    this.publications.nativeDrain = transport.nativeDrain;
-    this.qosZeroWrites = new QosZeroWrites(this.timeoutMs, () => {
-      void this.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT operation timed out')).catch(() => {});
-    });
-    this.operations = new Operations(this.timeoutMs, (deadlineOwner) => {
-      this.operationExpired(deadlineOwner);
+    this.#timeoutMs = resolveTimeout(options.timeoutMs);
+    this.#connectTimeoutMs = resolveConnectTimeout(options.connectTimeoutMs);
+    this.#keepAliveSeconds = resolveKeepAlive(options.keepAlive);
+    this.#receiveMaximum = resolveReceiveMaximum(options.receiveMaximum);
+    this.#publications = new PublicationAdmission(options);
+    this.#publications.nativeDrain = transport.nativeDrain;
+    this.#qosZeroWrites = new QosZeroWrites<OutgoingPublication>(
+      this.#timeoutMs,
+      () => {
+        void this.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT operation timed out')).catch(() => {});
+      },
+      // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async arrow allocates a second promise for every QoS 0 publish. test/bench/promise-forwarding.ts measures about 97 bytes and 41 to 57 ns more for each awaited call (docs/measurements.md).
+      (publication) => this.#sendPacket(publishPacket(publication), publication.wait, publication.topicBytes),
+      this.#publications,
+    );
+    this.operations = new Operations(this.#timeoutMs, (deadlineOwner) => {
+      this.#operationExpired(deadlineOwner);
     });
     if (options.handlerTimeoutMs !== undefined)
-      this.handlers = new Operations(resolveTimeout(options.handlerTimeoutMs), () => {
+      this.#handlers = new Operations(resolveTimeout(options.handlerTimeoutMs), () => {
         // The drain deadline owns shutdown. A handler can itself be waiting for disconnect().
-        if (this.closing) return;
+        if (this.#closing) return;
         void this.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT message handler timed out')).catch(ignore);
       });
-    this.subscriptions = new SubscriptionExchanges(options, this.identifiers);
+    this.#subscriptions = new SubscriptionExchanges(options, this.#identifiers);
     transport.watchSubscribe?.((messageId) => {
-      this.subscriptions.sent(messageId);
+      this.#subscriptions.sent(messageId);
     });
-    this.transport = transport;
-    this.onDiagnostic = options.onDiagnostic;
-    this.onSessionEnd = options.onSessionEnd;
-    const send = packetSender(transport, this.onDiagnostic);
-    this.sendPacket =
+    this.#transport = transport;
+    this.#onDiagnostic = options.onDiagnostic;
+    this.#onSessionEnd = options.onSessionEnd;
+    const send = packetSender(transport, this.#onDiagnostic);
+    this.#sendPacket =
       transport.watchSubscribe === undefined
         ? async (packet, wait) => {
-            if (packet.cmd === 'subscribe') this.subscriptions.sent(packet.messageId);
+            if (packet.cmd === 'subscribe') this.#subscriptions.sent(packet.messageId);
             await send(packet, wait);
           }
         : send;
-    this.options = options;
-    this.clientId = options.clientId;
-    this.will = options.will;
-    this.cleanStart = options.cleanStart ?? true;
-    this.session = options.session;
+    this.#options = options;
+    this.#clientId = options.clientId;
+    this.#will = options.will;
+    this.#cleanStart = options.cleanStart ?? true;
+    this.#session = options.session;
     // Only a session state that makes its changes durable has `commit`. Every other session keeps the packet writer as it
     // is. A PUBCOMP can follow a CONNACK before open() continues, so the wrapper is in place before the CONNECT.
-    if (this.session?.commit !== undefined) this.sendPacket = this.sendDurably(this.sendPacket);
-    this.authentication = options.createAuthentication?.({
-      clientId: this.clientId,
-      timeoutMs: this.timeoutMs,
+    if (this.#session?.commit !== undefined) this.#sendPacket = this.#sendDurably(this.#sendPacket);
+    this.#authentication = options.createAuthentication?.({
+      clientId: this.#clientId,
+      timeoutMs: this.#timeoutMs,
       maxPacketBytes: options.maximumPacketSize ?? 1024 * 1024,
-      send: this.sendPacket,
+      send: this.#sendPacket,
       writing: () => {
-        if (this.failure || this.closing) throw this.failure ?? closingError();
-        this.refreshAuthentication?.();
+        if (this.#failure || this.#closing) throw this.#failure ?? closingError();
+        this.#refreshAuthentication?.();
       },
       wrote: () => {
-        this.wrote = true;
+        this.#wrote = true;
       },
       fail: (error, code) => {
-        const started = this.activation !== 'opening' || this.pendingAck !== undefined;
-        void this.abort(error, started && !this.writesEnded && this.publications.packetLimit >= 3 ? code : undefined).catch(ignore);
+        const started = this.#activation !== 'opening' || this.#pendingAck !== undefined;
+        void this.abort(error, started && !this.#writesEnded && this.#publications.packetLimit >= 3 ? code : undefined).catch(
+          ignore,
+        );
       },
     });
-    this.delivery = options.createDelivery?.<Bytes>(this);
-    this.onMessage = options.onMessage;
-    this.inbound = options.session?.inbound;
-    this.routes = options.session?.routes ?? new SubscriptionRoutes();
+    this.#delivery = options.createDelivery?.<Bytes>(this);
+    this.#onMessage = options.onMessage;
+    this.#inbound = options.session?.inbound;
+    this.#routes = options.session?.routes ?? new SubscriptionRoutes();
     const receive = (packet: ReceivedPacket<Bytes>, replay = false): void => {
-      if (this.failure) return;
+      if (this.#failure) return;
       const { cmd } = packet;
-      if (this.authentication?.hold && !replay && cmd !== 'connack' && cmd !== 'disconnect' && cmd !== 'auth') {
-        this.authentication.hold(packet, () => {
+      if (this.#authentication?.hold && !replay && cmd !== 'connack' && cmd !== 'disconnect' && cmd !== 'auth') {
+        this.#authentication.hold(packet, () => {
           receive(packet, true);
         });
         return;
@@ -430,21 +440,21 @@ class PortableClient<Bytes extends Uint8Array> {
       if (cmd === 'publish') {
         // A resumed delivery can still need its PUBREC. New messages stay with the broker for the next resume.
         if (
-          this.closing &&
-          (this.writesEnded || packet.qos !== 2 || !packet.dup || this.inbound?.phase(packet.messageId) === undefined)
+          this.#closing &&
+          (this.#writesEnded || packet.qos !== 2 || !packet.dup || this.#inbound?.phase(packet.messageId) === undefined)
         )
           return;
-        if (this.activation === 'opening') {
-          this.rejectBeforeConnack(cmd);
+        if (this.#activation === 'opening') {
+          this.#rejectBeforeConnack(cmd);
           return;
         }
         if (packet.qos === 0) {
-          this.routeQosZero(packet);
+          this.#routeQosZero(packet);
           return;
         }
-        if (packet.qos > this.maximumQos && packet.qos > (this.subscriptionQos?.deliveryQos() ?? 0)) {
+        if (packet.qos > this.#maximumQos && packet.qos > (this.#subscriptionQos?.deliveryQos() ?? 0)) {
           // MQTT 5 section 3.3.4 limits this check to unsolicited messages. Even a pending subscription can match.
-          this.rejectProtocolInput(
+          this.#rejectProtocolInput(
             new ProtocolInputError('Inbound QoS ' + String(packet.qos) + ' PUBLISH exceeds the broker Maximum QoS', 0x9b),
           );
           return;
@@ -456,7 +466,7 @@ class PortableClient<Bytes extends Uint8Array> {
           );
           return;
         }
-        this.receiveQosOne(packet);
+        this.#receiveQosOne(packet);
         return;
       }
       if (cmd === 'puback') {
@@ -469,14 +479,14 @@ class PortableClient<Bytes extends Uint8Array> {
           void this.abort(new MqttError('ERR_MQTT_PROTOCOL', 'Invalid PUBACK reason code')).catch(() => {});
           return;
         }
-        const matched = this.outbound?.accept(messageId, code, packet);
-        if (matched !== undefined) this.session?.settle(messageId, code, matched === 'resent');
-        else if (this.activation === 'opening') this.rejectBeforeConnack(cmd);
+        const matched = this.#outbound?.accept(messageId, code, packet);
+        if (matched !== undefined) this.#session?.settle(messageId, code, matched === 'resent');
+        else if (this.#activation === 'opening') this.#rejectBeforeConnack(cmd);
         return;
       }
       if (cmd === 'connack') {
         try {
-          this.receiveConnack(packet);
+          this.#receiveConnack(packet);
         } catch (cause) {
           void this.abort(
             cause instanceof Error ? cause : new MqttError('ERR_MQTT_PROTOCOL', 'Invalid MQTT connection metadata', { cause }),
@@ -496,19 +506,19 @@ class PortableClient<Bytes extends Uint8Array> {
         return;
       }
       if (cmd === 'auth') {
-        if (this.authentication === undefined) this.rejectProtocolInput(new ProtocolInputError('Unexpected MQTT AUTH', 0x82));
-        else this.authentication.receive(packet);
+        if (this.#authentication === undefined) this.#rejectProtocolInput(new ProtocolInputError('Unexpected MQTT AUTH', 0x82));
+        else this.#authentication.receive(packet);
         return;
       }
       if (cmd === 'suback' || cmd === 'unsuback') {
-        if (this.activation === 'opening') {
-          this.rejectBeforeConnack(cmd);
+        if (this.#activation === 'opening') {
+          this.#rejectBeforeConnack(cmd);
           return;
         }
         try {
-          const code = this.subscriptions.accept(packet);
+          const code = this.#subscriptions.accept(packet);
           if (code !== undefined)
-            this.rejectProtocolInput(new ProtocolInputError('Invalid MQTT subscription acknowledgment', code));
+            this.#rejectProtocolInput(new ProtocolInputError('Invalid MQTT subscription acknowledgment', code));
         } catch (cause) {
           void this.abort(
             cause instanceof Error ? cause : new MqttError('ERR_MQTT_PROTOCOL', 'Invalid MQTT subscription metadata', { cause }),
@@ -517,33 +527,33 @@ class PortableClient<Bytes extends Uint8Array> {
         return;
       }
       if (cmd === 'pingresp') {
-        if (this.activation === 'opening') this.rejectBeforeConnack(cmd);
-        else this.pendingAck?.(packet);
+        if (this.#activation === 'opening') this.#rejectBeforeConnack(cmd);
+        else this.#pendingAck?.(packet);
         return;
       }
-      this.receiveQosTwoControl(packet);
+      this.#receiveQosTwoControl(packet);
     };
-    this.unlisten = transport.listen(
-      packetReceiver(receive, this.onDiagnostic, () => this.failure === undefined),
+    this.#unlisten = transport.listen(
+      packetReceiver(receive, this.#onDiagnostic, () => this.#failure === undefined),
       (error: Readonly<Error>) => {
-        this.fail(error);
+        this.#fail(error);
       },
-      this.rejectProtocolInput.bind(this),
+      this.#rejectProtocolInput.bind(this),
     );
-    if (this.failure) {
+    if (this.#failure) {
       try {
-        this.unlisten();
+        this.#unlisten();
       } catch {
         // A synchronous close already owns the opening result.
       }
     }
   }
 
-  private routeQosZero(packet: PublishMessage<Bytes>): void {
-    const handler = this.onMessage;
-    const routes = this.matchRoutes(packet);
+  #routeQosZero(packet: PublishMessage<Bytes>): void {
+    const handler = this.#onMessage;
+    const routes = this.#matchRoutes(packet);
     if (routes === undefined && handler === undefined) {
-      this.reportUnhandled({ kind: 'dropped', qos: 0 });
+      this.#reportUnhandled({ kind: 'dropped', qos: 0 });
       return;
     }
     // A void callback can return a value such as the length from list.push(message). Observe rejected promises without
@@ -551,52 +561,52 @@ class PortableClient<Bytes extends Uint8Array> {
     try {
       const delivery: unknown = routes === undefined ? handler?.(packet) : deliverTo(routes, packet);
       if (delivery !== null && (typeof delivery === 'object' || typeof delivery === 'function'))
-        void Promise.resolve(delivery).catch(this.failHandler.bind(this));
+        void Promise.resolve(delivery).catch(this.#failHandler.bind(this));
     } catch (reason) {
-      this.failHandler(reason);
+      this.#failHandler(reason);
       // Stop the decoder before diagnostics or another packet in the same input.
       throw reason;
     }
   }
 
-  private receiveConnack(packet: ReadonlyDeep<Connack>): void {
-    if (this.connackReceived) {
-      this.rejectProtocolInput(new ProtocolInputError('Duplicate MQTT CONNACK', 0x82));
+  #receiveConnack(packet: ReadonlyDeep<Connack>): void {
+    if (this.#connackReceived) {
+      this.#rejectProtocolInput(new ProtocolInputError('Duplicate MQTT CONNACK', 0x82));
       return;
     }
-    this.connackReceived = true;
+    this.#connackReceived = true;
     // MQTT-3.2.2-15 also limits a DISCONNECT that reports a protocol error in this CONNACK.
     const { maximumPacketSize } = packet;
-    if (maximumPacketSize !== undefined) this.publications.limitPacketSize(maximumPacketSize);
-    if (packet.sessionPresent && (this.cleanStart || packet.reasonCode !== 0)) {
-      this.rejectProtocolInput(new ProtocolInputError('Unexpected MQTT Session Present', 0x82));
+    if (maximumPacketSize !== undefined) this.#publications.limitPacketSize(maximumPacketSize);
+    if (packet.sessionPresent && (this.#cleanStart || packet.reasonCode !== 0)) {
+      this.#rejectProtocolInput(new ProtocolInputError('Unexpected MQTT Session Present', 0x82));
       return;
     }
     const { authenticationMethod, authenticationData } = packet;
-    if (this.authentication === undefined && (authenticationMethod !== undefined || authenticationData !== undefined)) {
-      this.rejectProtocolInput(new ProtocolInputError('Unexpected MQTT authentication properties', 0x82));
+    if (this.#authentication === undefined && (authenticationMethod !== undefined || authenticationData !== undefined)) {
+      this.#rejectProtocolInput(new ProtocolInputError('Unexpected MQTT authentication properties', 0x82));
       return;
     }
     const { reasonCode } = packet;
-    const pending = this.pendingAck;
+    const pending = this.#pendingAck;
     if (reasonCode !== 0) {
-      if (this.cleanStart) this.session?.setCleanStartPending(false);
-      if (pending !== undefined) this.fail(connackRefusal(packet, this.will !== undefined));
+      if (this.#cleanStart) this.#session?.setCleanStartPending(false);
+      if (pending !== undefined) this.#fail(connackRefusal(packet, this.#will !== undefined));
       return;
     }
     const { assignedClientIdentifier } = packet;
     if (
-      (this.clientId === '' && assignedClientIdentifier === undefined) ||
+      (this.#clientId === '' && assignedClientIdentifier === undefined) ||
       (assignedClientIdentifier !== undefined &&
         (typeof assignedClientIdentifier !== 'string' ||
           assignedClientIdentifier.length === 0 ||
           !validateMqttString(assignedClientIdentifier) ||
-          (this.clientId !== '' && assignedClientIdentifier !== this.clientId)))
+          (this.#clientId !== '' && assignedClientIdentifier !== this.#clientId)))
     ) {
-      this.rejectProtocolInput(new ProtocolInputError('Invalid MQTT Assigned Client Identifier', 0x82));
+      this.#rejectProtocolInput(new ProtocolInputError('Invalid MQTT Assigned Client Identifier', 0x82));
       return;
     }
-    if (pending === undefined || this.failure !== undefined) return;
+    if (pending === undefined || this.#failure !== undefined) return;
     const { receiveMaximum = 65_535, maximumQoS }: { receiveMaximum?: number; maximumQoS?: unknown } = packet;
     if (!Number.isInteger(receiveMaximum) || receiveMaximum < 1 || receiveMaximum > 65_535) {
       pending({ cmd: 'connack', error: 'Invalid broker Receive Maximum' });
@@ -608,13 +618,13 @@ class PortableClient<Bytes extends Uint8Array> {
     }
     // MQTT-3.2.2-15 forbids sending a packet over the limit. The client's PUBACK takes 4 bytes. One that refuses a message
     // takes 5, and only a client without `onMessage` refuses one.
-    if (maximumPacketSize !== undefined && maximumPacketSize < (this.onMessage !== undefined || maximumQoS === 0 ? 4 : 5)) {
+    if (maximumPacketSize !== undefined && maximumPacketSize < (this.#onMessage !== undefined || maximumQoS === 0 ? 4 : 5)) {
       pending({ cmd: 'connack', error: 'Unsupported broker Maximum Packet Size' });
       return;
     }
     const {
       sessionPresent,
-      sessionExpiryInterval = this.options.sessionExpiryInterval ?? 0,
+      sessionExpiryInterval = this.#options.sessionExpiryInterval ?? 0,
       retainAvailable = true,
       serverKeepAlive,
       topicAliasMaximum = 0,
@@ -626,17 +636,17 @@ class PortableClient<Bytes extends Uint8Array> {
       userProperties: properties,
     } = packet;
     const userProperties = copyUserProperties(properties);
-    // oxlint-disable-next-line typescript/no-unnecessary-condition, typescript/strict-boolean-expressions -- Removing it would cost developer experience. The compiler narrowed `this.failure` to undefined at the check above, but a property read between the two checks can run a getter of a custom transport's packet, and that getter can retire the session. Without this check a retired session would report a connection. Reading every property before one check would remove it, which changes `receiveConnack`.
-    if (this.failure) return;
+    // oxlint-disable-next-line typescript/no-unnecessary-condition, typescript/strict-boolean-expressions -- Removing it would cost developer experience. The compiler narrowed `this.#failure` to undefined at the check above, but a property read between the two checks can run a getter of a custom transport's packet, and that getter can retire the session. Without this check a retired session would report a connection. Reading every property before one check would remove it, which changes `receiveConnack`.
+    if (this.#failure) return;
     const connection = Object.freeze({
-      ...(this.authentication ? { authenticationMethod: this.authentication.method } : {}),
-      clientId: assignedClientIdentifier ?? this.clientId,
+      ...(this.#authentication ? { authenticationMethod: this.#authentication.method } : {}),
+      clientId: assignedClientIdentifier ?? this.#clientId,
       sessionPresent,
       sessionExpiryInterval,
       receiveMaximum,
       maximumQos: maximumQoS ?? 2,
       retainAvailable,
-      keepAlive: serverKeepAlive ?? this.keepAliveSeconds,
+      keepAlive: serverKeepAlive ?? this.#keepAliveSeconds,
       serverKeepAlive: serverKeepAlive ?? 0,
       topicAliasMaximum,
       wildcardSubscriptionAvailable,
@@ -647,51 +657,51 @@ class PortableClient<Bytes extends Uint8Array> {
       ...(serverReference === undefined ? {} : { serverReference }),
       ...(userProperties === undefined ? {} : { userProperties }),
     });
-    if (this.authentication) {
-      this.refreshAuthentication?.(connection.keepAlive);
-      this.authentication.verify(packet, () => {
-        if (this.failure) return;
+    if (this.#authentication) {
+      this.#refreshAuthentication?.(connection.keepAlive);
+      this.#authentication.verify(packet, () => {
+        if (this.#failure) return;
         try {
-          this.acceptConnack(connection, pending);
+          this.#acceptConnack(connection, pending);
         } catch (reason) {
           void this.abort(transportFailure(reason, 'Invalid MQTT connection metadata')).catch(ignore);
         }
       });
-    } else this.acceptConnack(connection, pending);
+    } else this.#acceptConnack(connection, pending);
   }
 
-  private acceptConnack(connection: ReadonlyDeep<ConnectionInfo>, pending: (reply: Acknowledgment) => void): void {
+  #acceptConnack(connection: ReadonlyDeep<ConnectionInfo>, pending: (reply: Acknowledgment) => void): void {
     const { sessionExpiryInterval, maximumPacketSize } = connection;
-    this.subscriptionIdentifiers = connection.subscriptionIdentifiersAvailable;
+    this.#subscriptionIdentifiers = connection.subscriptionIdentifiersAvailable;
     // A PUBLISH can follow in this same chunk. Only now do we know the effective interval and the assigned identifier.
-    if (this.session === undefined && sessionExpiryInterval > 0) {
+    if (this.#session === undefined && sessionExpiryInterval > 0) {
       const session = bindSessionState().claim(connection.clientId);
       if (session instanceof MqttError) throw session;
-      this.session = session;
-      this.routes = session.routes;
-      this.inbound = session.inbound;
+      this.#session = session;
+      this.#routes = session.routes;
+      this.#inbound = session.inbound;
     }
-    const resumed = this.session?.resume(connection);
+    const resumed = this.#session?.resume(connection);
     if (resumed instanceof MqttError) {
       void this.abort(resumed, 0).catch(() => {});
       return;
     }
-    if (this.session !== undefined) this.options.onSessionState?.(this.session.state);
-    this.activation = 'accepted';
-    this.maximumQos = connection.maximumQos;
+    if (this.#session !== undefined) this.#options.onSessionState?.(this.#session.state);
+    this.#activation = 'accepted';
+    this.#maximumQos = connection.maximumQos;
     // A connection without stored state only needs to track subscriptions if the broker limits its Maximum QoS.
-    this.subscriptionQos = this.session ?? (this.maximumQos < 2 ? subscriptionQos() : undefined);
-    if (maximumPacketSize !== undefined) this.subscriptions.limitPacketSize(maximumPacketSize);
+    this.#subscriptionQos = this.#session ?? (this.#maximumQos < 2 ? subscriptionQos() : undefined);
+    if (maximumPacketSize !== undefined) this.#subscriptions.limitPacketSize(maximumPacketSize);
     pending({ cmd: 'connack', connection, resends: resumed === undefined ? undefined : () => resumed });
   }
 
   get sessionState(): SessionState | undefined {
-    return this.session?.state;
+    return this.#session?.state;
   }
 
   async open(acceptConnection?: (connection: ReadonlyDeep<ConnectionInfo>) => void): Promise<ConnectionInfo> {
     let connectAt = performance.now();
-    const deadline = connectAt + this.connectTimeoutMs;
+    const deadline = connectAt + this.#connectTimeoutMs;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // The attempt has a timer of its own, because an operation with a shorter limit can start while the CONNECT write is
     // pending. No PINGREQ follows a CONNECT before its CONNACK, so MQTT-3.1.2-20 also limits the time that the CONNECT
@@ -713,45 +723,47 @@ class PortableClient<Bytes extends Uint8Array> {
         Math.max(0, expires - performance.now()),
       );
     };
-    const auth = this.authentication;
-    limitConnect(auth ? 0 : this.keepAliveSeconds);
+    const auth = this.#authentication;
+    limitConnect(auth ? 0 : this.#keepAliveSeconds);
     let initial: Awaited<ReturnType<AuthenticationFlow['start']>> | undefined;
-    if ((this.session?.beforeConnect || auth) && !this.failure) {
+    if ((this.#session?.beforeConnect || auth) && !this.#failure) {
       // The connect timer and cancellation cover the disk write too. A late commit must never start CONNECT.
       const ended = new Promise<never>((_, reject) => {
-        this.endAttempt = reject;
+        this.#endAttempt = reject;
       });
       try {
         if (auth) initial = await Promise.race([auth.start(), ended]);
-        if (this.session?.beforeConnect) await Promise.race([this.session.beforeConnect(), ended]);
+        if (this.#session?.beforeConnect) await Promise.race([this.#session.beforeConnect(), ended]);
       } catch (error) {
         clearTimeout(timer);
         throw error;
       } finally {
-        this.endAttempt = undefined;
+        this.#endAttempt = undefined;
       }
     }
     if (auth) {
-      this.refreshAuthentication = (interval) => {
+      this.#refreshAuthentication = (interval) => {
         if (interval === undefined) connectAt = performance.now();
-        limitConnect(interval ?? this.keepAliveSeconds);
+        limitConnect(interval ?? this.#keepAliveSeconds);
       };
-      this.refreshAuthentication();
+      this.#refreshAuthentication();
       auth.connecting();
     }
-    const reply = await this.exchange(
+    const reply = await this.#exchange(
       {
         cmd: 'connect',
         ...initial,
-        clientId: this.clientId,
-        cleanStart: this.cleanStart,
-        keepAlive: this.keepAliveSeconds,
-        ...(this.options.sessionExpiryInterval === undefined ? {} : { sessionExpiryInterval: this.options.sessionExpiryInterval }),
-        username: this.options.username,
-        password: this.options.password,
-        ...(this.will === undefined ? {} : { will: this.will }),
-        receiveMaximum: this.receiveMaximum,
-        ...(this.options.maximumPacketSize === undefined ? {} : { maximumPacketSize: this.options.maximumPacketSize }),
+        clientId: this.#clientId,
+        cleanStart: this.#cleanStart,
+        keepAlive: this.#keepAliveSeconds,
+        ...(this.#options.sessionExpiryInterval === undefined
+          ? {}
+          : { sessionExpiryInterval: this.#options.sessionExpiryInterval }),
+        username: this.#options.username,
+        password: this.#options.password,
+        ...(this.#will === undefined ? {} : { will: this.#will }),
+        receiveMaximum: this.#receiveMaximum,
+        ...(this.#options.maximumPacketSize === undefined ? {} : { maximumPacketSize: this.#options.maximumPacketSize }),
       },
       (ack) => {
         if (ack.cmd !== 'connack') return false;
@@ -760,54 +772,51 @@ class PortableClient<Bytes extends Uint8Array> {
         return true;
       },
     ).finally(() => {
-      this.refreshAuthentication = undefined;
+      this.#refreshAuthentication = undefined;
       clearTimeout(timer);
     });
-    if (this.failure) throw this.failure;
+    if (this.#failure) throw this.#failure;
     if (reply.cmd !== 'connack') throw new MqttError('ERR_MQTT_PROTOCOL', 'Expected CONNACK');
     if ('error' in reply) throw new MqttError('ERR_MQTT_PROTOCOL', reply.error);
     const { connection } = reply;
     const { receiveMaximum, keepAlive } = connection;
-    this.retainAvailable = connection.retainAvailable;
-    this.wildcardSubscriptions = connection.wildcardSubscriptionAvailable;
-    this.sharedSubscriptions = connection.sharedSubscriptionAvailable;
+    this.#retainAvailable = connection.retainAvailable;
+    this.#wildcardSubscriptions = connection.wildcardSubscriptionAvailable;
+    this.#sharedSubscriptions = connection.sharedSubscriptionAvailable;
     acceptConnection?.(connection);
-    const transmit = this.transmitter(false);
-    const release = this.releasePublication.bind(this);
     // A broker with Maximum QoS 0 still gets the PUBREL of a stored QoS 2 exchange that has its PUBREC.
-    const outbound = new OutboundQosOne<OutgoingPublication>(
+    const outbound = new OutboundQosOne<OutgoingPublication, ClientPacket>(
       receiveMaximum,
-      this.identifiers,
-      // A durable session has to commit the record before the write and a refusal before the caller learns of it.
-      this.session?.commit === undefined ? transmit : this.transmitDurable(transmit),
-      this.session?.commit === undefined ? release : this.releaseDurable(release),
+      this.#identifiers,
+      this.operations,
+      this.#publications,
+      this.#writePublication(),
       isQosTwo,
-      this.session?.record,
-      this.session?.commit === undefined ? this.writePublication.bind(this) : undefined,
+      this.#session?.record,
     );
-    this.outbound = outbound;
-    const sender = this.session?.sender;
+    this.#outbound = outbound;
+    const sender = this.#session?.sender;
     // A session that this CONNACK started is a change of the state. It is durable before any packet follows the CONNACK, so
     // a restarted process does not continue the session that the broker replaced.
-    if (this.session?.commit !== undefined) await this.commitStep('operation');
+    if (this.#session?.commit !== undefined) await this.commitStep('operation');
     const resumed = reply.resends?.();
     if (resumed !== undefined && resumed.length > 0) {
       const resends: Resumed<OutgoingPublication>[] = [];
       for (const [messageId, publication, released] of resumed) {
-        const identifier = this.identifiers.claim(messageId);
+        const claimed = this.#identifiers.claimId(messageId);
         const phase = publication.qos && (released ? 'release' : 'publish');
-        resends.push([publication, identifier, phase, this.publications.restore(publication)]);
+        resends.push([publication, claimed, phase, this.#publications.restore(publication)]);
       }
-      this.resendPhase = { waiting: [], unwritten: resends.length };
-      outbound.resume(resends, this.transmitter(true), sender?.maxInFlight);
+      this.#resendPhase = { waiting: [], unwritten: resends.length };
+      outbound.resume(resends, sender?.maxInFlight);
     }
-    this.activation = 'active';
-    if (keepAlive > 0) this.startKeepAlive(keepAlive * 1000, connectAt);
-    this.delivery?.activate();
-    this.startInbound();
-    const interrupted = this.reportConnection('active');
+    this.#activation = 'active';
+    if (keepAlive > 0) this.#startKeepAlive(keepAlive * 1000, connectAt);
+    this.#delivery?.activate();
+    this.#startInbound();
+    const interrupted = this.#reportConnection('active');
     if (interrupted) throw interrupted;
-    sender?.activate(connection, this.publications, outbound, (error) => {
+    sender?.activate(connection, this.#publications, outbound, (error) => {
       void this.abort(error).catch(ignore);
     });
     return connection;
@@ -823,13 +832,13 @@ class PortableClient<Bytes extends Uint8Array> {
     const { onMessage, noLocal, retainAsPublished, retainHandling } = options ?? {};
     // A JavaScript caller can pass any value. Only a missing QoS means 0.
     const { qos = 0 }: Readonly<{ qos?: number }> = options ?? {};
-    if (this.closing) throw closingError();
-    if (this.failure) throw this.failure;
+    if (this.#closing) throw closingError();
+    if (this.#failure) throw this.#failure;
     if (!validateTopic(topic)) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT topic filter');
-    if (this.transport.supportsSharedSubscriptions === false && topic.startsWith('$share/'))
+    if (this.#transport.supportsSharedSubscriptions === false && topic.startsWith('$share/'))
       throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported shared subscription');
     if (qos !== 0 && qos !== 1 && qos !== 2) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported MQTT subscription QoS');
-    if (qos > 0 && this.onMessage === undefined && onMessage === undefined)
+    if (qos > 0 && this.#onMessage === undefined && onMessage === undefined)
       throw new MqttError(
         'ERR_MQTT_INVALID_ARGUMENT',
         `QoS ${String(qos)} subscription requires onMessage in its options or in the client options`,
@@ -838,27 +847,27 @@ class PortableClient<Bytes extends Uint8Array> {
     if (problem !== undefined) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', problem);
     const subscribing = command === 'subscribe';
     // The broker would answer with a DISCONNECT or a refusal (MQTT 5 sections 3.2.2.3.11 and 3.2.2.3.13).
-    if (subscribing && !this.sharedSubscriptions && topic.startsWith('$share/'))
+    if (subscribing && !this.#sharedSubscriptions && topic.startsWith('$share/'))
       throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Broker does not support shared subscriptions');
-    if (subscribing && !this.wildcardSubscriptions && /[+#]/.test(topic))
+    if (subscribing && !this.#wildcardSubscriptions && /[+#]/.test(topic))
       throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Broker does not support wildcard subscriptions');
-    const target = onMessage === undefined ? undefined : this.target(onMessage);
+    const target = onMessage === undefined ? undefined : this.#target(onMessage);
     const handled = target !== undefined;
     const change = subscribing
-      ? this.routes.subscribe(topic, target, this.subscriptionIdentifiers)
-      : this.routes.unsubscribe(topic);
+      ? this.#routes.subscribe(topic, target, this.#subscriptionIdentifiers)
+      : this.#routes.unsubscribe(topic);
     let reservation: ReturnType<SubscriptionExchanges['reserve']>;
     try {
-      reservation = this.subscriptions.reserve(topic, subscribing ? 'suback' : 'unsuback', qos, change, (reasonCode) => {
+      reservation = this.#subscriptions.reserve(topic, subscribing ? 'suback' : 'unsuback', qos, change, (reasonCode) => {
         if (!subscribing) return;
-        this.subscriptionQos?.answered(qos, handled);
-        if (reasonCode === 0 || reasonCode === 1 || reasonCode === 2) this.subscriptionQos?.granted(reasonCode, handled);
+        this.#subscriptionQos?.answered(qos, handled);
+        if (reasonCode === 0 || reasonCode === 1 || reasonCode === 2) this.#subscriptionQos?.granted(reasonCode, handled);
       });
     } catch (error) {
       change?.settle(false);
       throw error;
     }
-    if (subscribing) this.subscriptionQos?.requested(qos, handled);
+    if (subscribing) this.#subscriptionQos?.requested(qos, handled);
     const { messageId } = reservation;
     const packet: ClientPacket = subscribing
       ? { cmd: 'subscribe', messageId, topics: [topic], qos }
@@ -871,7 +880,7 @@ class PortableClient<Bytes extends Uint8Array> {
     }
     return this.operations.run(async () => {
       try {
-        const sent = this.sendIdentified(packet, subscribing ? 'MQTT subscription send failed' : 'MQTT unsubscribe send failed');
+        const sent = this.#sendIdentified(packet, subscribing ? 'MQTT subscription send failed' : 'MQTT unsubscribe send failed');
         const [{ reasonCode, reasonString, userProperties }] = await Promise.all([reservation.acknowledged, sent]);
         const details = reasonString === undefined ? {} : { reasonString };
         if (subscribing && (reasonCode === 0 || reasonCode === 1 || reasonCode === 2) && reasonCode <= qos) {
@@ -890,107 +899,109 @@ class PortableClient<Bytes extends Uint8Array> {
     });
   }
 
-  private target(onMessage: MessageHandler<Bytes>): RouteTarget {
-    const { toBytes } = this.options;
+  #target(onMessage: MessageHandler<Bytes>): RouteTarget {
+    const { toBytes } = this.#options;
     if (!hasHandler(onMessage) || toBytes === undefined)
       throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported MQTT subscription handler');
     return routeTarget(onMessage, toBytes);
   }
 
-  private matchRoutes(packet: Readonly<Pick<PublishMessage, 'topic' | 'subscriptionIdentifiers'>>): readonly Route[] | undefined {
-    return this.routes.empty ? undefined : this.routes.match(packet, this.subscriptionIdentifiers, this.onMessage !== undefined);
+  #matchRoutes(packet: Readonly<Pick<PublishMessage, 'topic' | 'subscriptionIdentifiers'>>): readonly Route[] | undefined {
+    return this.#routes.empty
+      ? undefined
+      : this.#routes.match(packet, this.#subscriptionIdentifiers, this.#onMessage !== undefined);
   }
 
   /** The routes that `packet` got when it arrived. Undefined leaves it to the handler in the options. */
-  private takeRoutes(packet: object): readonly Route[] | undefined {
-    const routes = this.inboundRoutes.get(packet);
-    this.inboundRoutes.delete(packet);
+  #takeRoutes(packet: object): readonly Route[] | undefined {
+    const routes = this.#inboundRoutes.get(packet);
+    this.#inboundRoutes.delete(packet);
     return routes;
   }
 
   /** Take a QoS 1 or QoS 2 PUBLISH within the Receive Maximum. The name is from its first use. */
-  private receiveQosOne(packet: AcknowledgedMessage<Bytes>): void {
-    if (this.inboundExchanges.size > 0) {
+  #receiveQosOne(packet: AcknowledgedMessage<Bytes>): void {
+    if (this.#inboundExchanges.size > 0) {
       // A session cannot change within a connection, so a QoS 2 PUBLISH with the identifier of an open exchange of this
       // connection is a duplicate until PUBREL, with or without DUP. MQTT-4.3.3-10: it starts no second delivery. It gets
       // PUBREC again once the client submitted the first one, and until then the PUBREC that follows the handler answers
       // it.
-      const received = this.inboundExchanges.get(packet.messageId);
+      const received = this.#inboundExchanges.get(packet.messageId);
       if (received !== undefined) {
         // MQTT-2.2.1-4: the broker may not use the identifier for another message before it has the PUBCOMP.
         if (received === 'released' || packet.qos === 1)
-          this.rejectProtocolInput(new ProtocolInputError('MQTT PUBLISH reused a Packet Identifier before PUBCOMP', 0x82));
+          this.#rejectProtocolInput(new ProtocolInputError('MQTT PUBLISH reused a Packet Identifier before PUBCOMP', 0x82));
         else if (received === 'acknowledged') {
-          if (this.delivery) this.delivery.repeat(packet.messageId);
+          if (this.#delivery) this.#delivery.repeat(packet.messageId);
           else void this.answer({ cmd: 'pubrec', messageId: packet.messageId, reasonCode: 0 });
         }
         return;
       }
     }
-    if (this.inboundOutstanding >= this.receiveMaximum) {
+    if (this.#inboundOutstanding >= this.#receiveMaximum) {
       void this.abort(new MqttError('ERR_MQTT_PROTOCOL', 'MQTT Receive Maximum exceeded', { reasonCode: 0x93 }), 0x93).catch(
         () => {},
       );
       return;
     }
-    this.inboundOutstanding += 1;
-    if (packet.qos === 2) this.inboundExchanges.set(packet.messageId, 'received');
+    this.#inboundOutstanding += 1;
+    if (packet.qos === 2) this.#inboundExchanges.set(packet.messageId, 'received');
     // Chosen now. The message goes to the subscriptions of this moment, also when one ends or gets another handler while
     // the message waits.
-    const routes = this.matchRoutes(packet);
-    if (routes !== undefined) this.inboundRoutes.set(packet, routes);
-    if (this.delivery) this.delivery.schedule(packet);
+    const routes = this.#matchRoutes(packet);
+    if (routes !== undefined) this.#inboundRoutes.set(packet, routes);
+    if (this.#delivery) this.#delivery.schedule(packet);
     else {
-      this.inboundQueue.push(packet);
-      if (this.activation === 'active') this.startInbound();
+      this.#inboundQueue.push(packet);
+      if (this.#activation === 'active') this.#startInbound();
     }
   }
 
   deliver(packet: AcknowledgedMessage<Bytes>, ready?: Ready): void {
-    if (!ready) this.inboundUnsettled += 1;
-    if (packet.qos === 1) this.deliverQosOne(packet, ready);
-    else void this.deliverQosTwo(packet, ready);
+    if (!ready) this.#inboundUnsettled += 1;
+    if (packet.qos === 1) this.#deliverQosOne(packet, ready);
+    else void this.#deliverQosTwo(packet, ready);
   }
 
   /** Call the handler. One that returns no promise costs no promise either, and its message is done in this call. */
-  private deliverQosOne(packet: QosOneMessage<PublishMessage<Bytes>>, ready?: Ready): void {
+  #deliverQosOne(packet: QosOneMessage<PublishMessage<Bytes>>, ready?: Ready): void {
     const { messageId } = packet;
-    const routes = this.inboundRoutes.size === 0 ? undefined : this.takeRoutes(packet);
-    const handler = this.onMessage;
+    const routes = this.#inboundRoutes.size === 0 ? undefined : this.#takeRoutes(packet);
+    const handler = this.#onMessage;
     const entry = routes === undefined && handler === undefined ? -messageId : messageId;
     try {
       const handled = routes === undefined ? handler?.(packet) : deliverTo(routes, packet);
       if (handled !== undefined) {
-        void this.settleQosOne(handled, entry, ready);
+        void this.#settleQosOne(handled, entry, ready);
         return;
       }
     } catch (reason) {
-      this.failHandler(reason);
-      this.finishQosOne(undefined, ready);
+      this.#failHandler(reason);
+      this.#finishQosOne(undefined, ready);
       return;
     }
-    this.finishQosOne(entry, ready);
+    this.#finishQosOne(entry, ready);
   }
 
-  private async settleQosOne(handled: Readonly<PromiseLike<void>>, entry: number, ready: Ready | undefined): Promise<void> {
+  async #settleQosOne(handled: Readonly<PromiseLike<void>>, entry: number, ready: Ready | undefined): Promise<void> {
     let answer: number | undefined;
     try {
       // A session that the handler itself ended runs nothing more under the limit, and nobody would observe a rejection.
-      await (this.handlers === undefined || this.failure !== undefined
+      await (this.#handlers === undefined || this.#failure !== undefined
         ? handled
-        : this.handlers.run(async () => handled, 'inbound-publish'));
+        : this.#handlers.run(async () => handled, 'inbound-publish'));
       answer = entry;
     } catch (reason) {
-      this.failHandler(reason);
+      this.#failHandler(reason);
     }
-    this.finishQosOne(answer, ready);
-    if (ready === undefined) this.startInbound();
+    this.#finishQosOne(answer, ready);
+    if (ready === undefined) this.#startInbound();
   }
 
   /** Acknowledge a message after its handler. Without `entry` the handler failed. */
-  private finishQosOne(entry: number | undefined, ready: Ready | undefined): void {
+  #finishQosOne(entry: number | undefined, ready: Ready | undefined): void {
     if (ready !== undefined) {
-      if (entry !== undefined || this.closing) ready(entry);
+      if (entry !== undefined || this.#closing) ready(entry);
       return;
     }
     if (entry !== undefined) {
@@ -998,34 +1009,34 @@ class PortableClient<Bytes extends Uint8Array> {
       // `resume` continues with the next message.
       if (this.acknowledgments.pause()) return;
     }
-    this.inboundUnsettled -= 1;
+    this.#inboundUnsettled -= 1;
   }
 
   /** Hand the acknowledgments to the transport in one write. A transport can throw, and the last write must not. */
   // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every read that brings a QoS 1 message. docs/measurements.md#one-read-buffer-and-one-promise-for-each-write records the cost.
-  private submitAcknowledgments(entries: readonly number[]): Promise<void> {
-    const { acknowledgments } = this.transport;
+  #submitAcknowledgments(entries: readonly number[]): Promise<void> {
+    const { acknowledgments } = this.#transport;
     // They leave the Receive Maximum before the write, because the broker can send the next message in answer to it.
-    this.inboundOutstanding -= entries.length;
-    return acknowledgments === undefined || this.onDiagnostic !== undefined
-      ? this.submitObserved(entries)
+    this.#inboundOutstanding -= entries.length;
+    return acknowledgments === undefined || this.#onDiagnostic !== undefined
+      ? this.#submitObserved(entries)
       : acknowledgments.write(entries);
   }
 
   /** The same for a transport that takes one PUBACK at a time and for a client with an observer. */
-  private async submitObserved(entries: readonly number[]): Promise<void> {
-    const { onDiagnostic: observer } = this;
-    const { acknowledgments } = this.transport;
+  async #submitObserved(entries: readonly number[]): Promise<void> {
+    const observer = this.#onDiagnostic;
+    const { acknowledgments } = this.#transport;
     let sent: Promise<void>;
     if (acknowledgments === undefined) {
       const [entry = 0] = entries;
-      sent = this.sendPacket({ cmd: 'puback', messageId: Math.abs(entry), reasonCode: entry > 0 ? 0 : unhandledReason });
+      sent = this.#sendPacket({ cmd: 'puback', messageId: Math.abs(entry), reasonCode: entry > 0 ? 0 : unhandledReason });
     } else {
       sent = acknowledgments.write(entries);
       if (observer !== undefined) for (let left = entries.length; left > 0; left--) reportPacket(observer, 'outbound', 'puback');
     }
     await sent;
-    for (const entry of entries) if (entry < 0) this.reportUnhandled({ kind: 'refused', qos: 1 });
+    for (const entry of entries) if (entry < 0) this.#reportUnhandled({ kind: 'refused', qos: 1 });
   }
 
   /**
@@ -1035,9 +1046,9 @@ class PortableClient<Bytes extends Uint8Array> {
    * PUBREC follows. When it still runs, the PUBLISH waits for it, as a duplicate on that connection would. PUBREC follows
    * when the handler fulfills, and this connection calls the handler only when that one failed.
    */
-  private async deliverQosTwo(packet: QosTwoMessage<PublishMessage<Bytes>>, ready?: Ready): Promise<void> {
+  async #deliverQosTwo(packet: QosTwoMessage<PublishMessage<Bytes>>, ready?: Ready): Promise<void> {
     const { messageId } = packet;
-    const inbound = (this.inbound ??= inboundQosTwo());
+    const inbound = (this.#inbound ??= inboundQosTwo());
     // A sender sets DUP on every PUBLISH it sends again (MQTT-3.3.1-1) and gives a new PUBLISH an identifier that no open
     // exchange has (MQTT-2.2.1-4). A PUBLISH without DUP whose identifier an earlier connection recorded therefore
     // belongs to a broker session that replaced the recorded one, for example behind a CONNACK that this client never
@@ -1051,51 +1062,51 @@ class PortableClient<Bytes extends Uint8Array> {
       if (earlier === 'handling') {
         // The handler timeout covers the wait, as it covers a handler of this connection.
         const outcome = async (): Promise<boolean> => inbound.outcome(messageId);
-        deliver = !(await (this.handlers === undefined ? outcome() : this.handlers.run(outcome, 'inbound-publish')));
-        if (this.writesEnded) return;
+        deliver = !(await (this.#handlers === undefined ? outcome() : this.#handlers.run(outcome, 'inbound-publish')));
+        if (this.#writesEnded) return;
       }
       if (deliver) {
-        if (this.closing) {
-          this.inboundRoutes.delete(packet);
+        if (this.#closing) {
+          this.#inboundRoutes.delete(packet);
           ready?.();
           return;
         }
         handling = true;
-        const handled = this.handleQosTwo(packet, inbound);
-        await (this.handlers === undefined || this.failure !== undefined
+        const handled = this.#handleQosTwo(packet, inbound);
+        await (this.#handlers === undefined || this.#failure !== undefined
           ? handled
-          : this.handlers.run(async () => handled, 'inbound-publish'));
+          : this.#handlers.run(async () => handled, 'inbound-publish'));
         handling = false;
       } else {
-        this.inboundRoutes.delete(packet);
+        this.#inboundRoutes.delete(packet);
         // `answer` says why a write does not start while the client handles the packet that causes it.
         await Promise.resolve();
       }
       const written = ready ? undefined : this.acknowledgments.written();
       // The delivery becomes durable without that wait, because a restarted process would call the handler again.
       if (written !== undefined) await Promise.all([written, this.commitStep('inbound-publish')]);
-      if (this.writesEnded) return;
+      if (this.#writesEnded) return;
       const write = async (): Promise<void> => {
-        if (this.session?.commit === undefined) this.advanceExchange('pubrec', messageId);
-        await this.sendPacket({ cmd: 'pubrec', messageId, reasonCode: 0 });
-        this.wrote = true;
+        if (this.#session?.commit === undefined) this.#advanceExchange('pubrec', messageId);
+        await this.#sendPacket({ cmd: 'pubrec', messageId, reasonCode: 0 });
+        this.#wrote = true;
       };
-      if (ready) ready(write, this.session?.commit !== undefined);
+      if (ready) ready(write, this.#session?.commit !== undefined);
       else await this.operations.run(write, 'inbound-publish');
     } catch (reason) {
-      if (handling) this.failHandler(reason);
+      if (handling) this.#failHandler(reason);
       else this.failInbound(reason);
-      if (this.closing) ready?.();
+      if (this.#closing) ready?.();
     } finally {
-      if (!ready) this.advanceInbound();
+      if (!ready) this.#advanceInbound();
     }
   }
 
   /** Call the handler for a QoS 2 message and record the outcome, also after the connection ended. */
-  private async handleQosTwo(packet: QosTwoMessage<PublishMessage<Bytes>>, inbound: InboundQosTwo): Promise<void> {
+  async #handleQosTwo(packet: QosTwoMessage<PublishMessage<Bytes>>, inbound: InboundQosTwo): Promise<void> {
     const { messageId } = packet;
-    const routes = this.inboundRoutes.size === 0 ? undefined : this.takeRoutes(packet);
-    const handler = this.onMessage;
+    const routes = this.#inboundRoutes.size === 0 ? undefined : this.#takeRoutes(packet);
+    const handler = this.#onMessage;
     // A delivered record of an earlier connection is about another message by now. It must not outlive this one when
     // its handler fails, and `release` is the step that a store makes durable.
     inbound.release(messageId);
@@ -1111,20 +1122,20 @@ class PortableClient<Bytes extends Uint8Array> {
     inbound.delivered(messageId, delivery);
     // The client accepts a message that no handler takes. A refusing PUBREC would make Mosquitto stop the delivery
     // on this connection, and the broker does not send a refused message again either (MQTT-4.4.0-2).
-    if (routes === undefined && handler === undefined) this.reportUnhandled({ kind: 'dropped', qos: 2 });
+    if (routes === undefined && handler === undefined) this.#reportUnhandled({ kind: 'dropped', qos: 2 });
   }
 
-  private reportUnhandled(event: ClientDiagnostic): void {
-    if (this.onDiagnostic !== undefined) void notifyObserver(this.onDiagnostic, event);
+  #reportUnhandled(event: ClientDiagnostic): void {
+    if (this.#onDiagnostic !== undefined) void notifyObserver(this.#onDiagnostic, event);
   }
 
-  private failHandler(reason: unknown): void {
+  #failHandler(reason: unknown): void {
     this.failInbound(reason, 'handler');
   }
 
   /** An earlier failure already owns the session, even when a handler rethrows it. */
   failInbound(reason: unknown, origin?: 'handler'): void {
-    if (!this.failure && !this.closing)
+    if (!this.#failure && !this.#closing)
       void this.abort(
         reason instanceof Error ? endingFailure(reason) : new Error('MQTT inbound delivery failed', { cause: reason }),
         undefined,
@@ -1137,81 +1148,81 @@ class PortableClient<Bytes extends Uint8Array> {
    * send the PUBREL, or another publication. The state changes before the write, because the broker can answer before the
    * write settles.
    */
-  private advanceExchange(cmd: 'pubrec' | 'pubcomp', messageId: number): void {
-    const exchange = this.inboundExchanges.get(messageId);
+  #advanceExchange(cmd: 'pubrec' | 'pubcomp', messageId: number): void {
+    const exchange = this.#inboundExchanges.get(messageId);
     if (cmd === 'pubrec') {
-      if (exchange === 'received') this.inboundExchanges.set(messageId, 'acknowledged');
+      if (exchange === 'received') this.#inboundExchanges.set(messageId, 'acknowledged');
     } else if (exchange === 'released') {
-      this.inboundExchanges.delete(messageId);
-      this.inboundOutstanding -= 1;
+      this.#inboundExchanges.delete(messageId);
+      this.#inboundOutstanding -= 1;
     }
   }
 
   /** A delivery or a PUBCOMP write settled. The next publication starts once none is left. */
-  private advanceInbound(): void {
-    this.inboundUnsettled -= 1;
-    this.startInbound();
+  #advanceInbound(): void {
+    this.#inboundUnsettled -= 1;
+    this.#startInbound();
   }
 
-  private startInbound(): void {
+  #startInbound(): void {
     // `disconnect` and `fail` empty the queue.
-    while (this.inboundUnsettled === 0) {
-      const next = this.inboundQueue.shift();
+    while (this.#inboundUnsettled === 0) {
+      const next = this.#inboundQueue.shift();
       if (next === undefined) return;
       this.deliver(next);
     }
   }
 
   /** PUBREC and PUBCOMP continue an outbound QoS 2 exchange. PUBREL ends an inbound one. */
-  private receiveQosTwoControl(packet: Readonly<QosTwoControl>): void {
+  #receiveQosTwoControl(packet: Readonly<QosTwoControl>): void {
     const { cmd, messageId, reasonCode: code } = packet;
     if (cmd === 'pubrel') {
-      this.receiveRelease(messageId);
+      this.#receiveRelease(messageId);
       return;
     }
     if (cmd === 'pubcomp') {
-      const matched = this.outbound?.completed(messageId, code);
-      if (matched !== undefined) this.session?.completed(messageId, code, matched === 'resent');
-      else if (this.activation === 'opening') this.rejectBeforeConnack(cmd);
+      const matched = this.#outbound?.completed(messageId, code);
+      if (matched !== undefined) this.#session?.completed(messageId, code, matched === 'resent');
+      else if (this.#activation === 'opening') this.#rejectBeforeConnack(cmd);
       return;
     }
-    const matched = this.outbound?.received(messageId, code, packet);
+    const matched = this.#outbound?.received(messageId, code, packet);
     if (matched === undefined) {
       // MQTT-4.3.3-4 asks for a PUBREL after each accepting PUBREC. For a Packet Identifier without an exchange it
       // carries Packet Identifier not found, so the broker can drop what it holds.
-      if (code < 128 && this.activation === 'active' && !this.writesEnded)
-        this.answerUnknown({ cmd: 'pubrel', messageId, reasonCode: this.unknownIdentifierReason() });
-      else if (this.activation === 'opening') this.rejectBeforeConnack(cmd);
-    } else if (matched !== 'ignored') this.session?.received(messageId, code, matched === 'resent');
+      if (code < 128 && this.#activation === 'active' && !this.#writesEnded)
+        this.#answerUnknown({ cmd: 'pubrel', messageId, reasonCode: this.#unknownIdentifierReason() });
+      else if (this.#activation === 'opening') this.#rejectBeforeConnack(cmd);
+    } else if (matched !== 'ignored') this.#session?.received(messageId, code, matched === 'resent');
   }
 
   /** MQTT-4.3.3-11: every PUBREL gets a PUBCOMP. It frees the Packet Identifier and its place in the Receive Maximum. */
-  private receiveRelease(messageId: number): void {
-    if (this.writesEnded) return;
-    if (this.activation === 'opening') {
-      this.rejectBeforeConnack('pubrel');
+  #receiveRelease(messageId: number): void {
+    if (this.#writesEnded) return;
+    if (this.#activation === 'opening') {
+      this.#rejectBeforeConnack('pubrel');
       return;
     }
-    const received = this.inboundExchanges.get(messageId);
+    const received = this.#inboundExchanges.get(messageId);
     // The client has sent no PUBREC, so `release` must not end the record that an earlier connection may have left.
-    const released = received === 'received' ? 'handling' : this.inbound?.release(messageId);
+    const released = received === 'received' ? 'handling' : this.#inbound?.release(messageId);
     if (released === undefined) {
-      this.answerUnknown({ cmd: 'pubcomp', messageId, reasonCode: this.unknownIdentifierReason() });
+      this.#answerUnknown({ cmd: 'pubcomp', messageId, reasonCode: this.#unknownIdentifierReason() });
       return;
     }
     // The handler has not finished, on this connection or since an earlier one, so the client has sent no PUBREC. A PUBCOMP
     // would end the exchange of a publication whose handler can still fail.
     if (released === 'handling') {
-      this.rejectProtocolInput(new ProtocolInputError('MQTT PUBREL arrived before PUBREC', 0x82));
+      this.#rejectProtocolInput(new ProtocolInputError('MQTT PUBREL arrived before PUBREC', 0x82));
       return;
     }
     if (received === undefined) {
       void this.answer({ cmd: 'pubcomp', messageId, reasonCode: 0 });
       return;
     }
-    this.delivery?.release(messageId);
-    this.inboundExchanges.set(messageId, 'released');
-    this.inboundUnsettled += 1;
+    this.#delivery?.release(messageId);
+    this.#inboundExchanges.set(messageId, 'released');
+    this.#inboundUnsettled += 1;
     void this.answer({ cmd: 'pubcomp', messageId, reasonCode: 0 }, true);
   }
 
@@ -1219,18 +1230,19 @@ class PortableClient<Bytes extends Uint8Array> {
    * Reason code 0x92, Packet Identifier not found, takes a fifth byte. A broker whose Maximum Packet Size is 4 gets the
    * four-byte form without a reason code, because MQTT-3.2.2-15 forbids a larger packet.
    */
-  private unknownIdentifierReason(): 0 | 0x92 {
-    return this.publications.packetLimit < 5 ? 0 : 0x92;
+  #unknownIdentifierReason(): 0 | 0x92 {
+    return this.#publications.packetLimit < 5 ? 0 : 0x92;
   }
 
-  private answerUnknown(packet: Readonly<Extract<ClientPacket, { cmd: 'pubrel' | 'pubcomp' }>>): void {
+  #answerUnknown(packet: Readonly<Extract<ClientPacket, { cmd: 'pubrel' | 'pubcomp' }>>): void {
     // An unknown identifier changes no stored state. Only an earlier PUBREL can hold its reply back.
-    if (this.releaseTurn === undefined) {
+    if (this.#releaseTurn === undefined) {
+      if (packet.cmd === 'pubrel') this.#outbound?.closeReleaseBatch();
       void this.answer(packet);
       return;
     }
-    void this.afterReleaseCommit(false, () => {
-      if (!this.writesEnded) void this.answer(packet);
+    void this.#afterReleaseCommit(false, () => {
+      if (!this.#writesEnded) void this.answer(packet);
     }).catch(this.failInbound.bind(this));
   }
 
@@ -1248,15 +1260,15 @@ class PortableClient<Bytes extends Uint8Array> {
     try {
       await this.operations.run(async () => {
         await Promise.resolve();
-        if (this.writesEnded) return;
-        if (endsExchange && this.session?.commit === undefined) this.advanceExchange('pubcomp', packet.messageId);
-        await this.sendPacket(packet);
-        this.wrote = true;
+        if (this.#writesEnded) return;
+        if (endsExchange && this.#session?.commit === undefined) this.#advanceExchange('pubcomp', packet.messageId);
+        await this.#sendPacket(packet);
+        this.#wrote = true;
       }, 'inbound-publish');
     } catch (reason) {
       this.failInbound(reason);
     } finally {
-      if (endsExchange) this.advanceInbound();
+      if (endsExchange) this.#advanceInbound();
     }
   }
 
@@ -1273,8 +1285,8 @@ class PortableClient<Bytes extends Uint8Array> {
   // oxlint-disable-next-line typescript/promise-function-async, typescript/prefer-readonly-parameter-types -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every publish (docs/measurements.md#fewer-objects-per-publish). The client hands `payload` to `PacketTransport.send` inside a `ClientPacket` without a copy, and a custom transport receives that packet with a writable payload (`packetTransport` in test/types/mutable-contracts.ts). A read-only parameter type would be false.
   publish(topic: string, payload: string | Uint8Array, options?: ReadonlyDeep<PublishOptions>): Promise<void | PublishResult> {
     try {
-      if (this.closing) throw closingError();
-      if (this.failure) throw this.failure;
+      if (this.#closing) throw closingError();
+      if (this.#failure) throw this.#failure;
       const topicBytes = topicNameBytes(topic);
       if (topicBytes === undefined) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Invalid MQTT topic name');
       const qos: unknown = options?.qos ?? 0;
@@ -1286,20 +1298,20 @@ class PortableClient<Bytes extends Uint8Array> {
       if (signal !== undefined && !isAbortSignal(signal))
         throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT publish signal must be an AbortSignal');
       signal?.throwIfAborted();
-      if (qos > this.maximumQos) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Broker does not support QoS ' + String(qos));
+      if (qos > this.#maximumQos) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Broker does not support QoS ' + String(qos));
       const publication = capturePublication(
         topic,
         payload,
         // A JavaScript caller can pass null. It means no options here, as it does for subscribe and disconnect.
         options ?? undefined,
-        this.retainAvailable,
-        this.publications.byteLimit,
-        this.publications.packetLimit,
+        this.#retainAvailable,
+        this.#publications.byteLimit,
+        this.#publications.packetLimit,
         qos,
         topicBytes,
       );
       if (wait === true) publication.wait = true;
-      const admission = this.publications.reserve(
+      const admission = this.#publications.reserve(
         topicBytes,
         publication.payloadBytes,
         publication.propertyBytes,
@@ -1307,146 +1319,124 @@ class PortableClient<Bytes extends Uint8Array> {
         wait,
         signal,
       );
-      return typeof admission === 'function'
-        ? this.startPublish(publication, admission, qos, signal)
-        : this.publishAfter(admission, async (release) => this.startPublish(publication, release, qos, signal));
+      return typeof admission === 'number'
+        ? this.#startPublish(publication, admission, qos, signal)
+        : this.#publishAfter(admission, publication, qos, signal);
     } catch (reason) {
       return rejected(reason);
     }
   }
 
   /** Start a publication once the publications before it leave a place. */
-  private async publishAfter(
+  async #publishAfter(
     waiting: Readonly<{ ready: Readonly<Promise<void>>; claim: () => ReturnType<PublicationAdmission['reserve']> }>,
-    start: (release: () => void) => Promise<void | PublishResult>,
-  ): Promise<void | PublishResult> {
-    let admission: ReturnType<PublicationAdmission['reserve']> | typeof waiting = waiting;
-    while (typeof admission !== 'function') {
-      await admission.ready;
-      admission = admission.claim();
-    }
-    return start(admission);
-  }
-
-  // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every publish. docs/measurements.md#fewer-objects-per-publish records the cost.
-  private startPublish(
     publication: OutgoingPublication,
-    release: () => void,
     qos: 0 | 1 | 2,
     signal: Readonly<AbortSignal> | undefined,
   ): Promise<void | PublishResult> {
-    if (qos !== 0 && this.outbound) return this.outbound.enqueue(publication, release, signal);
-    // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async arrow allocates a second promise for every QoS 0 publish. test/bench/promise-forwarding.ts measures about 97 bytes and 41 to 57 ns more for each awaited call (docs/measurements.md).
-    const write = () => this.sendPacket(publishPacket(publication), publication.wait, publication.topicBytes);
-    return this.resendPhase === undefined ? this.qosZeroWrites.run(write, release) : this.afterResends(write, release);
+    let admission: ReturnType<PublicationAdmission['reserve']> | typeof waiting = waiting;
+    while (typeof admission !== 'number') {
+      await admission.ready;
+      admission = admission.claim();
+    }
+    return this.#startPublish(publication, admission, qos, signal);
   }
 
-  /** The queue observes both the write and the PUBACK. A durable exchange has an additional commit to wait for. */
-  private writePublication(publication: OutgoingPublication, messageId: number) {
-    const end = this.operations.publicationDeadline();
+  // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every publish. docs/measurements.md#fewer-objects-per-publish records the cost.
+  #startPublish(
+    publication: OutgoingPublication,
+    budget: number,
+    qos: 0 | 1 | 2,
+    signal: Readonly<AbortSignal> | undefined,
+  ): Promise<void | PublishResult> {
+    if (qos !== 0 && this.#outbound) return this.#outbound.enqueue(publication, budget, signal);
+    return this.#resendPhase === undefined ? this.#qosZeroWrites.run(publication, budget) : this.#afterResends(publication, budget);
+  }
+
+  /** Transport callbacks for the outbound QoS 1 and QoS 2 exchange queue. */
+  #writePublication(): OutboundDriver<OutgoingPublication, ClientPacket> {
+    const durable = this.#session?.commit !== undefined;
+    return {
+      packet: publishPacket,
+      // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async arrow allocates a second promise and a suspended call for every QoS 1 and QoS 2 publish. docs/measurements.md#fewer-objects-per-publish records the cost.
+      publish: (packet, publication) => this.#sendPacket(packet, publication.wait, publication.topicBytes),
+      wrote: () => {
+        this.#wrote = true;
+      },
+      failed: (packet, reason) =>
+        packet === undefined ? this.#refuseRelease(reason) : this.#refuseIdentified(packet, 'MQTT publication send failed', reason),
+      ended: () => this.#writesEnded,
+      // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async arrow allocates a second promise and a suspended call for every QoS 2 publish. docs/measurements.md#fewer-objects-per-publish records the cost.
+      release: (messageId) => this.#sendPacket({ cmd: 'pubrel', messageId, reasonCode: 0 }),
+      resend: async (publication, messageId) =>
+        this.#resend(
+          publication === undefined ? { cmd: 'pubrel', messageId, reasonCode: 0 } : publishPacket(publication, messageId, true),
+        ),
+      durable: durable
+        ? async (publication, messageId) =>
+            publication === undefined ? this.#releaseDurable(messageId) : this.#transmitDurable(publication, messageId)
+        : undefined,
+      commitRefusal: durable
+        ? async () => {
+            if (this.#failure === undefined) await this.commitStep('outbound-publish');
+          }
+        : undefined,
+    };
+  }
+
+  /**
+   * Write a new durable QoS 1 or QoS 2 PUBLISH after its record is durable, so a restarted process knows every Packet
+   * Identifier that the broker may hold. A withdrawal by the write budget is durable before the caller learns of it.
+   */
+  async #transmitDurable(publication: OutgoingPublication, messageId: number): Promise<void> {
+    // An abort settles the publish during the wait, and the caller may then reuse the payload and Correlation Data.
+    const stored = this.#session?.recorded(messageId) ?? publication;
+    const wait = this.#commitAfter(this.#publishTurn, 'outbound-publish');
+    if (wait !== undefined) {
+      const ended = wait.catch(ignore);
+      this.#publishTurn = ended;
+      try {
+        await wait;
+      } finally {
+        if (this.#publishTurn === ended) this.#publishTurn = undefined;
+      }
+    }
+    // MQTT-3.14.4-1: nothing follows a DISCONNECT that became due during the wait. The record stays for a resume.
+    if (this.#writesEnded) throw this.#writesEnded;
+    this.#outbound?.publishing(messageId);
     try {
-      const sent = this.sendIdentified(
-        publishPacket(publication, messageId),
+      await this.#sendIdentified(
+        publishPacket(stored, messageId),
         'MQTT publication send failed',
         publication.wait,
         publication.topicBytes,
       );
-      return { sent, end };
     } catch (reason) {
-      end();
+      // A write budget error removed the publication from the session state and left the session open.
+      if (this.#failure === undefined) await this.commitStep('outbound-publish');
       throw reason;
     }
   }
 
-  /** Write each QoS 1 or QoS 2 PUBLISH with the DUP flag `dup` and wait for its PUBACK or PUBREC. */
-  private transmitter(dup: boolean) {
-    // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and a suspended call for every QoS 1 and QoS 2 publish. docs/measurements.md#fewer-objects-per-publish records the cost.
-    return (publication: OutgoingPublication, messageId: number, acknowledgment: Readonly<Promise<number>>): Promise<number> => {
-      const answered = () => acknowledgment;
-      // A session that ends rejects the caller and `acknowledgment` first. This promise then still waits for the native
-      // write, which releases its bytes later.
-      // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and a suspended call for every QoS 1 and QoS 2 publish. docs/measurements.md#fewer-objects-per-publish records the cost.
-      return this.operations.time(() => {
-        const sent = dup
-          ? this.resend(publishPacket(publication, messageId, true))
-          : this.sendIdentified(
-              publishPacket(publication, messageId),
-              'MQTT publication send failed',
-              publication.wait,
-              publication.topicBytes,
-            );
-        return sent.then(answered);
-      }, 'outbound-publish');
-    };
-  }
-
   /**
-   * The transmit function for a session state that makes its changes durable. The record of a publication is durable
-   * before its first PUBLISH leaves, so a restarted process knows every Packet Identifier that the broker may hold. A
-   * refusal by the broker and a withdrawal by the write budget are durable before the caller learns of them. The caller
-   * may then publish the message again, and a restarted process must not send the stored copy as well (MQTT-4.4.0-2).
+   * Write a durable QoS 2 PUBREL after the PUBREC record is durable. Otherwise a restarted process would send the PUBLISH
+   * again after the broker released the message, which delivers it twice.
    */
-  private transmitDurable(transmit: Transmit): Transmit {
-    // The last wait that has not ended. A store may fulfill one wait and make the next record durable in the same turn,
-    // and its commit then returns undefined. Each wait therefore follows the one before, so the PUBLISH packets keep the
-    // order of their records, which is the order a resumed session sends them again in (MQTT-4.6.0-1).
-    let turn: Promise<void> | undefined;
-    return async (publication, messageId, acknowledgment) => {
-      // The session can end during the first wait. The queue then rejects this promise, and `transmit` never observes it.
-      acknowledgment.catch(ignore);
-      // An abort settles the publish during the wait, and the caller may then reuse the payload and Correlation Data.
-      const stored = this.session?.recorded(messageId) ?? publication;
-      const wait = this.commitAfter(turn, 'outbound-publish');
-      if (wait !== undefined) {
-        const ended = wait.catch(ignore);
-        turn = ended;
-        try {
-          await wait;
-        } finally {
-          if (turn === ended) turn = undefined;
-        }
-      }
-      // MQTT-3.14.4-1: nothing follows a DISCONNECT that became due during the wait. The record stays for a resume.
-      if (this.writesEnded) throw this.writesEnded;
-      let code: number | undefined;
-      try {
-        code = await transmit(stored, messageId, acknowledgment);
-        return code;
-      } finally {
-        // A refusal by the broker removed the publication from the session state. So did a write budget error, which
-        // rejects `transmit` and leaves the session open. A session that ended commits nothing more.
-        if ((code === undefined || code >= 128) && this.failure === undefined) await this.commitStep('outbound-publish');
-      }
-    };
-  }
-
-  /**
-   * The release function for a session state that makes its changes durable. The record that the PUBREC arrived is
-   * durable before the PUBREL leaves. Otherwise a restarted process would send the PUBLISH again after the broker
-   * released the message, which delivers it twice. The queue calls this function while the PUBREC is handled, and the
-   * packet listener stores the PUBREC after that call, so the commit starts one microtask later. A resent PUBREL
-   * continues an exchange whose PUBREC `open` made durable.
-   */
-  private releaseDurable(release: Release): Release {
-    return async (messageId, completion, resent) => {
-      if (resent) return release(messageId, completion, resent);
-      // The session can end during the wait. The queue then rejects this promise, and `release` never observes it.
-      completion.catch(ignore);
-      return this.afterReleaseCommit(true, async () => release(messageId, completion, resent));
-    };
+  async #releaseDurable(messageId: number): Promise<void> {
+    await this.#afterReleaseCommit(true, async () => this.#answerPubrec(messageId));
   }
 
   /** Launch replies in arrival order, without waiting for their writes or exchanges to settle. */
-  private async afterReleaseCommit<Result>(commit: boolean, write: () => Result): Promise<Awaited<Result>> {
-    const earlier = this.releaseTurn;
+  async #afterReleaseCommit<Result>(commit: boolean, write: () => Result): Promise<Awaited<Result>> {
+    const earlier = this.#releaseTurn;
     const ready = Promise.resolve().then(async () => {
-      await (commit ? this.commitAfter(earlier, 'outbound-publish') : earlier);
+      await (commit ? this.#commitAfter(earlier, 'outbound-publish') : earlier);
       return { result: write() };
     });
     const turn = ready.then(ignore, ignore);
-    this.releaseTurn = turn;
+    this.#releaseTurn = turn;
     const { result } = await ready.finally(() => {
-      if (this.releaseTurn === turn) this.releaseTurn = undefined;
+      if (this.#releaseTurn === turn) this.#releaseTurn = undefined;
     });
     return await result;
   }
@@ -1463,14 +1453,14 @@ class PortableClient<Bytes extends Uint8Array> {
    * gets another PUBREC at once. A store may fulfill the wait of that PUBREC inside the commit
    * of the next delivery and return undefined, and the PUBRECs would then leave out of order (MQTT-4.6.0-3).
    */
-  private sendDurably(send: PacketTransport<Bytes>['send']): PacketTransport<Bytes>['send'] {
+  #sendDurably(send: PacketTransport<Bytes>['send']): PacketTransport<Bytes>['send'] {
     // A restarted client needs a handler as soon as the broker can deliver at the requested QoS, even before SUBACK.
     // Later subscription changes and publishes must not pass that SUBSCRIBE. Inbound replies have their own order.
     const turns: Record<'delivery' | 'subscription', Promise<void> | undefined> = {
       delivery: undefined,
       subscription: undefined,
     };
-    this.durableTurns = turns;
+    this.#durableTurns = turns;
     return async (packet, waitForDrain) => {
       const delivery = packet.cmd === 'pubrec' || packet.cmd === 'pubcomp';
       if (delivery || packet.cmd === 'subscribe' || packet.cmd === 'unsubscribe' || packet.cmd === 'publish') {
@@ -1478,7 +1468,7 @@ class PortableClient<Bytes extends Uint8Array> {
         const earlier = turns[order];
         // QoS 0 cannot raise the highest QoS the broker may deliver. The callers have deadlines of their own.
         const commit = delivery || (packet.cmd === 'subscribe' && (packet.qos ?? 0) > 0);
-        const wait = commit ? this.commitAfter(earlier, undefined) : earlier;
+        const wait = commit ? this.#commitAfter(earlier, undefined) : earlier;
         if (wait !== undefined) {
           const ended = wait.catch(ignore);
           turns[order] = ended;
@@ -1490,8 +1480,8 @@ class PortableClient<Bytes extends Uint8Array> {
         }
         // MQTT-3.14.4-1: nothing follows a DISCONNECT that became due during the wait. A session that ended before the
         // call has no wait, and its change may not be durable either.
-        if (this.writesEnded) throw this.writesEnded;
-        if (delivery) this.advanceExchange(packet.cmd, packet.messageId);
+        if (this.#writesEnded) throw this.#writesEnded;
+        if (delivery) this.#advanceExchange(packet.cmd, packet.messageId);
       }
       await send(packet, waitForDrain);
     };
@@ -1503,14 +1493,11 @@ class PortableClient<Bytes extends Uint8Array> {
    * undefined when nothing waits, and when the session ended, because a session that ended commits nothing more. With
    * `deadlineOwner` the wait runs under the operation deadline.
    */
-  private commitAfter(
-    earlier: Readonly<Promise<void>> | undefined,
-    deadlineOwner: DeadlineOwner | undefined,
-  ): Promise<void> | undefined {
-    if (this.failure !== undefined) return undefined;
-    const committed = this.session?.commit?.();
+  #commitAfter(earlier: Readonly<Promise<void>> | undefined, deadlineOwner: DeadlineOwner | undefined): Promise<void> | undefined {
+    if (this.#failure !== undefined) return undefined;
+    const committed = this.#session?.commit?.();
     if (committed === undefined && earlier === undefined) return undefined;
-    const durable = committed === undefined ? undefined : this.durable(committed);
+    const durable = committed === undefined ? undefined : this.#durable(committed);
     // The wait can end first, at its deadline or with the session, and nothing else observes this promise then.
     durable?.catch(ignore);
     const wait = async (): Promise<void> => {
@@ -1522,9 +1509,9 @@ class PortableClient<Bytes extends Uint8Array> {
 
   /** Wait under the operation deadline until the session state has made its changes durable. */
   async commitStep(deadlineOwner: DeadlineOwner): Promise<void> {
-    const committed = this.session?.commit?.();
+    const committed = this.#session?.commit?.();
     if (committed === undefined) return;
-    const durable = this.durable(committed);
+    const durable = this.#durable(committed);
     // The operation below can end first, at its deadline or with the session, and nothing else observes this promise then.
     durable.catch(ignore);
     await this.operations.run(async () => durable, deadlineOwner);
@@ -1537,95 +1524,81 @@ class PortableClient<Bytes extends Uint8Array> {
    * changes nothing. Once a DISCONNECT is due, the session closes the transport without a second DISCONNECT
    * (MQTT-3.14.4-1).
    */
-  private async durable(committed: Readonly<Promise<void>>): Promise<void> {
+  async #durable(committed: Readonly<Promise<void>>): Promise<void> {
     try {
       await committed;
     } catch (reason) {
       const failure = storeFailure(reason);
-      if (this.failure === undefined) void this.abort(failure, this.writesEnded === undefined ? 0 : undefined).catch(ignore);
+      if (this.#failure === undefined) void this.abort(failure, this.#writesEnded === undefined ? 0 : undefined).catch(ignore);
       // The session failed in the call above, unless it had failed before.
-      throw this.failure ?? failure;
+      throw this.#failure ?? failure;
     }
   }
 
   /**
-   * Write the PUBREL of an outbound QoS 2 exchange and wait for its PUBCOMP. Both reason codes of a PUBCOMP end the
-   * exchange. 0x92 says the broker no longer knows the Packet Identifier, which happens when it already released the
-   * message and its first PUBCOMP was lost with an earlier connection.
+   * Write the PUBREL for a PUBREC that just arrived on a durable session. A transport may deliver the PUBREC from inside
+   * its own write call, and the packet input does not take bytes while it handles a packet, so the PUBREL leaves after a
+   * microtask and the durable commit.
    */
-  private async releasePublication(messageId: number, completion: Readonly<Promise<number>>, resent: boolean): Promise<number> {
-    // The end of the session rejects `completion`.
-    return this.operations.time(async () => {
-      await (resent ? this.resend({ cmd: 'pubrel', messageId, reasonCode: 0 }) : this.answerPubrec(messageId));
-      return completion;
-    }, 'outbound-publish');
-  }
-
-  /**
-   * Write the PUBREL for a PUBREC that just arrived. A transport may deliver the PUBREC from inside its own write call,
-   * and the packet input does not take bytes while it handles a packet, so the PUBREL leaves on the next microtask. The
-   * PUBRELs still leave in the order the PUBRECs arrived (MQTT-4.6.0-4).
-   */
-  private async answerPubrec(messageId: number): Promise<void> {
-    await Promise.resolve();
+  async #answerPubrec(messageId: number): Promise<void> {
     // MQTT-3.14.4-1: a PUBREC that arrives once DISCONNECT is due gets no PUBREL. The exchange stays for a resume.
-    if (this.writesEnded) throw this.writesEnded;
+    if (this.#writesEnded) throw this.#writesEnded;
     // Only a PUBCOMP that arrives from here on answers this PUBREL.
-    this.outbound?.released(messageId);
-    await this.sendIdentified({ cmd: 'pubrel', messageId, reasonCode: 0 }, 'MQTT publication release failed');
+    this.#outbound?.released(messageId);
+    await this.#sendIdentified({ cmd: 'pubrel', messageId, reasonCode: 0 }, 'MQTT publication release failed');
   }
 
   /**
    * Write a resend once the write of the resend before it settled, so a transport whose write settles when its buffer
    * took the bytes meets each resend with that buffer drained. The last written resend ends the resend phase.
    */
-  private async resend(packet: ClientPacket): Promise<void> {
+  async #resend(packet: ClientPacket): Promise<void> {
     const write = async () => {
       // Only a PUBCOMP that arrives from here on answers this PUBREL.
-      if (packet.cmd === 'pubrel') this.outbound?.released(packet.messageId);
-      await this.sendIdentified(packet, 'MQTT publication send failed');
+      if (packet.cmd === 'pubrel') this.#outbound?.released(packet.messageId);
+      await this.#sendIdentified(packet, 'MQTT publication send failed');
     };
     const sent =
-      this.resending === undefined
+      this.#resending === undefined
         ? write()
-        : this.resending.then(async () => {
-            if (this.writesEnded) throw this.writesEnded;
+        : this.#resending.then(async () => {
+            if (this.#writesEnded) throw this.#writesEnded;
             await write();
           });
-    this.resending = sent.catch(() => {});
+    this.#resending = sent.catch(() => {});
     await sent;
-    const phase = this.resendPhase;
-    if (phase !== undefined && --phase.unwritten === 0) this.endResendPhase();
+    const phase = this.#resendPhase;
+    if (phase !== undefined && --phase.unwritten === 0) this.#endResendPhase();
   }
 
   /** Let the publications that waited for the resends go out. */
-  private endResendPhase(): void {
-    const phase = this.resendPhase;
+  #endResendPhase(): void {
+    const phase = this.#resendPhase;
     if (phase === undefined) return;
-    this.resendPhase = undefined;
-    this.resending = undefined;
+    this.#resendPhase = undefined;
+    this.#resending = undefined;
     // The QoS 0 publications that waited go out first, then the queued QoS 1 and QoS 2 publications in their call order.
     for (const { write } of phase.waiting) write();
-    this.outbound?.releaseQueued();
+    this.#outbound?.releaseQueued();
   }
 
   /**
    * Write a QoS 0 publication once every resend was written. Its write deadline starts then. It keeps its admission
    * reservation while it waits, so memory stays bounded, and a session end rejects it and returns the reservation.
    */
-  private async afterResends(write: () => Promise<void>, release: () => void): Promise<void> {
-    const phase = this.resendPhase;
+  async #afterResends(publication: OutgoingPublication, budget: number): Promise<void> {
+    const phase = this.#resendPhase;
     if (phase === undefined) {
-      await this.qosZeroWrites.run(write, release);
+      await this.#qosZeroWrites.run(publication, budget);
       return;
     }
     await new Promise<void>((resolve, reject) => {
       phase.waiting.push({
         write: () => {
-          this.qosZeroWrites.run(write, release).then(resolve, reject);
+          this.#qosZeroWrites.run(publication, budget).then(resolve, reject);
         },
         fail: (error) => {
-          release();
+          this.#publications.release(budget);
           reject(error);
         },
       });
@@ -1636,75 +1609,83 @@ class PortableClient<Bytes extends Uint8Array> {
    * Stop every resend and waiting QoS 0 write that has not gone out, before DISCONNECT or at a session end. The stored
    * publications stay stored for a later resume.
    */
-  private endWrites(error: Readonly<Error>): void {
-    this.delivery?.retire();
-    this.writesEnded ??= error;
-    this.transport.nativeDrain?.stop(error);
-    const phase = this.resendPhase;
-    this.resendPhase = undefined;
+  #endWrites(error: Readonly<Error>): void {
+    this.#delivery?.retire();
+    this.#writesEnded ??= error;
+    this.#transport.nativeDrain?.stop(error);
+    const phase = this.#resendPhase;
+    this.#resendPhase = undefined;
     for (const { fail } of phase?.waiting ?? []) fail(error);
   }
 
   /** `disconnect()` dropped resends that had not started, so the phase ends once the started ones are written. */
-  private dropResends(count: number): void {
-    const phase = this.resendPhase;
+  #dropResends(count: number): void {
+    const phase = this.#resendPhase;
     if (phase === undefined || count === 0) return;
     phase.unwritten -= count;
-    if (phase.unwritten === 0) this.endResendPhase();
+    if (phase.unwritten === 0) this.#endResendPhase();
   }
 
   // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async method allocates a second promise and a suspended call for every QoS 1 and QoS 2 publish. docs/measurements.md#fewer-objects-per-publish records the cost.
-  private sendIdentified(packet: ClientPacket, fallback: string, wait?: boolean, topicBytes?: number): Promise<void> {
+  #sendIdentified(packet: ClientPacket, fallback: string, wait?: boolean, topicBytes?: number): Promise<void> {
     let sent: Promise<void>;
     try {
-      sent = this.sendPacket(packet, wait, topicBytes);
+      sent = this.#sendPacket(packet, wait, topicBytes);
     } catch (reason) {
       // A transport can throw instead of returning a rejected promise. Both end the session.
       sent = Promise.reject(transportFailure(reason, fallback));
     }
     return sent.then(
       () => {
-        this.wrote = true;
+        this.#wrote = true;
       },
       (reason: unknown) => {
-        this.refuseIdentified(packet, fallback, reason);
+        throw this.#refuseIdentified(packet, fallback, reason);
       },
     );
   }
 
   /** A PUBLISH that only the write budget refused rejects alone. Any other failed write ends the session. */
-  private refuseIdentified(packet: ReadonlyDeep<ClientPacket>, fallback: string, reason: unknown): never {
+  #refuseIdentified(packet: ReadonlyDeep<ClientPacket>, fallback: string, reason: unknown): Error {
     // Closing withdrew an admitted write before submission. The stored exchange stays for a resume.
-    if (this.writesEnded !== undefined && reason === this.writesEnded) throw this.writesEnded;
+    if (this.#writesEnded !== undefined && reason === this.#writesEnded) return this.#writesEnded;
     const failure = transportFailure(reason, fallback);
     if (packet.cmd !== 'publish' || (packet.qos !== 1 && packet.qos !== 2) || takeNativeBudgetFailure(packet, reason) === undefined)
       void this.abort(failure).catch(() => {});
-    else if (packet.dup !== true) this.session?.forget(packet.messageId);
+    else if (packet.dup !== true) this.#session?.forget(packet.messageId);
     else {
       const conflict = new MqttError('ERR_MQTT_SESSION_CONFLICT', 'Stored MQTT publication does not fit the write budget', {
         reasonCode: 0,
         cause: failure,
       });
       void this.abort(conflict, 0).catch(() => {});
-      throw conflict;
+      return conflict;
     }
-    throw failure;
+    return failure;
+  }
+
+  /** A failed PUBREL write ends the session unless DISCONNECT already ended writes. */
+  #refuseRelease(reason: unknown): Error {
+    if (this.#writesEnded !== undefined && reason === this.#writesEnded) return this.#writesEnded;
+    const failure = transportFailure(reason, 'MQTT publication release failed');
+    void this.abort(failure).catch(() => {});
+    return failure;
   }
 
   async reauthenticate(options?: Readonly<ReauthenticateOptions>): Promise<void> {
-    if (this.failure || this.closing) throw this.failure ?? closingError();
-    if (!this.authentication) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'No MQTT authentication method was negotiated');
-    await this.authentication.renew(options);
+    if (this.#failure || this.#closing) throw this.#failure ?? closingError();
+    if (!this.#authentication) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'No MQTT authentication method was negotiated');
+    await this.#authentication.renew(options);
   }
 
   async ping(): Promise<void> {
-    if (this.closing) throw closingError();
-    await (this.automaticPing ?? this.exchangePing());
+    if (this.#closing) throw closingError();
+    await (this.#automaticPing ?? this.#exchangePing());
   }
 
-  private async exchangePing(background = false): Promise<void> {
-    if (this.closing && (!background || !this.drainingPublications)) throw closingError();
-    await this.exchange({ cmd: 'pingreq' }, (ack) => ack.cmd === 'pingresp', background);
+  async #exchangePing(background = false): Promise<void> {
+    if (this.#closing && (!background || !this.#drainingPublications)) throw closingError();
+    await this.#exchange({ cmd: 'pingreq' }, (ack) => ack.cmd === 'pingresp', background);
   }
 
   /**
@@ -1713,18 +1694,18 @@ class PortableClient<Bytes extends Uint8Array> {
    * message. The timer looks at the flag every quarter of the interval. A write that it finds came after the check before,
    * so the idle time counts from that check, or from a later PINGREQ.
    */
-  private startKeepAlive(intervalMs: number, connectAt: number): void {
-    this.keepAlive = { idleLimitMs: intervalMs * 0.75, checkMs: intervalMs * 0.25, checkedAt: connectAt, idleSince: connectAt };
-    this.scheduleKeepAlive();
+  #startKeepAlive(intervalMs: number, connectAt: number): void {
+    this.#keepAlive = { idleLimitMs: intervalMs * 0.75, checkMs: intervalMs * 0.25, checkedAt: connectAt, idleSince: connectAt };
+    this.#scheduleKeepAlive();
   }
 
-  private scheduleKeepAlive(): void {
-    const { keepAlive } = this;
+  #scheduleKeepAlive(): void {
+    const keepAlive = this.#keepAlive;
     if (!keepAlive) return;
     const idleLeft = keepAlive.idleSince + keepAlive.idleLimitMs - performance.now();
     const timer = setTimeout(
       () => {
-        this.checkKeepAlive();
+        this.#checkKeepAlive();
       },
       Math.max(0, Math.ceil(Math.min(idleLeft, keepAlive.checkMs))),
     );
@@ -1733,90 +1714,89 @@ class PortableClient<Bytes extends Uint8Array> {
     if (typeof timer === 'object') timer.unref();
   }
 
-  private checkKeepAlive(): void {
-    const { keepAlive } = this;
+  #checkKeepAlive(): void {
+    const keepAlive = this.#keepAlive;
     if (!keepAlive) return;
     const now = performance.now();
-    if (this.wrote || this.qosZeroWrites.wrote) {
-      this.wrote = false;
-      this.qosZeroWrites.wrote = false;
-      keepAlive.idleSince = Math.max(keepAlive.checkedAt, this.pingAt);
+    if (this.#wrote || this.#qosZeroWrites.wrote) {
+      this.#wrote = false;
+      this.#qosZeroWrites.wrote = false;
+      keepAlive.idleSince = Math.max(keepAlive.checkedAt, this.#pingAt);
     }
     keepAlive.checkedAt = now;
     if (now - keepAlive.idleSince >= keepAlive.idleLimitMs) {
-      if (this.pendingAck) {
+      if (this.#pendingAck) {
         void this.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT Keep Alive deadline expired')).catch(() => {});
         return;
       }
       // Starting the automatic PINGREQ begins the next interval.
       keepAlive.idleSince = now;
       // Publish the owner before sending so a call from a diagnostic or transport callback can join it.
-      this.automaticPing = Promise.resolve().then(async () => {
+      this.#automaticPing = Promise.resolve().then(async () => {
         try {
-          await this.exchangePing(true);
+          await this.#exchangePing(true);
         } finally {
-          this.automaticPing = undefined;
+          this.#automaticPing = undefined;
         }
       });
-      void this.automaticPing.catch(() => {});
+      void this.#automaticPing.catch(() => {});
     }
-    this.scheduleKeepAlive();
+    this.#scheduleKeepAlive();
   }
 
-  private stopKeepAlive(): void {
-    clearTimeout(this.keepAlive?.timer);
-    this.keepAlive = undefined;
+  #stopKeepAlive(): void {
+    clearTimeout(this.#keepAlive?.timer);
+    this.#keepAlive = undefined;
   }
 
   // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost developer experience. `disconnect` returns the one stored closing promise to every caller, and the test 'the first disconnect owns options before a getter calls disconnect again' in test/qos1-publish.test.ts relies on it. An async method would return a new promise for each call.
   disconnect(options?: Readonly<DisconnectOptions>): Promise<void> {
-    if (this.closing !== undefined) return this.closing;
+    if (this.#closing !== undefined) return this.#closing;
     const { promise: closing, resolve: resolveClose, reject: rejectClose } = Promise.withResolvers<void>();
-    this.closing = closing;
+    this.#closing = closing;
     let timeout: number | undefined;
     let reasonCode: DisconnectOptions['reasonCode'];
     try {
-      if (!this.failure) {
+      if (!this.#failure) {
         const { drain = true, drainTimeoutMs, reasonCode: code } = options ?? {};
-        const validatedTimeout = drainTimeoutMs === undefined ? this.timeoutMs : resolveTimeout(drainTimeoutMs);
+        const validatedTimeout = drainTimeoutMs === undefined ? this.#timeoutMs : resolveTimeout(drainTimeoutMs);
         timeout = drain ? validatedTimeout : undefined;
         reasonCode = disconnectReason(code);
       }
     } catch (cause) {
-      if (!this.failure) {
-        this.closing = undefined;
+      if (!this.#failure) {
+        this.#closing = undefined;
         rejectClose(invalidOption(cause, 'Invalid MQTT disconnect options'));
         return closing;
       }
     }
-    this.drainingPublications = timeout !== undefined && (this.outbound?.hasActive === true || this.durableTurns !== undefined);
-    if (!this.drainingPublications) this.stopKeepAlive();
+    this.#drainingPublications = timeout !== undefined && (this.#outbound?.hasActive === true || this.#durableTurns !== undefined);
+    if (!this.#drainingPublications) this.#stopKeepAlive();
     const error = closingError();
-    this.authentication?.retire(error);
-    this.session?.sender?.stop();
-    this.publications.stop(error);
-    this.dropResends(this.outbound?.stop(error) ?? 0);
-    this.delivery?.close();
-    this.inboundQueue.clear();
-    this.inboundRoutes.clear();
+    this.#authentication?.retire(error);
+    this.#session?.sender?.stop();
+    this.#publications.stop(error);
+    this.#dropResends(this.#outbound?.stop(error) ?? 0);
+    this.#delivery?.close();
+    this.#inboundQueue.clear();
+    this.#inboundRoutes.clear();
     void Promise.resolve()
-      .then(async () => this.end(timeout, reasonCode))
+      .then(async () => this.#end(timeout, reasonCode))
       .then(resolveClose, rejectClose);
     return closing;
   }
 
   status(): SessionStatus {
-    const { failure, closing } = this;
-    const live = failure === undefined;
+    const live = this.#failure === undefined;
     return Object.freeze({
-      state: live ? (closing === undefined ? 'active' : 'closing') : 'ended',
+      state: live ? (this.#closing === undefined ? 'active' : 'closing') : 'ended',
       publishing: Object.freeze({
-        ...(live ? this.publications.status : { pending: 0, pendingBytes: 0, waiting: 0, waitingBytes: 0 }),
-        activeExchanges: live ? (this.outbound?.activeCount ?? 0) : 0,
+        ...(live ? this.#publications.status : { pending: 0, pendingBytes: 0, waiting: 0, waitingBytes: 0 }),
+        activeExchanges: live ? (this.#outbound?.activeCount ?? 0) : 0,
       }),
       receiving: Object.freeze({
-        receiveMaximumUsed: live ? this.inboundOutstanding : 0,
-        queued: live ? (this.delivery?.queued ?? this.inboundQueue.size) : 0,
+        receiveMaximumUsed: live ? this.#inboundOutstanding : 0,
+        queued: live ? (this.#delivery?.queued ?? this.#inboundQueue.size) : 0,
       }),
     });
   }
@@ -1824,107 +1804,103 @@ class PortableClient<Bytes extends Uint8Array> {
   async abort(error: Readonly<Error>, disconnectReason?: number, origin?: 'handler'): Promise<void> {
     // The handlers of these messages succeeded, so the broker should not send them again after a resume.
     this.acknowledgments.end();
-    this.forcedClose ??= Promise.resolve().then(async () => {
-      this.acknowledgments.last(this.submitAcknowledgments.bind(this));
-      if (disconnectReason !== undefined) await this.reportProtocolError(disconnectReason);
-      await this.transport.close(true);
+    this.#forcedClose ??= Promise.resolve().then(async () => {
+      this.acknowledgments.last(this.#submitAcknowledgments.bind(this));
+      if (disconnectReason !== undefined) await this.#reportProtocolError(disconnectReason);
+      await this.#transport.close(true);
     });
     try {
-      this.fail(error, origin);
+      this.#fail(error, origin);
     } finally {
-      await this.forcedClose;
+      await this.#forcedClose;
     }
   }
 
   /** MQTT-3.2.0-1: the broker sends CONNACK before any packet other than AUTH. */
-  private rejectBeforeConnack(command: string): void {
+  #rejectBeforeConnack(command: string): void {
     // A CONNACK that failed a check already decides how the attempt ends.
-    if (this.connackReceived) return;
-    this.rejectProtocolInput(new ProtocolInputError('MQTT ' + command.toUpperCase() + ' arrived before CONNACK', 0x82));
+    if (this.#connackReceived) return;
+    this.#rejectProtocolInput(new ProtocolInputError('MQTT ' + command.toUpperCase() + ' arrived before CONNACK', 0x82));
   }
 
-  private rejectProtocolInput(error: Readonly<Error & { reasonCode: number }>): void {
-    if (this.failure) return;
+  #rejectProtocolInput(error: Readonly<Error & { reasonCode: number }>): void {
+    if (this.#failure) return;
     // MQTT-3.1.0-1 requires CONNECT first. While opening, a session file can still be preparing that exchange.
     // MQTT-3.14.4-1 ends replies at the DISCONNECT write, so an error during the drain can still give its reason.
-    const started = this.activation !== 'opening' || this.pendingAck !== undefined;
-    const notice = started && !this.writesEnded && this.publications.packetLimit >= 3 ? error.reasonCode : undefined;
+    const started = this.#activation !== 'opening' || this.#pendingAck !== undefined;
+    const notice = started && !this.#writesEnded && this.#publications.packetLimit >= 3 ? error.reasonCode : undefined;
     void this.abort(error, notice).catch(() => {});
   }
 
-  private async reportProtocolError(reasonCode: number): Promise<void> {
+  async #reportProtocolError(reasonCode: number): Promise<void> {
     try {
-      const sent = this.sendPacket({ cmd: 'disconnect', reasonCode });
+      const sent = this.#sendPacket({ cmd: 'disconnect', reasonCode });
       // Section 3.1.4 allows this after CONNECT. The peer may not speak MQTT, so a stalled write must not hold
       // connect() open. A normal DISCONNECT for a missing session still gets time to reach the broker.
-      if (this.activation === 'opening' && reasonCode !== 0) void sent.catch(ignore);
-      else await timedOut(sent, this.timeoutMs);
+      if (this.#activation === 'opening' && reasonCode !== 0) void sent.catch(ignore);
+      else await timedOut(sent, this.#timeoutMs);
     } catch {
       // The first protocol failure remains the public cause if DISCONNECT cannot be sent.
     }
   }
 
-  private async end(drainTimeoutMs: number | undefined, reasonCode: DisconnectOptions['reasonCode']): Promise<void> {
+  async #end(drainTimeoutMs: number | undefined, reasonCode: DisconnectOptions['reasonCode']): Promise<void> {
     try {
-      const outbound = this.outbound;
-      const turns = this.durableTurns;
+      const outbound = this.#outbound;
+      const turns = this.#durableTurns;
       const until = drainTimeoutMs !== undefined && turns !== undefined ? performance.now() + drainTimeoutMs : 0;
       if (drainTimeoutMs !== undefined && outbound?.hasActive === true)
-        await outbound.waitForActive(drainTimeoutMs, this.session?.commit !== undefined);
+        await outbound.waitForActive(drainTimeoutMs, this.#session?.commit !== undefined);
       // A packet that arrived in the same turn as disconnect() scheduled its answer on the next microtask.
       await Promise.resolve();
       // A commit can hold back PUBREC or PUBCOMP. A second reply can join the chain during the wait.
-      while (until > 0 && !this.failure && turns?.delivery !== undefined) {
+      while (until > 0 && !this.#failure && turns?.delivery !== undefined) {
         const remaining = until - performance.now();
         if (remaining <= 0 || (await timedOut(turns.delivery, remaining))) break;
       }
-      this.drainingPublications = false;
-      this.stopKeepAlive();
+      this.#drainingPublications = false;
+      this.#stopKeepAlive();
       this.acknowledgments.end();
-      this.acknowledgments.last(this.submitAcknowledgments.bind(this));
+      this.acknowledgments.last(this.#submitAcknowledgments.bind(this));
       // MQTT-3.14.4-1: no packet may follow DISCONNECT.
-      this.endWrites(closingError());
+      this.#endWrites(closingError());
       await this.operations.run(async () =>
-        this.sendPacket(reasonCode === undefined ? { cmd: 'disconnect' } : { cmd: 'disconnect', reasonCode }),
+        this.#sendPacket(reasonCode === undefined ? { cmd: 'disconnect' } : { cmd: 'disconnect', reasonCode }),
       );
-      if (this.failure) throw this.failure;
+      if (this.#failure) throw this.#failure;
     } catch (error) {
       const failure = transportFailure(error, 'MQTT disconnect failed');
       await this.abort(failure).catch(() => {});
       throw failure;
     }
-    this.fail(new MqttError('ERR_MQTT_CLOSING', 'Client disconnected'), 'disconnect');
-    await this.transport.close();
+    this.#fail(new MqttError('ERR_MQTT_CLOSING', 'Client disconnected'), 'disconnect');
+    await this.#transport.close();
     // `disconnect()` resolves once the session state has made the last changes durable. The session has ended, so the
     // operation deadline rejects only this call.
-    const released = this.released;
+    const released = this.#released;
     if (released === undefined) return;
     try {
-      if (await timedOut(released, this.timeoutMs)) throw new MqttError('ERR_MQTT_TIMEOUT', 'MQTT operation timed out');
+      if (await timedOut(released, this.#timeoutMs)) throw new MqttError('ERR_MQTT_TIMEOUT', 'MQTT operation timed out');
     } catch (reason) {
       throw storeFailure(reason);
     }
   }
 
-  private async exchange(
-    packet: ClientPacket,
-    matches: (ack: Acknowledgment) => boolean,
-    background = false,
-  ): Promise<Acknowledgment> {
-    const failureBeforeExchange = this.failure;
+  async #exchange(packet: ClientPacket, matches: (ack: Acknowledgment) => boolean, background = false): Promise<Acknowledgment> {
+    const failureBeforeExchange = this.#failure;
     if (failureBeforeExchange) throw failureBeforeExchange;
-    if (this.pendingAck) throw new MqttError('ERR_MQTT_CAPACITY', 'Another acknowledgment is pending');
+    if (this.#pendingAck) throw new MqttError('ERR_MQTT_CAPACITY', 'Another acknowledgment is pending');
     const ping = packet.cmd === 'pingreq';
     const ack = new Promise<Acknowledgment>((resolve) => {
-      this.pendingAck = (reply) => {
+      this.#pendingAck = (reply) => {
         if (matches(reply)) resolve(reply);
       };
     });
     const answered = async (): Promise<Acknowledgment> => {
-      const sent = this.sendPacket(packet).then(() => {
-        this.wrote = true;
-        if (ping) this.pingAt = performance.now();
-        else this.authentication?.connected();
+      const sent = this.#sendPacket(packet).then(() => {
+        this.#wrote = true;
+        if (ping) this.#pingAt = performance.now();
+        else this.#authentication?.connected();
       });
       const [received] = await Promise.all([ack, sent]);
       return received;
@@ -1932,61 +1908,61 @@ class PortableClient<Bytes extends Uint8Array> {
     try {
       if (packet.cmd !== 'connect') return await this.operations.run(answered, background ? 'auto-ping' : 'operation');
       const ended = new Promise<never>((_, reject) => {
-        this.endAttempt = reject;
+        this.#endAttempt = reject;
       });
       return await Promise.race([answered(), ended]);
     } catch (error) {
       const failure = transportFailure(error, ping ? 'MQTT ping failed' : 'MQTT connect failed');
       // Retire before freeing the acknowledgment slot. PINGRESP has no request ID.
-      if (ping && !this.failure && (!background || !this.closing || this.drainingPublications)) {
+      if (ping && !this.#failure && (!background || !this.#closing || this.#drainingPublications)) {
         await this.abort(failure).catch(() => {});
       }
       throw failure;
     } finally {
-      this.endAttempt = undefined;
-      this.pendingAck = undefined;
+      this.#endAttempt = undefined;
+      this.#pendingAck = undefined;
     }
   }
 
-  private operationExpired(deadlineOwner: DeadlineOwner): void {
+  #operationExpired(deadlineOwner: DeadlineOwner): void {
     // The drain deadline and the DISCONNECT write own shutdown once it starts.
     if (
-      this.closing &&
+      this.#closing &&
       (deadlineOwner === 'inbound-publish' ||
         deadlineOwner === 'outbound-publish' ||
-        (deadlineOwner === 'auto-ping' && !this.drainingPublications))
+        (deadlineOwner === 'auto-ping' && !this.#drainingPublications))
     )
       return;
     void this.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT operation timed out')).catch(ignore);
   }
 
-  private fail(error: Readonly<Error>, kind: 'error' | 'disconnect' | 'handler' = 'error'): void {
-    if (this.failure) return;
-    this.failure = error;
-    this.authentication?.retire(error);
-    this.publications.stop(error);
+  #fail(error: Readonly<Error>, kind: 'error' | 'disconnect' | 'handler' = 'error'): void {
+    if (this.#failure) return;
+    this.#failure = error;
+    this.#authentication?.retire(error);
+    this.#publications.stop(error);
     // A SUBSCRIBE that was never written leaves the session, and the last commit has to include that.
-    this.subscriptions.retire(error);
-    const released = this.session?.release();
+    this.#subscriptions.retire(error);
+    const released = this.#session?.release();
     // `end` waits for the last commit. After an error nothing waits for it, and that error stays the outcome.
     released?.catch(ignore);
-    this.released = released;
+    this.#released = released;
     // Held QoS 1 and QoS 2 publications stay queued until retire rejects them.
-    this.endWrites(error);
-    this.drainingPublications = false;
-    this.stopKeepAlive();
-    this.inboundQueue.clear();
-    this.inboundRoutes.clear();
-    const uncertain = this.outbound?.retire(error, uncertainPublication);
-    this.qosZeroWrites.retire(error);
+    this.#endWrites(error);
+    this.#drainingPublications = false;
+    this.#stopKeepAlive();
+    this.#inboundQueue.clear();
+    this.#inboundRoutes.clear();
+    const uncertain = this.#outbound?.retire(error, uncertainPublication);
+    this.#qosZeroWrites.retire(error);
     this.operations.retire(error);
-    this.endAttempt?.(error);
-    this.handlers?.retire(error);
+    this.#endAttempt?.(error);
+    this.#handlers?.retire(error);
     try {
-      this.unlisten?.();
-      this.reportConnection('retired');
+      this.#unlisten?.();
+      this.#reportConnection('retired');
     } finally {
-      const observer = this.onSessionEnd;
+      const observer = this.#onSessionEnd;
       if (observer !== undefined) {
         queueMicrotask(() => {
           const event: SessionEnd = kind === 'disconnect' ? { kind } : sessionError(error, uncertain);
@@ -1997,10 +1973,10 @@ class PortableClient<Bytes extends Uint8Array> {
     }
   }
 
-  private reportConnection(state: 'active' | 'retired'): Error | undefined {
-    if (state === 'active' && this.failure) return this.failure;
-    if (this.onDiagnostic) void notifyObserver(this.onDiagnostic, { kind: 'connection', state });
-    return this.failure;
+  #reportConnection(state: 'active' | 'retired'): Error | undefined {
+    if (state === 'active' && this.#failure) return this.#failure;
+    if (this.#onDiagnostic) void notifyObserver(this.#onDiagnostic, { kind: 'connection', state });
+    return this.#failure;
   }
 }
 
@@ -2040,9 +2016,6 @@ function publishPacket(publication: OutgoingPublication, messageId?: number, dup
     userProperties: p.userProperties,
   };
 }
-
-type Transmit = ConstructorParameters<typeof OutboundQosOne<OutgoingPublication>>[2];
-type Release = ConstructorParameters<typeof OutboundQosOne<OutgoingPublication>>[3];
 
 function ignore(): void {}
 
