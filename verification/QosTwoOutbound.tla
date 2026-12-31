@@ -3,12 +3,12 @@
 \* only after an accepting PUBREC and never writes the PUBLISH again afterwards, also on a resumed session. A resumed
 \* session writes every stored PUBREL whatever the quota is, and the open exchanges still hold back each PUBLISH. The
 \* publish promise resolves only on PUBCOMP, and nothing is written once DISCONNECT is due.
-\* Source: src/outboundQosOne.ts (startTwoPhase, received, completed, stop, waitForActive, finishActive, resume, drain)
+\* Source: src/outboundQosOne.ts (writeOne, received, completed, stop, waitForActive, finishActive, resume, drain)
 \* Source: src/sessionState.ts (record, received, completed, resume)
-\* Source: src/portable.ts (releasePublication, answerPubrec, receiveQosTwoControl, endWrites, transmitDurable)
+\* Source: src/portable.ts (writePublication, answerPubrec, receiveQosTwoControl, endWrites, transmitDurable)
 \* Source: src/portable.ts (releaseDurable, afterReleaseCommit, answerUnknown)
 \* Tests: test/qos2-publish.test.ts, test/qos2-resume.test.ts, test/session-durable-order.test.ts
-\* Mapping: Dispatch is the identifier lease, record and the PUBLISH write in startTwoPhase, behind the quota test in
+\* Mapping: Dispatch is the identifier lease, record and the PUBLISH write in writeOne, behind the quota test in
 \* drain. With a session state that makes its changes durable, Dispatch also takes the wait in transmitDurable for the
 \* commit of the record, which comes before the PUBLISH write. Accept is received with a reason below 0x80, which stores
 \* the release phase and writes PUBREL. For such a state, Accept also takes the wait in releaseDurable for the commit of

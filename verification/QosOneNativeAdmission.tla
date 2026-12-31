@@ -3,13 +3,13 @@
 \* Identifier and its reservation. Any other write failure retires the session.
 \* Source: src/transportCore.ts (connectOverBytes, send)
 \* Source: src/nativeWriteBudget.ts (recordNativeBudgetFailure, takeNativeBudgetFailure)
-\* Source: src/portable.ts (sendIdentified, transmitter, writePublication)
-\* Source: src/outboundQosOne.ts (OutboundQosOne, start, writeOne, finish)
+\* Source: src/portable.ts (sendIdentified, writePublication)
+\* Source: src/outboundQosOne.ts (OutboundQosOne, writeOne, finish)
 \* Tests: test/native-qos-one-budget.test.ts
 \* Mapping: Submit is the writer's write. Reject("budget") is send throwing the error that recordNativeBudgetFailure
-\* tied to this packet, which sendIdentified recognizes with takeNativeBudgetFailure. Reject("replay") is an error
+\* tied to this packet, which sendIdentified and refuseIdentified recognize with takeNativeBudgetFailure. Reject("replay") is an error
 \* tied to another packet. Reject("uncertain") is an error without that record. Complete and the releases are
-\* start or writeOne calling finish in OutboundQosOne. Retry is a later publish.
+\* writeOne calling finish in OutboundQosOne. Retry is a later publish.
 \* Not modeled: A refused resend, which ends the session with ERR_MQTT_SESSION_CONFLICT, and the stored publication
 \* that sendIdentified forgets after a refusal.
 CONSTANT Fault

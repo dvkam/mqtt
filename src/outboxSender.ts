@@ -118,7 +118,7 @@ export function claimSender(maxInFlight: number, attached: boolean, journal: Sen
           undefined,
           true,
         );
-        while (typeof admission !== 'function') {
+        while (typeof admission !== 'number') {
           await admission.ready;
           admission = admission.claim();
         }
@@ -130,7 +130,7 @@ export function claimSender(maxInFlight: number, attached: boolean, journal: Sen
         continue;
       }
       if (inactive()) {
-        admission();
+        pool.release(admission);
         return;
       }
       pending.add(sequence);
