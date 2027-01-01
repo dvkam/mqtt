@@ -54,8 +54,15 @@ export type DroppedPublication = Omit<UncertainPublication, 'acknowledged' | 'qo
  */
 export type SessionEnd =
   | Readonly<{ kind: 'disconnect' }>
-  | Readonly<{ kind: 'error'; error: Readonly<Error>; uncertain?: readonly UncertainPublication[] }>;
+  | Readonly<{
+      kind: 'error';
+      /** Why the session ended. */
+      error: Readonly<Error>;
+      /** The publications whose outcome is unknown. Absent when there were none. */
+      uncertain?: readonly UncertainPublication[];
+    }>;
 
+/** Receives the end of a session. The client calls it once for each session. */
 export type SessionEndObserver = (this: void, event: SessionEnd) => void | Promise<void>;
 
 /**
@@ -107,6 +114,8 @@ export type SubscribeOptions<Bytes extends Uint8Array = Uint8Array> = Subscripti
    */
   onMessage?: MessageHandler<Bytes>;
 };
+
+/** Options of `disconnect()`. */
 export interface DisconnectOptions {
   /** Wait for active QoS 1 and QoS 2 exchanges before writing DISCONNECT. Defaults to true. */
   drain?: boolean;
@@ -115,10 +124,14 @@ export interface DisconnectOptions {
   /** 0 is normal disconnection. 4 asks the broker to publish its configured Will. Defaults to 0. */
   reasonCode?: 0 | 4;
 }
+
+/** A received QoS 1 PUBLISH. The client acknowledges it after its handlers fulfilled. */
 export type QosOneMessage<Message> = Omit<Message, 'cmd' | 'qos' | 'messageId' | 'dup'> & {
   cmd: 'publish';
   qos: 1;
+  /** The Packet Identifier. */
   messageId: number;
+  /** True when the broker sent the message again, which it does only after a resumed session. */
   dup: boolean;
 };
 
@@ -129,15 +142,12 @@ export type QosOneMessage<Message> = Omit<Message, 'cmd' | 'qos' | 'messageId' |
 export type QosTwoMessage<Message> = Omit<Message, 'cmd' | 'qos' | 'messageId' | 'dup'> & {
   cmd: 'publish';
   qos: 2;
+  /** The Packet Identifier. */
   messageId: number;
+  /** True when the broker sent the message again, which it does only after a resumed session. */
   dup: boolean;
 };
 
-/**
- * `Bytes` is the payload type that subscription handlers receive, `Buffer` for the Node clients. `out` keeps a browser
- * session from passing for one that hands out a `Buffer`. The compiler compares the parameters of a method too loosely to
- * see that without it.
- */
 /**
  * What a session holds at one moment, in numbers only. It has no topic, payload or credential, so an application can log
  * it or show it in a health check. The numbers are 0 after the session ended.
@@ -145,6 +155,7 @@ export type QosTwoMessage<Message> = Omit<Message, 'cmd' | 'qos' | 'messageId' |
 export interface SessionStatus {
   /** `closing` from the call of `disconnect()` until the session ended. */
   readonly state: 'active' | 'closing' | 'ended';
+  /** The messages that the application sends. */
   readonly publishing: {
     /**
      * The publications of every QoS that the client accepted and has not finished. The limit is `maxPendingPublishes`. The
@@ -163,6 +174,7 @@ export interface SessionStatus {
      */
     readonly activeExchanges: number;
   };
+  /** The messages that the broker sends. */
   readonly receiving: {
     /**
      * The QoS 1 and QoS 2 messages that take a place in the `receiveMaximum` option. A QoS 1 message leaves with its PUBACK
@@ -174,11 +186,27 @@ export interface SessionStatus {
   };
 }
 
+/**
+ * One connection that the broker accepted. After it ended, it never connects again.
+ *
+ * `Bytes` is the payload type that subscription handlers receive, `Buffer` for the Node clients. `out` keeps a browser
+ * session from passing for one that hands out a `Buffer`. The compiler compares the parameters of a method too loosely to
+ * see that without it.
+ */
 export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
+  /** The limits and properties from the CONNACK of the broker. */
   readonly connection: ConnectionInfo;
   /** The supplied state, or the state the client made for a positive effective Session Expiry Interval. */
   readonly sessionState?: SessionState | undefined;
+  /**
+   * Subscribe to one topic filter and wait for the SUBACK. QoS 1 and QoS 2 need a message handler, here or in the client
+   * options. When the broker refuses the filter, the call rejects with `ERR_MQTT_REFUSED` and the session goes on.
+   */
   subscribe(topic: string, options?: Readonly<SubscribeOptions<Bytes>>): Promise<SubscribeResult>;
+  /**
+   * End the subscription to one topic filter and wait for the UNSUBACK. Pass the same filter as to `subscribe()`. A message
+   * that arrived before the UNSUBACK can still reach the handler.
+   */
   unsubscribe(topic: string): Promise<UnsubscribeResult>;
   /**
    * Send a PUBLISH. A string payload is sent as UTF-8. A Uint8Array payload and Correlation Data are written as given, so
@@ -186,24 +214,50 @@ export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
    */
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The transport receives the caller's writable payload without copying it (packetTransport in test/types/mutable-contracts.ts). A read-only type would be false.
   publish(topic: string, payload: string | Uint8Array, options?: Readonly<PublishOptions & { qos?: 0 }>): Promise<void>;
+  /**
+   * Send a PUBLISH at QoS 1 or QoS 2 and wait for the answer of the broker. Do not change the bytes of the payload or of
+   * the Correlation Data before the promise settles. When the broker refuses the message, the call rejects with
+   * `ERR_MQTT_REFUSED`.
+   */
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The transport receives the caller's writable payload without copying it (packetTransport in test/types/mutable-contracts.ts). A read-only type would be false.
   publish(topic: string, payload: string | Uint8Array, options: Readonly<PublishOptions & { qos: 1 | 2 }>): Promise<PublishResult>;
+  /**
+   * Send a PUBLISH whose QoS is known only when the code runs. Do not change the bytes of the payload or of the Correlation
+   * Data before the promise settles. QoS 0 returns no value. QoS 1 and QoS 2 return the answer of the broker.
+   */
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The client hands `payload` to `PacketTransport.send` inside a `ClientPacket` without a copy, and a custom transport receives that packet with a writable payload (`packetTransport` in test/types/mutable-contracts.ts). A read-only parameter type here would promise the caller more than the client can keep. For `options`, the only type the rule accepts is `ReadonlyDeep<PublishOptions>`, and `ReadonlyDeep` is not exported, so a consumer who reads the declaration of `publish` would meet a type they cannot import and would have to copy its definition.
   publish(topic: string, payload: string | Uint8Array, options?: Readonly<PublishOptions>): Promise<void | PublishResult>;
   /** Renew authentication on this connection with the method offered in CONNECT. */
   reauthenticate(options?: Readonly<ReauthenticateOptions>): Promise<void>;
+  /**
+   * Check that the broker still answers. The call sends PINGREQ and waits for PINGRESP. When an automatic ping is already
+   * in progress, it waits for that one. Without an answer within `timeoutMs` it rejects with `ERR_MQTT_TIMEOUT`, and the
+   * session ends.
+   *
+   * The client sends the pings for `keepAlive` by itself.
+   */
   ping(): Promise<void>;
   /** What the session holds at this moment. Each call returns a new frozen object. It never throws. */
   status(): SessionStatus;
+  /**
+   * End the session. New calls reject with `ERR_MQTT_CLOSING` at once. By default the client waits up to `timeoutMs` for
+   * active QoS 1 and QoS 2 exchanges. Then it writes DISCONNECT and closes the connection. A second call returns the
+   * promise of the first.
+   */
   disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
 }
 
+/** A client for one connection. To connect again, create a new one or use `createReconnectingClient`. */
 export interface ClientFactory<Bytes extends Uint8Array = Uint8Array> {
   /**
    * The state of the session this factory accepted. Still available after close, even if the connection failed
    * after CONNACK before `connect()` resolved. Use its `clientId` and `cleanStart: false` to resume it.
    */
   readonly sessionState?: SessionState | undefined;
+  /**
+   * Open the connection and log in. The promise fulfills when the broker accepted the connection. Every call returns the
+   * same promise.
+   */
   connect(): Promise<ClientSession<Bytes>>;
 }
 import type { UserProperty } from './wireProperties.js';
@@ -266,16 +320,21 @@ export interface ConnectionInfo {
 export interface PublishResult {
   /** 0 means success. 16 means the broker accepted the message but found no matching subscribers. */
   readonly reasonCode: 0 | 16;
+  /** The text that the broker sent with its answer, for logs. */
   readonly reasonString?: string;
+  /** The User Properties of the answer, in wire order. */
   readonly userProperties?: readonly UserProperty[];
 }
 
+/** The answer of the broker to an accepted subscription. */
 export interface SubscribeResult {
   /** The QoS the broker granted, at most the requested QoS. */
   readonly grantedQos: 0 | 1 | 2;
   /** The SUBACK reason code, equal to the granted QoS. */
   readonly reasonCode: 0 | 1 | 2;
+  /** The text that the broker sent with its answer, for logs. */
   readonly reasonString?: string;
+  /** The User Properties of the answer, in wire order. */
   readonly userProperties?: readonly UserProperty[];
 }
 
@@ -296,7 +355,10 @@ export type SubscribeOutcome = Readonly<
   )
 >;
 
+/** The answer of the broker to `unsubscribe()`. */
 export interface UnsubscribeResult {
+  /** 0 means that the subscription ended. 17 means that the broker had no subscription for the filter. */
   readonly reasonCode: 0 | 17;
+  /** The text that the broker sent with its answer, for logs. */
   readonly reasonString?: string;
 }

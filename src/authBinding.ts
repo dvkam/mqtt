@@ -23,6 +23,7 @@ export interface Authentication {
   readonly [brand]: true;
 }
 
+/** Options of `reauthenticate()`. */
 export interface ReauthenticateOptions {
   /** Aborting a renewal after its first AUTH closes the connection. */
   signal?: Readonly<AbortSignal>;

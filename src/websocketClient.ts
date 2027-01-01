@@ -32,6 +32,7 @@ const tlsKeys = [
 // Also reject options passed through a variable, where TypeScript skips excess property checks.
 type NoTopLevelTls = { [K in keyof TcpTlsOptions]?: never };
 
+/** Options of `createWebSocketClient`. */
 export interface WebSocketClientOptions extends ByteClientOptions<Buffer>, NoTopLevelTls {
   /** TLS settings for a `wss:` URL. */
   tls?: TcpTlsOptions;
@@ -45,6 +46,15 @@ export interface WebSocketClientOptions extends ByteClientOptions<Buffer>, NoTop
   maxWebSocketMessageBytes?: number;
 }
 
+/**
+ * Create a client for one WebSocket connection from Node. It needs the package `ws`. It connects when you call `connect()`.
+ * Use `createReconnectingClient` to connect again after a failure.
+ *
+ * @example
+ * ```ts
+ * const session = await createWebSocketClient({ url: 'wss://broker.example/mqtt', clientId: 'sensor-7' }).connect();
+ * ```
+ */
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `WebSocketClientOptions` holds the caller's `agent` and its `ca`, `cert` and `key` buffers. `ReadonlyDeep<WebSocketClientOptions>` turns the agent into a read-only structure and the buffers into `ReadonlyBytes`, which the `ws` constructor in `openSocket` rejects (TS2322), so the adapter would have to copy each of them before it connects.
 export function createWebSocketClient(options: Readonly<WebSocketClientOptions>): ClientFactory<Buffer> {
   return createByteClient(

@@ -1,6 +1,7 @@
 import { ProtocolInputError } from './protocolInputError.js';
 import type { ReadonlyBytes } from './util/bytes.js';
 
+/** One User Property of MQTT 5. A packet can have the same key several times. */
 export type UserProperty = readonly [key: string, value: string];
 
 /** The property fields of a decoded packet. A property the sender left out is an absent key. */

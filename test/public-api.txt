@@ -21,16 +21,16 @@ durable-mqtt/browser types = ./dist/browser.d.ts
 durable-mqtt/browser default = ./dist/browser.js
 durable-mqtt/ws workerd = null
 durable-mqtt/ws react-native = null
-durable-mqtt/ws types = ./dist/ws.d.ts
-durable-mqtt/ws default = ./dist/ws.js
+durable-mqtt/ws default types = ./dist/ws.d.ts
+durable-mqtt/ws default default = ./dist/ws.js
 durable-mqtt/outbox workerd = null
 durable-mqtt/outbox react-native = null
-durable-mqtt/outbox types = ./dist/outbox.d.ts
-durable-mqtt/outbox default = ./dist/outbox.js
+durable-mqtt/outbox default types = ./dist/outbox.d.ts
+durable-mqtt/outbox default default = ./dist/outbox.js
 durable-mqtt/session-file workerd = null
 durable-mqtt/session-file react-native = null
-durable-mqtt/session-file types = ./dist/sessionFileEntry.d.ts
-durable-mqtt/session-file default = ./dist/sessionFileEntry.js
+durable-mqtt/session-file default types = ./dist/sessionFileEntry.d.ts
+durable-mqtt/session-file default default = ./dist/sessionFileEntry.js
 workerd.d.ts export * from './index.js';
 
 ## Exports
@@ -1374,7 +1374,7 @@ export type BrokerPacket = Exclude<WirePacket, {
     cmd: 'auth';
     reasonCode: 0x19;
 }>;
-export declare function encodePacket(packet: Readonly<WirePacket>, { sharedSubscriptions }?: Readonly<{
+export declare function encodePacket(packet: Readonly<WirePacket>, { sharedSubscriptions, }?: Readonly<{
     sharedSubscriptions?: boolean;
 }>): Uint8Array<ArrayBuffer>;
 type PacketBytes = Readonly<Pick<Uint8Array, 'length' | 'subarray'>> & {
@@ -1385,7 +1385,7 @@ type PacketBatch = WirePacket[] | {
     error: Error;
 };
 export declare class PacketDecoder {
-    constructor({ maxPacketBytes }?: Readonly<{
+    constructor({ maxPacketBytes, }?: Readonly<{
         maxPacketBytes?: number;
     }>);
     push(bytes: ReadonlyBytes): WirePacket[];

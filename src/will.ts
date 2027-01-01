@@ -3,17 +3,27 @@ import type { UserProperty } from './wireProperties.js';
 import { copyBinaryData, maxBinaryBytes, type ReadonlyBytes, type ReadonlyDeep } from './util/bytes.js';
 import { validateMqttString, validateTopicName } from './util/validateTopic.js';
 
+/** A message that the broker publishes when the connection ends without a normal DISCONNECT. */
 export interface WillMessage<Payload extends string | Uint8Array = Uint8Array> extends Omit<
   MessageProperties,
   'subscriptionIdentifiers'
 > {
+  /** The topic that the broker publishes it to, without wildcards. */
   topic: string;
+  /** The content. A string is sent as UTF-8. */
   payload: Payload;
+  /** The QoS that the broker publishes it with. Defaults to 0. */
   qos?: 0 | 1 | 2;
+  /** Whether the broker keeps it as the retained message of the topic. Defaults to false. */
   retain?: boolean;
+  /**
+   * How many seconds the broker waits before it publishes the message. It does not wait past the end of the MQTT session.
+   * Defaults to 0.
+   */
   delayInterval?: number;
 }
 
+/** The `will` option of a client. */
 export type WillOptions = WillMessage<string | Uint8Array>;
 
 const willEncoder = new TextEncoder();

@@ -19,6 +19,7 @@ export type MqttErrorCode =
   | 'ERR_MQTT_SESSION_STORE'
   | 'ERR_MQTT_NO_RESPONSE';
 
+/** The optional fields of an `MqttError`. */
 export interface MqttErrorDetails {
   /**
    * Whether the session ended. A rejection with `fatal: false` leaves an active session usable. Defaults to false for
@@ -45,14 +46,22 @@ const nonFatalByDefault: ReadonlySet<MqttErrorCode> = new Set(['ERR_MQTT_CAPACIT
 /** A client rejection with a stable `code`. */
 export class MqttError extends Error {
   // Declared first, so the own keys keep the order name, code, fatal, as with the earlier constructor assignment.
+  /** `MqttError`, or a more specific name such as `AbortError`. */
   override name = 'MqttError';
+  /** The stable reason of the error. Compare it instead of the message. */
   readonly code: MqttErrorCode;
+  /** Whether the session ended. */
   readonly fatal: boolean;
   // The optional fields are declared without a runtime field, so an error that lacks one has no such key.
+  /** The MQTT reason code, from the broker or for what the client found. */
   declare readonly reasonCode?: number;
+  /** The text that the broker sent with the reason code, for logs. */
   declare readonly reasonString?: string;
+  /** The User Properties that the broker sent, in wire order. */
   declare readonly userProperties?: readonly UserProperty[];
+  /** The other servers that the broker named. The client never connects to them. */
   declare readonly serverReference?: string;
+  /** The error that led to this one. */
   declare readonly cause?: unknown;
 
   constructor(code: MqttErrorCode, message: string, details: Readonly<MqttErrorDetails> = {}) {
@@ -69,6 +78,7 @@ export class MqttError extends Error {
 
 /** Whether `error` is an `MqttError`. With a code, it also narrows `error.code` to that code. */
 export function isMqttError<Code extends MqttErrorCode>(error: unknown, code: Code): error is MqttError & { readonly code: Code };
+/** Whether `error` is an `MqttError`, and one with this code when you pass a code. */
 export function isMqttError(error: unknown, code?: MqttErrorCode): error is MqttError;
 export function isMqttError(error: unknown, code?: MqttErrorCode): error is MqttError {
   return error instanceof MqttError && (code === undefined || error.code === code);

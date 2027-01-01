@@ -18,6 +18,7 @@ import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 import { validateMqttString, validateTopicName } from './util/validateTopic.js';
 import { encodePacket } from './wireCodec.js';
 
+/** Options of `openOutbox`. */
 export interface OutboxOptions extends SessionFileOptions {
   /** Record up to 64 available results together. A rejection or crash before collection can repeat the page. */
   onResults: (this: void, results: readonly OutboxResult[]) => void | Promise<void>;
@@ -39,11 +40,13 @@ export interface OutboxOptions extends SessionFileOptions {
   maxWaitingBytes?: number;
 }
 
+/** Options of `add()`, with the MQTT properties of the message. */
 export interface OutboxAddOptions extends Omit<PublishProperties, 'correlationData' | 'retain'> {
   /** Wait for staging and storage space in call order. Defaults to false. */
   wait?: boolean;
   /** Cancel before admission. A storage request already admitted runs to completion. */
   signal?: AbortSignal;
+  /** Bytes that tell the sender of a request which reply belongs to it. `add()` copies them. */
   correlationData?: ReadonlyBytes;
   /** Serialize retained updates and empty retained deletions on this exact topic within this outbox. */
   retain?: boolean;
@@ -51,25 +54,62 @@ export interface OutboxAddOptions extends Omit<PublishProperties, 'correlationDa
   id?: string;
 }
 
+/** What `add()` returns once the entry is saved. */
 export interface OutboxReceipt {
+  /** The local ID of the entry. */
   readonly id: string;
+  /** When the entry was added, in UTC milliseconds. */
   readonly addedAt: number;
+  /** When the message expires, in UTC milliseconds. Absent without a `messageExpiryInterval`. */
   readonly expiresAt?: number;
 }
 
+/**
+ * The final outcome of an entry.
+ *
+ * - `accepted`: the broker has the message.
+ * - `refused`: the broker refused the message.
+ * - `expired`: the message expired before the client sent it.
+ * - `unsendable`: a limit of the broker or of the client does not allow the message.
+ */
 export type OutboxResult = OutboxReceipt & {
+  /** When the outcome was decided, in UTC milliseconds. */
   readonly finishedAt: number;
+  /** True when an earlier attempt may have reached the broker, whatever the outcome says. */
   readonly priorDeliveryPossible: boolean;
 } & (
-    | { readonly kind: 'accepted'; readonly reasonCode: 0 | 16 }
-    | { readonly kind: 'refused'; readonly reasonCode: number }
+    | {
+        readonly kind: 'accepted';
+        /** 0 means success. 16 means that nobody was subscribed to the topic. */
+        readonly reasonCode: 0 | 16;
+      }
+    | {
+        readonly kind: 'refused';
+        /** The reason code of the PUBACK, 0x80 or above. */
+        readonly reasonCode: number;
+      }
     | { readonly kind: 'expired' }
-    | { readonly kind: 'unsendable'; readonly reason: 'maximum-qos' | 'retain-unavailable' | 'packet-size' | 'local-limit' }
+    | {
+        readonly kind: 'unsendable';
+        /**
+         * `maximum-qos`, `retain-unavailable` and `packet-size` are limits from the CONNACK of the broker. `local-limit` is a
+         * limit from the options of the client.
+         */
+        readonly reason: 'maximum-qos' | 'retain-unavailable' | 'packet-size' | 'local-limit';
+      }
   );
 
+/**
+ * What `lookup()` finds. A `queued` entry waits to be sent. A `linked` entry has a Packet Identifier and no outcome yet.
+ * Every other entry is an `OutboxResult`.
+ */
 export type OutboxEntry =
   | (OutboxReceipt & { readonly kind: 'queued' })
-  | (OutboxReceipt & { readonly kind: 'linked'; readonly messageId: number })
+  | (OutboxReceipt & {
+      readonly kind: 'linked';
+      /** The Packet Identifier of its PUBLISH. */
+      readonly messageId: number;
+    })
   | OutboxResult;
 
 let settledError: (result: OutboxResult) => OutboxSettledError;
@@ -78,6 +118,7 @@ let settledError: (result: OutboxResult) => OutboxSettledError;
 export class OutboxSettledError extends MqttError {
   declare readonly code: 'ERR_MQTT_INVALID_ARGUMENT';
   declare readonly fatal: false;
+  /** The outcome of the entry that already had this ID. */
   readonly result: OutboxResult;
 
   private constructor(result: OutboxResult) {
@@ -91,29 +132,55 @@ export class OutboxSettledError extends MqttError {
   }
 }
 
+/** The state of an outbox at one moment. A commit that is in progress is not in the counts yet. */
 export interface OutboxStats {
+  /** Entries that wait to be sent. */
   readonly queued: number;
+  /** Entries that have a Packet Identifier and no outcome yet. */
   readonly linked: number;
+  /** Outcomes that wait for `onResults` to fulfill. */
   readonly results: number;
+  /** The storage that all entries take of `maxBytes`. */
   readonly bytes: number;
+  /** Calls of `add()` whose commit has not finished. The limit is `maxPendingAdds`. */
   readonly pendingAdds: number;
+  /** The storage that those calls need. The limit is `maxPendingBytes`. */
   readonly pendingBytes: number;
+  /** Calls of `add()` with `wait: true` that wait for room. The limit is `maxWaitingAdds`. */
   readonly waitingAdds: number;
+  /** The storage that those calls need. The limit is `maxWaitingBytes`. */
   readonly waitingBytes: number;
+  /** When the oldest entry without an outcome was added, in UTC milliseconds. Absent when there is none. */
   readonly oldestAddedAt?: number;
+  /**
+   * The part that sends the entries. It is `detached` while no client uses the outbox, `connecting` during an attempt,
+   * `waiting` between the attempts of a reconnecting client, `ready` while it can send and `failed` after a storage error.
+   */
   readonly sender: 'detached' | 'connecting' | 'ready' | 'waiting' | 'failed';
+  /** The outcomes that `onResults` has received and not confirmed. Absent when there are none. */
   readonly reporting?: {
+    /** The local IDs of those entries. */
     readonly ids: readonly string[];
+    /** How many times `onResults` failed for them. */
     readonly failures: number;
+    /** When the client calls `onResults` again, in UTC milliseconds. Absent while a call is running. */
     readonly retryAt?: number;
   };
 }
 
+/**
+ * Messages in a local file that the client sends once it is connected. The file is also the session state of that client.
+ */
 export interface Outbox extends SessionFile {
   /** Capture the bytes now. Fulfill after local commit. The ID never appears on the wire. */
   add(topic: string, payload: string | ReadonlyBytes, options?: Readonly<OutboxAddOptions>): Promise<OutboxReceipt>;
   /** Wait until the worker collects the results of additions requested before this call. */
-  drain(options?: Readonly<{ signal?: AbortSignal }>): Promise<void>;
+  drain(
+    options?: Readonly<{
+      /** Stops waiting. The entries stay in the outbox. */
+      signal?: AbortSignal;
+    }>,
+  ): Promise<void>;
   /** Read committed work. A result acknowledged by onResults can already have been collected. */
   lookup(id: string): Promise<OutboxEntry | undefined>;
   /** Last committed worker counts and current local reservations. */

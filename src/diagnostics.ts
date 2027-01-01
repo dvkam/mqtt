@@ -20,14 +20,30 @@ type Command = (typeof commands)[number];
 type Direction = 'inbound' | 'outbound';
 const allowedCommands: ReadonlySet<string> = new Set(commands);
 
+/** An event for logs. It has no topic, payload or credential. */
 export type ClientDiagnostic =
-  | Readonly<{ kind: 'packet'; direction: Direction; command: Command }>
-  | Readonly<{ kind: 'connection'; state: 'active' | 'retired' }>
+  | Readonly<{
+      kind: 'packet';
+      /** `inbound` for a packet from the broker and `outbound` for one from the client. */
+      direction: Direction;
+      /** The type of the packet. */
+      command: Command;
+    }>
+  | Readonly<{
+      kind: 'connection';
+      /** `active` once the session can be used and `retired` once it ended. */
+      state: 'active' | 'retired';
+    }>
   /** The client refused a message with reason code 0x83, because no handler took it. */
   | Readonly<{ kind: 'refused'; qos: 1 }>
   /** The client dropped a message, because no handler took it. At QoS 2 it accepted the message first. */
-  | Readonly<{ kind: 'dropped'; qos: 0 | 2 }>;
+  | Readonly<{
+      kind: 'dropped';
+      /** The QoS of the message. */
+      qos: 0 | 2;
+    }>;
 
+/** Receives the events of `onDiagnostic`. The client ignores an error that it throws. */
 export type DiagnosticObserver = (this: void, event: ClientDiagnostic) => void | Promise<void>;
 
 export async function notifyObserver<Event>(observer: (event: Event) => void | Promise<void>, event: Event): Promise<void> {

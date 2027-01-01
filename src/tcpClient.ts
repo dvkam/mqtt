@@ -13,6 +13,10 @@ const smallReadBytes = 4096;
 /** The most that Node reads at a time. */
 const largeReadBytes = 65_536;
 
+/**
+ * The TLS settings that the client passes to Node. `rejectUnauthorized` is not one of them, because the client always
+ * checks the certificate of the broker.
+ */
 export type TcpTlsOptions = Pick<
   ConnectionOptions,
   | 'ca'
@@ -31,6 +35,7 @@ export type TcpTlsOptions = Pick<
   | 'secureContext'
 >;
 
+/** Options of `createTcpClient`. */
 export interface TcpClientOptions extends ByteClientOptions<Buffer> {
   /** The broker's host name or address. */
   host: string;
@@ -40,6 +45,17 @@ export interface TcpClientOptions extends ByteClientOptions<Buffer> {
   tls?: TcpTlsOptions;
 }
 
+/**
+ * Create a client for one connection over TCP, or over TLS with the `tls` option. It connects when you call `connect()`.
+ * Use `createReconnectingClient` to connect again after a failure.
+ *
+ * @example
+ * ```ts
+ * const session = await createTcpClient({ host: 'localhost', clientId: 'sensor-7' }).connect();
+ * await session.publish('sensors/7', '21.5', { qos: 1 });
+ * await session.disconnect();
+ * ```
+ */
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `TcpClientOptions.tls` holds the caller's `ca`, `cert` and `key` as `Buffer` values. `ReadonlyDeep<TcpClientOptions>` turns them into `ReadonlyBytes`, which `tls.connect` in `openTcpSocket` rejects (TS2769), so the adapter would have to copy each TLS buffer before the handshake.
 export function createTcpClient(options: Readonly<TcpClientOptions>): ClientFactory<Buffer> {
   return createByteClient(
