@@ -71,7 +71,7 @@ Against a public broker, each of the three exchanged messages at QoS 0, 1 and 2 
 | 265 seconds at QoS 1, on Vercel with 300 messages per second and in the Durable Object with 100 | All 79,500 and 26,500 messages arrived once. On Vercel the process grew to about 155 MB in the first two and a half minutes and then stayed there. |
 | 265 seconds at QoS 2 in the Worker with 60 messages per second | Cloudflare stopped the Worker after 69 seconds with error 1102. In a second run its log named [the limit on CPU time](recipes/cloudflare-workers.md#what-we-checked-on-cloudflare). |
 
-With 30 messages on their way at QoS 1, the broker confirmed about 8,500 per second from Vercel and about 225 from Cloudflare. Do not read this as a comparison of the platforms. Vercel ran in the same region as the broker. From Cloudflare a message took about 130 ms to come back, and with 30 on their way that alone allows about 230 per second.
+With 30 messages on their way at QoS 1, the broker confirmed about 8,500 per second from Vercel and about 225 from Cloudflare. Do not read this as a comparison of the platforms. Vercel ran in the same region as the broker. From Cloudflare the median message took about 130 ms to come back, and from Vercel about 3 ms.
 
 ## React Native
 
