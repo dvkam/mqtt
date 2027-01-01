@@ -35,6 +35,7 @@ export interface RequestOptions extends RequestProperties {
   readonly signal?: AbortSignal;
 }
 
+/** Sends requests and waits for their replies. `createRequester` creates it. */
 export interface Requester<Bytes extends Uint8Array = Uint8Array> {
   /**
    * Publish `payload` and wait for one reply. It copies the payload before it returns. Without a reply in time it rejects
@@ -255,7 +256,14 @@ export function createRequester<Bytes extends Uint8Array>(
 }
 
 /** What a request handler returns: a payload, a payload with properties, or nothing for no reply. */
-export type Reply = string | ReadonlyBytes | (RequestProperties & { readonly payload: string | ReadonlyBytes }) | undefined;
+export type Reply =
+  | string
+  | ReadonlyBytes
+  | (RequestProperties & {
+      /** The content of the reply. A string is sent as UTF-8. */
+      readonly payload: string | ReadonlyBytes;
+    })
+  | undefined;
 
 /** Handles one request. The client sends what it returns to the Response Topic of the request. */
 export type RequestHandler<Bytes extends Uint8Array = Uint8Array> = (

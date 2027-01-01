@@ -14,6 +14,7 @@ export interface DeliveryPolicy {
   readonly [brand]: true;
 }
 
+/** The option that lets several message handlers run at once. */
 export interface DeliveryOptions {
   /** Run up to n QoS 1 and QoS 2 message handlers together with parallel(n) from durable-mqtt/delivery. Defaults to one delivery at a time. */
   delivery?: DeliveryPolicy;

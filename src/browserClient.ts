@@ -17,15 +17,21 @@ import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 /** A received PUBLISH in the browser, at any QoS, with a Uint8Array payload. */
 export type BrowserMessage = ReceivedMessage;
 
+/** The session of a browser client. Its subscription handlers receive a `Uint8Array`. */
 export type BrowserSession = ClientSession;
 
+/** The broker, the login, the limits and the handlers of a client that `createBrowserClient` creates. */
 export interface BrowserClientOptions
   extends PublicationLimits, SubscriptionLimits, NativeWriteLimits, SessionOptions, DeliveryOptions {
+  /** A `ws:` or `wss:` URL of the broker. */
   url: string | URL;
+  /** The Client Identifier. With an empty string the broker assigns one. */
   clientId: string;
+  /** The CONNECT User Name. */
   username?: string;
   /** The CONNECT password, at most 65,535 bytes. A string is sent as its UTF-8 bytes. MQTT 5 allows it without a username. */
   password?: string | Uint8Array;
+  /** Ends the connection, or the attempt to open it, when it aborts. */
   signal?: AbortSignal;
   /**
    * The CONNECT Keep Alive in seconds, an integer from 0 to 65,535. 0 disables automatic PINGREQ unless the broker
@@ -67,8 +73,14 @@ export interface BrowserClientOptions
   outboundTopicAliasMaximum?: number;
   /** Maximum inbound Topic Alias per connection, from 0 to 65,535. Defaults to 0 (disabled). */
   inboundTopicAliasMaximum?: number;
+  /**
+   * A message that the broker publishes after the connection ended without a normal DISCONNECT. The broker does not publish
+   * it when a new connection resumes the session before `delayInterval` has passed.
+   */
   will?: WillOptions;
+  /** Receives packet and connection events for logs. */
   onDiagnostic?: DiagnosticObserver;
+  /** Called once when the session ended. */
   onSessionEnd?: SessionEndObserver;
   /**
    * Receives each message that no subscription handler takes, at every QoS. A QoS 1 or QoS 2 subscription needs it
@@ -83,6 +95,15 @@ export interface BrowserClientOptions
   onMessage?: MessageHandler;
 }
 
+/**
+ * Create a client for one connection over the WebSocket of the browser. It connects when you call `connect()`. Use
+ * `createReconnectingClient` to connect again after a failure.
+ *
+ * @example
+ * ```ts
+ * const session = await createBrowserClient({ url: 'wss://broker.example/mqtt', clientId: crypto.randomUUID() }).connect();
+ * ```
+ */
 // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The only type the rule accepts here is `ReadonlyDeep<BrowserClientOptions>`, and `ReadonlyDeep` is not exported. A consumer who reads the declaration of `createBrowserClient`, or types a variable for its options, would meet a type they cannot import and would have to copy its definition.
 export function createBrowserClient(options: BrowserClientOptions): ClientFactory {
   return createByteClient(

@@ -50,6 +50,7 @@ import { OutboundTopicAliases, resolveOutboundTopicAliasMaximum } from './outbou
 export const flushNativeWrites = Symbol('flushNativeWrites');
 export type ByteWriterWithFlush = ByteWriter & { [flushNativeWrites]?(): void };
 
+/** The options that the TCP, Node WebSocket and custom transport clients share. */
 export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array>
   extends
     Omit<
@@ -70,6 +71,7 @@ export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array>
     NativeWriteLimits {
   /** The CONNECT password, at most 65,535 bytes. A string is sent as its UTF-8 bytes. */
   password?: string | Uint8Array;
+  /** Ends the connection, or the attempt to open it, when it aborts. */
   signal?: AbortSignal;
   /**
    * The largest incoming MQTT packet in bytes, an integer from 2 to 268,435,460. A larger packet ends the connection.
@@ -77,6 +79,10 @@ export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array>
    * publication for this client and reports nothing. Defaults to 1 MiB, which the client does not send.
    */
   maxPacketBytes?: number;
+  /**
+   * A message that the broker publishes after the connection ended without a normal DISCONNECT. The broker does not publish
+   * it when a new connection resumes the session before `delayInterval` has passed.
+   */
   will?: WillOptions;
   /** Maximum automatic outbound Topic Aliases per connection, from 0 to 65,535. Defaults to 0 (disabled). */
   outboundTopicAliasMaximum?: number;
