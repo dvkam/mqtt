@@ -38,7 +38,7 @@ Transport details live in the [TCP packet input guide](tcp-packet-input.md), [TC
 
 ### Out-of-profile features
 
-The following MQTT 5 features are not implemented in this preview:
+The following MQTT 5 features are not implemented:
 
 - MQTT 3.1.1 protocol support.
 - Automatic redirect following, tracked under [#16](https://github.com/dvkam/mqtt/issues/16).

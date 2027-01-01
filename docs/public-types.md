@@ -66,7 +66,7 @@ Use `import type` for types. Import `durable-mqtt` on Node and `durable-mqtt/bro
 
 In [React Native](recipes/react-native.md) `durable-mqtt` loads the same module as `durable-mqtt/portable`. There it has no `createTcpClient`, `TcpClientOptions`, `TcpTlsOptions`, `NodeMessage` or `UserProperty`, and payloads are `Uint8Array` values. The three entries above are closed there too.
 
-TypeScript 7.0.2 is the supported compiler floor for the preview. The repository builds with 7.1.2. The packed CI job checks the installed Node and DOM-only browser consumers with both versions.
+TypeScript 7.0.2 is the oldest supported compiler. The repository builds with 7.1.2. The packed CI job checks the installed Node and DOM-only browser consumers with both versions.
 
 | Export | Entry points | Contract |
 | --- | --- | --- |

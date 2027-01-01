@@ -1,6 +1,6 @@
 # First connection and recovery
 
-Install the preview tarball in an ESM project. Start the local broker and run the TCP or browser echo from the README. The echo uses one client, one topic, and a five-second wait. [Install and echo examples](../../README.md#try-the-preview) · [Local broker](../running-the-sample.md)
+Install the package in an ESM project. Start the local broker and run the TCP or browser echo from the README. The echo uses one client, one topic, and a five-second wait. [Install and echo examples](../../README.md#install) · [Local broker](../running-the-sample.md)
 
 ## Read the result
 

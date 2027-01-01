@@ -1,10 +1,10 @@
 # Changelog
 
-Each release lists what an application notices: new features, changed behavior and fixed bugs. While the version starts with 0, a minor release can change the public API. An entry then says what to change in the application.
+Each release lists what an application notices: new features, changed behavior and fixed bugs. The package follows semantic versioning. A release candidate, such as `1.0.0-rc.1`, can still change the public API before the release it prepares. An entry then says what to change in the application.
 
-## Unreleased
+## 1.0.0-rc.1
 
-The first release on npm contains the following.
+This is the first version on npm and a release candidate for 1.0.0. It contains the following.
 
 ### Connections
 

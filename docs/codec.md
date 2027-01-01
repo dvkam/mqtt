@@ -1,4 +1,4 @@
-# Portable MQTT 5 codec preview
+# Portable MQTT 5 codec
 
 Import `encodePacket` and `PacketDecoder` from `durable-mqtt/codec`. They use Uint8Array, TextEncoder and TextDecoder and have no runtime dependencies.
 

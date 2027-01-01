@@ -1,4 +1,4 @@
-# Browser MQTT client preview
+# Browser MQTT client
 
 `createBrowserClient` opens the browser's native WebSocket with the `mqtt` subprotocol and runs it on the shared [byte transport core](byte-transport.md), the same core as the TCP and Node WebSocket clients. It frames with the portable framer and delivers `Uint8Array` payloads.
 
@@ -44,7 +44,7 @@ const client = await createBrowserClient({
 
 Browsers send these credentials inside the MQTT CONNECT packet over the WebSocket. Use `wss://` so they are encrypted in transit, and do not ship long-lived secrets in a public bundle. Diagnostics never include credentials.
 
-The preview opens an MQTT 5 session with a [Keep Alive](deadlines.md#keep-alive) of 60 seconds by default, a clean one unless `cleanStart` is false, and honors a CONNACK Server Keep Alive override. It supports ordinary QoS 0, 1 and 2 subscriptions, text and byte [publishing](publishing.md) with retain and the MQTT 5 PUBLISH properties, binary received payloads, ping and graceful disconnect. A received message carries every PUBLISH property the broker sent as a flat field. User Properties keep their order and duplicates. [Public client types](public-types.md#received-message-fields) lists the fields. The codec profile in docs/codec.md defines the accepted broker packets and properties.
+The client opens an MQTT 5 session with a [Keep Alive](deadlines.md#keep-alive) of 60 seconds by default, a clean one unless `cleanStart` is false, and honors a CONNACK Server Keep Alive override. It supports ordinary QoS 0, 1 and 2 subscriptions, text and byte [publishing](publishing.md) with retain and the MQTT 5 PUBLISH properties, binary received payloads, ping and graceful disconnect. A received message carries every PUBLISH property the broker sent as a flat field. User Properties keep their order and duplicates. [Public client types](public-types.md#received-message-fields) lists the fields. The codec profile in docs/codec.md defines the accepted broker packets and properties.
 
 The shared session rejects empty subscription filters, misplaced wildcards, NUL, lone UTF-16 surrogates and filters exceeding 65,535 UTF-8 bytes before reserving an identifier or sending. Invalid input leaves an active session usable. An existing terminal failure retains precedence. Valid Unicode pairs, byte-order marks and exact byte-limit filters preserve their original text. Publishing applies the same string limits and rejects both wildcard characters before sending. Invalid publication input leaves the session usable. The browser client rejects shared subscriptions. Set `inboundTopicAliasMaximum` and `outboundTopicAliasMaximum` to opt in to Topic Aliases in each direction.
 

@@ -152,7 +152,7 @@ The broker must keep an unlimited queue for a disconnected client, because a ful
 MQTT_BROKER_DIR="$PWD/test/bench" bash test/packed/mosquitto-container.sh -c "$PWD/test/bench/connection-loss.conf"
 ```
 
-[Install the tarball](../README.md#try-the-preview) in an ESM project. Copy `test/bench/connection-loss.ts` to its `bench` directory and `test/experiments/random.ts` to its `experiments` directory, then run both seeds there.
+[Install the package](../README.md#install) in an ESM project. Copy `test/bench/connection-loss.ts` to its `bench` directory and `test/experiments/random.ts` to its `experiments` directory, then run both seeds there.
 
 ```sh
 MQTT_TEST_SEED=1 node bench/connection-loss.ts

@@ -2,7 +2,7 @@
 
 Use this fork's [issues](https://github.com/dvkam/mqtt/issues) to report bugs and discuss changes. State the runtime, transport, broker, package commit and reproduction steps. Remove credentials and private payloads from reports and traces.
 
-The preview profile is described in the [README](../README.md), [browser guide](../docs/browser-client.md) and [codec guide](../docs/codec.md). Link the owning issue before broadening a public contract. Record a decision that changes the public API or the package layout at the top of [design-decisions.md](../docs/design-decisions.md).
+The supported MQTT 5 features are described in the [README](../README.md), [browser guide](../docs/browser-client.md) and [codec guide](../docs/codec.md). Link the owning issue before broadening a public contract. Record a decision that changes the public API or the package layout at the top of [design-decisions.md](../docs/design-decisions.md).
 
 ## Setup and checks
 
@@ -33,8 +33,8 @@ Compare installed baseline and candidate packages with the same workload, as [Pa
 
 ## Releases and governance
 
-Add an entry to [CHANGELOG.md](../CHANGELOG.md) under Unreleased when an application can notice your change. Update [the supported platforms](../docs/support.md) when CI starts or stops checking a version. CI runs `npm publish --dry-run` on the tarball of each change.
+Add an entry to [CHANGELOG.md](../CHANGELOG.md) under "Unreleased" when an application can notice your change. Update [the supported platforms](../docs/support.md) when CI starts or stops checking a version. CI runs `npm publish --dry-run` on the tarball of each change.
 
-The package is called `durable-mqtt`. Nobody has published it yet, and [#24](https://github.com/dvkam/mqtt/issues/24) prepares the first release. [Releasing the package](../docs/releasing.md) describes the steps. A tarball artifact is a testable preview, not an npm release.
+The package is called `durable-mqtt`. [Releasing the package](../docs/releasing.md) describes how a version gets to npm. The tarball artifact of a CI run is for tests and is not an npm release.
 
 The project has no code of conduct yet. The inherited one named a contact of another project, so nobody here would have received a report. A new one follows once a contact address exists.

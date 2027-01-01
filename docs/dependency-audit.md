@@ -28,7 +28,7 @@ The installed versions match the exact pins on Linux x64. The next column gives 
 | vitest | 5.1.2 | 5.1.2, 2026-11-25 | MIT | ^22.12 or ^24 or >=26 | 734,789 | Keep. The test script and the tests use it. |
 | pnpm | 12.31.0 | 12.31.0, 2026-12-25 | MIT | >=18 | 1,317,389 | Upgrade. The packageManager field selects it for contributors and CI. |
 
-The [playground manifest](../playground/package.json) has no dependency entries. CI installs only this checkout's `durable-mqtt@0.1.0` tarball with `--no-save`. The [page](../playground/src/api.ts) uses `durable-mqtt/browser` and `durable-mqtt/portable`. Its [scripted broker](../playground/src/scripted.ts) uses `durable-mqtt/codec`. Keep that install so the [smoke test](../playground/test/smoke.mjs) exercises the package exports. Vite, Playwright and TypeScript come from the root. Nothing from the playground ships.
+The [playground manifest](../playground/package.json) has no dependency entries. CI installs only this checkout's `durable-mqtt` tarball with `--no-save`. The [page](../playground/src/api.ts) uses `durable-mqtt/browser` and `durable-mqtt/portable`. Its [scripted broker](../playground/src/scripted.ts) uses `durable-mqtt/codec`. Keep that install so the [smoke test](../playground/test/smoke.mjs) exercises the package exports. Vite, Playwright and TypeScript come from the root. Nothing from the playground ships.
 
 ## Codec comparison
 
