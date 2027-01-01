@@ -97,4 +97,10 @@ With 30 messages on their way at QoS 1, the broker confirmed about 8,500 per sec
 
 The package follows semantic versioning. While the version starts with 0, a minor release can change the public API or raise a minimum in this table. [The changelog](../CHANGELOG.md) says so.
 
-Report a problem in the [issues](https://github.com/dvkam/mqtt/issues) of the repository. Remove credentials and private payloads first.
+## Help and fixes
+
+One person, David Kaminski, maintains this project in their free time and approves every release.
+
+- **Bugs and questions.** Open an [issue](https://github.com/dvkam/mqtt/issues). Remove credentials and private payloads first. There is no promised response time.
+- **Security problems.** [Report them privately](../.github/SECURITY.md) and not in an issue.
+- **Fixes.** They go into the newest version only. An older version gets no separate fix.
