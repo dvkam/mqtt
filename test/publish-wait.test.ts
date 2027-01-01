@@ -248,3 +248,21 @@ test('aborting the head, middle and tail returns their places and bytes and keep
   expect(broker.sent(0)).toEqual(['first', ...retained].map((topic) => 'publish ' + topic + ' qos 0 id undefined'));
   await client.disconnect();
 });
+
+test('the error does not recommend wait when the waiting queue has no room for the publication', async () => {
+  const broker = exchangeBroker();
+  const client = await createTransportClient(broker.transport, {
+    clientId: 'no-room',
+    maxPendingPublishes: 1,
+    maxWaitingPublishes: 1,
+    maxWaitingPublishBytes: 6,
+  }).connect();
+  const first = client.publish('a', '', { qos: 1 });
+  const tooLarge = client.publish('b', 'x', { qos: 1 });
+  await expect(tooLarge).rejects.toThrow(/^MQTT publication exceeds maxPendingPublishes$/u);
+  const waiting = client.publish('b', '', { wait: true });
+  await expect(client.publish('c', '')).rejects.toThrow(/^MQTT publication exceeds maxPendingPublishes$/u);
+  broker.connection(0).deliver({ cmd: 'puback', messageId: 1, reasonCode: 0 });
+  await Promise.all([first, waiting]);
+  await client.disconnect();
+});

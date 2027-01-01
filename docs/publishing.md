@@ -7,14 +7,14 @@ await session.publish('sensor/7/reading', '24.1');
 await session.publish('sensor/7/frame', Uint8Array.of(0x01, 0x02, 0x03), { qos: 1 });
 ```
 
-The client accepts 32 unfinished publications at a time. The next call rejects with `ERR_MQTT_CAPACITY`, so a burst of 100 calls loses 68 of them unless you handle the error. Pass `wait: true` and each call waits for its place instead.
+The client accepts 32 unfinished publications at a time, with 1 MiB together. The next call rejects with `ERR_MQTT_CAPACITY`, so a burst of 100 short messages loses 68 of them unless you handle the error. Pass `wait: true` and each call waits for its place instead.
 
 ```ts
 const orders = Array.from({ length: 100 }, (_, index) => `order ${index}`);
 await Promise.all(orders.map((order) => session.publish('orders/created', order, { qos: 1, wait: true })));
 ```
 
-Up to 1,024 calls can wait. [Outgoing publication admission](outgoing-admission.md) describes the limits and how to change them.
+Up to 1,024 calls can wait, with 1 MiB together. A call beyond that rejects too. [Outgoing publication admission](outgoing-admission.md) describes the limits and how to change them.
 
 The client keeps a reference to a `Uint8Array` payload and to Correlation Data, and copies them into the frame when it writes the PUBLISH. Do not change those bytes before the returned promise settles. Once it settled, also because of a [cancellation](#cancellation), the bytes are yours again.
 

@@ -34,6 +34,8 @@ Each rejection has the code `ERR_MQTT_CAPACITY` and `fatal: false`. Its message 
 | `MQTT publication exceeds maxWaitingPublishes` | Too many calls wait. Send more slowly or raise the option. |
 | `MQTT publication exceeds maxWaitingPublishBytes` | The calls that wait hold too many bytes. Send more slowly or raise the option. |
 
+When the waiting calls leave no room for the publication, the first three messages end after the first sentence, because a call with `wait: true` would reject too.
+
 The text can change in a later release. Check the code in your program.
 
 ### Waiting limits

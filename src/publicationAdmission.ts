@@ -181,7 +181,9 @@ export class PublicationAdmission {
 
   /** The rejection of a call without `wait` that could take a place later. */
   #full(size: number): MqttError {
-    const hint = '. Pass wait: true to wait for a place';
+    const { maxWaitingPublishes, maxWaitingPublishBytes } = this.limits;
+    const queueHasRoom = this.#waitingItems < maxWaitingPublishes && size <= maxWaitingPublishBytes - this.#waitingBytes;
+    const hint = queueHasRoom ? '. Pass wait: true to wait for a place' : '';
     if (this.#items >= this.limits.maxPendingPublishes) return capacityExceeded('maxPendingPublishes', hint);
     if (!this.#fits(size)) return capacityExceeded('maxPendingPublishBytes', hint);
     return new MqttError('ERR_MQTT_CAPACITY', 'Earlier MQTT publications are waiting' + hint);
