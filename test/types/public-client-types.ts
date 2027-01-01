@@ -401,6 +401,21 @@ export function durable(file: Readonly<SessionFile>): void {
     },
     { subscriptions: [{ topic: 'a', qos: 1, onMessage: ({ payload }) => payload.readUInt8(0) }] },
   );
+  // A factory of your own sees the fields that the function adds.
+  createDurableClient(
+    async (options) => {
+      const fresh: boolean = options.cleanStart;
+      const seconds: number = options.sessionExpiryInterval;
+      console.log(fresh, seconds, options.sessionState.inFlight.length);
+      return createTcpClient({ ...options, password: await Promise.resolve('token') });
+    },
+    file,
+    { host: 'localhost', clientId: 'meter-7' },
+  );
+  const fixed = (options: Readonly<{ clientId: string; cleanStart?: false; sessionExpiryInterval?: 60 }>) =>
+    createTcpClient({ ...options, host: 'localhost' });
+  // @ts-expect-error The function also passes Clean Start true and the interval of the caller.
+  createDurableClient(fixed, file, { clientId: 'meter-7' });
   // @ts-expect-error TCP needs a host.
   createDurableClient(createTcpClient, file, { clientId: 'meter-7' });
   // @ts-expect-error The session needs a name that stays the same.

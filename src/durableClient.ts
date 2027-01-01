@@ -2,6 +2,7 @@ import { MqttError } from './mqttError.js';
 import {
   createReconnectingClient,
   type AttemptOptions,
+  type Fields,
   type InlineOptions,
   type Reconnectable,
   type ReconnectingClient,
@@ -9,7 +10,7 @@ import {
 } from './reconnect.js';
 import type { ClientFactory } from './session.js';
 import type { SessionFile } from './sessionFile.js';
-import { sessionBinding } from './sessionState.js';
+import { sessionBinding, type SessionState } from './sessionState.js';
 import { ownOptions } from './util/ownOptions.js';
 
 /** What `createDurableClient` asks of the factory options. It sets `sessionState` and `cleanStart` itself. */
@@ -26,6 +27,21 @@ export interface DurableClientOptions {
   /** `createDurableClient` starts a new session only while the file holds none. */
   cleanStart?: never;
 }
+
+/** The options that every call of the factory gets from `createDurableClient`, also when the caller left them out. */
+export interface DurableAttempt {
+  /** The Client Identifier of the caller. */
+  readonly clientId: string;
+  /** True while the file holds no session, and after `resetSession()`. */
+  readonly cleanStart: boolean;
+  /** The interval of the caller, or 86,400. */
+  readonly sessionExpiryInterval: number;
+  /** The state in the file. */
+  readonly sessionState: SessionState;
+}
+
+/** What the factory gets for each attempt. */
+type DurableAttemptOptions<Options> = Fields<AttemptOptions<Options> & DurableAttempt>;
 
 /** The reconnect policy of `createDurableClient`, which always resumes the session. */
 export interface DurableReconnectOptions<Bytes extends Uint8Array = Uint8Array> extends Omit<ReconnectOptions<Bytes>, 'resume'> {
@@ -52,7 +68,7 @@ export interface DurableReconnectOptions<Bytes extends Uint8Array = Uint8Array> 
  * ```
  */
 export function createDurableClient<Options extends Reconnectable & InlineOptions, Bytes extends Uint8Array = Uint8Array>(
-  create: (options: AttemptOptions<Options>) => ClientFactory<Bytes> | Promise<ClientFactory<Bytes>>,
+  create: (options: DurableAttemptOptions<Options>) => ClientFactory<Bytes> | Promise<ClientFactory<Bytes>>,
   file: Readonly<SessionFile>,
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The rule accepts `options: Options` alone. TypeScript infers `Options` from the factory, whose `sessionState` and `cleanStart` accept values, so a constraint that forbids both fails. The handlers in the test `durable` in test/types/public-client-types.ts would then lose the type of their message, and callers would have to annotate it.
   options: Options & Readonly<DurableClientOptions>,

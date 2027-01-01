@@ -118,7 +118,7 @@ await client.disconnect();
 await box.close();
 ```
 
-`createDurableClient` continues the session in the file after a restart. A new file starts a new session, even if the broker still has an old one for this identifier. The broker keeps the session for one day after a lost connection. Set `sessionExpiryInterval` in seconds for another time.
+`createDurableClient` continues the session in the file after a restart. A new file starts a new session, even if the broker still has an old one for this identifier. The client asks the broker to keep the session for one day after a lost connection. Set `sessionExpiryInterval` in seconds for another time. A broker can choose a shorter one and reports it in `session.connection.sessionExpiryInterval`.
 
 The file holds up to 10,000 messages by default, which is less than three hours of these readings. A full outbox rejects `add`. Set `maxItems` and `maxBytes` for the longest outage you expect.
 

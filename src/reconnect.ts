@@ -553,7 +553,7 @@ type ReplacedOptions<Options> = {
 };
 
 /** The same fields in one object type. A union keeps its members, and the editor shows the fields of the options. */
-type Fields<Type> = { [Key in keyof Type]: Type[Key] };
+export type Fields<Type> = { [Key in keyof Type]: Type[Key] };
 
 // Every attempt has a signal, so `create` can cancel a request for credentials.
 export type AttemptOptions<Options> = Fields<ReplacedOptions<Options> & Attempt>;
