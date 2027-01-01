@@ -3,10 +3,15 @@ import type { FramedPacket, UserProperty } from './wireCodec.js';
 
 /** The PUBLISH properties a broker sent. A property the broker left out is an absent key. */
 export interface MessageProperties<Bytes extends Uint8Array = Uint8Array> {
+  /** 1 says that the payload is UTF-8 text. 0 makes no statement about it. */
   payloadFormatIndicator?: 0 | 1;
+  /** How many seconds the message stays valid. The broker subtracts the time that the message waited there. */
   messageExpiryInterval?: number;
+  /** What the payload contains, for example a MIME type. */
   contentType?: string;
+  /** The topic for a reply. In a received message the sender chose it, so check it before you publish there. */
   responseTopic?: string;
+  /** Bytes that tell the sender of a request which reply belongs to it. */
   correlationData?: Bytes;
   /** One identifier for each matching subscription, in wire order. */
   subscriptionIdentifiers?: readonly number[];
@@ -17,12 +22,15 @@ export interface MessageProperties<Bytes extends Uint8Array = Uint8Array> {
 /** A received QoS 0 PUBLISH. `Bytes` is `Buffer` on Node and `Uint8Array` in the browser. */
 export interface PublishMessage<Bytes extends Uint8Array = Uint8Array> extends MessageProperties<Bytes> {
   cmd: 'publish';
+  /** The topic that the message was published to. */
   topic: string;
+  /** The content of the message. */
   payload: Bytes;
   qos: 0;
   /** QoS 0 has no Packet Identifier. The key is absent, and this lets a handler for every QoS read it. */
   messageId?: never;
   dup: false;
+  /** True for a retained message that the broker had stored. With `retainAsPublished` it is the flag of the sender. */
   retain: boolean;
 }
 

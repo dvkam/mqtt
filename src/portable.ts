@@ -123,9 +123,11 @@ export interface PacketTransport<Bytes extends Uint8Array = Uint8Array> {
 }
 
 export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends PublicationLimits, SubscriptionLimits {
+  /** The Client Identifier. With an empty string the broker assigns one. */
   clientId: string;
   createDelivery?: CreateDelivery;
   createAuthentication?: (host: AuthHost) => AuthenticationFlow;
+  /** The CONNECT User Name. */
   username?: string;
   password?: Uint8Array;
   will?: WillMessage;
@@ -171,7 +173,9 @@ export interface PortableOptions<Bytes extends Uint8Array = Uint8Array> extends 
    * Without a value a handler has no limit. The wait for a handler slot does not count.
    */
   handlerTimeoutMs?: number;
+  /** Receives packet and connection events for logs. */
   onDiagnostic?: DiagnosticObserver;
+  /** Called once when the session ended. */
   onSessionEnd?: SessionEndObserver;
   /**
    * Receives each message that no subscription handler takes, at every QoS. A QoS 1 or QoS 2 subscription needs it

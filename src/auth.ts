@@ -17,34 +17,49 @@ import { encodeAfterConnack, type UserProperty } from './wireCodec.js';
 
 export type { Authentication, ReauthenticateOptions } from './authBinding.js';
 
+/** What `start` receives for one exchange. */
 export interface AuthenticationStart {
+  /** `connect` for a new connection and `reauthenticate` for a renewal. */
   readonly phase: 'connect' | 'reauthenticate';
+  /** The Client Identifier from the options at `connect`, and the one in effect at `reauthenticate`. */
   readonly clientId: string;
+  /** Aborts when the exchange finished or the connection closed. Pass it to work that can still be running. */
   readonly signal: Readonly<AbortSignal>;
 }
 
+/** The fields that the provider sends to the broker. */
 export interface AuthenticationReply {
+  /** The Authentication Data. The method defines its content. */
   authenticationData?: Uint8Array;
+  /** A text for the logs of the broker. CONNECT cannot carry one. */
   reasonString?: string;
+  /** The User Properties, in wire order. */
   userProperties?: readonly UserProperty[];
 }
 
+/** The fields that the broker sent. */
 export interface AuthenticationInput extends AuthenticationReply {
   /** An independent copy that the provider can write and pass directly to Web Crypto. */
   authenticationData?: Uint8Array<ArrayBuffer>;
+  /** The method. It is always the one from CONNECT. */
   authenticationMethod: string;
 }
 
+/** The steps of one login or renewal. */
 export interface AuthenticationExchange {
   /** The CONNECT or first AUTH fields. CONNECT has no Reason String. */
   initial?: AuthenticationReply;
+  /** Answer a challenge of the broker. Throw or reject to end the connection. */
   challenge(this: void, packet: AuthenticationInput): AuthenticationReply | Promise<AuthenticationReply>;
   /** Check the broker's final proof. Throw or reject to end the connection. */
   verify(this: void, packet: AuthenticationInput): void | Promise<void>;
 }
 
+/** Your implementation of an authentication method. Pass it to `enhancedAuthentication`. */
 export interface AuthenticationProvider {
+  /** The name of the method as the broker knows it, for example `OAUTH2-JWT`. */
   method: string;
+  /** Begin an exchange. The client calls it for each connection attempt and each renewal. */
   start(this: void, context: AuthenticationStart): AuthenticationExchange | Promise<AuthenticationExchange>;
 }
 

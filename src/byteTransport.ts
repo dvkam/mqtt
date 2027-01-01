@@ -21,6 +21,7 @@ export interface ByteInbound {
   fail(this: void, error: Readonly<Error>): void;
 }
 
+/** What the core tells the transport about one connection attempt. */
 export interface OpenContext {
   /**
    * Aborted when the core gives up on this attempt, also when `connectTimeoutMs` passed. The opener then releases what
@@ -62,6 +63,7 @@ export interface ByteWriter {
   close(force: boolean): Promise<void>;
 }
 
+/** A transport that carries the bytes of MQTT. Pass your own to `createTransportClient`. */
 export interface ByteTransport {
   /**
    * Prefixes the core's own messages: `<name> write budget exceeded`, `<name> connection aborted` when the abort reason

@@ -41,6 +41,7 @@ type Acknowledgment<Command extends string> = Properties & {
   reasonString?: string;
 };
 
+/** An AUTH packet. Reason code 0 is success, 0x18 continues an exchange and 0x19 starts a renewal. */
 export type AuthPacket = Properties & {
   cmd: 'auth';
   authenticationMethod: string;
@@ -48,6 +49,11 @@ export type AuthPacket = Properties & {
   reasonString?: string;
 } & ({ reasonCode: 0 } | { reasonCode: 0x18 } | { reasonCode: 0x19 });
 
+/**
+ * Every MQTT 5 packet that the codec supports. `messageId` is the Packet Identifier. `granted` has one reason code for each
+ * topic filter, in the order of the request, and a code of 0x80 or above is a refusal. Most other fields have the name
+ * from the MQTT 5 specification. A property that is not in the packet is an absent key.
+ */
 export type WirePacket =
   | AuthPacket
   | (Properties & {
@@ -468,11 +474,20 @@ function authReason(code: number): 0 | 0x18 | 0x19 {
   return code;
 }
 
-/** MQTT 5 preview profile. Unsupported packet forms and properties are rejected. */
+/**
+ * Encode one MQTT 5 packet. It throws for a field that the codec does not support and for a length, Packet Identifier or
+ * reason code that MQTT does not allow. With `payloadFormatIndicator: 1` it checks that the payload of a Will is UTF-8, but
+ * not the payload of a PUBLISH.
+ */
 export function encodePacket(
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The only type the rule accepts here is `ReadonlyDeep<WirePacket>`, and `ReadonlyDeep` is not exported. A consumer who reads the declaration of `encodePacket`, or types a variable for its packet, would meet a type they cannot import and would have to copy its definition.
   packet: Readonly<WirePacket>,
-  { sharedSubscriptions = false }: Readonly<{ sharedSubscriptions?: boolean }> = {},
+  {
+    sharedSubscriptions = false,
+  }: Readonly<{
+    /** Accept `$share/` filters. Defaults to false. */
+    sharedSubscriptions?: boolean;
+  }> = {},
 ): Uint8Array<ArrayBuffer> {
   const cmd = packet.cmd;
   if (cmd === 'connack') {
@@ -1281,9 +1296,19 @@ export class PacketDecoder {
   private offset = 0;
   private failure: Error | undefined;
   private ended = false;
-  constructor({ maxPacketBytes = 1024 * 1024 }: Readonly<{ maxPacketBytes?: number }> = {}) {
+  /** Create a decoder for the bytes of one connection. */
+  constructor({
+    maxPacketBytes = 1024 * 1024,
+  }: Readonly<{
+    /** The largest packet in bytes, an integer from 2 to 268,435,460. Defaults to 1 MiB. */
+    maxPacketBytes?: number;
+  }> = {}) {
     this.maxPacketBytes = integer(maxPacketBytes, 268_435_460, 2);
   }
+  /**
+   * Decode the packets that end in `bytes` and keep the rest for the next call. It throws for invalid input, and every
+   * later call then throws the same error.
+   */
   push(bytes: ReadonlyBytes): WirePacket[] {
     const batch = this.pushBatch(bytes);
     if (!Array.isArray(batch)) throw batch.error;

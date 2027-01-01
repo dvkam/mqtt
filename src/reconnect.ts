@@ -171,7 +171,10 @@ export type ReconnectEvent<Bytes extends Uint8Array = Uint8Array> =
        */
       dropped?: readonly DroppedPublication[];
     }>
-  | (Acknowledgment<'puback'> & { readonly outboxId?: string })
+  | (Acknowledgment<'puback'> & {
+      /** The local ID of an outbox entry. Absent for a message from `publish()`. */
+      readonly outboxId?: string;
+    })
   | Acknowledgment<'pubrec'>
   | Acknowledgment<'pubcomp'>
   | Readonly<{
@@ -301,6 +304,7 @@ export interface ReconnectStatus {
   readonly session?: SessionStatus;
 }
 
+/** A client that connects again after a failure. It starts the first attempt by itself. */
 export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
   /** The state of the last session the client accepted, also while waiting or after it stopped. */
   readonly sessionState?: SessionState | undefined;

@@ -147,6 +147,7 @@ The parts of the contract, with the reason for each:
 | `types` before `default` in every entry | TypeScript uses the first condition that matches. |
 | `workerd` first in the root entry | Wrangler selects `workerd`, `worker` and `browser`, so a Cloudflare Worker would get the module that throws. [The decision](#cloudflare-workers-get-a-tcp-client-of-their-own) explains the module it gets instead. |
 | `workerd: null` in `ws`, `outbox` and `session-file` | These entries cannot work in a Worker. Wrangler names the import when it builds, and not when a request arrives. |
+| `types` and `default` inside one `default` in `ws`, `outbox` and `session-file` | The two `null` conditions have to come before `types`. With `types` first, TypeScript with the `workerd` condition accepted `durable-mqtt/ws`. publint wants `types` to be the first key of its object, and the nested object meets both. |
 | `react-native` before `browser` in the root entry | Metro selects `react-native`, and for the web `browser` too. An application for both then gets one client. [The decision](#react-native-gets-the-portable-client) explains which. |
 | `react-native: null` in `ws`, `outbox` and `session-file` | These entries need Node. Metro then names `durable-mqtt/ws`. Without it Metro names `node:tls`, `node:path` or, for the outbox, a syntax error in a file of this package. |
 | `sideEffects` lists `browserRoot.js` only | A bundler may drop every other module that an application does not use. Without this entry it could drop the module whose only purpose is to throw. |

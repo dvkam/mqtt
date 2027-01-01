@@ -41,8 +41,8 @@ for (const [path, name] of Object.entries(modules)) {
   const conditions: unknown = Reflect.get(entries, path);
   assert.ok(typeof conditions === 'object' && conditions !== null, path);
   // Node matches conditions in order. Object equality alone ignores that order.
+  const files = { types: './dist/' + name + '.d.ts', default: './dist/' + name + '.js' };
   const expected = {
-    ...(needsNode.has(path) ? { workerd: null, 'react-native': null } : {}),
     ...(path === '.'
       ? {
           workerd: { types: './dist/workerd.d.ts', default: './dist/workerd.js' },
@@ -51,10 +51,9 @@ for (const [path, name] of Object.entries(modules)) {
           browser: './dist/browserRoot.js',
         }
       : {}),
-    types: './dist/' + name + '.d.ts',
-    default: './dist/' + name + '.js',
+    ...(needsNode.has(path) ? { workerd: null, 'react-native': null, default: files } : files),
   };
-  assert.deepEqual(Object.entries(conditions), Object.entries(expected), path);
+  assert.equal(JSON.stringify(conditions), JSON.stringify(expected), path);
   const specifier = 'durable-mqtt' + path.slice(1);
   // A fresh process for each order keeps the module cache from hiding a failure on the first load.
   for (const first of ['require', 'import']) execFileSync(process.execPath, [probe, specifier, first], { stdio: 'inherit' });
