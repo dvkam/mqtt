@@ -41,6 +41,7 @@ The first release on npm contains the following.
 
 - Set `resume: true` and a positive `sessionExpiryInterval` on a reconnecting client to [continue unfinished QoS 1 and QoS 2 exchanges](docs/reconnect.md#resuming-the-session) after a lost connection, when the broker kept the session. The client reports the messages that it had to drop. The state lives in memory.
 - A [session file](docs/session-file.md) on Node from `durable-mqtt/session-file` keeps the state, so a new process can continue the session.
+- [`createDurableClient(createTcpClient, file, options)`](docs/session-file.md#first-connection-and-reset) connects with a session file or an outbox. It sets the four options that have to fit together, so a restarted process continues its session. It starts a new session while the file holds none.
 
 ### Platforms and types
 

@@ -64,7 +64,22 @@ try {
 }
 ```
 
-With a [reconnecting client](reconnect.md#resuming-the-session), use `resume: true` and forward the attempt options to the factory. The file belongs to that client through retry delays. It sends queued outbox entries after restoring subscriptions. A handler that runs before SUBACK can already publish through `currentSession()` or [respond](request-response.md). These direct replies do not enter the outbox. A factory that selects another session state cannot send from this box. A direct connection owns the file until its lease ends. Closing while a client owns it rejects with `ERR_MQTT_INVALID_ARGUMENT`. Disconnect first. After that, `close()` waits for a connection attempt that is still being canceled. Offline admission, expiry and result reporting continue after disconnect.
+A service that runs all the time uses `createDurableClient`. It reconnects, resumes the session in the file and sends what the outbox holds.
+
+```ts
+import { createTcpClient } from 'durable-mqtt';
+import { createDurableClient, openOutbox } from 'durable-mqtt/outbox';
+
+const box = await openOutbox('./gateway.db', {
+  onResults: (results) => results.forEach(({ id, kind }) => console.log(id, kind)),
+});
+const client = createDurableClient(createTcpClient, box, { host: 'localhost', clientId: 'meter-7' });
+await box.add('meter/7', '{"reading":813,"value":18}');
+```
+
+A new file starts a new session and discards one that the broker still has for this Client Identifier. [First connection and reset](session-file.md#first-connection-and-reset) lists the options that the function sets.
+
+With [`createReconnectingClient`](reconnect.md#resuming-the-session) directly, use `resume: true` and forward the attempt options to the factory. The file belongs to that client through retry delays. It sends queued outbox entries after restoring subscriptions. A handler that runs before SUBACK can already publish through `currentSession()` or [respond](request-response.md). These direct replies do not enter the outbox. A factory that selects another session state cannot send from this box. A direct connection owns the file until its lease ends. Closing while a client owns it rejects with `ERR_MQTT_INVALID_ARGUMENT`. Disconnect first. After that, `close()` waits for a connection attempt that is still being canceled. Offline admission, expiry and result reporting continue after disconnect.
 
 The outbox file is also the [session file](session-file.md) of its client. The same connection can subscribe, receive commands and [answer requests](request-response.md), and the broker queues QoS 1 messages for it while the process is down. Do not open a second file for that.
 

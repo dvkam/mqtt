@@ -85,27 +85,23 @@ Pass `username` and `password` for a broker that requires them, and use [TLS](ht
 
 ```js
 import { once } from 'node:events';
-import { createReconnectingClient, createTcpClient } from 'durable-mqtt';
-import { openOutbox } from 'durable-mqtt/outbox';
+import { createTcpClient } from 'durable-mqtt';
+import { createDurableClient, openOutbox } from 'durable-mqtt/outbox';
 
 const box = await openOutbox('./meter-7.db', {
   onResults(results) {
     for (const result of results) console.log(result.id, result.kind);
   },
 });
-const client = createReconnectingClient(
+const client = createDurableClient(
   createTcpClient,
+  box,
   {
     host: process.env.MQTT_HOST ?? '127.0.0.1',
     port: Number(process.env.MQTT_PORT ?? 1883),
     clientId: 'meter-7',
-    // A new file starts a new session, even if the broker still has an old one for this identifier.
-    cleanStart: box.clientId === undefined,
-    sessionState: box,
-    sessionExpiryInterval: 3600,
   },
   {
-    resume: true,
     onReconnect(event) {
       if (event.kind === 'stopped' && event.reason !== 'disconnect') console.error('Sending stopped:', event.error.message);
     },
@@ -121,6 +117,8 @@ clearInterval(timer);
 await client.disconnect();
 await box.close();
 ```
+
+`createDurableClient` continues the session in the file after a restart. A new file starts a new session, even if the broker still has an old one for this identifier. The broker keeps the session for one day after a lost connection. Set `sessionExpiryInterval` in seconds for another time.
 
 The file holds up to 10,000 messages by default, which is less than three hours of these readings. A full outbox rejects `add`. Set `maxItems` and `maxBytes` for the longest outage you expect.
 

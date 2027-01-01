@@ -8,8 +8,8 @@ Start the [local broker](../running-the-sample.md). Save this as `service.mjs` i
 
 ```js
 import { DatabaseSync } from 'node:sqlite';
-import { createReconnectingClient, createTcpClient, isMqttError } from 'durable-mqtt';
-import { openSessionFile } from 'durable-mqtt/session-file';
+import { createTcpClient, isMqttError } from 'durable-mqtt';
+import { createDurableClient, openSessionFile } from 'durable-mqtt/session-file';
 
 const status = 'plant/7/status';
 const store = new DatabaseSync('./plant-7.db');
@@ -70,21 +70,18 @@ function onMessage(message) {
 }
 
 const file = await openSessionFile('./plant-7-session.db');
-const client = createReconnectingClient(
+const client = createDurableClient(
   createTcpClient,
+  file,
   {
     host: '127.0.0.1',
     port: 1883,
     clientId: 'plant-7',
-    sessionState: file,
-    cleanStart: file.clientId === undefined,
-    sessionExpiryInterval: 86_400,
     connectTimeoutMs: 5000,
     will: { topic: status, payload: 'offline', qos: 1, retain: true },
     onMessage,
   },
   {
-    resume: true,
     subscriptions: [{ topic: 'plant/7/command', qos: 1 }],
     onReconnect(event) {
       if (event.kind === 'connected') {
@@ -164,7 +161,7 @@ process.once('SIGTERM', stop);
 - **The outbox keeps every message until the broker accepted it.** A `publish()` that a lost connection interrupts rejects, and the broker may or may not have the message. The service publishes the same entry again. A consumer can therefore receive a reading twice and has to ignore an `id` that it already knows. The session file alone is not enough here, because the client drops its unfinished publications when the broker has lost the session.
 - **A refused message is kept.** The broker can refuse a publication, for example because a quota is full or an access rule forbids the topic. Sending it again at once would repeat the refusal, so the service moves the entry to the table `refused` in one transaction and continues. Look at that table and decide what to send again. A row says that this attempt was refused. An earlier attempt that a lost connection interrupted may have reached the broker.
 - **The outbox has a limit.** It drops the oldest entries above 10,000. Choose the number from your message rate and the longest outage you want to survive, and decide whether an old message or a new one is worth more.
-- **The session file lets the broker queue commands while the service is down.** With `resume: true` and an expiry of one day, the broker delivers the commands that arrived during a restart. This needs a broker that kept the session, and a command that did not reach its own `messageExpiryInterval`. [Mosquitto forgets a new session](../session-file.md#mosquitto-forgets-a-session-that-began-with-clean-start) in a restart until the client has connected a second time. `cleanStart: file.clientId === undefined` starts a new session only while the file holds none.
+- **The session file lets the broker queue commands while the service is down.** `createDurableClient` resumes the session, which the broker keeps for one day by default. The broker then delivers the commands that arrived during a restart. This needs a broker that kept the session, and a command that did not reach its own `messageExpiryInterval`. [Mosquitto forgets a new session](../session-file.md#mosquitto-forgets-a-session-that-began-with-clean-start) in a restart until the client has connected a second time. `cleanStart: file.clientId === undefined` starts a new session only while the file holds none.
 - **A command has an `id`.** The broker sends a QoS 1 message again when the acknowledgment got lost. The handler looks up the `id` and repeats the answer without a second effect. This works because the effect is in the same database. For an effect outside of it, such as a relay, make the action safe to repeat.
 - **The handler does not throw for a bad command.** A handler that fails ends the connection, and the broker would send the same message again on the next one. It throws only when the database fails.
 - **The Will and the `connected` event keep one retained status.** The broker publishes `offline` when it loses the service, and each connection publishes `online`. When the broker refuses the subscription, the service stops with exit code 1, because it could not take commands.

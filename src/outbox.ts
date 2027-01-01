@@ -18,6 +18,8 @@ import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 import { validateMqttString, validateTopicName } from './util/validateTopic.js';
 import { encodePacket } from './wireCodec.js';
 
+export { createDurableClient, type DurableClientOptions, type DurableReconnectOptions } from './durableClient.js';
+
 /** The limits of an outbox, the handler of its results and the settings of its file. */
 export interface OutboxOptions extends SessionFileOptions {
   /** Record up to 64 available results together. A rejection or crash before collection can repeat the page. */

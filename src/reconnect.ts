@@ -58,7 +58,7 @@ export interface Reconnectable {
  * Keeps the literals of an inline `will` and `tls`, which TypeScript would otherwise widen, such as `qos: 1` to
  * `number`. The union with `object` leaves every other option to the factory, which decides what it accepts.
  */
-type InlineOptions =
+export type InlineOptions =
   | {
       will?: {
         readonly qos?: 0 | 1 | 2;
@@ -556,7 +556,7 @@ type ReplacedOptions<Options> = {
 type Fields<Type> = { [Key in keyof Type]: Type[Key] };
 
 // Every attempt has a signal, so `create` can cancel a request for credentials.
-type AttemptOptions<Options> = Fields<ReplacedOptions<Options> & Attempt>;
+export type AttemptOptions<Options> = Fields<ReplacedOptions<Options> & Attempt>;
 
 /**
  * Keep a connection to the broker. `create` builds a fresh one-shot factory for each attempt. For a custom transport

@@ -5,6 +5,7 @@ import {
   subscribeMany,
   type ReconnectEvent,
 } from '../../dist/index.js';
+import { createDurableClient, type SessionFile } from '../../dist/sessionFileEntry.js';
 import { createWebSocketClient, type WebSocketClientOptions } from '../../dist/ws.js';
 import type {
   MessageHandler,
@@ -385,4 +386,25 @@ export async function subscribeSeveral(session: Readonly<ClientSession<Buffer>>)
 export async function subscribePortable(session: Readonly<ClientSession>) {
   // @ts-expect-error The handlers of a browser or portable session receive no Buffer.
   return subscribeMany(session, ['a'], { onMessage: bufferHandler });
+}
+
+/** The factory decides what the options of a durable client have to contain, and the handlers get its messages. */
+export function durable(file: Readonly<SessionFile>): void {
+  createDurableClient(
+    createTcpClient,
+    file,
+    {
+      host: 'localhost',
+      clientId: 'meter-7',
+      will: { topic: 'status', payload: 'offline', qos: 1 },
+      onMessage: ({ payload }) => payload.readUInt8(0),
+    },
+    { subscriptions: [{ topic: 'a', qos: 1, onMessage: ({ payload }) => payload.readUInt8(0) }] },
+  );
+  // @ts-expect-error TCP needs a host.
+  createDurableClient(createTcpClient, file, { clientId: 'meter-7' });
+  // @ts-expect-error The session needs a name that stays the same.
+  createDurableClient(createTcpClient, file, { host: 'localhost' });
+  // @ts-expect-error A fixed Clean Start would discard the session in every run.
+  createDurableClient(createTcpClient, file, { host: 'localhost', clientId: 'meter-7', cleanStart: true });
 }

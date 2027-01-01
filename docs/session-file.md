@@ -39,11 +39,35 @@ The client defaults to `cleanStart: false` with a file, also with a new one. The
 
 Before the first CONNECT, the client records its Client Identifier. If the process dies before it accepts CONNACK, the next open reports that identifier in `file.firstConnectPending`. A different identifier cannot use the file. This record proves an attempt only. Session Present true still fails with `ERR_MQTT_SESSION_MISSING` when the file holds no established session. A successful CONNACK clears the record on disk. Both `firstConnectPending` and `created` describe the instant the file opened. The `clientId` and `inFlight` getters reflect the current state.
 
-If no other session under this Client Identifier needs protection, set `cleanStart: file.clientId === undefined` in the factory options and `resume: true` in the reconnect options. This asks for a clean session until the file holds one, even after a crash before the first CONNACK. Later connections resume it. This choice discards any broker session the file does not hold, including its queued messages.
+If no other session under this Client Identifier needs protection, use `createDurableClient`:
+
+```ts
+import { createTcpClient } from 'durable-mqtt';
+import { createDurableClient, openSessionFile } from 'durable-mqtt/session-file';
+
+const file = await openSessionFile('./pump-3-session.db');
+const client = createDurableClient(
+  createTcpClient,
+  file,
+  { host: 'localhost', clientId: 'pump-3', onMessage: (message) => console.log(message.topic) },
+  { subscriptions: [{ topic: 'pump/3/command', qos: 1 }] },
+);
+```
+
+It calls [`createReconnectingClient`](reconnect.md) with the four options that belong together:
+
+| Option | Value |
+| --- | --- |
+| `sessionState` | The file |
+| `cleanStart` | `file.clientId === undefined`, so the client asks for a clean session until the file holds one, even after a crash before the first CONNACK |
+| `sessionExpiryInterval` | 86,400 seconds, which is one day, unless you set another |
+| `resume` | true |
+
+This discards any broker session the file does not hold, including its queued messages. All other options work as in `createReconnectingClient`. To start a new session although the file holds one, call `client.resetSession()` right after you create the client.
 
 If you decide to discard the broker's session and its queued messages, make **one** connection with `cleanStart: true` using the same file and identifier. After that connection succeeds, remove the option. Leaving it in startup code would discard the session on every restart. Before writing this CONNECT for an established session the client records the reset. A crash between that commit and the write also leaves this mark, because a restart cannot tell whether the write started. A local refusal before the write clears the new mark when the client releases the file. If no answer comes back after the write, another connection with the default flag fails with `ERR_MQTT_INVALID_ARGUMENT`. Repeat the explicit reset. See [an unanswered Clean Start](connack-agreement.md#an-unanswered-clean-start).
 
-For [automatic reconnects](reconnect.md#resuming-the-session), pass the file in the factory options and set `resume: true` in the reconnect options. The client uses that file across attempts, and until it stops no other client can connect with it, also between two attempts. Your `create` function has to pass on the `sessionState` of the options it gets, because the file recognizes the client by it. After the first successful connection, later attempts send Clean Start false, including when you requested an initial reset. Call `await client.disconnect()` before leaving the scope of the file.
+For [automatic reconnects](reconnect.md#resuming-the-session), use `createDurableClient`, or pass the file in the factory options and set `resume: true` in the reconnect options. The client uses that file across attempts, and until it stops no other client can connect with it, also between two attempts. Your `create` function has to pass on the `sessionState` of the options it gets, because the file recognizes the client by it. After the first successful connection, later attempts send Clean Start false, including when you requested an initial reset. Call `await client.disconnect()` before leaving the scope of the file.
 
 Use an [outbox](outbox.md#connect-the-sender) if the file must also hold offline publications and retry them after loss of the broker session. The two file layouts use different openers.
 

@@ -168,6 +168,8 @@ durable-mqtt/delivery DeliveryOptions
 durable-mqtt/delivery DeliveryPolicy
 durable-mqtt/delivery batch
 durable-mqtt/delivery parallel
+durable-mqtt/outbox DurableClientOptions
+durable-mqtt/outbox DurableReconnectOptions
 durable-mqtt/outbox Outbox
 durable-mqtt/outbox OutboxAddOptions
 durable-mqtt/outbox OutboxEntry
@@ -176,6 +178,7 @@ durable-mqtt/outbox OutboxReceipt
 durable-mqtt/outbox OutboxResult
 durable-mqtt/outbox OutboxSettledError
 durable-mqtt/outbox OutboxStats
+durable-mqtt/outbox createDurableClient
 durable-mqtt/outbox openOutbox
 durable-mqtt/portable BrokerPacket
 durable-mqtt/portable ByteClientOptions
@@ -245,9 +248,12 @@ durable-mqtt/request createRequester
 durable-mqtt/request respond
 durable-mqtt/scram ScramOptions
 durable-mqtt/scram scram
+durable-mqtt/session-file DurableClientOptions
+durable-mqtt/session-file DurableReconnectOptions
 durable-mqtt/session-file SessionFile
 durable-mqtt/session-file SessionFileHandler
 durable-mqtt/session-file SessionFileOptions
+durable-mqtt/session-file createDurableClient
 durable-mqtt/session-file openSessionFile
 durable-mqtt/ws ConnectionInfo
 durable-mqtt/ws MessageHandler
@@ -485,6 +491,25 @@ export type ClientDiagnostic = Readonly<{
 }>;
 export type DiagnosticObserver = (this: void, event: ClientDiagnostic) => void | Promise<void>;
 
+## durableClient.d.ts
+import { type AttemptOptions } from './reconnect.js';
+import { type InlineOptions } from './reconnect.js';
+import { type Reconnectable } from './reconnect.js';
+import { type ReconnectingClient } from './reconnect.js';
+import { type ReconnectOptions } from './reconnect.js';
+import type { ClientFactory } from './session.js';
+import type { SessionFile } from './sessionFile.js';
+export interface DurableClientOptions {
+    clientId: string;
+    sessionExpiryInterval?: number;
+    sessionState?: never;
+    cleanStart?: never;
+}
+export interface DurableReconnectOptions<Bytes extends Uint8Array = Uint8Array> extends Omit<ReconnectOptions<Bytes>, 'resume'> {
+    readonly resume?: never;
+}
+export declare function createDurableClient<Options extends Reconnectable & InlineOptions, Bytes extends Uint8Array = Uint8Array>(create: (options: AttemptOptions<Options>) => ClientFactory<Bytes> | Promise<ClientFactory<Bytes>>, file: Readonly<SessionFile>, options: Options & Readonly<DurableClientOptions>, reconnect?: Readonly<DurableReconnectOptions<Bytes>>): ReconnectingClient<Bytes>;
+
 ## index.d.ts
 import type { ByteTransport } from './byteTransport.js';
 import type { ClientFactory } from './session.js';
@@ -609,6 +634,9 @@ import { type SessionFile } from './sessionFile.js';
 import { type SessionFileOptions } from './sessionFile.js';
 import { MqttError } from './mqttError.js';
 import type { ReadonlyBytes } from './util/bytes.js';
+export { createDurableClient } from './durableClient.js';
+export { type DurableClientOptions } from './durableClient.js';
+export { type DurableReconnectOptions } from './durableClient.js';
 export interface OutboxOptions extends SessionFileOptions {
     onResults: (this: void, results: readonly OutboxResult[]) => void | Promise<void>;
     maxInFlight?: number;
@@ -840,7 +868,7 @@ export interface Reconnectable {
     onSessionEnd?: SessionEndObserver;
     signal?: AbortSignal;
 }
-type InlineOptions = {
+export type InlineOptions = {
     will?: {
         readonly qos?: 0 | 1 | 2;
         readonly payloadFormatIndicator?: 0 | 1;
@@ -940,7 +968,7 @@ type ReplacedOptions<Options> = {
 type Fields<Type> = {
     [Key in keyof Type]: Type[Key];
 };
-type AttemptOptions<Options> = Fields<ReplacedOptions<Options> & Attempt>;
+export type AttemptOptions<Options> = Fields<ReplacedOptions<Options> & Attempt>;
 export declare function createReconnectingClient<Options extends Reconnectable & InlineOptions, Bytes extends Uint8Array = Uint8Array>(create: (options: AttemptOptions<Options>) => ClientFactory<Bytes> | Promise<ClientFactory<Bytes>>, options: Options, reconnect?: Readonly<ReconnectOptions<Bytes>>): ReconnectingClient<Bytes>;
 
 ## request.d.ts
@@ -1149,6 +1177,9 @@ export interface SessionFileOptions {
 export declare function openSessionFile(path: string, options?: Readonly<SessionFileOptions>): Promise<SessionFile>;
 
 ## sessionFileEntry.d.ts
+export { createDurableClient } from './durableClient.js';
+export { type DurableClientOptions } from './durableClient.js';
+export { type DurableReconnectOptions } from './durableClient.js';
 export { openSessionFile } from './sessionFile.js';
 export { type SessionFile } from './sessionFile.js';
 export { type SessionFileHandler } from './sessionFile.js';
