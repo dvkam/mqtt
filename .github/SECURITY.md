@@ -2,18 +2,12 @@
 
 ## Report a vulnerability
 
-[Report it privately on GitHub](https://github.com/dvkam/mqtt/security/advisories/new), which needs a GitHub account. Do not open a public issue for it. Only the maintainer and the people who are added to the report can read it.
+[Report it privately on GitHub](https://github.com/dvkam/mqtt/security/advisories/new), which needs a GitHub account. Do not open a public issue for it.
 
 Say what an attacker can do and how to repeat it. Name the version of `durable-mqtt`, the runtime and the broker. Remove passwords, tokens and private messages first.
 
-## What happens next
-
-1. The maintainer reads the report, tries to repeat the problem and answers in the report.
-2. If the problem is confirmed, the maintainer fixes it in a new version.
-3. When that version is published, the maintainer publishes the report as a security advisory.
-
-One person maintains this project in their free time, so there is no promised response time.
+One person maintains this project in their free time, so there is no promised response time. The maintainer decides about each report and uses the private report for questions. A fix comes in a new version, and the maintainer can publish the report as a security advisory.
 
 ## Versions that get fixes
 
-Only the newest version gets security fixes. An older version gets no separate fix, so update to the newest one.
+Fixes go into the newest version only. An older version gets no separate fix, so update to the newest one.
