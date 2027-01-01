@@ -10,7 +10,7 @@ The last column says what CI checks. Other versions may work, but nobody checks 
 | Bun | Not promised | Bun 1.5.0 runs [the packed programs](../test/packed/runtimes.sh) on Ubuntu for each pull request. |
 | Deno | Not promised | Deno 2.9.10 runs the same programs. The Deno team [ends its development](#bun-and-deno) of the runtime in October 2027. |
 | Cloudflare Workers | Not promised | [One test](recipes/cloudflare-workers.md#what-ci-checks) bundles the package with Wrangler 4.177.0 and runs it in the local Workers runtime. |
-| Vercel Functions | Not promised | Nothing runs on Vercel. [What to look out for](#vercel-and-other-serverless-functions) |
+| Vercel Functions | Not promised | CI does not deploy to Vercel. We ran [a stress test](#stress-test-on-vercel-and-cloudflare) there once. [What to look out for](#vercel-and-other-serverless-functions) |
 | React Native | Not promised | Nothing runs React Native. We ran [the guide](recipes/react-native.md#what-we-checked) on one Android phone. |
 | Operating system | Ubuntu 26.04 and Windows | The test suite on both. The installed package on Ubuntu. |
 | Browser | Chrome 119, Firefox 124 and Safari 17.4, or later | [CI](../.github/workflows/ci.yml) runs the Chromium, Firefox and WebKit builds pinned by Playwright weekly, on request and for changes to the source, packed checks or build setup. See the [manual checks near the minimums](toolchain-baseline.md#browser-minimums). |
@@ -44,7 +44,7 @@ Deno asks for permissions. `--allow-net` is enough for `createTcpClient`. `durab
 
 `durable-mqtt` and `durable-mqtt/browser` work in a Worker and in a Durable Object. [The guide](recipes/cloudflare-workers.md) has a program that publishes for each request, and lists the differences from Node. The most important one is that a Worker takes only `tls: {}`. Vite+ and Void build for Workers with the same export condition. We have not tried them.
 
-"Not promised" means the same as for Bun and Deno. In addition, CI deploys nothing, so the network and the limits of Cloudflare are not tested.
+"Not promised" means the same as for Bun and Deno. In addition, CI deploys nothing. We ran [a stress test](#stress-test-on-vercel-and-cloudflare) on Cloudflare once.
 
 ## Vercel and other serverless functions
 
@@ -55,7 +55,23 @@ A Vercel Function on the Node runtime can use every entry except the [session fi
 - With Fluid compute, the default of Vercel, a function ends [after 300 seconds](https://vercel.com/docs/functions/configuring-functions/duration). The paid plans can raise that limit, but no plan removes it, so a function cannot stay subscribed. Run a subscriber as a normal Node process.
 - The Edge runtime has no TCP sockets. Vercel [advises against it](https://vercel.com/docs/functions/runtimes/edge).
 
-We ran two such handlers at the same time in Node on our own machine. We did not deploy to Vercel.
+## Stress test on Vercel and Cloudflare
+
+On 1 January 2027 we deployed the package to a Vercel Function on Node 24.24.0, a Worker and a Durable Object, all on free plans. CI does not repeat this.
+
+Against a public broker, each of the three exchanged messages at QoS 0, 1 and 2 over TCP, TLS and a secure WebSocket. The other runs used our own Mosquitto 2.0.22 over a secure WebSocket. The program counted every message. In the first three runs of the table it also checked the order and the content.
+
+| Run on each platform | Result |
+| --- | --- |
+| 20,000 messages of 256 bytes at QoS 0, 2,000 at QoS 1 and 1,000 at QoS 2, each as fast as possible | All arrived once and in order. |
+| 12 messages of 900 KB at QoS 1 | All arrived. |
+| 40 sessions at the same time in one request | All worked. One function on Vercel also held 300. The free plan of Cloudflare stops [a request at 50 connections](recipes/cloudflare-workers.md#what-we-checked-on-cloudflare). |
+| 200 requests, 50 at a time, that connect, publish at QoS 1 and disconnect, on Vercel and in the Worker | All worked. |
+| 3,750 messages at QoS 1 and 3,750 at QoS 2 from a [reconnecting client](reconnect.md#resuming-the-session) with `resume`, while the broker restarted three times and froze for 10 seconds | Each connection resumed the session and nothing was lost. QoS 2 delivered each message once. QoS 1 repeated 25 to 45 messages, which [MQTT allows](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html#_Toc3901236). |
+| 265 seconds at QoS 1, on Vercel with 300 messages per second and in the Durable Object with 100 | All 79,500 and 26,500 messages arrived once. On Vercel the process grew to about 155 MB in the first two and a half minutes and then stayed there. |
+| 265 seconds at QoS 2 in the Worker with 60 messages per second | Cloudflare stopped the Worker after 69 seconds, because the free plan limits [CPU time](recipes/cloudflare-workers.md#what-we-checked-on-cloudflare). |
+
+The distance to the broker decides the speed at QoS 1 and QoS 2. Vercel ran in the same region as the broker and confirmed about 8,500 messages per second at QoS 1 with 30 on their way. Cloudflare ran on another continent, with about 130 ms for each round trip, and confirmed about 225.
 
 ## React Native
 
