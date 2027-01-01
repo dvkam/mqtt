@@ -91,9 +91,10 @@ function oversizedText(
 ): MqttError {
   const propertyBytes = options === undefined ? 1 : capturedProperties(options).propertyBytes;
   if (publishSize(topicBytes, text.length, propertyBytes, qos) > packetLimit) return oversizedPacket();
-  if (publishSize(topicBytes, 3 * text.length, propertyBytes, qos) <= packetLimit) return capacityExceeded();
+  if (publishSize(topicBytes, 3 * text.length, propertyBytes, qos) <= packetLimit)
+    return capacityExceeded('maxPendingPublishBytes');
   const size = publishSize(topicBytes, utf8Length(text, packetLimit), propertyBytes, qos);
-  return size > packetLimit ? oversizedPacket() : capacityExceeded();
+  return size > packetLimit ? oversizedPacket() : capacityExceeded('maxPendingPublishBytes');
 }
 
 function validTag(tag: unknown, qos: 0 | 1 | 2): string {

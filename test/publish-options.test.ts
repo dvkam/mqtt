@@ -426,7 +426,7 @@ test.each([
       const results = await Promise.allSettled([session.publish('a', large, options), session.publish('a', 'y', options)]);
       expect(results.map((result) => (result.status === 'rejected' ? String(result.reason) : result.status))).toEqual([
         'MqttError: Exchange broker write budget exceeded',
-        'MqttError: MQTT publication capacity exceeded',
+        'MqttError: MQTT publication exceeds maxPendingPublishes. Pass wait: true to wait for a place',
       ]);
     }
     expect(broker.connection(0).frames).toEqual([]);

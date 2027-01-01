@@ -241,7 +241,7 @@ test('retires on handler rejection and does not send a successful PUBACK', async
 });
 
 test('a handler that rethrows a non-fatal rejection ends the session with a fatal copy', async () => {
-  const rethrown = new MqttError('ERR_MQTT_CAPACITY', 'MQTT publication capacity exceeded', { fatal: false });
+  const rethrown = new MqttError('ERR_MQTT_CAPACITY', 'MQTT publication exceeds maxPendingPublishes', { fatal: false });
   const broker = await peer({
     onMessage() {
       throw rethrown;

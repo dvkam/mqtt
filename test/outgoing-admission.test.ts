@@ -48,7 +48,9 @@ test('rejects excess items before sending and preserves control capacity and reu
   const first = client.publish('a', 'one').catch((reason: unknown) => reason);
   const excess = client.publish('a', 'two').catch((reason: unknown) => reason);
   expect(broker.writes).toHaveLength(1);
-  await expect(excess).resolves.toMatchObject({ message: 'MQTT publication capacity exceeded' });
+  await expect(excess).resolves.toMatchObject({
+    message: 'MQTT publication exceeds maxPendingPublishes. Pass wait: true to wait for a place',
+  });
   await client.ping();
   await client.subscribe('a');
   entryAt(broker.writes, 0).resolve();
@@ -71,7 +73,9 @@ test.each([
   const first = client.publish(topic, payload).catch((reason: unknown) => reason);
   const excess = client.publish('a', '').catch((reason: unknown) => reason);
   expect(broker.writes).toHaveLength(1);
-  await expect(excess).resolves.toMatchObject({ message: 'MQTT publication capacity exceeded' });
+  await expect(excess).resolves.toMatchObject({
+    message: 'MQTT publication exceeds maxPendingPublishBytes. Pass wait: true to wait for a place',
+  });
   entryAt(broker.writes, 0).resolve();
   await first;
   await client.disconnect();
@@ -105,7 +109,9 @@ test('default item limit rejects a burst before another send', async () => {
   const broker = peer();
   const client = await connectPortable(broker.transport, { clientId: 'default-items' });
   const pending = Array.from({ length: 32 }, async () => client.publish('a', ''));
-  await expect(client.publish('a', '')).rejects.toThrow('MQTT publication capacity exceeded');
+  await expect(client.publish('a', '')).rejects.toThrow(
+    'MQTT publication exceeds maxPendingPublishes. Pass wait: true to wait for a place',
+  );
   expect(broker.writes).toHaveLength(32);
   for (const write of broker.writes) write.resolve();
   await Promise.all(pending);
@@ -119,7 +125,9 @@ test.each(['😀', 'é', 'a'.repeat(16_380)])('matches encoded wire size for pay
   const broker = peer();
   const client = await connectPortable(broker.transport, { clientId: 'utf8', maxPendingPublishBytes: 1 + length + body });
   const first = client.publish('a', payload);
-  await expect(client.publish('a', '')).rejects.toThrow('MQTT publication capacity exceeded');
+  await expect(client.publish('a', '')).rejects.toThrow(
+    'MQTT publication exceeds maxPendingPublishBytes. Pass wait: true to wait for a place',
+  );
   entryAt(broker.writes, 0).resolve();
   await first;
   await client.disconnect();
@@ -137,7 +145,9 @@ test('reserves before reentrant transport work and snapshots configuration', asy
     await original(packet);
   };
   const pending = client.publish('a', 'first');
-  await expect(nested).resolves.toMatchObject({ message: 'MQTT publication capacity exceeded' });
+  await expect(nested).resolves.toMatchObject({
+    message: 'MQTT publication exceeds maxPendingPublishes. Pass wait: true to wait for a place',
+  });
   expect(broker.writes).toHaveLength(1);
   entryAt(broker.writes, 0).resolve();
   await pending;
@@ -161,7 +171,7 @@ test('default byte limit rejects an oversized publication before transport send 
   const broker = peer();
   const client = await connectPortable(broker.transport, { clientId: 'default-bytes' });
   const timer = vi.spyOn(globalThis, 'setTimeout');
-  await expect(client.publish('a', 'x'.repeat(1024 * 1024))).rejects.toThrow('MQTT publication capacity exceeded');
+  await expect(client.publish('a', 'x'.repeat(1024 * 1024))).rejects.toThrow('MQTT publication exceeds maxPendingPublishBytes');
   expect(broker.writes).toHaveLength(0);
   expect(timer).not.toHaveBeenCalled();
   await client.disconnect();
