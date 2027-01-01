@@ -1,6 +1,7 @@
 import { expect, test, vi } from 'vitest';
 import { createBrowserClient } from '../src/browser.js';
 import { createReconnectingClient, createTcpClient, createTransportClient, type ByteTransport } from '../src/index.js';
+import { checkOptionNames } from '../src/util/knownOptions.js';
 import { createWebSocketClient } from '../src/ws.js';
 
 const unknown = (name: string, kind = 'MQTT client') => ({
@@ -74,4 +75,43 @@ test('a wrong client option stops the reconnecting client at the first attempt',
   await expect(client.session()).rejects.toMatchObject(unknown('keepalive'));
   expect(client.status()).toMatchObject({ state: 'stopped' });
   expect(open).not.toHaveBeenCalled();
+});
+
+test('the getters and methods of a class count as names', async () => {
+  class Config {
+    readonly clientId = 'unknown';
+    get keepalive(): number {
+      return 30;
+    }
+  }
+  class Policy {
+    readonly maxAttempts = 3;
+    get reconnectPeriod(): number {
+      return 1000;
+    }
+  }
+  const { open, transport } = refusing();
+  const hidden = Object.defineProperty({ clientId: 'unknown' }, 'keepalive', { value: 30 });
+  await expect(createTransportClient(transport, new Config()).connect()).rejects.toMatchObject(unknown('keepalive'));
+  await expect(createTransportClient(transport, hidden).connect()).rejects.toMatchObject(unknown('keepalive'));
+  expect(() => createReconnectingClient(vi.fn<() => never>(), { clientId: 'unknown' }, new Policy())).toThrow(
+    expect.objectContaining(unknown('reconnectPeriod', 'reconnect')),
+  );
+  expect(open).not.toHaveBeenCalled();
+});
+
+test('the check does not read a known getter of a class', async () => {
+  const { open, transport } = refusing();
+  const read = vi.fn<(name: string) => void>();
+  class Config {
+    readonly clientId = 'known';
+    get onDiagnostic(): undefined {
+      read('onDiagnostic');
+      return undefined;
+    }
+  }
+  checkOptionNames(new Config(), 'test', { clientId: 0, onDiagnostic: 0 });
+  expect(read).not.toHaveBeenCalled();
+  await expect(createTransportClient(transport, new Config()).connect()).rejects.toThrow('opened');
+  expect(open).toHaveBeenCalledOnce();
 });

@@ -2,7 +2,7 @@
 
 These tables list every option that the client factories, `createReconnectingClient` and the session calls accept. [A test](../test/options-reference.test.ts) compares them with the declarations, the comments and most default values in the source. The options of `publish()` have [their own table](publishing.md#options).
 
-A client factory and `createReconnectingClient` reject a name that they do not know with `ERR_MQTT_INVALID_ARGUMENT`. `connect()` rejects before the transport opens, and `createReconnectingClient` throws. TypeScript reports such a name only in an object literal, not in a variable. An unknown name with the value `undefined` is ignored. The client does not check the names inside `will` and `tls`, nor those in the options of `publish()` and `subscribe()`.
+A client factory and `createReconnectingClient` reject a name that they do not know with `ERR_MQTT_INVALID_ARGUMENT`. `connect()` rejects before the transport opens, and `createReconnectingClient` throws. TypeScript reports such a name only in an object literal, not in a variable. An unknown name with the value `undefined` is ignored. The one exception is a TLS option such as `ca` beside `url`, which `createWebSocketClient` rejects with any value. If you pass an instance of a class, its getters and methods count as names too, so give a helper method a `#` name. The client does not check the names inside `will` and `tls`, nor those in the options of `publish()` and `subscribe()`.
 
 If one object of yours holds more than the client options, take out the client options before you pass them:
 

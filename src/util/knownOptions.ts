@@ -8,8 +8,15 @@ export type OptionNames = Readonly<Record<string, 0>>;
  * JavaScript, and the client would then run with a default that the caller believes to have changed.
  */
 export function checkOptionNames(options: object, kind: string, ...known: readonly OptionNames[]): void {
-  // Reading a known option here would call its getter before the other checks.
-  for (const name of Object.keys(options))
-    if (!known.some((names) => Object.hasOwn(names, name)) && Reflect.get(options, name) !== undefined)
-      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unknown ' + kind + ' option ' + name);
+  // A getter of a class counts as an option as in `ownOptions`, but only an unknown name reads its value here. A known
+  // getter would otherwise run before the other checks.
+  for (let source: object | null = options; source !== null && source !== Object.prototype; source = Reflect.getPrototypeOf(source))
+    for (const name of Reflect.ownKeys(source))
+      if (
+        typeof name === 'string' &&
+        !(name in Object.prototype && source !== options) &&
+        !known.some((names) => Object.hasOwn(names, name)) &&
+        Reflect.get(options, name) !== undefined
+      )
+        throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unknown ' + kind + ' option ' + name);
 }

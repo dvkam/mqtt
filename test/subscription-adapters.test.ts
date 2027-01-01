@@ -103,17 +103,21 @@ test.each([
     const address = server?.address() ?? tcp.address();
     if (address === null || typeof address === 'string') throw new Error('Expected listening address');
     const url = `ws://127.0.0.1:${address.port}`;
-    const options = {
+    const limits = {
       clientId: 'wire-subscriptions',
       maxPendingSubscriptions: budget === 'entries' ? 2 : 4,
       maxPendingSubscriptionBytes: budget === 'bytes' ? 18 : 1024,
     };
+    const overTcp = { host: '127.0.0.1', port: address.port, ...limits };
+    const overWebSocket = { url, ...limits };
+    // The factory gets this very object, so the changes below reach it.
+    const options = kind === 'tcp' ? overTcp : overWebSocket;
     const factory =
       kind === 'tcp'
-        ? createTcpClient({ host: '127.0.0.1', port: address.port, ...options })
+        ? createTcpClient(overTcp)
         : kind === 'websocket'
-          ? createWebSocketClient({ url, ...options })
-          : createBrowserClient({ url, ...options });
+          ? createWebSocketClient(overWebSocket)
+          : createBrowserClient(overWebSocket);
     const opening = factory.connect();
     options.maxPendingSubscriptions = 1;
     options.maxPendingSubscriptionBytes = 1;
