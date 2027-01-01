@@ -143,7 +143,7 @@ On 1 January 2027 three of the [manual checks](#manual-checks) ran once in Safar
 
 - The proxy saw both connections close 3.1 to 3.2 seconds after the page was hidden. The page noticed the loss only when it came back.
 - The client with `resume` continued its session each time. All 94 numbered messages from the page arrived once. `publish()` rejected three of them with `ERR_MQTT_TRANSPORT`, one at each return, and the resumed session sent those again.
-- All 587 numbered messages to the page arrived, also the ones from its absences. Six of them arrived twice with `dup: true`, which QoS 1 allows.
+- The page received every number from 1 to 587, also the ones sent during its absences. Six arrived a second time with `dup: true`, which QoS 1 allows.
 - Airplane mode, the return from another page and a change of network were not part of this series.
 
 #### Safari on iOS 17.1.2
