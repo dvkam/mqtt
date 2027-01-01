@@ -196,7 +196,7 @@ export type ReconnectEvent<Bytes extends Uint8Array = Uint8Array> =
       /** `disconnect` after a disconnect call. Every other reason comes with an `error`. */
       reason: 'disconnect';
       /** Absent for this reason. `session()` now rejects with `ERR_MQTT_CLOSING`. */
-      error?: undefined;
+      error?: never;
       /** The publications that the client dropped since the last `connected` event, as in that event. Absent when there are none. */
       dropped?: readonly DroppedPublication[];
     }>
