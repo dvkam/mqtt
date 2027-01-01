@@ -5,6 +5,8 @@ import { MqttError } from './mqttError.js';
 
 export { batch } from './batch.js';
 export type { BatchHandler, BatchOptions } from './batch.js';
+export { limitFailures } from './limitFailures.js';
+export type { FailureLimitOptions } from './limitFailures.js';
 export type { DeliveryOptions, DeliveryPolicy } from './deliveryBinding.js';
 
 /**

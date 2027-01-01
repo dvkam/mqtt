@@ -166,7 +166,9 @@ durable-mqtt/delivery BatchHandler
 durable-mqtt/delivery BatchOptions
 durable-mqtt/delivery DeliveryOptions
 durable-mqtt/delivery DeliveryPolicy
+durable-mqtt/delivery FailureLimitOptions
 durable-mqtt/delivery batch
+durable-mqtt/delivery limitFailures
 durable-mqtt/delivery parallel
 durable-mqtt/outbox Outbox
 durable-mqtt/outbox OutboxAddOptions
@@ -452,6 +454,8 @@ import { type DeliveryPolicy } from './deliveryBinding.js';
 export { batch } from './batch.js';
 export type { BatchHandler } from './batch.js';
 export type { BatchOptions } from './batch.js';
+export { limitFailures } from './limitFailures.js';
+export type { FailureLimitOptions } from './limitFailures.js';
 export type { DeliveryOptions } from './deliveryBinding.js';
 export type { DeliveryPolicy } from './deliveryBinding.js';
 export declare function parallel(concurrency: number): DeliveryPolicy;
@@ -544,6 +548,15 @@ export { isMqttError } from './mqttError.js';
 export type { MqttErrorCode } from './mqttError.js';
 export type { MqttErrorDetails } from './mqttError.js';
 export declare function createTransportClient(transport: Readonly<ByteTransport>, options: Readonly<ByteClientOptions<Buffer>>): ClientFactory<Buffer>;
+
+## limitFailures.d.ts
+import type { MessageHandler } from './session.js';
+import type { ReceivedMessage } from './session.js';
+export interface FailureLimitOptions<Bytes extends Uint8Array = Uint8Array> {
+    readonly maxFailures: number;
+    readonly onGiveUp: (this: void, message: ReceivedMessage<Bytes>, error: unknown, failures: number) => void | Promise<void>;
+}
+export declare function limitFailures<Bytes extends Uint8Array = Uint8Array>(options: FailureLimitOptions<Bytes>, handler: MessageHandler<Bytes>): MessageHandler<Bytes>;
 
 ## messageProperties.d.ts
 import type { UserProperty } from './wireCodec.js';

@@ -139,9 +139,54 @@ When the handler throws or rejects, the session ends as with [any handler](#fail
 
 ## Failure and close
 
-A [reconnecting client](reconnect.md#retries) retries when a handler throws or rejects, whatever the error. A failed QoS 1 or QoS 2 message can arrive again on resume. If one bad message will always fail, record it for inspection before you let the handler fulfill. Otherwise each delivery can end another connection.
+A [reconnecting client](reconnect.md#retries) retries when a handler throws or rejects, whatever the error. A failed QoS 1 or QoS 2 message can arrive again on resume. If one bad message always fails, each delivery ends another connection, and the messages behind it wait. [`limitFailures`](#a-message-that-always-fails) ends that.
 
 A handler rejection, inbound deadline, or failed PUBACK write retires the connection and preserves its first failure. An excess publication triggers a bounded attempt to send DISCONNECT with reason 0x93 before forcing transport closure. The public error keeps code 0x93 if that report cannot be written. Calling `disconnect()` stops new deliveries. A handler that fulfills during the drain can still get PUBACK if its turn comes before DISCONNECT. Nothing follows DISCONNECT (MQTT-3.14.4-1). The client does not wait for a running handler, which may itself await `disconnect()`.
+
+### A message that always fails
+
+`limitFailures()` gives up on a message after a number of failures and acknowledges it. `onGiveUp` gets the message first, so you can store it for inspection.
+
+```ts
+import { createReconnectingClient, createTcpClient } from 'durable-mqtt';
+import { limitFailures } from 'durable-mqtt/delivery';
+
+const client = createReconnectingClient(
+  createTcpClient,
+  {
+    host: 'localhost',
+    clientId: 'orders',
+    sessionExpiryInterval: 86_400,
+    onMessage: limitFailures(
+      {
+        maxFailures: 5,
+        onGiveUp({ topic, payload }, error, failures) {
+          console.error(`Gave up on a message from ${topic} after ${failures} failures`, error, payload.toString());
+        },
+      },
+      async ({ payload }) => {
+        const order = JSON.parse(payload.toString());
+        console.log('Order', order.id);
+      },
+    ),
+  },
+  { resume: true, subscriptions: [{ topic: 'orders/new', qos: 1 }] },
+);
+```
+
+Before the last allowed failure, a failure ends the session as without the function. The client connects again after the usual [delay](reconnect.md#retries), and the broker sends the message again. This gives a database that is down for a moment time to come back. Set `maxFailures` so that the delays together last longer than such an outage. Nobody acknowledges a message without your choice, so the function is not on by default.
+
+- **`onGiveUp` decides.** The client acknowledges the message once `onGiveUp` returned or its promise fulfilled. If it throws or rejects, the session ends and the message stays with the broker. The next failure calls `onGiveUp` again.
+- **The same message** arrives again with its Packet Identifier, its topic and the DUP flag. MQTT-4.4.0-1 requires the identifier, and MQTT-3.3.1-1 requires the flag. A message without DUP starts a new count.
+- **A retained message** is counted by its topic at every QoS, because the broker sends it as a new PUBLISH for each new subscription. A newer retained message on that topic continues the count until the handler succeeds once.
+- **QoS 0.** A message that is not retained does not come back, so its failures are not counted and `onGiveUp` is not called.
+- **A lost connection can look like a failure.** If your handler publishes and the connection ends, its error counts too. Check `error` in `onGiveUp`, and throw it again to keep the message.
+- **A handler that never settles** does not fail, also when `handlerTimeoutMs` ends the session. Give slow work its own timeout that rejects.
+- **Use `resume` or a session file.** Without them the broker does not send a failed QoS 1 or QoS 2 message again, unless it is retained.
+- **One call for each client and handler.** Packet Identifiers belong to one session, so two clients must not share the result.
+- **With [`batch`](#batches)** every message of a failed batch counts as failed. The good ones in it reach `onGiveUp` together with the bad one. Catch the error of a single message inside the batch handler instead.
+
+The counts live in memory for at most 1,024 messages that failed and have not succeeded since. They start again when the process restarts.
 
 ### Known limit
 

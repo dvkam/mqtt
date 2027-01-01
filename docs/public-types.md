@@ -81,6 +81,7 @@ TypeScript 7.0.2 is the supported compiler floor for the preview. The repository
 | `PublishMessage`, `ReceivedPacket` | `durable-mqtt/portable`, `durable-mqtt` in React Native | A QoS 0 message and the union of packets a session can receive. |
 | `parallel`, `DeliveryOptions`, `DeliveryPolicy` | `durable-mqtt/delivery` | Run [several handlers at once](qos1-receive.md#parallel-delivery) with ordered acknowledgments. |
 | `batch`, `BatchHandler`, `BatchOptions` | `durable-mqtt/delivery` | Hand [several messages to one handler call](qos1-receive.md#batches), for example for one transaction. |
+| `limitFailures`, `FailureLimitOptions` | `durable-mqtt/delivery` | [Give up on a message that always fails](qos1-receive.md#a-message-that-always-fails) after a number of failures. |
 | `createRequester`, `Requester`, `RequesterOptions`, `RequestOptions` | `durable-mqtt/request` | [Send a request](request-response.md#send-a-request) and wait for its answer. |
 | `respond`, `ReplyClient`, `RequestHandler`, `Reply`, `RespondOptions` | `durable-mqtt/request` | [Answer requests](request-response.md#answer-a-request) in a message handler. |
 | `RequestProperties` | `durable-mqtt/request` | The PUBLISH properties that a request and a reply can set. |

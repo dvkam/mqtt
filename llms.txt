@@ -32,6 +32,7 @@ There is no `connect()` export. Create a factory with `createTcpClient` from `du
 - [Request and response](docs/request-response.md): `createRequester` and `respond` from `durable-mqtt/request`
 - [Parallel delivery](docs/qos1-receive.md#parallel-delivery) explains how `parallel(n)` from `durable-mqtt/delivery` lets handlers overlap while PUBACK and PUBREC stay in order.
 - [Batches](docs/qos1-receive.md#batches) explains how `batch()` from `durable-mqtt/delivery` hands several messages to one handler call, for example for one transaction.
+- [A message that always fails](docs/qos1-receive.md#a-message-that-always-fails) explains how `limitFailures()` from `durable-mqtt/delivery` gives up on a message, so it cannot end every connection.
 - [Inbound QoS 1 delivery](docs/qos1-receive.md): handlers, acknowledgments and the Receive Maximum
 - [QoS 2 publishing and delivery](docs/qos2.md): both directions
 - [Handlers for one subscription](docs/subscription-handlers.md): a handler for each topic filter
