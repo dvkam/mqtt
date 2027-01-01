@@ -4,7 +4,7 @@ This recipe combines the [session file](../session-file.md), the [reconnecting c
 
 ## The service
 
-Start the [local broker](../running-the-sample.md). Save this as `service.mjs` in the project where you installed the tarball and run `node service.mjs`. Stop it with Ctrl+C.
+Start the [local broker](../running-the-sample.md). Save this as `service.mjs` in the project where you installed the package and run `node service.mjs`. Stop it with Ctrl+C.
 
 ```js
 import { DatabaseSync } from 'node:sqlite';

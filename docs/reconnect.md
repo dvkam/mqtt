@@ -94,7 +94,7 @@ To renew a token without a new connection, use [enhanced authentication](authent
 
 ## Try a reconnect
 
-Start the [local broker](running-the-sample.md). Save this as `reconnect.mjs` in the ESM project where you installed the tarball and run `node reconnect.mjs`. When it prints `Subscribed on connection 1`, stop the broker and start it again with the same configuration. The client prints `Retrying after` and the error code at least once, then `Subscribed on connection 2` and disconnects.
+Start the [local broker](running-the-sample.md). Save this as `reconnect.mjs` in the ESM project where you installed the package and run `node reconnect.mjs`. When it prints `Subscribed on connection 1`, stop the broker and start it again with the same configuration. The client prints `Retrying after` and the error code at least once, then `Subscribed on connection 2` and disconnects.
 
 The client retries temporary failures without limit, even if the first connection fails. If you see `Retrying after ECONNREFUSED`, check that the broker is listening on port 1883. Press Ctrl+C to stop the example. In an application, set `maxAttempts` beside `subscriptions` to [limit attempts](#retries) or pass an `AbortSignal` as `signal` beside `host` and abort it to stop the client.
 
