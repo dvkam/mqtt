@@ -3,6 +3,7 @@ import { handlerFailures } from './deliveryBinding.js';
 import { notifyObserver } from './diagnostics.js';
 import { checkConnectionSignal } from './util/signal.js';
 import { ownOptions } from './util/ownOptions.js';
+import { checkOptionNames } from './util/knownOptions.js';
 import { validateTopic } from './util/validateTopic.js';
 import { MqttError, transportFailure, type MqttErrorCode } from './mqttError.js';
 import { resolveConnectTimeout } from './timeout.js';
@@ -339,6 +340,19 @@ export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
   resetSession(): void;
 }
 
+const reconnectOptions: Readonly<Record<keyof ReconnectOptions, 0>> = {
+  subscriptions: 0,
+  resume: 0,
+  initialDelayMs: 0,
+  maxDelayMs: 0,
+  maxAttempts: 0,
+  retryLogin: 0,
+  stableAfterMs: 0,
+  createTimeoutMs: 0,
+  onReconnect: 0,
+  random: 0,
+};
+
 // MQTT 5 CONNACK reasons worth another attempt: Server unavailable, Server busy, Quota exceeded, Connection rate exceeded.
 const retryRefusals: ReadonlySet<number | undefined> = new Set([0x88, 0x89, 0x97, 0x9f]);
 // Broker DISCONNECT reasons that stop: Malformed Packet, Protocol Error, Not authorized, Session taken over, Use another
@@ -578,6 +592,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
   options: Options,
   reconnect: Readonly<ReconnectOptions<Bytes>> = {},
 ): ReconnectingClient<Bytes> {
+  checkOptionNames(reconnect, 'reconnect', reconnectOptions);
   const initialDelayMs = milliseconds(reconnect.initialDelayMs, 1000, 'initialDelayMs');
   const maxDelayMs = Math.max(initialDelayMs, milliseconds(reconnect.maxDelayMs, 30_000, 'maxDelayMs'));
   const {

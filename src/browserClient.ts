@@ -6,7 +6,7 @@ import { portablePlatform, publicationFrames } from './portablePlatform.js';
 import type { PublicationLimits } from './publicationAdmission.js';
 import type { ClientFactory, ClientSession, MessageHandler, ReceivedMessage, SessionEndObserver } from './session.js';
 import type { SubscriptionLimits } from './subscriptionExchanges.js';
-import { createByteClient, type SessionOptions } from './transportCore.js';
+import { createByteClient, type ByteClientOptions, type SessionOptions } from './transportCore.js';
 import { openMqttWebSocket } from './websocket.js';
 import { resolveWebSocketMessageLimit } from './websocketLimits.js';
 import { joinWrites } from './joinedWrites.js';
@@ -95,6 +95,11 @@ export interface BrowserClientOptions
   onMessage?: MessageHandler;
 }
 
+const browserOptions: Readonly<Record<Exclude<keyof BrowserClientOptions, keyof ByteClientOptions>, 0>> = {
+  url: 0,
+  maxWebSocketMessageBytes: 0,
+};
+
 /**
  * Create a client for one connection over the WebSocket of the browser. It connects when you call `connect()`. Use
  * `createReconnectingClient` to connect again after a failure.
@@ -116,6 +121,7 @@ export function createBrowserClient(options: BrowserClientOptions): ClientFactor
     },
     options,
     { ...portablePlatform, publicationFrames },
+    browserOptions,
   );
 }
 

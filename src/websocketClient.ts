@@ -46,6 +46,17 @@ export interface WebSocketClientOptions extends ByteClientOptions<Buffer>, NoTop
   maxWebSocketMessageBytes?: number;
 }
 
+const webSocketOptions: Readonly<Record<Exclude<keyof WebSocketClientOptions, keyof ByteClientOptions | keyof TcpTlsOptions>, 0>> =
+  {
+    // `openSocket` rejects these with the place where they belong.
+    ...Object.fromEntries(tlsKeys.map((key) => [key, 0])),
+    url: 0,
+    tls: 0,
+    agent: 0,
+    headers: 0,
+    maxWebSocketMessageBytes: 0,
+  };
+
 /**
  * Create a client for one WebSocket connection from Node. It needs the package `ws`. It connects when you call `connect()`.
  * Use `createReconnectingClient` to connect again after a failure.
@@ -66,6 +77,7 @@ export function createWebSocketClient(options: Readonly<WebSocketClientOptions>)
     },
     options,
     nodePlatform,
+    webSocketOptions,
   );
 }
 

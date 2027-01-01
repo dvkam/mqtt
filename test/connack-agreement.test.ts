@@ -6,6 +6,7 @@ import { createTcpClient, createTransportClient, type ByteInbound, type ClientSe
 import { createWebSocketClient } from '../src/ws.js';
 import { createBrowserClient } from '../src/browser.js';
 import { PacketDecoder, encodePacket } from '../src/codec.js';
+import { address } from './experiments/address.js';
 import { startTcpPacketPeer } from './experiments/tcp-packet-peer.js';
 import { startWebSocketPacketPeer } from './experiments/websocket-packet-peer.js';
 import { entryAt } from './experiments/entry.js';
@@ -400,10 +401,10 @@ test.each(adapters.flatMap((adapter) => [0, 0x87].map((reason) => ({ adapter, re
     try {
       const factory =
         'host' in peer
-          ? createTcpClient({ ...peer, ...options })
+          ? createTcpClient({ ...address(peer), ...options })
           : adapter === 'browser'
-            ? createBrowserClient({ ...peer, ...options })
-            : createWebSocketClient({ ...peer, ...options });
+            ? createBrowserClient({ ...address(peer), ...options })
+            : createWebSocketClient({ ...address(peer), ...options });
       const outcome = await factory.connect().then(
         (session: Readonly<ClientSession>) => ({ kind: 'connected' as const, session }),
         (error: unknown) => ({ kind: 'refused' as const, error }),
@@ -449,10 +450,10 @@ test.each(
       const options = { clientId, signal: controller.signal, timeoutMs: 1000, onMessage };
       const factory =
         'host' in peer
-          ? createTcpClient({ ...peer, ...options })
+          ? createTcpClient({ ...address(peer), ...options })
           : adapter === 'browser'
-            ? createBrowserClient({ ...peer, ...options })
-            : createWebSocketClient({ ...peer, ...options });
+            ? createBrowserClient({ ...address(peer), ...options })
+            : createWebSocketClient({ ...address(peer), ...options });
       const opening = factory.connect();
       expect(factory.connect()).toBe(opening);
       const failure = await opening.catch((reason: unknown) => reason);
@@ -478,10 +479,10 @@ test.each(adapters)('%s accepts an assigned empty ID', async (adapter) => {
     const options = { clientId: '', timeoutMs: 1000 };
     const factory =
       'host' in peer
-        ? createTcpClient({ ...peer, ...options })
+        ? createTcpClient({ ...address(peer), ...options })
         : adapter === 'browser'
-          ? createBrowserClient({ ...peer, ...options })
-          : createWebSocketClient({ ...peer, ...options });
+          ? createBrowserClient({ ...address(peer), ...options })
+          : createWebSocketClient({ ...address(peer), ...options });
     const client = await factory.connect();
     await client.disconnect();
     await expect.poll(peer.connections).toBe(0);
@@ -498,10 +499,10 @@ test.each(adapters)('%s retains an empty-ID refusal', async (adapter) => {
     const options = { clientId: '', timeoutMs: 1000 };
     const factory =
       'host' in peer
-        ? createTcpClient({ ...peer, ...options })
+        ? createTcpClient({ ...address(peer), ...options })
         : adapter === 'browser'
-          ? createBrowserClient({ ...peer, ...options })
-          : createWebSocketClient({ ...peer, ...options });
+          ? createBrowserClient({ ...address(peer), ...options })
+          : createWebSocketClient({ ...address(peer), ...options });
     await expect(factory.connect()).rejects.toMatchObject({ code: 'ERR_MQTT_REFUSED', reasonCode: 0x85 });
     await expect.poll(peer.connections).toBe(0);
   } finally {
@@ -520,10 +521,10 @@ test.each(adapters)('%s retires active AUTH before ping and publication suffixes
     const options = { clientId: 'named', timeoutMs: 1000, signal: controller.signal, onMessage, onSessionEnd: ended };
     const factory =
       'host' in peer
-        ? createTcpClient({ ...peer, ...options })
+        ? createTcpClient({ ...address(peer), ...options })
         : adapter === 'browser'
-          ? createBrowserClient({ ...peer, ...options })
-          : createWebSocketClient({ ...peer, ...options });
+          ? createBrowserClient({ ...address(peer), ...options })
+          : createWebSocketClient({ ...address(peer), ...options });
     const client = await factory.connect();
     const failure = await client.ping().catch((reason: unknown) => reason);
     // Every adapter rejects AUTH in the inbound rules and sends DISCONNECT 0x82. The browser did so too once it moved onto

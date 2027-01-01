@@ -45,6 +45,8 @@ export interface TcpClientOptions extends ByteClientOptions<Buffer> {
   tls?: TcpTlsOptions;
 }
 
+const tcpOptions: Readonly<Record<Exclude<keyof TcpClientOptions, keyof ByteClientOptions>, 0>> = { host: 0, port: 0, tls: 0 };
+
 /**
  * Create a client for one connection over TCP, or over TLS with the `tls` option. It connects when you call `connect()`.
  * Use `createReconnectingClient` to connect again after a failure.
@@ -67,6 +69,7 @@ export function createTcpClient(options: Readonly<TcpClientOptions>): ClientFact
     },
     options,
     { ...nodePlatform, publicationFrames },
+    tcpOptions,
   );
 }
 

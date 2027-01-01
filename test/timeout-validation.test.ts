@@ -39,9 +39,18 @@ test('CONNECT keeps the Client Identifier validated before opening the transport
 
 test.each(['tcp', 'websocket'] as const)('%s retains its deadline across transport-to-session handoff', async (kind) => {
   const peer = await startCancellationPeer(kind);
-  const options = { ...peer, clientId: 'stable-opening', timeoutMs: 3000, maxPendingPublishes: 1, maxPendingPublishBytes: 128 };
+  const options = {
+    clientId: 'stable-opening',
+    timeoutMs: 3000,
+    maxPendingPublishes: 1,
+    maxPendingPublishBytes: 128,
+  };
   try {
-    const opening = (kind === 'tcp' ? createTcpClient(options) : createWebSocketClient(options)).connect();
+    const opening = (
+      kind === 'tcp'
+        ? createTcpClient({ host: peer.host, port: peer.port, ...options })
+        : createWebSocketClient({ url: peer.url, ...options })
+    ).connect();
     options.timeoutMs = Infinity;
     options.maxPendingPublishes = 0;
     options.maxPendingPublishBytes = 0;

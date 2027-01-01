@@ -2,6 +2,20 @@
 
 These tables list every option that the client factories, `createReconnectingClient` and the session calls accept. [A test](../test/options-reference.test.ts) compares them with the declarations, the comments and most default values in the source. The options of `publish()` have [their own table](publishing.md#options).
 
+A client factory and `createReconnectingClient` reject a name that they do not know with `ERR_MQTT_INVALID_ARGUMENT`. `connect()` rejects before the transport opens, and `createReconnectingClient` throws. TypeScript reports such a name only in an object literal, not in a variable. An unknown name with the value `undefined` is ignored. The client does not check the names inside `will` and `tls`, nor those in the options of `publish()` and `subscribe()`.
+
+If one object of yours holds more than the client options, take out the client options before you pass them:
+
+```ts
+import { createTcpClient } from 'durable-mqtt';
+
+const config = { host: '127.0.0.1', clientId: 'meter-7', floor: 2 };
+const { floor, ...options } = config;
+const session = await createTcpClient(options).connect();
+await session.publish('meters/7/floor', String(floor));
+await session.disconnect();
+```
+
 The column "Playground" says whether the [playground](../playground/README.md) uses the option.
 
 ## Client factories

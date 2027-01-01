@@ -61,6 +61,19 @@ The client writes a QoS 0 PUBLISH without options straight into its frame. A loo
 | Reconnecting browser | 115,366 | 115,694 | 34,899 | 35,050 | 115,700 and 35,075 |
 | Node TCP | 106,454 | 106,789 | 32,286 | 32,426 | 106,800 and 32,450 |
 
+The check for unknown option names adds the name of every option to each bundle. That costs 762 to 950 minified bytes and 213 to 256 gzip bytes, because the names of a type do not exist at run time.
+
+| Application | Minified bytes on `d783fe4` | Minified bytes with the check | Gzip bytes on `d783fe4` | Gzip bytes with the check | New limits |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Browser | 107,286 | 108,065 | 32,323 | 32,554 | 108,100 and 32,575 |
+| Browser with parallel delivery | 108,906 | 109,682 | 32,785 | 33,019 | 109,700 and 33,025 |
+| Browser with batches | 110,278 | 111,052 | 33,209 | 33,457 | 111,100 and 33,475 |
+| Browser with requests | 118,610 | 119,560 | 36,027 | 36,277 | 119,600 and 36,300 |
+| Browser with SCRAM | 115,311 | 116,085 | 35,204 | 35,417 | 116,100 and 35,425 |
+| Browser with authentication | 112,139 | 112,920 | 33,858 | 34,082 | 112,950 and 34,100 |
+| Reconnecting browser | 115,694 | 116,638 | 35,050 | 35,306 | 116,650 and 35,325 |
+| Node TCP | 106,789 | 107,551 | 32,426 | 32,666 | 107,600 and 32,675 |
+
 In a separate build, an application that re-exports `createTransportClient` from `durable-mqtt/portable` took 107,513 minified bytes and 30,527 gzip bytes. Re-exporting [`withJoinedWrites`](byte-transport.md#join-writes) alongside it added 1,434 minified bytes and 512 gzip bytes. The nine applications above omit the helper.
 
 For comparison, MQTT.js 5.18.1 took **337,514 minified bytes and 99,959 gzip bytes** in a separate browser build with the same settings. Vite resolved its default import to the published `dist/mqtt.esm.js`, which includes automatic reconnection. CI skips this comparison. The application used the following code.

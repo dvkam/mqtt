@@ -102,20 +102,18 @@ test.each([
     }
     const address = server?.address() ?? tcp.address();
     if (address === null || typeof address === 'string') throw new Error('Expected listening address');
+    const url = `ws://127.0.0.1:${address.port}`;
     const options = {
-      host: '127.0.0.1',
-      port: address.port,
-      url: `ws://127.0.0.1:${address.port}`,
       clientId: 'wire-subscriptions',
       maxPendingSubscriptions: budget === 'entries' ? 2 : 4,
       maxPendingSubscriptionBytes: budget === 'bytes' ? 18 : 1024,
     };
     const factory =
       kind === 'tcp'
-        ? createTcpClient(options)
+        ? createTcpClient({ host: '127.0.0.1', port: address.port, ...options })
         : kind === 'websocket'
-          ? createWebSocketClient(options)
-          : createBrowserClient(options);
+          ? createWebSocketClient({ url, ...options })
+          : createBrowserClient({ url, ...options });
     const opening = factory.connect();
     options.maxPendingSubscriptions = 1;
     options.maxPendingSubscriptionBytes = 1;

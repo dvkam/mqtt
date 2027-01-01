@@ -291,6 +291,8 @@ For several requests in flight, the [requester](request-response.md) matches rep
 
 ## Options
 
+MQTT.js ignores an option that it does not know. This client [rejects it](options.md) with `ERR_MQTT_INVALID_ARGUMENT`, so an option that you forget to rename, such as `keepalive`, fails the first `connect()`.
+
 | MQTT.js | This client |
 | --- | --- |
 | `clean: false` | `cleanStart: false` with a `sessionState`, or `resume: true` in the reconnecting client. Both need a `sessionExpiryInterval` above 0 to keep the session after a lost connection. With `resume: true` alone, the first connection discards a session that the broker kept from an earlier process. [Resuming the session](reconnect.md#resuming-the-session) and [A session that the state does not hold](reconnect.md#a-session-that-the-state-does-not-hold) |
