@@ -21,7 +21,7 @@ The last column says what CI checks. Other versions may work, but nobody checks 
 
 ## Older browsers
 
-The package uses current built-ins and ships no fallbacks. An older browser can connect and then lose the session at its first ping with `Promise.withResolvers is not a function`. If your application needs an older browser, load polyfills for [`Promise.withResolvers`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/withResolvers) and [`AbortSignal.any`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/any_static) before importing the package. We have not tested which older browsers run the rest of the JavaScript in the package.
+The package uses current built-ins and ships no fallbacks. An older browser can connect and then lose the session at its first ping with `Promise.withResolvers is not a function`. If your application needs an older browser, load polyfills for [`Promise.withResolvers`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/withResolvers) and [`AbortSignal.any`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/any_static) before importing the package. Versions below the table are not supported, even with these polyfills.
 
 ## System sleep
 

@@ -28,14 +28,19 @@ The client does not send its default of 1 MiB, so no publication is lost without
 
 ## Packets and WebSocket messages
 
-One WebSocket message can hold several MQTT packets, and one packet can span several messages. The client checks the two limits separately. MQTT has no property for `maxWebSocketMessageBytes`, so the broker does not know that limit.
+One WebSocket message can hold several MQTT packets, and one packet can span several messages. The client checks the two limits separately, so the message limit can be smaller than the packet limit. The fragments of one WebSocket message count together. MQTT has no property for `maxWebSocketMessageBytes`, so the broker does not know that limit.
 
-In a browser the limit applies after the browser has put the message together and decompressed it. It bounds the work of the client and not the memory of the browser.
+In Node, `ws` applies the limit while it puts the message together. In a browser the limit applies after the browser has put the message together and decompressed it. There it bounds the work of the client and not the memory of the browser.
 
 ## When a limit is exceeded
 
-The session ends and pending calls reject with `ERR_MQTT_RECEIVE_LIMIT`. The client rejects a packet as soon as its header announces too many bytes and does not wait for the body. Complete packets that arrived before it in the same chunk still reach their handlers. A [reconnecting client](reconnect.md#retries) connects again.
+The session ends and pending calls reject with `ERR_MQTT_RECEIVE_LIMIT`. A [reconnecting client](reconnect.md#retries) connects again.
+
+- **A packet that is too large.** The client rejects it as soon as its header announces too many bytes and does not wait for the body. Messages that arrived before it in the same chunk can reach their handler, but the ones that still wait for an earlier handler do not.
+- **A WebSocket message that is too large.** The client reads none of it, also when it begins with valid packets. On Node, `cause` holds the error of `ws`.
+
+A call can reject although its answer arrived just before the packet that ended the session. An example is `subscribe()` when SUBACK and the packet over the limit arrive together. A CONNACK that refuses the connection keeps its reason.
 
 ## Received payloads
 
-Node clients deliver a `Buffer`, and the browser client delivers a `Uint8Array`. Each payload belongs to you. You can change it or transfer its `ArrayBuffer` to a worker without an effect on other packets. The `ArrayBuffer` also contains the other fields of the same packet, so use `byteOffset` and `byteLength` of the payload.
+Node clients deliver a `Buffer`, and the browser client delivers a `Uint8Array`. Each payload belongs to you. You can change it or transfer its `ArrayBuffer` to a worker without an effect on other packets. The `ArrayBuffer` can also contain other fields of the same packet, so use `byteOffset` and `byteLength` of the payload.

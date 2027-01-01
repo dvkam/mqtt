@@ -21,11 +21,11 @@ try {
 }
 ```
 
-`createBrowserClient` opens no connection. The first `connect()` starts one attempt, and later calls return the same promise. Create a new client for another attempt, or use [`createReconnectingClient`](reconnect.md), which does that for you. Payloads arrive as `Uint8Array`.
+`createBrowserClient` opens no connection. The first `connect()` starts one attempt, and later calls return the same promise. Create a new client for another attempt, or use [`createReconnectingClient`](reconnect.md), which does that for you. Pass a `signal` to cancel the attempt or to end the session later. Payloads arrive as `Uint8Array`.
 
 ## Credentials
 
-Pass `username` and `password` to log in. `password` is a string or a `Uint8Array`. A broker that refuses the credentials rejects `connect()` with `ERR_MQTT_REFUSED`. `reasonCode` holds the broker's reason, such as 0x86, Bad User Name or Password, or 0x87, Not authorized.
+Pass `username` and `password` to log in. `password` is a string or a `Uint8Array` of up to 65,535 bytes, and it works without a `username`. The client copies the bytes when `connect()` starts. A broker that refuses the credentials rejects `connect()` with `ERR_MQTT_REFUSED`. `reasonCode` holds the broker's reason, such as 0x86, Bad User Name or Password, or 0x87, Not authorized.
 
 ```ts
 import { createBrowserClient } from 'durable-mqtt/browser';
@@ -48,7 +48,7 @@ The browser client has the same [publishing](publishing.md), [subscriptions](con
 | --- | --- |
 | Certificates and proxies | The browser decides which certificates it trusts and which proxy it uses. The client has no `tls`, `agent` or `headers` option. |
 | Shared subscriptions | `subscribe()` rejects a `$share/` filter with `ERR_MQTT_INVALID_ARGUMENT`. |
-| Session after a reload | The session state lives in the page and is lost with it. A [reconnecting client](reconnect.md#resuming-the-session) with `resume` continues the session while the page stays open. |
+| Session after a reload | The session state lives in the page and is lost with it. While the page stays open, a [reconnecting client](reconnect.md#resuming-the-session) with `resume: true` and a `sessionExpiryInterval` continues the session, as long as the broker still has it. |
 | Outbox and session file | Both need Node. |
 | Hidden pages | Timers run late in a hidden tab. [Page lifecycle](page-lifecycle.md) describes `watchPageLifecycle`, which checks the connection when the page comes back. |
 | Closing | A page cannot cut off a WebSocket. If the broker does not finish the close within `timeoutMs`, `disconnect()` stops waiting and resolves. |
@@ -62,7 +62,7 @@ The browser client has the same [publishing](publishing.md), [subscriptions](con
 | [`maxBufferedBytes`](native-write-reserve.md) | 1 MiB | Bytes that wait in the WebSocket to be sent |
 | [`maxPendingPublishes`](outgoing-admission.md) | 32 | Unfinished publications |
 
-[Memory limits](memory-limits.md) lists every queue. The client joins packets that you send in the same turn into WebSocket messages of up to 16 KiB. MQTT 5 requires a broker to accept several packets in one message (MQTT-6.0.0-2).
+[Memory limits](memory-limits.md) lists every queue. The client joins packets that you send in the same turn into WebSocket messages of up to 16 KiB. A larger packet travels in a message of its own. MQTT 5 requires a broker to accept several packets in one message (MQTT-6.0.0-2).
 
 ## Server rendering
 

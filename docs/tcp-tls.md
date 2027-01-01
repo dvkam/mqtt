@@ -87,7 +87,7 @@ If the server selects none of the offered protocols, the attempt fails with `ERR
 
 ## Connect through an HTTP proxy
 
-`createWebSocketClient` takes a Node agent in `agent`. An HTTPS agent with `proxyEnv` opens a `wss:` connection through a proxy with the HTTP CONNECT method. The agent verifies the server with its own options, so pass a private authority as `ca` to the agent too.
+`createWebSocketClient` takes a Node agent in `agent`. An HTTPS agent with `proxyEnv` opens a `wss:` connection through a proxy with the HTTP CONNECT method. Pass a private authority in `tls`, as without a proxy. An option that the agent sets itself wins over the one in `tls`.
 
 ```ts
 import { Agent } from 'node:https';

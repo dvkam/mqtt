@@ -90,6 +90,13 @@ A QoS 1 message can arrive again. For QoS 2 the client commits a successful deli
 
 The worker owns one SQLite connection in exclusive locking mode. Use a private directory on a local disk with hard links. Payloads, tags and properties are stored in plaintext. Keep the database and any `-wal`, `-shm` and `-journal` files together. Close the file before moving or backing it up. A crash during creation can leave a temporary `.mqtt-` directory.
 
+The client waits for the disk at these points:
+
+- A new session is on disk before `connect()` resolves.
+- A QoS 1 or QoS 2 publication is on disk before its PUBLISH leaves. When `publish()` rejects because the broker refused the message or the write limit was full, the removal is on disk first, so a restarted process does not send it again.
+- The success of `publish()` does not wait for the removal. After a crash at that moment, the next process sends the PUBLISH or PUBREL again with the same Packet Identifier.
+- `disconnect()` resolves after the last change is on disk.
+
 ## Errors and close
 
 | Error                       | What to do                                                                                                                                                                                                |

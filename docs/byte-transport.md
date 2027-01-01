@@ -12,7 +12,7 @@ A transport has a `name`, an optional `supportsSharedSubscriptions` that default
 
 Only an end, a failure or fatal input during the open is kept for the session. A valid packet that arrives before the session listens is dropped. A broker sends nothing before CONNECT, and the session writes CONNECT after it listens.
 
-`close(true)` must release the connection promptly and settle pending writes. The client sets no deadline for a graceful close. If the peer has to answer the close, force it yourself after `context.timeoutMs`.
+`close(true)` must release the connection promptly and settle pending writes. The client sets no deadline for a graceful close. If the peer has to answer the close, force it yourself after `context.timeoutMs`, as the built-in WebSocket client for Node does.
 
 ## Join writes
 
@@ -34,7 +34,7 @@ For one connection attempt the client does the following:
 
 - It validates the options before it opens anything.
 - It splits the received bytes into packets and checks them.
-- It applies the write budget: `bufferedBytes` plus `frameOverhead` must fit before a write. A refused publication rejects with `ERR_MQTT_CAPACITY` and leaves the session usable. A refused control packet ends the session with `ERR_MQTT_TRANSPORT`. The message is `<name> write budget exceeded` for both, with the `name` of the transport.
+- It applies the write budget: `bufferedBytes`, the length of the packet and its `frameOverhead` together must fit before a write. A refused publication rejects with `ERR_MQTT_CAPACITY` and leaves the session usable. A refused control packet ends the session with `ERR_MQTT_TRANSPORT`. The message is `<name> write budget exceeded` for both, with the `name` of the transport.
 - A [reconnecting client](reconnect.md#retries) reads the error that the transport passes to `fail`. It stops on a `RangeError`, because Node reports an invalid option that way. A transport that limits the size of received messages, such as one over `ws`, should therefore pass `new MqttError('ERR_MQTT_RECEIVE_LIMIT', message, { cause })` when a message is too large. The client then retries.
 - It handles the caller's abort signal and force-closes the writer after a remote end, a transport failure, rejected input or an abort. It starts one forced close per writer and shares its settlement with session shutdown. It removes the signal listener when a forced close starts or a graceful close settles. A transport failure can escalate a graceful close.
 - If the open rejects, it reports the first failure the transport delivered to `inbound`, and otherwise the rejection.
