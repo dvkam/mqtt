@@ -42,8 +42,8 @@ The following MQTT 5 features are not implemented in this preview:
 
 - MQTT 3.1.1 protocol support.
 - Automatic redirect following. The client gives the server that the broker names to the application in [`MqttError.serverReference`](errors.md).
-- An `unsubscribe()` call for several filters. Call `unsubscribe()` once for each filter.
-- Subscription Identifiers that the application chooses.
+- `unsubscribe()` takes one filter. Call it once for each filter.
+- The application cannot choose Subscription Identifiers.
 - CONNECT Request Problem Information, Request Response Information and standalone User Properties on the high-level client factories (`durable-mqtt/codec` supports CONNECT User Properties directly).
 
 ## Response to unsupported options and broker capabilities
@@ -233,7 +233,7 @@ The count includes rules that apply to both peers. A conditional rule is out of 
 | --- | --- | --- | --- |
 | `MQTT-3.8.1-1` | Implemented | SUBSCRIBE must set the low four header bits to 0010. | [codec](../test/codec.test.ts), [subscribe-options](../test/subscribe-options.test.ts) |
 | `MQTT-3.8.3-1` | Implemented | Each SUBSCRIBE filter must be an MQTT UTF-8 string. | [topic-filter](../test/topic-filter.test.ts), [subscription-adapters](../test/subscription-adapters.test.ts) |
-| `MQTT-3.8.3-2` | Implemented | SUBSCRIBE must carry at least one filter with its options. `subscribe()` sends one. `subscribeMany()` without `onMessage` sends all its filters in one SUBSCRIBE. | [codec](../test/codec.test.ts), [subscribe-options](../test/subscribe-options.test.ts), [subscribe-many](../test/subscribe-many.test.ts) |
+| `MQTT-3.8.3-2` | Implemented | SUBSCRIBE must carry at least one filter with its options. `subscribe()` sends one. `subscribeMany()` without `onMessage` sends all its filters in one SUBSCRIBE on a built-in session, and nothing for an empty list. | [codec](../test/codec.test.ts), [subscribe-options](../test/subscribe-options.test.ts), [subscribe-many](../test/subscribe-many.test.ts) |
 | `MQTT-3.8.3-4` | Implemented | A shared subscription must keep No Local clear. The client rejects the invalid combination before it writes. | [subscribe-options](../test/subscribe-options.test.ts) |
 | `MQTT-3.10.1-1` | Implemented | UNSUBSCRIBE must set the low four header bits to 0010. | [unsubscribe](../test/unsubscribe.test.ts) |
 | `MQTT-3.10.3-1` | Implemented | Each UNSUBSCRIBE filter must be an MQTT UTF-8 string. | [unsubscribe](../test/unsubscribe.test.ts), [topic-filter](../test/topic-filter.test.ts) |
