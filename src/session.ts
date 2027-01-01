@@ -229,9 +229,9 @@ export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
   /** Renew authentication on this connection with the method offered in CONNECT. */
   reauthenticate(options?: Readonly<ReauthenticateOptions>): Promise<void>;
   /**
-   * Check that the broker still answers. The call sends PINGREQ and waits for PINGRESP. When an automatic ping is already
-   * in progress, it waits for that one. Without an answer within `timeoutMs` it rejects with `ERR_MQTT_TIMEOUT`, and the
-   * session ends. While one call waits, a second call rejects with `ERR_MQTT_CAPACITY`, and the session goes on.
+   * Check that the broker still answers. The call sends PINGREQ and waits for PINGRESP. During an automatic ping every call
+   * waits for that ping. While the ping of another call waits for its answer, the call rejects with `ERR_MQTT_CAPACITY`, and
+   * the session goes on. Without an answer within `timeoutMs` the call rejects with `ERR_MQTT_TIMEOUT`, and the session ends.
    *
    * The client sends the pings for `keepAlive` by itself.
    */
@@ -241,7 +241,8 @@ export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
   /**
    * End the session. New calls and queued publications reject with `ERR_MQTT_CLOSING`. By default the client waits up to
    * `timeoutMs` for the QoS 1 and QoS 2 publications that it already started to send. Then it writes DISCONNECT and closes
-   * the connection. Later calls return the same promise. A call with invalid options rejects and leaves the session open.
+   * the connection. A call with invalid options rejects and leaves the session open. Once the session is closing, later
+   * calls ignore their options and return the same promise.
    */
   disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
 }

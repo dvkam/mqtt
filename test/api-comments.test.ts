@@ -18,7 +18,7 @@ test('the check names each public export, overload and field without a comment',
       './node': { workerd: null, default: { types: './dist/node.d.ts', default: './dist/node.js' } },
     };
     writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'mqtt', type: 'module', exports }));
-    const index = `export { open as connect, type Callable, type Mode, type Options } from './client.js';
+    const index = `export { open as connect, type Callable, type Handler, type Maker, type Mode, type Options } from './client.js';
 /** A class. */
 export declare class Client {
     private cache;
@@ -62,6 +62,16 @@ export interface Callable {
     /** Calls by name. */
     (name: string): void;
 }
+/** Takes its signatures from a hidden type. */
+export type Maker = Hidden;
+interface Hidden {
+    /** Makes by name. */
+    (name: string): void;
+    /** Makes by size. */
+    new (size: number): object;
+}
+/** A function type needs no second comment. */
+export type Handler = () => void;
 export interface Internal { field: string; }`;
     write('index', index);
     write('client', client);
@@ -77,10 +87,15 @@ export interface Internal { field: string; }`;
     );
     write(
       'client',
-      ['The limit.', 'Opens with options.', 'The speed.', 'The pause.', 'Calls by name.'].reduce(
-        (text, comment) => text.replace(`/** ${comment} */`, ''),
-        client.replace('/** The name. */', '/** */'),
-      ),
+      [
+        'The limit.',
+        'Opens with options.',
+        'The speed.',
+        'The pause.',
+        'Calls by name.',
+        'Makes by name.',
+        'Makes by size.',
+      ].reduce((text, comment) => text.replace(`/** ${comment} */`, ''), client.replace('/** The name. */', '/** */')),
     );
     write('worker', 'export declare const worker: string;');
     write('node', 'export declare const node: string;');
@@ -94,6 +109,8 @@ export interface Internal { field: string; }`;
       'dist/client.d.ts:29 Mode.pause has no description',
       'dist/client.d.ts:3 Options.maximum has no description',
       'dist/client.d.ts:34 Callable() has no description',
+      'dist/client.d.ts:40 Maker() has no description',
+      'dist/client.d.ts:42 Maker.constructor has no description',
       'dist/index.d.ts:3 Client has no description',
       'dist/index.d.ts:6 Client.constructor has no description',
       'dist/index.d.ts:8 Client.close has no description',

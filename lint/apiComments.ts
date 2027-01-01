@@ -22,7 +22,7 @@ import {
   SyntaxKind,
   type Node,
 } from 'typescript/ast';
-import { API, ModuleKind, SymbolFlags, type Symbol as TsSymbol } from 'typescript/sync';
+import { API, ModuleKind, SignatureKind, SymbolFlags, type Symbol as TsSymbol } from 'typescript/sync';
 
 // An editor shows these comments from the published declarations, so the check reads dist and not src. test:types emits
 // the declarations there before this check.
@@ -53,7 +53,9 @@ assert.ok(symbols.length > 0);
 
 // The comment of WirePacket explains the fields of every packet. The others select packets from it.
 const packetTypes = new Set(['WirePacket', 'AuthPacket', 'ClientPacket', 'BrokerPacket', 'ReceivedPacket']);
-const declared: { node: Node; name: string }[] = [];
+const exported: { node: Node; name: string }[] = [];
+// Every part of an exported type. The loop over them below picks the members.
+const inside: { node: Node; owner: string }[] = [];
 const seen = new Set<number>();
 for (const symbol of symbols) {
   if (seen.has(symbol.id)) continue;
@@ -71,54 +73,58 @@ for (const symbol of symbols) {
     const statement = isVariableDeclaration(node) ? node.parent.parent : node;
     if (!isSourceFile(statement.parent)) continue;
     // Each overload needs its own comment, because an editor shows the comment of the overload that a call selects.
-    declared.push({ node: statement, name: symbol.name });
+    exported.push({ node: statement, name: symbol.name });
     if (packetTypes.has(symbol.name)) continue;
     const children = [...statement.childrenIter()];
     for (const child of children) {
       // `error is MqttError & { code: Code }` repeats a field that MqttError describes.
       if (isTypePredicateNode(child)) continue;
       children.push(...child.childrenIter());
-      if (isConstructorDeclaration(child) || isConstructSignatureDeclaration(child))
-        declared.push({ node: child, name: symbol.name + '.constructor' });
-      else if (isCallSignatureDeclaration(child)) declared.push({ node: child, name: symbol.name + '()' });
-      else if (
-        isPropertySignatureDeclaration(child) ||
-        isPropertyDeclaration(child) ||
-        isMethodSignatureDeclaration(child) ||
-        isMethodDeclaration(child)
-      )
-        declared.push({ node: child, name: symbol.name + '.' + child.name.getText() });
+      inside.push({ node: child, owner: symbol.name });
     }
   }
   const inherits = SymbolFlags.Interface | SymbolFlags.Class | SymbolFlags.TypeAlias;
   if ((symbol.flags & inherits) === 0 || packetTypes.has(symbol.name)) continue;
-  // A public type can take fields from one that no entry exports, and a caller still uses them.
+  // A public type can take members from one that no entry exports, and a caller still uses them.
   const types = [checker.getDeclaredTypeOfSymbol(symbol)];
   for (const type of types) {
     if (type.isUnionType()) types.push(...type.getTypes());
-    for (const property of checker.getPropertiesOfType(type)) {
-      for (const handle of property.declarations) {
-        if (relative(root, handle.path).startsWith('..' + sep)) continue;
-        const node = handle.resolve();
-        assert.ok(node, 'Could not resolve ' + property.name);
-        declared.push({ node, name: symbol.name + '.' + property.name });
-      }
+    const properties = checker.getPropertiesOfType(type).flatMap((property) => property.declarations);
+    const signatures = [SignatureKind.Call, SignatureKind.Construct].flatMap((kind) =>
+      checker.getSignaturesOfType(type, kind).map((signature) => signature.declaration),
+    );
+    for (const handle of [...properties, ...signatures]) {
+      if (handle === undefined || relative(root, handle.path).startsWith('..' + sep)) continue;
+      const node = handle.resolve();
+      assert.ok(node, 'Could not resolve a member of ' + symbol.name);
+      inside.push({ node, owner: symbol.name });
     }
   }
 }
 
 // A name that selects the variant of a union, and `qos`, which means the same everywhere.
 const plainNames = new Set(['cmd', 'kind', 'qos']);
-const missing = new Set<string>();
-for (const { node, name } of declared) {
+const checked = [...exported];
+for (const { node, owner } of inside) {
   const parts = [...node.childrenIter()];
   if (isClassDeclaration(node.parent) && (parts.some(isPrivateKeyword) || parts.some(isPrivateIdentifier))) continue;
-  if (isPropertySignatureDeclaration(node) || isPropertyDeclaration(node)) {
+  if (isCallSignatureDeclaration(node)) checked.push({ node, name: owner + '()' });
+  else if (isConstructorDeclaration(node) || isConstructSignatureDeclaration(node)) {
+    checked.push({ node, name: owner + '.constructor' });
+  } else if (isMethodSignatureDeclaration(node) || isMethodDeclaration(node)) {
+    checked.push({ node, name: owner + '.' + node.name.getText() });
+  } else if (isPropertySignatureDeclaration(node) || isPropertyDeclaration(node)) {
+    const { name, type } = node;
     // A brand has a symbol as its name, and no caller can write it.
-    if (isComputedPropertyName(node.name) || plainNames.has(node.name.getText())) continue;
+    if (isComputedPropertyName(name) || plainNames.has(name.getText())) continue;
     // One literal value or `never` says everything.
-    if (node.type && (isLiteralTypeNode(node.type) || node.type.kind === SyntaxKind.NeverKeyword)) continue;
+    if (type && (isLiteralTypeNode(type) || type.kind === SyntaxKind.NeverKeyword)) continue;
+    checked.push({ node, name: owner + '.' + name.getText() });
   }
+}
+
+const missing = new Set<string>();
+for (const { node, name } of checked) {
   const source = node.getSourceFile();
   // A line comment, such as the reason of a suppression, can stand between the description and the declaration.
   if (/\/\*\*[\s*]*[^\s*/][\s\S]*?\*\/\s*(?:\/\/[^\n]*\s*)*$/u.test(source.text.slice(node.getFullStart(), node.getStart())))
