@@ -2,7 +2,7 @@
 
 An MQTT 5 client for Node and browsers. It can continue a session after a lost connection, and on Node it can save messages in a file that outlives the process. It is written in TypeScript, uses promises throughout and has no runtime dependency.
 
-This is a release candidate for version 1.0. We change its API before 1.0.0 only if somebody finds a mistake in it. Please [report a problem](https://github.com/dvkam/mqtt/issues) now.
+This is a release candidate for version 1.0. We change its API before 1.0.0 only if somebody finds a mistake in it. Please [report a problem](https://github.com/dvkam/mqtt/issues) now. Report a security problem [privately](.github/SECURITY.md).
 
 - **Publish while offline.** [An outbox](https://github.com/dvkam/mqtt/blob/main/docs/outbox.md) saves QoS 1 publications in a SQLite file on Node and sends them when a connection exists. CI kills the process while the outbox sends, restarts the broker and checks that the saved messages arrive.
 - **Continue after a crash.** [A session file](https://github.com/dvkam/mqtt/blob/main/docs/session-file.md) lets a new Node process resume the MQTT session with its unfinished QoS 1 and QoS 2 exchanges, as long as the broker kept that session.
