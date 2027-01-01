@@ -52,6 +52,10 @@ EMQX sent one message for each overlapping filter. It acknowledged the unsubscri
 
 On TCP, [the wire check](../test/bench/wire-bytes.ts) sends six publications per workload. For the mixed workload the client advertises a Topic Alias Maximum of three. EMQX binds the three topics and sends the next three messages with empty topic names and the corresponding aliases. Mosquitto sends all six full topic names. Both brokers accept the client's aliases. [MQTT 5 section 3.3.2.3.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html#_Toc3901113) lets each sender decide whether to use aliases.
 
+### A session that Mosquitto forgets
+
+Mosquitto 2.0.22 with `persistence true` keeps sessions across a restart. In our tests it forgot a session when the connection that was open at the restart had started with Clean Start true. It answered the next CONNECT with Session Present false. From then on it kept the session across every restart. MQTT.js and this client got the same answers over TCP and over a WebSocket. A [reconnecting client](reconnect.md#resuming-the-session) with `resume` and no [session file](session-file.md) sends Clean Start true first unless you set `cleanStart: false`. With that option the session also survived the first restart. Use it with a new Client Identifier for each process. The client [stops](reconnect.md#a-session-that-the-state-does-not-hold) if the broker resumes a session that its state does not hold, such as one from an earlier process. A session file sends Clean Start false by default and can continue the session of an earlier process.
+
 ### EMQX 6.1.1 limitations
 
 Extra checks found broker behavior that the passing cases above avoid.

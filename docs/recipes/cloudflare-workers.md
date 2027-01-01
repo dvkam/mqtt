@@ -34,6 +34,7 @@ Set `compatibility_date` in your Wrangler configuration to 2026-08-04 or later. 
 
 - **Answer after the PUBACK.** `publish()` at QoS 1 fulfills when the broker has accepted the message. If you answer the request before that, Cloudflare can stop the Worker while the message is on its way. Reason code 16 says that nobody was subscribed. To know that a subscriber processed the message, let it send an answer.
 - **Open one connection for each request.** Workers do not let one request [use a socket that another one opened](https://developers.cloudflare.com/workers/runtime-apis/tcp-sockets/), so a client in a global variable fails in the next request. Connecting costs a TCP handshake, a TLS handshake and one round trip for CONNECT. If you publish from many requests, a [queue](https://developers.cloudflare.com/queues/) can collect the messages for one connection.
+- **Wait for room when you send a lot.** A loop that publishes at QoS 0 can be faster than the network. With about 900 KB of unsent bytes `publish()` rejects with `ERR_MQTT_CAPACITY`. Pass [`wait: true`](../outgoing-admission.md#waiting-for-admission) to wait instead.
 - **The session ends with the request.** The client asks the broker to keep no session, although a broker can decide otherwise. When `publish()` rejects, the broker may or may not have the message. Let the caller send it again with the same application identifier in the payload.
 
 ## What is different from Node
@@ -41,6 +42,7 @@ Set `compatibility_date` in your Wrangler configuration to 2026-08-04 or later. 
 | Part | In a Worker |
 | --- | --- |
 | `tls` | Only `tls: {}`. Workers check the certificate against public authorities and the host name. In our tests they ignored a `ca`, a client certificate, a server name and a minimum version without an error, so `createTcpClient` throws `ERR_MQTT_INVALID_ARGUMENT` for each of them. [Workers VPC](#use-your-own-certificate-authority-beta) can check your own authority. |
+| A refused certificate | `connect()` rejects with the error of the Workers runtime, which has no `code`. On Cloudflare it says `proxy request failed, cannot connect to the specified address` and does not mention the certificate. |
 | `durable-mqtt/session-file`, `durable-mqtt/outbox` | Not available. They need a file and a Node worker thread. Wrangler reports the import when it builds. |
 | `durable-mqtt/ws` | Not available. Use `durable-mqtt/browser`. |
 | `durable-mqtt/browser` | Works, without `watchPageLifecycle`, because a Worker has no page. |
@@ -144,4 +146,15 @@ A Worker cannot stay connected without a request. A [Durable Object](https://dev
 
 ## What CI checks
 
-[The check](../../test/packed/cloudflare.ts) bundles the program above with Wrangler and runs it in workerd, the runtime of Workers, against Mosquitto over TLS. It also sends messages at all three QoS levels over TCP and a WebSocket, from a Worker and from a Durable Object. One session in a Durable Object serves two requests. The check also tries a certificate for another host. The program for Workers VPC runs in workerd too, through a binding with the same `connect()` that trusts only a private test authority. We have not run it against Workers VPC itself. Nothing is deployed, so the limits and the network of Cloudflare are not part of it. Neither is the removal or the restart of a Durable Object.
+[The check](../../test/packed/cloudflare.ts) bundles the program above with Wrangler and runs it in workerd, the runtime of Workers, against Mosquitto over TLS. It also sends messages at all three QoS levels over TCP and a WebSocket, from a Worker and from a Durable Object. One session in a Durable Object serves two requests. The check also tries a certificate for another host. The program for Workers VPC runs in workerd too, through a binding with the same `connect()` that trusts only a private test authority. We have not run it against Workers VPC itself. CI deploys nothing, so the limits and the network of Cloudflare are not part of it. Neither is the removal or the restart of a Durable Object.
+
+## What we checked on Cloudflare
+
+On 1 January 2027 we deployed the first program above and [a stress test](../support.md#stress-test-on-vercel-and-cloudflare) to a free account. Eight requests to the program at the same time each got reason code 0. One session in a Durable Object served three requests.
+
+- **Certificates.** `createTcpClient` with `tls: {}` refused a certificate for another host, a self-signed one and an expired one. A host with a valid certificate passed the check.
+- **CPU time.** The free plan allows [10 ms for each request](https://developers.cloudflare.com/workers/platform/limits/#cpu-time). Twelve requests to the program took 2 or 3 ms each, except four that took 12 to 20 ms, probably in a new instance of the Worker. Cloudflare let all of them finish. Two long requests that sent 60 messages per second at QoS 2 ended with error 1102, one after 69 seconds and one after 37 seconds. The log of the second one says `exceededCpu` after 820 ms of CPU time.
+- **Connections.** The free plan allows [50 subrequests for each request](https://developers.cloudflare.com/workers/platform/limits/#subrequests), and each WebSocket connection counts as one. With 100 clients in one request, 50 worked and the others rejected with `Too many subrequests by single Worker invocation`.
+- **A new address.** The first Worker of an account gets a new `workers.dev` name. For a few minutes its TLS handshakes failed, until Cloudflare had issued the certificate.
+
+The program for Workers VPC was not part of this.
