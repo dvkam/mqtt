@@ -131,6 +131,23 @@ A copy of the page with `resume: true` also exchanged one numbered QoS 1 message
 
 ### Checks on an iPhone
 
+#### Safari 27.3.1
+
+On 1 January 2027 three of the [manual checks](#manual-checks) ran once in Safari 27.3.1 on an iPhone. The package was the build for the first release candidate, without polyfills. The page had the same two clients as [the earlier series](#safari-on-ios-1712). The table gives the time from the page event of the return to `connected` for each client.
+
+| Step | Page events | Outcome | Client of the manual checks | Client with `resume` |
+| --- | --- | --- | ---: | ---: |
+| Home Screen, 32 seconds | Hidden, visible | `retried` | 320 milliseconds | 307 milliseconds |
+| Screen locked, 71 seconds | Hidden, visible | `retried` | 188 milliseconds | 354 milliseconds |
+| Home Screen, 6 minutes and 35 seconds | Hidden, visible | `retried` | 278 milliseconds | 410 milliseconds |
+
+- The proxy saw both connections close 3.1 to 3.2 seconds after the page was hidden. The page noticed the loss only when it came back.
+- The client with `resume` continued its session each time. All 94 numbered messages from the page arrived once. `publish()` rejected three of them with `ERR_MQTT_TRANSPORT`, one at each return, and the resumed session sent those again.
+- All 587 numbered messages to the page arrived, also the ones from its absences. Six of them arrived twice with `dup: true`, which QoS 1 allows.
+- Airplane mode, the return from another page and a change of network were not part of this series.
+
+#### Safari on iOS 17.1.2
+
 On 29 December 2026 the [manual checks](#manual-checks) ran in Safari on an iPhone with iOS 17.1.2. Safari 17.1 has neither `Promise.withResolvers` nor `AbortSignal.any`, which the package uses, so this version is older than [the supported ones](support.md). In the first series the test page added both functions before it loaded the package at `a2786ed`. The second series ran an experimental build with fallbacks for both, which was not merged.
 
 Two clients ran on one page. The first is the client of the manual checks. The second has the default retry policy and `resume: true`, and exchanged one numbered QoS 1 message each second with a Node client in both directions. The table gives the time from the page event of the return to `connected` for the second client.
@@ -167,7 +184,7 @@ No automated check covers these:
 - The back-forward cache of Firefox, and of Safari outside [the checks on an iPhone](#checks-on-an-iphone). Playwright's builds of both unload the page, as the table above shows. Whether Firefox caches a page with an open WebSocket, when the socket closes and in which order `pageshow` and `visibilitychange` fire are unknown here. The adapter needs only one of the two events, and it does not need `freeze` or `resume`.
 - Timer throttling in Firefox and Safari, and a tab that Chromium freezes or discards by its own rules. The hidden tab check freezes and discards the tab on command, and it shortens the 5 minutes before one wake-up a minute to 10 seconds.
 - System sleep in a standalone browser. The guest check covers Electron on Linux. CI uses fake clocks and page events only for this case.
-- Firefox on Android, and Safari on iOS 17.4 or later. Nobody has run the manual checks there. The [checks on Android](#checks-on-an-android-phone) used an old phone, a community build of the system and a development build of Chromium, and no change between two networks. A current phone can freeze and discard pages by other rules.
+- Firefox on Android. Nobody has run the manual checks there. In [Safari 27.3.1](#safari-2731) airplane mode, the return from another page and a change of network are open. The [checks on Android](#checks-on-an-android-phone) used an old phone, a community build of the system and a development build of Chromium, and no change between two networks. A current phone can freeze and discard pages by other rules.
 - Mobile browsers in CI. Playwright's device emulation sets the viewport, the user agent and touch input of a desktop browser. It does not background the application, lock the screen or suspend the process, so it shows nothing about a phone's page lifecycle.
 
 ## Manual checks
