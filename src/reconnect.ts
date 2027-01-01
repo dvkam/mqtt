@@ -191,15 +191,25 @@ export type ReconnectEvent<Bytes extends Uint8Array = Uint8Array> =
       error: Readonly<Error>;
     }>
   | Readonly<{
-      /** The client stopped and opens no more connections. */
+      /** The client stopped after a `disconnect()` call and opens no more connections. */
+      kind: 'stopped';
+      /** `disconnect` after a disconnect call. Every other reason comes with an `error`. */
+      reason: 'disconnect';
+      /** Absent for this reason. `session()` now rejects with `ERR_MQTT_CLOSING`. */
+      error?: undefined;
+      /** The publications that the client dropped since the last `connected` event, as in that event. Absent when there are none. */
+      dropped?: readonly DroppedPublication[];
+    }>
+  | Readonly<{
+      /** The client stopped without a `disconnect()` call and opens no more connections. */
       kind: 'stopped';
       /**
-       * `disconnect` after a disconnect call, `aborted` after the signal aborted, `refused` after a CONNACK refusal that
-       * does not retry, `fatal` after another error that does not retry, and `exhausted` after `maxAttempts` attempts.
+       * `aborted` after the signal aborted, `refused` after a CONNACK refusal that does not retry, `fatal` after another
+       * error that does not retry, and `exhausted` after `maxAttempts` attempts.
        */
-      reason: 'disconnect' | 'aborted' | 'refused' | 'fatal' | 'exhausted';
-      /** The error that `session()` now rejects with. Absent for reason `disconnect`. */
-      error?: Readonly<Error>;
+      reason: 'aborted' | 'refused' | 'fatal' | 'exhausted';
+      /** The error that `session()` now rejects with. */
+      error: Readonly<Error>;
       /** The publications that the client dropped since the last `connected` event, as in that event. Absent when there are none. */
       dropped?: readonly DroppedPublication[];
     }>;
