@@ -32,7 +32,7 @@ const tlsKeys = [
 // Also reject options passed through a variable, where TypeScript skips excess property checks.
 type NoTopLevelTls = { [K in keyof TcpTlsOptions]?: never };
 
-/** Options of `createWebSocketClient`. */
+/** The URL of the broker and its TLS settings, with the options that every client has. */
 export interface WebSocketClientOptions extends ByteClientOptions<Buffer>, NoTopLevelTls {
   /** TLS settings for a `wss:` URL. */
   tls?: TcpTlsOptions;

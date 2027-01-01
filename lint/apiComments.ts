@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { relative, resolve, sep } from 'node:path';
 import {
+  isCallSignatureDeclaration,
   isClassDeclaration,
   isComputedPropertyName,
+  isConstructorDeclaration,
+  isConstructSignatureDeclaration,
   isExportSpecifier,
   isImportSpecifier,
   isLiteralTypeNode,
@@ -48,8 +51,8 @@ for (const file of files) {
 }
 assert.ok(symbols.length > 0);
 
-// The fields of a packet have the names of the MQTT 5 specification, and the comment of the type says so.
-const packetTypes = new Set(['WirePacket', 'AuthPacket']);
+// The comment of WirePacket explains the fields of every packet. The others select packets from it.
+const packetTypes = new Set(['WirePacket', 'AuthPacket', 'ClientPacket', 'BrokerPacket', 'ReceivedPacket']);
 const declared: { node: Node; name: string }[] = [];
 const seen = new Set<number>();
 for (const symbol of symbols) {
@@ -72,12 +75,13 @@ for (const symbol of symbols) {
     if (packetTypes.has(symbol.name)) continue;
     const children = [...statement.childrenIter()];
     for (const child of children) {
-      const parts = [...child.childrenIter()];
-      if (isClassDeclaration(child.parent) && (parts.some(isPrivateKeyword) || parts.some(isPrivateIdentifier))) continue;
       // `error is MqttError & { code: Code }` repeats a field that MqttError describes.
       if (isTypePredicateNode(child)) continue;
-      children.push(...parts);
-      if (
+      children.push(...child.childrenIter());
+      if (isConstructorDeclaration(child) || isConstructSignatureDeclaration(child))
+        declared.push({ node: child, name: symbol.name + '.constructor' });
+      else if (isCallSignatureDeclaration(child)) declared.push({ node: child, name: symbol.name + '()' });
+      else if (
         isPropertySignatureDeclaration(child) ||
         isPropertyDeclaration(child) ||
         isMethodSignatureDeclaration(child) ||
@@ -86,14 +90,19 @@ for (const symbol of symbols) {
         declared.push({ node: child, name: symbol.name + '.' + child.name.getText() });
     }
   }
-  if ((symbol.flags & SymbolFlags.Interface) === 0) continue;
-  // An interface can extend one that no entry exports, and a caller still writes its fields.
-  for (const property of checker.getPropertiesOfType(checker.getDeclaredTypeOfSymbol(symbol))) {
-    for (const handle of property.declarations) {
-      if (relative(root, handle.path).startsWith('..' + sep)) continue;
-      const node = handle.resolve();
-      assert.ok(node, 'Could not resolve ' + property.name);
-      declared.push({ node, name: symbol.name + '.' + property.name });
+  const inherits = SymbolFlags.Interface | SymbolFlags.Class | SymbolFlags.TypeAlias;
+  if ((symbol.flags & inherits) === 0 || packetTypes.has(symbol.name)) continue;
+  // A public type can take fields from one that no entry exports, and a caller still uses them.
+  const types = [checker.getDeclaredTypeOfSymbol(symbol)];
+  for (const type of types) {
+    if (type.isUnionType()) types.push(...type.getTypes());
+    for (const property of checker.getPropertiesOfType(type)) {
+      for (const handle of property.declarations) {
+        if (relative(root, handle.path).startsWith('..' + sep)) continue;
+        const node = handle.resolve();
+        assert.ok(node, 'Could not resolve ' + property.name);
+        declared.push({ node, name: symbol.name + '.' + property.name });
+      }
     }
   }
 }
@@ -102,6 +111,8 @@ for (const symbol of symbols) {
 const plainNames = new Set(['cmd', 'kind', 'qos']);
 const missing = new Set<string>();
 for (const { node, name } of declared) {
+  const parts = [...node.childrenIter()];
+  if (isClassDeclaration(node.parent) && (parts.some(isPrivateKeyword) || parts.some(isPrivateIdentifier))) continue;
   if (isPropertySignatureDeclaration(node) || isPropertyDeclaration(node)) {
     // A brand has a symbol as its name, and no caller can write it.
     if (isComputedPropertyName(node.name) || plainNames.has(node.name.getText())) continue;

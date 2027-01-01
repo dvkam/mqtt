@@ -115,7 +115,7 @@ export type SubscribeOptions<Bytes extends Uint8Array = Uint8Array> = Subscripti
   onMessage?: MessageHandler<Bytes>;
 };
 
-/** Options of `disconnect()`. */
+/** How `disconnect()` treats publications without an answer, and the reason that it sends to the broker. */
 export interface DisconnectOptions {
   /** Wait for active QoS 1 and QoS 2 exchanges before writing DISCONNECT. Defaults to true. */
   drain?: boolean;
@@ -131,20 +131,19 @@ export type QosOneMessage<Message> = Omit<Message, 'cmd' | 'qos' | 'messageId' |
   qos: 1;
   /** The Packet Identifier. */
   messageId: number;
-  /** True when the broker sent the message again, which it does only after a resumed session. */
+  /** True when the broker sends this PUBLISH again after a resumed session. The client can still receive it for the first time. */
   dup: boolean;
 };
 
 /**
- * A received QoS 2 PUBLISH. `messageId` is its Packet Identifier, and `dup` is true when the broker sent the PUBLISH
- * again, which it does only after a resumed session.
+ * A received QoS 2 PUBLISH. The client answers it with PUBREC after its handlers fulfilled.
  */
 export type QosTwoMessage<Message> = Omit<Message, 'cmd' | 'qos' | 'messageId' | 'dup'> & {
   cmd: 'publish';
   qos: 2;
   /** The Packet Identifier. */
   messageId: number;
-  /** True when the broker sent the message again, which it does only after a resumed session. */
+  /** True when the broker sends this PUBLISH again after a resumed session. The client can still receive it for the first time. */
   dup: boolean;
 };
 
@@ -232,7 +231,7 @@ export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
   /**
    * Check that the broker still answers. The call sends PINGREQ and waits for PINGRESP. When an automatic ping is already
    * in progress, it waits for that one. Without an answer within `timeoutMs` it rejects with `ERR_MQTT_TIMEOUT`, and the
-   * session ends.
+   * session ends. While one call waits, a second call rejects with `ERR_MQTT_CAPACITY`, and the session goes on.
    *
    * The client sends the pings for `keepAlive` by itself.
    */
@@ -240,9 +239,9 @@ export interface ClientSession<out Bytes extends Uint8Array = Uint8Array> {
   /** What the session holds at this moment. Each call returns a new frozen object. It never throws. */
   status(): SessionStatus;
   /**
-   * End the session. New calls reject with `ERR_MQTT_CLOSING` at once. By default the client waits up to `timeoutMs` for
-   * active QoS 1 and QoS 2 exchanges. Then it writes DISCONNECT and closes the connection. A second call returns the
-   * promise of the first.
+   * End the session. New calls and queued publications reject with `ERR_MQTT_CLOSING`. By default the client waits up to
+   * `timeoutMs` for the QoS 1 and QoS 2 publications that it already started to send. Then it writes DISCONNECT and closes
+   * the connection. Later calls return the same promise. A call with invalid options rejects and leaves the session open.
    */
   disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
 }
@@ -255,8 +254,8 @@ export interface ClientFactory<Bytes extends Uint8Array = Uint8Array> {
    */
   readonly sessionState?: SessionState | undefined;
   /**
-   * Open the connection and log in. The promise fulfills when the broker accepted the connection. Every call returns the
-   * same promise.
+   * Open the connection and log in. The promise fulfills when the session is ready to use. Every call returns the same
+   * promise.
    */
   connect(): Promise<ClientSession<Bytes>>;
 }

@@ -23,7 +23,7 @@ export interface Authentication {
   readonly [brand]: true;
 }
 
-/** Options of `reauthenticate()`. */
+/** How long a renewal of the login may take, and a signal that cancels it. */
 export interface ReauthenticateOptions {
   /** Aborting a renewal after its first AUTH closes the connection. */
   signal?: Readonly<AbortSignal>;

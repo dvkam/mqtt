@@ -53,7 +53,7 @@ export interface SessionFileHandler {
   readonly onMessage: MessageHandler<Buffer>;
 }
 
-/** Options of `openSessionFile`. */
+/** The handlers for the subscriptions that a session file can hold. */
 export interface SessionFileOptions {
   /**
    * The handlers of the subscriptions in the stored session. The broker can deliver to them as soon as it accepted the

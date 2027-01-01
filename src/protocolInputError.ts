@@ -12,6 +12,7 @@ export class ProtocolInputError extends MqttError {
   /** The DISCONNECT reason for this input. */
   declare readonly reasonCode: ProtocolInputCode;
 
+  /** Create an error with the code `ERR_MQTT_PROTOCOL` and this DISCONNECT reason. */
   constructor(message: string, reasonCode: ProtocolInputCode) {
     super('ERR_MQTT_PROTOCOL', message, { reasonCode });
   }

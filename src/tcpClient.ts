@@ -35,7 +35,7 @@ export type TcpTlsOptions = Pick<
   | 'secureContext'
 >;
 
-/** Options of `createTcpClient`. */
+/** The address of the broker and its TLS settings, with the options that every client has. */
 export interface TcpClientOptions extends ByteClientOptions<Buffer> {
   /** The broker's host name or address. */
   host: string;

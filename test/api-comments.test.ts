@@ -18,10 +18,12 @@ test('the check names each public export, overload and field without a comment',
       './node': { workerd: null, default: { types: './dist/node.d.ts', default: './dist/node.js' } },
     };
     writeFileSync(join(root, 'package.json'), JSON.stringify({ name: 'mqtt', type: 'module', exports }));
-    const index = `export { open as connect, type Options } from './client.js';
+    const index = `export { open as connect, type Callable, type Mode, type Options } from './client.js';
 /** A class. */
 export declare class Client {
     private cache;
+    /** Creates it. */
+    constructor(name: string);
     /** Ends it. */
     close(): void;
 }`;
@@ -45,6 +47,21 @@ export declare function open(name: string): void;
 /** Opens with options. */
 // A line comment can follow.
 export declare function open(options: Options): void;
+/** Takes its fields from hidden types. */
+export type Mode = (Fast & {}) | Slow;
+interface Fast {
+    /** The speed. */
+    speed: number;
+}
+interface Slow {
+    /** The pause. */
+    pause: number;
+}
+/** Can be called. */
+export interface Callable {
+    /** Calls by name. */
+    (name: string): void;
+}
 export interface Internal { field: string; }`;
     write('index', index);
     write('client', client);
@@ -54,10 +71,16 @@ export interface Internal { field: string; }`;
     expect(complete.stderr).toBe('');
     expect(complete.status).toBe(0);
 
-    write('index', index.replace('/** A class. */', '/* A class. */').replace('/** Ends it. */', ''));
+    write(
+      'index',
+      index.replace('/** A class. */', '/* A class. */').replace('/** Creates it. */', '').replace('/** Ends it. */', ''),
+    );
     write(
       'client',
-      client.replace('/** The limit. */', '').replace('/** The name. */', '/** */').replace('/** Opens with options. */', ''),
+      ['The limit.', 'Opens with options.', 'The speed.', 'The pause.', 'Calls by name.'].reduce(
+        (text, comment) => text.replace(`/** ${comment} */`, ''),
+        client.replace('/** The name. */', '/** */'),
+      ),
     );
     write('worker', 'export declare const worker: string;');
     write('node', 'export declare const node: string;');
@@ -67,9 +90,13 @@ export interface Internal { field: string; }`;
     expect(reported).toEqual([
       'dist/client.d.ts:11 Options.name has no description',
       'dist/client.d.ts:20 open has no description',
+      'dist/client.d.ts:25 Mode.speed has no description',
+      'dist/client.d.ts:29 Mode.pause has no description',
       'dist/client.d.ts:3 Options.maximum has no description',
+      'dist/client.d.ts:34 Callable() has no description',
       'dist/index.d.ts:3 Client has no description',
-      'dist/index.d.ts:6 Client.close has no description',
+      'dist/index.d.ts:6 Client.constructor has no description',
+      'dist/index.d.ts:8 Client.close has no description',
       'dist/node.d.ts:1 node has no description',
       'dist/worker.d.ts:1 worker has no description',
     ]);

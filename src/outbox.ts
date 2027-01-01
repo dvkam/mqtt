@@ -18,7 +18,7 @@ import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 import { validateMqttString, validateTopicName } from './util/validateTopic.js';
 import { encodePacket } from './wireCodec.js';
 
-/** Options of `openOutbox`. */
+/** The limits of an outbox, the handler of its results and the settings of its file. */
 export interface OutboxOptions extends SessionFileOptions {
   /** Record up to 64 available results together. A rejection or crash before collection can repeat the page. */
   onResults: (this: void, results: readonly OutboxResult[]) => void | Promise<void>;
@@ -40,7 +40,7 @@ export interface OutboxOptions extends SessionFileOptions {
   maxWaitingBytes?: number;
 }
 
-/** Options of `add()`, with the MQTT properties of the message. */
+/** The MQTT properties of a message that `add()` stores, its local ID, and whether the call waits for room. */
 export interface OutboxAddOptions extends Omit<PublishProperties, 'correlationData' | 'retain'> {
   /** Wait for staging and storage space in call order. Defaults to false. */
   wait?: boolean;
@@ -69,7 +69,7 @@ export interface OutboxReceipt {
  *
  * - `accepted`: the broker has the message.
  * - `refused`: the broker refused the message.
- * - `expired`: the message expired before the client sent it.
+ * - `expired`: no new attempt could start before the message expired. An earlier attempt may have reached the broker.
  * - `unsendable`: a limit of the broker or of the client does not allow the message.
  */
 export type OutboxResult = OutboxReceipt & {
@@ -138,7 +138,7 @@ export interface OutboxStats {
   readonly queued: number;
   /** Entries that have a Packet Identifier and no outcome yet. */
   readonly linked: number;
-  /** Outcomes that wait for `onResults` to fulfill. */
+  /** Saved outcomes that the worker has not collected yet. It collects them after `onResults` fulfills. */
   readonly results: number;
   /** The storage that all entries take of `maxBytes`. */
   readonly bytes: number;
@@ -157,7 +157,7 @@ export interface OutboxStats {
    * `waiting` between the attempts of a reconnecting client, `ready` while it can send and `failed` after a storage error.
    */
   readonly sender: 'detached' | 'connecting' | 'ready' | 'waiting' | 'failed';
-  /** The outcomes that `onResults` has received and not confirmed. Absent when there are none. */
+  /** The outcomes that `onResults` received and that the worker has not collected yet. Absent when there are none. */
   readonly reporting?: {
     /** The local IDs of those entries. */
     readonly ids: readonly string[];

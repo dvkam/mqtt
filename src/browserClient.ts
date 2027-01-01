@@ -20,7 +20,7 @@ export type BrowserMessage = ReceivedMessage;
 /** The session of a browser client. Its subscription handlers receive a `Uint8Array`. */
 export type BrowserSession = ClientSession;
 
-/** Options of `createBrowserClient`. */
+/** The broker, the login, the limits and the handlers of a client that `createBrowserClient` creates. */
 export interface BrowserClientOptions
   extends PublicationLimits, SubscriptionLimits, NativeWriteLimits, SessionOptions, DeliveryOptions {
   /** A `ws:` or `wss:` URL of the broker. */
@@ -73,7 +73,10 @@ export interface BrowserClientOptions
   outboundTopicAliasMaximum?: number;
   /** Maximum inbound Topic Alias per connection, from 0 to 65,535. Defaults to 0 (disabled). */
   inboundTopicAliasMaximum?: number;
-  /** A message that the broker publishes when the connection ends without a normal DISCONNECT. */
+  /**
+   * A message that the broker publishes after the connection ended without a normal DISCONNECT. The broker does not publish
+   * it when a new connection resumes the session before `delayInterval` has passed.
+   */
   will?: WillOptions;
   /** Receives packet and connection events for logs. */
   onDiagnostic?: DiagnosticObserver;

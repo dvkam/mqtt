@@ -64,6 +64,7 @@ export class MqttError extends Error {
   /** The error that led to this one. */
   declare readonly cause?: unknown;
 
+  /** Create an error with this code. `details` sets the optional fields. */
   constructor(code: MqttErrorCode, message: string, details: Readonly<MqttErrorDetails> = {}) {
     super(message);
     this.code = code;

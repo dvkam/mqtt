@@ -3,7 +3,10 @@ import type { UserProperty } from './wireProperties.js';
 import { copyBinaryData, maxBinaryBytes, type ReadonlyBytes, type ReadonlyDeep } from './util/bytes.js';
 import { validateMqttString, validateTopicName } from './util/validateTopic.js';
 
-/** A message that the broker publishes when the connection ends without a normal DISCONNECT. */
+/**
+ * A message that the broker publishes after the connection ended without a normal DISCONNECT. The broker does not publish
+ * it when a new connection resumes the session before `delayInterval` has passed.
+ */
 export interface WillMessage<Payload extends string | Uint8Array = Uint8Array> extends Omit<
   MessageProperties,
   'subscriptionIdentifiers'
@@ -23,7 +26,7 @@ export interface WillMessage<Payload extends string | Uint8Array = Uint8Array> e
   delayInterval?: number;
 }
 
-/** The `will` option of a client. */
+/** The Will that a client sends in CONNECT. Its payload is a string or bytes. */
 export type WillOptions = WillMessage<string | Uint8Array>;
 
 const willEncoder = new TextEncoder();

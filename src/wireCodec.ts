@@ -50,8 +50,9 @@ export type AuthPacket = Properties & {
 } & ({ reasonCode: 0 } | { reasonCode: 0x18 } | { reasonCode: 0x19 });
 
 /**
- * Every MQTT 5 packet that the codec supports. A field has the name that the MQTT 5 specification gives it. A property that
- * is not in the packet is an absent key.
+ * Every MQTT 5 packet that the codec supports. `messageId` is the Packet Identifier. `granted` has one reason code for each
+ * topic filter, in the order of the request, and a code of 0x80 or above is a refusal. Most other fields have the name
+ * from the MQTT 5 specification. A property that is not in the packet is an absent key.
  */
 export type WirePacket =
   | AuthPacket
@@ -473,7 +474,10 @@ function authReason(code: number): 0 | 0x18 | 0x19 {
   return code;
 }
 
-/** Encode one MQTT 5 packet. It throws when the codec does not support a field or its value is invalid. */
+/**
+ * Encode one MQTT 5 packet. It throws for a field that the codec does not support and for a length, Packet Identifier or
+ * reason code that MQTT does not allow. It does not check that a payload with `payloadFormatIndicator: 1` is UTF-8.
+ */
 export function encodePacket(
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. The only type the rule accepts here is `ReadonlyDeep<WirePacket>`, and `ReadonlyDeep` is not exported. A consumer who reads the declaration of `encodePacket`, or types a variable for its packet, would meet a type they cannot import and would have to copy its definition.
   packet: Readonly<WirePacket>,
@@ -1291,6 +1295,7 @@ export class PacketDecoder {
   private offset = 0;
   private failure: Error | undefined;
   private ended = false;
+  /** Create a decoder for the bytes of one connection. */
   constructor({
     maxPacketBytes = 1024 * 1024,
   }: Readonly<{

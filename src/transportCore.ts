@@ -79,7 +79,10 @@ export interface ByteClientOptions<Bytes extends Uint8Array = Uint8Array>
    * publication for this client and reports nothing. Defaults to 1 MiB, which the client does not send.
    */
   maxPacketBytes?: number;
-  /** A message that the broker publishes when the connection ends without a normal DISCONNECT. */
+  /**
+   * A message that the broker publishes after the connection ended without a normal DISCONNECT. The broker does not publish
+   * it when a new connection resumes the session before `delayInterval` has passed.
+   */
   will?: WillOptions;
   /** Maximum automatic outbound Topic Aliases per connection, from 0 to 65,535. Defaults to 0 (disabled). */
   outboundTopicAliasMaximum?: number;

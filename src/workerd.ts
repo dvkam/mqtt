@@ -10,7 +10,7 @@ export * from './index.js';
 /** The runtime chooses the certificates, the protocol version and the server name, so there is nothing to set. */
 export type TcpTlsOptions = Record<string, never>;
 
-/** Options of `createTcpClient` in a Cloudflare Worker. */
+/** The address of the broker for a Cloudflare Worker, with the options that every client has. */
 export interface TcpClientOptions extends ByteClientOptions<Buffer> {
   /** The broker's host name or address. */
   host: string;
