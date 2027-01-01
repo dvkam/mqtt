@@ -280,7 +280,7 @@ This is one old phone with the broker on it. We have not measured iOS, a debug b
 - The echo tests checked that each message arrived once, in order and with its original length. No client lost a message in those tests.
 - u8-mqtt has no QoS 2. Its `pub` throws a `TypeError` at QoS 0 in this version, so the script calls its internal `_send` method there.
 - This client enforces a deadline for each publish and a limit on unfinished ones. MQTT.js and Opifex have neither. [Memory limits](memory-limits.md) shows what happens when the link is slower than the application.
-- The package sizes are in [bundle size](bundle-size.md), and the decoders are compared in [the codec comparison](codec-comparison.md).
+- The package sizes are in [bundle size](bundle-size.md).
 
 ## Run it
 

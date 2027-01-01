@@ -40,7 +40,7 @@ Without a value in CONNECT, MQTT 5 section 3.1.2.11.3 makes the broker assume 65
 
 Change the value for these reasons.
 
-- A larger value costs memory. The waiting publications can hold `receiveMaximum` times `maxPacketBytes`, which is 16 MiB for the default of 16 publications and the default packet limit of 1 MiB. Lower `maxPacketBytes` when the messages are small. The broker then [discards a larger publication](tcp-packet-input.md#maximum-packet-size-in-connect) for this client without a notice.
+- A larger value costs memory. The waiting publications can hold `receiveMaximum` times `maxPacketBytes`, which is 16 MiB for the default of 16 publications and the default packet limit of 1 MiB. Lower `maxPacketBytes` when the messages are small. The broker then [discards a larger publication](receive-limits.md#maximum-packet-size-in-connect) for this client without a notice.
 - Raising the Receive Maximum alone keeps one handler at a time. If each message waits for an independent operation, consider [parallel delivery](#parallel-delivery).
 - After a connection loss, the broker sends each unacknowledged message of the session again. More messages can therefore arrive twice with a larger value. Set 1 to repeat at most one.
 - `handlerTimeoutMs`, when you set it, covers one handler and does not include the time a publication waits. Without it, a handler that never settles holds back every later PUBACK and PUBREC, and nothing reports it. Set a limit when a handler calls something that can hang.
@@ -199,7 +199,3 @@ A [session file](session-file.md) does not say which subscriptions had a handler
 The client asks for the handler before it connects because a message that it refuses or drops does not come again.
 
 Two kinds of subscription stay unknown to the state. One is made by another program under the same Client Identifier while the state holds the session. The other is assigned by the broker itself. When the client has [no handler](#a-message-without-a-handler) for a message of such a subscription, it refuses the message at QoS 1 and drops it at QoS 2. Give each program its own Client Identifier, and set `onMessage` when the broker assigns subscriptions.
-
-## Verification
-
-Fixed wire vectors cover CONNECT Receive Maximum, QoS 1 SUBSCRIBE and DISCONNECT 0x93. Scripted peers cover separate ID directions, opening delivery, held handlers and writes, overflow, failures and the graceful-close fence. `test/receive-maximum.test.ts` covers the option, the order of handlers and acknowledgments, the limit and the waiting publications at a close, for QoS 1, QoS 2 and both together. Packed Mosquitto fixtures verify that ping still succeeds with the first handler held, then confirm the second QoS 1 delivery after release. The DOM-only type fixture checks that the browser callback and subscription types compile without Node declarations. `test/unhandled-message.test.ts` covers `onMessage` at every QoS and refused messages. `test/inbound-acknowledgement.test.ts` covers a message without a handler over a scripted transport and over the TCP, Node WebSocket and browser clients. It also covers each packet before CONNACK and the granted QoS in the session state.

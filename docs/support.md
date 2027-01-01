@@ -13,7 +13,7 @@ The last column says what CI checks. Other versions may work, but nobody checks 
 | Vercel Functions | Not promised | CI does not deploy to Vercel. We ran [a stress test](#stress-test-on-vercel-and-cloudflare) there once. [What to look out for](#vercel-and-other-serverless-functions) |
 | React Native | Not promised | Nothing runs React Native. We ran [the guide](recipes/react-native.md#what-we-checked) on one Android phone. |
 | Operating system | Ubuntu 26.04 and Windows | The test suite on both. The installed package on Ubuntu. |
-| Browser | Chrome 119, Firefox 124 and Safari 17.4, or later | [CI](../.github/workflows/ci.yml) runs the Chromium, Firefox and WebKit builds pinned by Playwright weekly, on request and for changes to the source, packed checks or build setup. See the [manual checks near the minimums](toolchain-baseline.md#browser-minimums). |
+| Browser | Chrome 119, Firefox 124 and Safari 17.4, or later | [CI](../.github/workflows/ci.yml) runs the Chromium, Firefox and WebKit builds pinned by Playwright weekly, on request and for changes to the source, packed checks or build setup. |
 | Broker | Any MQTT 5 broker | Eclipse Mosquitto 2.0.22 and EMQX 6.1.1. [Packed broker checks](packed-broker.md) |
 | TypeScript | 7.0.2 or later | 7.0.2 and 7.1.2 |
 | Bundler | Any that reads `exports` in `package.json` | Vite 8 for browsers and for server-side rendering |
@@ -21,7 +21,7 @@ The last column says what CI checks. Other versions may work, but nobody checks 
 
 ## Older browsers
 
-The package uses current built-ins and ships no fallbacks. An older browser can connect and then lose the session at its first ping with `Promise.withResolvers is not a function`. If your application needs an older browser, load polyfills for [`Promise.withResolvers`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/withResolvers) and [`AbortSignal.any`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/any_static) before importing the package. Check that the browser also supports the [rest of the emitted JavaScript](toolchain-baseline.md#browser-minimums).
+The package uses current built-ins and ships no fallbacks. An older browser can connect and then lose the session at its first ping with `Promise.withResolvers is not a function`. If your application needs an older browser, load polyfills for [`Promise.withResolvers`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Promise/withResolvers) and [`AbortSignal.any`](https://developer.mozilla.org/en-US/docs/Web/API/AbortSignal/any_static) before importing the package. We have not tested which older browsers run the rest of the JavaScript in the package.
 
 ## System sleep
 
@@ -90,8 +90,6 @@ With 30 messages on their way at QoS 1, the broker confirmed about 8,500 per sec
 | Command line tool | `mosquitto_pub` and `mosquitto_sub`, or the tool of MQTT.js. |
 | WeChat and Alipay mini programs | [A byte transport](public-types.md#custom-transport-contract) over the socket of the platform. Nobody has tested one. |
 | Unix sockets, QUIC and other transports | A byte transport too. [Adapt a Node stream](recipes/using-custom-transports.md) |
-
-[The decision](design-decisions.md#one-protocol-version-and-one-calling-style) has the reasons.
 
 ## Versions
 

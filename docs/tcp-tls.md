@@ -85,20 +85,27 @@ const factory = createTcpClient({
 
 If the server selects none of the offered protocols, the attempt fails with `ERR_MQTT_TRANSPORT` and the message `TLS server selected none of the ALPN protocols`, and the client sends no CONNECT. A server can also refuse the handshake itself. Then `connect()` rejects with Node's TLS error.
 
+## Connect through an HTTP proxy
+
+`createWebSocketClient` takes a Node agent in `agent`. An HTTPS agent with `proxyEnv` opens a `wss:` connection through a proxy with the HTTP CONNECT method. The agent verifies the server with its own options, so pass a private authority as `ca` to the agent too.
+
+```ts
+import { Agent } from 'node:https';
+import { createWebSocketClient } from 'durable-mqtt/ws';
+
+const factory = createWebSocketClient({
+  url: 'wss://broker.example/mqtt',
+  clientId: 'behind-proxy',
+  agent: new Agent({ proxyEnv: { HTTPS_PROXY: 'http://proxy.example:3128' } }),
+});
+```
+
+In a browser the proxy settings of the browser apply. `createTcpClient` has no proxy option.
+
 ## Handshake and session
 
 The client waits for `secureConnect` before creating the MQTT CONNECT exchange. Its connection timeout covers the TLS handshake. Cancellation closes a pending attempt and preserves the caller's Error. A native failure selected before cancellation keeps its outcome through teardown. Factory calls still share one connection promise.
 
+TCP and TLS sockets send small packets without the delay of the Nagle algorithm.
+
 The established session uses the same parser, packet limits, publication and subscription budgets, QoS 1 ownership and native write reserve as plain TCP. The native write counter describes queued plaintext bytes. TLS records, kernel buffers and total process memory are outside that admission bound.
-
-## Verification
-
-A real TCP peer holds the TLS handshake open. The test observes the actual TLS socket after TCP connection and checks that no MQTT CONNECT is submitted. A controlled timer checks timeout cleanup, and another test injects a native failure followed by cancellation. Source faults for early MQTT, replaced failure and retained abort listeners fail their regressions.
-
-The installed tarball completes MQTT 5 exchanges over TLS and mutual TLS against Mosquitto. It rejects an unknown CA, a wrong hostname and a missing client certificate. The fixture supplies extra verification-disable settings to confirm that the adapter discards them. The same broker script retains WS/WSS and proxy checks.
-
-A test connects over TCP and WebSocket to brokers on `127.0.0.1` and `::1`. It checks the server name that the broker sees and that a certificate without the address is rejected.
-
-The opening model checks authentication before MQTT, first failure and release of opening resources. It abstracts cryptography, byte contents, event-loop timing, native TLS buffers and MQTT acknowledgment processing.
-
-TCP and TLS sockets disable Nagle buffering before opening completes. The [socket-delay experiment](baseline/native-socket-delay.md) records the local evidence and its limits.

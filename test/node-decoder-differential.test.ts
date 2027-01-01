@@ -101,7 +101,7 @@ function mutations(wire: readonly number[]): number[][] {
 }
 
 // The outcomes the codec reaches before or after the properties, in wire order, where the old decoder either checked
-// the properties first or left the field to mqtt-packet and the session. docs/tcp-packet-input.md lists each kind.
+// the properties first or left the field to mqtt-packet and the session.
 const bodyFieldOutcome =
   /^ProtocolInputError (0x81 Truncated MQTT field|0x82 MQTT integer out of range|0x8[12] Invalid CONNACK|0x82 Invalid [A-Z]+ reason code|0x8[12] Invalid (SUBACK|UNSUBACK))$/u;
 

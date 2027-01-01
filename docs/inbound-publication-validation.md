@@ -9,17 +9,3 @@ A zero or above-maximum Topic Alias causes protocol error 0x94. An empty Topic N
 Each connection can retain one topic string per advertised alias. Each name is limited to 65,535 UTF-8 bytes and must fit inside `maxPacketBytes` along with the rest of its PUBLISH. These limits bound the encoded names, not exact JavaScript heap use. Set the advertised maximum to the number of aliases you are willing to retain from the broker.
 
 The Node framer still checks the raw Topic Name bytes for malformed UTF-8 and NUL before the retained parser can replace invalid bytes. The portable codec uses a fatal UTF-8 decoder. Valid Unicode and binary payloads preserve their existing representation.
-
-## Verification
-
-Run the fixed-wire cases with:
-
-```sh
-pnpm exec vitest run test/inbound-publish-topic.test.ts
-```
-
-The tests use independent bytes through each public client. They check the coded error, a valid publication before the invalid name, suffix fencing, failure identity and the reason observed by the peer. The original run failed all nine new Topic Name cases. All twelve alias cases also failed before the alias guard was added. A fault that rejected only alias zero failed the nonzero-alias tests. The focused source run passed 144 tests.
-
-The ParserAckNotice, NodeInputLifecycle and BrowserAckOrder models cover downstream ownership and retirement. InboundTopicAliases covers connection-local bindings and alias rejection before delivery. Byte-level name validation and the exact reason codes are checked by the wire tests.
-
-[Property decoding](property-decoding.md) covers the checks on property strings. Other packet-property validation remains under #9.
