@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
-import { limitFailures, parallel } from '../src/delivery.js';
+import { batch, limitFailures, parallel } from '../src/delivery.js';
 import {
   createReconnectingClient,
   createTransportClient,
@@ -51,11 +51,11 @@ function keepingBroker(first: readonly Extract<Delivery, { cmd: 'publish' }>[]) 
 type Peer = ReadonlyDeep<Pick<ReturnType<typeof exchangeBroker>, 'transport' | 'sent'>> &
   Readonly<{ connections: readonly unknown[] }>;
 
-function resuming({ transport }: Pick<Peer, 'transport'>, onMessage: MessageHandler) {
+function resuming({ transport }: Pick<Peer, 'transport'>, onMessage: MessageHandler, qos: 1 | 2 = 1) {
   return createReconnectingClient(
     (options) => createTransportClient(transport, options),
     { clientId: 'limit', sessionExpiryInterval: 300, onMessage },
-    { resume: true, random: () => 0, subscriptions: [{ topic: 'in', qos: 1 }] },
+    { resume: true, random: () => 0, subscriptions: [{ topic: 'in', qos }] },
   );
 }
 
@@ -87,6 +87,7 @@ test.each([1, 2] as const)('a QoS %i message that always fails stops blocking th
         if (text === 'bad') throw failure;
       },
     ),
+    qos,
   );
   await vi.advanceTimersByTimeAsync(60_000);
   expect(handled).toEqual(['bad', 'bad', 'bad', 'good']);
@@ -132,10 +133,17 @@ test('a failing onGiveUp leaves the message unacknowledged and runs again', asyn
   await client.disconnect();
 });
 
-type Received = Readonly<{ qos?: 0 | 1 | 2; messageId?: number; topic?: string; dup?: boolean; retain?: boolean }>;
+type Received = Readonly<{
+  qos?: 0 | 1 | 2;
+  messageId?: number;
+  topic?: string;
+  payload?: string;
+  dup?: boolean;
+  retain?: boolean;
+}>;
 
-function received({ qos = 1, messageId = 1, topic = 'in', dup = false, retain = false }: Received): ReceivedMessage {
-  const common = { cmd: 'publish', topic, payload: new Uint8Array(), retain } as const;
+function received({ qos = 1, messageId = 1, topic = 'in', payload = '', dup = false, retain = false }: Received): ReceivedMessage {
+  const common = { cmd: 'publish', topic, payload: new TextEncoder().encode(payload), retain } as const;
   if (qos === 0) return { ...common, qos, dup: false };
   return qos === 1 ? { ...common, qos, messageId, dup } : { ...common, qos, messageId, dup };
 }
@@ -201,10 +209,68 @@ test('a QoS 0 message that is not retained is not counted', async () => {
 
 test('it remembers a bounded number of retained topics', async () => {
   const { call, givenUp } = direct(2);
-  for (let index = 0; index < 1025; index++) await call({ topic: String(index), retain: true });
+  for (let index = 0; index < 65_536; index++) await call({ topic: String(index), retain: true });
   expect(await call({ topic: '0', retain: true })).toBe('failed');
-  expect(await call({ topic: '1024', retain: true })).toBe('done');
+  expect(await call({ topic: '65535', retain: true })).toBe('done');
   expect(givenUp).toEqual([2]);
+});
+
+test('a repeated identifier with another payload starts its own count', async () => {
+  const { call, givenUp } = direct(2);
+  expect(await call({ payload: 'old' })).toBe('failed');
+  // The broker lost its session, used the identifier for another message and lost the first PUBLISH with the connection.
+  expect(await call({ payload: 'new', dup: true })).toBe('failed');
+  expect(givenUp).toEqual([]);
+  expect(await call({ payload: 'new', dup: true })).toBe('done');
+  expect(givenUp).toEqual([2]);
+});
+
+test('a delivery that fails after the broker sent the message again counts too', async () => {
+  const pending: PromiseWithResolvers<void>[] = [];
+  const givenUp: number[] = [];
+  const limited = limitFailures({ maxFailures: 2, onGiveUp: (_, _error, failures) => void givenUp.push(failures) }, async () => {
+    const outcome = Promise.withResolvers<void>();
+    pending.push(outcome);
+    return outcome.promise;
+  });
+  const first = limited(received({}));
+  const again = limited(received({ dup: true }));
+  pending[1]?.reject(new Error('failed'));
+  await expect(again).rejects.toThrow('failed');
+  pending[0]?.reject(new Error('failed'));
+  await first;
+  expect(givenUp).toEqual([2]);
+});
+
+test('more failing messages than 1,024 in one receive window all reach their limit', async () => {
+  const { call, givenUp } = direct(2);
+  for (const dup of [false, true]) for (let messageId = 1; messageId <= 1025; messageId++) await call({ messageId, dup });
+  expect(givenUp).toHaveLength(1025);
+});
+
+test('the handler may change the bytes of the message, which costs at most one more failure', async () => {
+  const counts: number[] = [];
+  const limited = limitFailures(
+    { maxFailures: 2, onGiveUp: (_, _error, failures) => void counts.push(failures) },
+    ({ payload }) => {
+      payload.fill(0);
+      throw new Error('failed');
+    },
+  );
+  const again = { payload: 'order', dup: true };
+  await expect(limited(received({ payload: 'order' }))).rejects.toThrow('failed');
+  await expect(limited(received(again))).rejects.toThrow('failed');
+  await limited(received(again));
+  expect(counts).toEqual([2]);
+});
+
+test('refuses a handler that batch made', () => {
+  expect(() =>
+    limitFailures(
+      { maxFailures: 2, onGiveUp() {} },
+      batch({ maxItems: 2 }, () => {}),
+    ),
+  ).toThrow('limitFailures cannot wrap batch. Catch the error of a message in the batch handler');
 });
 
 test('the handler may change the message before it fails', async () => {

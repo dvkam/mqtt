@@ -61,6 +61,12 @@ The client writes a QoS 0 PUBLISH without options straight into its frame. A loo
 | Reconnecting browser | 115,366 | 115,694 | 34,899 | 35,050 | 115,700 and 35,075 |
 | Node TCP | 106,454 | 106,789 | 32,286 | 32,426 | 106,800 and 32,450 |
 
+`batch` marks its handlers, so that `limitFailures` can refuse them. That costs 37 minified bytes and 23 gzip bytes in an application with batches.
+
+| Application | Minified bytes on `d783fe4` | Minified bytes with the mark | Gzip bytes on `d783fe4` | Gzip bytes with the mark | New limits |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Browser with batches | 110,278 | 110,315 | 33,209 | 33,232 | 110,350 and 33,250 |
+
 In a separate build, an application that re-exports `createTransportClient` from `durable-mqtt/portable` took 107,513 minified bytes and 30,527 gzip bytes. Re-exporting [`withJoinedWrites`](byte-transport.md#join-writes) alongside it added 1,434 minified bytes and 512 gzip bytes. The nine applications above omit the helper.
 
 For comparison, MQTT.js 5.18.1 took **337,514 minified bytes and 99,959 gzip bytes** in a separate browser build with the same settings. Vite resolved its default import to the published `dist/mqtt.esm.js`, which includes automatic reconnection. CI skips this comparison. The application used the following code.

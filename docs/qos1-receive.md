@@ -157,7 +157,7 @@ const client = createReconnectingClient(
     host: 'localhost',
     clientId: 'orders',
     sessionExpiryInterval: 86_400,
-    onMessage: limitFailures(
+    onMessage: limitFailures<Buffer>(
       {
         maxFailures: 5,
         onGiveUp({ topic, payload }, error, failures) {
@@ -177,16 +177,17 @@ const client = createReconnectingClient(
 Before the last allowed failure, a failure ends the session as without the function. The client connects again after the usual [delay](reconnect.md#retries), and the broker sends the message again. This gives a database that is down for a moment time to come back. Set `maxFailures` so that the delays together last longer than such an outage. Nobody acknowledges a message without your choice, so the function is not on by default.
 
 - **`onGiveUp` decides.** The client acknowledges the message once `onGiveUp` returned or its promise fulfilled. If it throws or rejects, the session ends and the message stays with the broker. The next failure calls `onGiveUp` again.
-- **The same message** arrives again with its Packet Identifier, its topic and the DUP flag. MQTT-4.4.0-1 requires the identifier, and MQTT-3.3.1-1 requires the flag. A message without DUP starts a new count.
+- **The same message** arrives again with its Packet Identifier, the DUP flag, its topic and its payload. MQTT-4.4.0-1 requires the identifier, and MQTT-3.3.1-1 requires the flag. A message without DUP starts a new count. So does another payload, because a broker that lost its session can use the identifier for another message.
 - **A retained message** is counted by its topic at every QoS, because the broker sends it as a new PUBLISH for each new subscription. A newer retained message on that topic continues the count until the handler succeeds once.
 - **QoS 0.** A message that is not retained does not come back, so its failures are not counted and `onGiveUp` is not called.
 - **A lost connection can look like a failure.** If your handler publishes and the connection ends, its error counts too. Check `error` in `onGiveUp`, and throw it again to keep the message.
 - **A handler that never settles** does not fail, also when `handlerTimeoutMs` ends the session. Give slow work its own timeout that rejects.
 - **Use `resume` or a session file.** Without them the broker does not send a failed QoS 1 or QoS 2 message again, unless it is retained.
 - **One call for each client and handler.** Packet Identifiers belong to one session, so two clients must not share the result.
-- **With [`batch`](#batches)** every message of a failed batch counts as failed. The good ones in it reach `onGiveUp` together with the bad one. Catch the error of a single message inside the batch handler instead.
+- **Types.** In the `onMessage` option of `createReconnectingClient`, TypeScript gives both functions a `Uint8Array` payload. Write `limitFailures<Buffer>()` in Node to get `Buffer`.
+- **Not around [`batch`](#batches).** `limitFailures` throws `ERR_MQTT_INVALID_ARGUMENT` for a handler that `batch` made. When a batch fails, the messages that wait for the next batch fail with it, so good messages would count as failed. Catch the error of a single message inside the batch handler instead. Do not hide a `batch` handler in a function of your own either, because the check cannot see it there.
 
-The counts live in memory for at most 1,024 messages that failed and have not succeeded since. They start again when the process restarts.
+The counts live in memory, for the last 65,535 messages that failed and have not succeeded since. They start again when the process restarts. If more retained topics than that fail on each connection, none of them reaches `maxFailures`.
 
 ### Known limit
 

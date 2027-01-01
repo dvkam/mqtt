@@ -5,6 +5,7 @@ import {
   subscribeMany,
   type ReconnectEvent,
 } from '../../dist/index.js';
+import { limitFailures } from '../../dist/delivery.js';
 import { createWebSocketClient, type WebSocketClientOptions } from '../../dist/ws.js';
 import type {
   MessageHandler,
@@ -385,4 +386,24 @@ export async function subscribeSeveral(session: Readonly<ClientSession<Buffer>>)
 export async function subscribePortable(session: Readonly<ClientSession>) {
   // @ts-expect-error The handlers of a browser or portable session receive no Buffer.
   return subscribeMany(session, ['a'], { onMessage: bufferHandler });
+}
+
+/** A direct factory call gives both functions its payload type. A reconnecting client needs it in writing, as `batch` does. */
+export function limited(): void {
+  createTcpClient({
+    host: 'localhost',
+    clientId: 'limited',
+    onMessage: limitFailures(
+      { maxFailures: 2, onGiveUp: ({ payload }) => void payload.readUInt8(0) },
+      ({ payload }) => void payload.readUInt8(0),
+    ),
+  });
+  createReconnectingClient(createTcpClient, {
+    host: 'localhost',
+    clientId: 'limited',
+    onMessage: limitFailures<Buffer>(
+      { maxFailures: 2, onGiveUp: ({ payload }) => void payload.readUInt8(0) },
+      ({ payload }) => void payload.readUInt8(0),
+    ),
+  });
 }

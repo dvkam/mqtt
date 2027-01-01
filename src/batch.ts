@@ -1,3 +1,4 @@
+import { batchHandlers } from './batchHandlers.js';
 import { FifoQueue } from './fifoQueue.js';
 import { MqttError } from './mqttError.js';
 import type { MessageHandler, ReceivedMessage } from './session.js';
@@ -130,5 +131,6 @@ export function batch<Bytes extends Uint8Array = Uint8Array>(
     }
     return target.outcome.promise;
   };
+  batchHandlers.add(collect);
   return collect;
 }
