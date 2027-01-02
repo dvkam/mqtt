@@ -1,9 +1,10 @@
 import { RetryableOpeningError } from './authBinding.js';
 import { handlerFailures } from './deliveryBinding.js';
 import { notifyObserver } from './diagnostics.js';
+import { captureDisconnect } from './disconnectOptions.js';
 import { checkConnectionSignal } from './util/signal.js';
 import { ownOptions } from './util/ownOptions.js';
-import { checkOptionNames, disconnectNames } from './util/knownOptions.js';
+import { checkOptionNames } from './util/knownOptions.js';
 import { validateTopic } from './util/validateTopic.js';
 import { MqttError, transportFailure, type MqttErrorCode } from './mqttError.js';
 import { resolveConnectTimeout } from './timeout.js';
@@ -980,11 +981,10 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       });
     },
     async disconnect(disconnectOptions) {
-      // Before the client stops, so that the caller can correct the call.
-      if (disconnectOptions !== undefined) checkOptionNames(disconnectOptions, 'disconnect', disconnectNames);
+      const captured = captureDisconnect(disconnectOptions);
       const session = current;
       stop('disconnect', closed());
-      if (session !== undefined) await session.disconnect(disconnectOptions);
+      if (session !== undefined) await session.disconnect(captured);
     },
     resetSession() {
       if (shared !== undefined) resetRequested = true;

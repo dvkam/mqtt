@@ -245,6 +245,7 @@ test('a wrong option of disconnect() leaves the reconnecting client connected', 
   await client.session();
   const options = { drain: false, timeoutMs: 5 };
   await expect(client.disconnect(options)).rejects.toMatchObject(unknown('timeoutMs', 'disconnect'));
+  await expect(client.disconnect({ drainTimeoutMs: 0 })).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
   expect(client.status().state).toBe('connected');
   await client.disconnect();
 });
@@ -281,6 +282,8 @@ test('a Will names an option that it does not know and takes undefined', async (
     unknown('properties', 'will'),
   );
   await expect(clients.transport({ will: { ...will, properties: undefined } }).connect()).rejects.toThrow('opened');
+  const long = { ...will, ['x'.repeat(90)]: 1 };
+  await expect(clients.transport({ will: long }).connect()).rejects.toMatchObject(unknown('x'.repeat(64), 'will'));
 });
 
 test('the session file and the outbox name an option that they do not know before they open the file', async () => {

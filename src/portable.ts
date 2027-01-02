@@ -61,7 +61,8 @@ import {
   type SessionRoutes,
 } from './subscriptionRoutes.js';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
-import { checkOptionNames, disconnectNames } from './util/knownOptions.js';
+import { captureDisconnect } from './disconnectOptions.js';
+import { checkOptionNames } from './util/knownOptions.js';
 
 export type { ClientDiagnostic, DiagnosticObserver } from './diagnostics.js';
 export type { SessionEnd, SessionEndObserver } from './session.js';
@@ -228,11 +229,6 @@ export function resolveReceiveMaximum(value: unknown): number {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 65_535)
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT receiveMaximum must be an integer from 1 to 65535');
   return value;
-}
-
-function disconnectReason(value: unknown): DisconnectOptions['reasonCode'] {
-  if (value === undefined || value === 0 || value === 4) return value;
-  throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unsupported MQTT disconnect reason code');
 }
 
 function connackRefusal(
@@ -1844,11 +1840,9 @@ class PortableClient<Bytes extends Uint8Array> {
     let reasonCode: DisconnectOptions['reasonCode'];
     try {
       if (!this.#failure) {
-        if (options !== undefined) checkOptionNames(options, 'disconnect', disconnectNames);
-        const { drain = true, drainTimeoutMs, reasonCode: code } = options ?? {};
-        const validatedTimeout = drainTimeoutMs === undefined ? this.#timeoutMs : resolveTimeout(drainTimeoutMs);
-        timeout = drain ? validatedTimeout : undefined;
-        reasonCode = disconnectReason(code);
+        const { drain, drainTimeoutMs = this.#timeoutMs, reasonCode: code } = captureDisconnect(options);
+        timeout = drain ? drainTimeoutMs : undefined;
+        reasonCode = code;
       }
     } catch (cause) {
       if (!this.#failure) {

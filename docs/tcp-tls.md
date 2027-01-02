@@ -95,7 +95,7 @@ The established session uses the same parser, packet limits, publication and sub
 
 A real TCP peer holds the TLS handshake open. The test observes the actual TLS socket after TCP connection and checks that no MQTT CONNECT is submitted. A controlled timer checks timeout cleanup, and another test injects a native failure followed by cancellation. Source faults for early MQTT, replaced failure and retained abort listeners fail their regressions.
 
-The installed tarball completes MQTT 5 exchanges over TLS and mutual TLS against Mosquitto. It rejects an unknown CA, a wrong hostname and a missing client certificate. The fixture supplies extra verification-disable settings to confirm that the adapter discards them. The same broker script retains WS/WSS and proxy checks.
+The installed tarball completes MQTT 5 exchanges over TLS and mutual TLS against Mosquitto. It rejects an unknown CA, a wrong hostname and a missing client certificate. The same broker script retains WS/WSS and proxy checks.
 
 A test connects over TCP and WebSocket to brokers on `127.0.0.1` and `::1`. It checks the server name that the broker sees and that a certificate without the address is rejected.
 

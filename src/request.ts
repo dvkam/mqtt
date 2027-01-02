@@ -188,8 +188,8 @@ export function createRequester<Bytes extends Uint8Array>(
     given: RequestOptions = {},
   ): Promise<ReceivedMessage<Bytes>> {
     checkOptionNames(given, 'request', requestNames);
-    const { qos = 1, signal } = given;
-    const timeoutMs = given.timeoutMs === undefined ? defaultTimeoutMs : resolveTimeout(given.timeoutMs);
+    const { qos = 1, signal, timeoutMs: limit } = given;
+    const timeoutMs = limit === undefined ? defaultTimeoutMs : resolveTimeout(limit);
     if (!validateTopicName(topic) || topic === replyTopic) throw invalid('Invalid MQTT request topic');
     if (signal !== undefined && !isAbortSignal(signal)) throw invalid('MQTT request signal must be an AbortSignal');
     signal?.throwIfAborted();

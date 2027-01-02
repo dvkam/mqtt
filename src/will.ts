@@ -88,8 +88,10 @@ function validateWill(input: RuntimeWill, textPayload: boolean): WillMessage {
     ...extraFields
   } = input;
   // `checkOptionNames` would add its walk through the prototypes to the codec, which also encodes a Will.
-  const unknown: Readonly<Record<string, unknown>> = extraFields;
-  for (const name in unknown) if (unknown[name] !== undefined) throw new Error('Unknown MQTT will option ' + JSON.stringify(name));
+  // The type makes the compiler report a Will option that this function does not take.
+  const unknown: Readonly<Partial<Record<keyof WillOptions, never>>> = extraFields;
+  for (const [name, value] of Object.entries<unknown>(unknown))
+    if (value !== undefined) throw new Error('Unknown MQTT will option ' + JSON.stringify(name.slice(0, 64)));
   if (typeof topic !== 'string' || !validateTopicName(topic)) throw new Error('Invalid MQTT Will topic');
   if (qos !== undefined && qos !== 0 && qos !== 1 && qos !== 2) throw new RangeError('Invalid MQTT Will QoS');
   if (retain !== undefined && typeof retain !== 'boolean') throw new TypeError('Invalid MQTT Will Retain flag');
