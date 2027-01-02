@@ -1718,11 +1718,13 @@ test.each(['a stored publication', 'an unanswered first CONNECT'])(
     const state = await openSessionFile(path);
     const before = contents(state);
     expect(before.clientId ?? before.firstConnectPending).toBe('client');
-    for (const clientId of held === 'a stored publication' ? ['other'] : ['other', '']) {
+    // A stored session replaces an empty identifier. Without one in the options only `create` knows it.
+    for (const clientId of held === 'a stored publication' ? ['other', undefined] : ['other', '', undefined]) {
       const events: ReconnectEvent[] = [];
       const client = createReconnectingClient(
-        (options: FileOptions) => createTransportClient(peer.transport, options),
-        { ...settings, clientId, sessionState: state },
+        (options: Omit<FileOptions, 'clientId'> & Readonly<{ clientId?: string }>) =>
+          createTransportClient(peer.transport, { clientId: 'other', ...options }),
+        { sessionExpiryInterval: 60, sessionState: state, ...(clientId === undefined ? {} : { clientId }) },
         { resume: true, onReconnect: (event) => void events.push(event) },
       );
       client.resetSession();
@@ -1738,6 +1740,25 @@ test.each(['a stored publication', 'an unanswered first CONNECT'])(
     expect(contents(next)).toEqual(before);
   },
 );
+
+test('a reset that a failed store cannot save reports no dropped publication', async () => {
+  const path = await location();
+  const store = await openWithPublication(path);
+  store.fail(new Error('No space'));
+  const events: ReconnectEvent[] = [];
+  const client = createReconnectingClient(
+    (options: FileOptions) => createTransportClient(exchangeBroker().transport, options),
+    { ...settings, sessionState: store.binding.state },
+    { resume: true, onReconnect: (event) => void events.push(event) },
+  );
+  client.resetSession();
+  await expect(client.session()).rejects.toMatchObject({ code: 'ERR_MQTT_SESSION_STORE' });
+  await client.disconnect();
+  expect(events).toMatchObject([{ kind: 'stopped', reason: 'fatal' }]);
+  expect(events[0]).not.toHaveProperty('dropped');
+  await store.shutdown();
+  expect((await open(path)).binding.state.inFlight).toMatchObject([{ tag: 'row-1' }]);
+});
 
 test('close reports a reset that the file could not save', async () => {
   const store = await openWithPublication(await location());

@@ -812,14 +812,17 @@ test('a reset under another Client Identifier keeps the exchanges of the outbox'
   await direct;
   const before = first.inFlight;
   expect(before).toMatchObject([{ topic: 't', outboxId: 'row' }, { topic: 'd' }]);
-  const client = createReconnectingClient(
-    (options: ReadonlyDeep<ByteClientOptions>) => createTransportClient(peer.transport, options),
-    { ...settings, clientId: 'other', sessionState: first },
-    { resume: true },
-  );
-  client.resetSession();
-  await expect(client.session()).rejects.toMatchObject(invalid);
-  await client.disconnect();
+  for (const requested of [{ clientId: 'other' }, {}]) {
+    const client = createReconnectingClient(
+      (options: ReadonlyDeep<Partial<ByteClientOptions>>) =>
+        createTransportClient(peer.transport, { clientId: 'other', ...options }),
+      { sessionExpiryInterval: settings.sessionExpiryInterval, sessionState: first, ...requested },
+      { resume: true },
+    );
+    client.resetSession();
+    await expect(client.session()).rejects.toMatchObject(invalid);
+    await client.disconnect();
+  }
   expect(peer.connections).toHaveLength(1);
   await first.close();
   await using box = await openOutbox(path, discard);

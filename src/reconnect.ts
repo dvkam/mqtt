@@ -850,7 +850,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
         }
         if (resetRequested) {
           resetRequested = false;
-          events.dropped(shared.drop(attemptOptions.clientId));
+          events.dropped(shared.drop(attemptOptions.clientId ?? ''));
           cleanStart = true;
         }
         stored = shared.state.inFlight;

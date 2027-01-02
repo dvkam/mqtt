@@ -241,14 +241,13 @@ function bind(
     },
     fallbackQos,
     drop(clientId) {
-      // The next attempt would refuse another Client Identifier too, but only after the owner lost what it has to
-      // continue. Without an identifier the application's `create` function supplies it, and there is nothing to compare.
+      // The next attempt would refuse another Client Identifier too, but only after the owner lost what it has to continue.
       if (clientId !== undefined) {
         const owner = memory.state.clientId;
         const error = unavailable(clientId);
         if (error) throw error;
         if (owner !== undefined && owner !== clientId)
-          throw invalid('MQTT session state holds the session of another Client Identifier');
+          throw invalid('A reset needs the clientId whose session the MQTT session file holds');
       }
       vacate();
       reset();

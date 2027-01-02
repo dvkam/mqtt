@@ -204,7 +204,8 @@ export interface SessionBinding {
   /**
    * Delete every stored publication and inbound Packet Identifier, reset the delivery QoS, start the next session epoch
    * and return the publications. The state then holds no session until a connection with it accepts a CONNACK. A lease
-   * that is held ends. A session file throws an `MqttError` and deletes nothing if it belongs to another `clientId`.
+   * that is held ends. If the caller passes a `clientId` that a session file does not belong to, the file throws an
+   * `MqttError` and deletes nothing. A reconnecting client passes an empty one when its options have none.
    */
   readonly drop: (clientId?: string) => readonly DroppedPublication[];
 }
