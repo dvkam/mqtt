@@ -33,6 +33,8 @@ npm accepts a trusted publisher only for a package that exists, so an owner publ
 
 ## Release a later version
 
+Sign in with `npm login` if your last sign-in is more than two hours old. The `npm trust` and `npm stage` commands need a session, and npm [ends it after two hours](https://github.blog/changelog/2025-12-09-npm-classic-tokens-revoked-session-based-auth-and-cli-token-management-now-available/).
+
 Before the first run of the workflow, allow it to submit versions. It gets no permission to publish them. An owner still approves each one.
 
 ```sh
