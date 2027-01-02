@@ -122,7 +122,9 @@ test('rejects a packet that cannot fit even without earlier work', async () => {
   const broker = exchangeBroker({ connack: () => ({ maximumPacketSize: 12 }) });
   const client = await createTransportClient(broker.transport, { clientId: 'size', maxPendingPublishBytes: 10 }).connect();
   const first = client.publish('a', '', { qos: 1 });
-  await expect(client.publish('a', '€', { wait: true, qos: 1 })).rejects.toThrow('MQTT publication exceeds maxPendingPublishBytes');
+  await expect(client.publish('a', '€', { wait: true, qos: 1 })).rejects.toThrow(
+    'MQTT publication alone exceeds maxPendingPublishBytes',
+  );
   await expect(client.publish('a', '€€€', { wait: true })).rejects.toThrow('Maximum Packet Size');
   broker.connection(0).deliver({ cmd: 'puback', messageId: 1, reasonCode: 0 });
   await first;

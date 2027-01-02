@@ -30,11 +30,11 @@ Each rejection has the code `ERR_MQTT_CAPACITY` and `fatal: false`. Its message 
 | `MQTT publication exceeds maxPendingPublishes. Pass wait: true to wait for a place` | Wait, or raise the option. |
 | `MQTT publication exceeds maxPendingPublishBytes. Pass wait: true to wait for a place` | Wait, or raise the option. |
 | `Earlier MQTT publications are waiting. Pass wait: true to wait for a place` | Wait as well. A call without `wait: true` cannot overtake the calls that wait. |
-| `MQTT publication exceeds maxPendingPublishBytes` | The publication alone is larger than the limit. Send less or raise the option. |
+| `MQTT publication alone exceeds maxPendingPublishBytes` | It can never fit. Send less or raise the option. |
 | `MQTT publication exceeds maxWaitingPublishes` | Too many calls wait. Send more slowly or raise the option. |
 | `MQTT publication exceeds maxWaitingPublishBytes` | The calls that wait hold too many bytes. Send more slowly or raise the option. |
 
-When the waiting calls leave no room for the publication, the first three messages end after the first sentence, because a call with `wait: true` would reject too.
+The first three messages end after the first sentence when a call with `wait: true` would reject too. That happens when the waiting calls leave no room for the publication, or when the [transport](#waiting-for-the-transport) can never write its full size.
 
 The text can change in a later release. Check the code in your program.
 

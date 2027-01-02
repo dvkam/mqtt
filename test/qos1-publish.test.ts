@@ -789,7 +789,9 @@ test.each(['é'.repeat(60) + 'a', 'é'.repeat(61)])(
       { protocolVersion: 5 },
     ).length;
     const small = await peer(undefined, { maxPendingPublishBytes: bytes - 1 });
-    await expect(small.client.publish('a', payload, qosOne)).rejects.toThrow('MQTT publication exceeds maxPendingPublishBytes');
+    await expect(small.client.publish('a', payload, qosOne)).rejects.toThrow(
+      'MQTT publication alone exceeds maxPendingPublishBytes',
+    );
     expect(small.published()).toEqual([]);
     await small.client.disconnect();
     const exact = await peer(undefined, { maxPendingPublishBytes: bytes });

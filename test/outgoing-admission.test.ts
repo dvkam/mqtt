@@ -12,7 +12,9 @@ import { connectPortable, type PacketTransport } from '../src/portable.js';
 import { PublicationAdmission } from '../src/publicationAdmission.js';
 import type { ClientPacket } from '../src/wireCodec.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
+import { createTransportClient } from '../src/portableClient.js';
 import { entryAt } from './experiments/entry.js';
+import { exchangeBroker } from './experiments/exchange-broker.js';
 
 /** The scripted transport. Its `send` only reads the packet, so an override may forward the read-only view to it. */
 type ReadingTransport = Omit<PacketTransport, 'send'> & { send: (packet: ReadonlyDeep<ClientPacket>) => Promise<void> };
@@ -77,6 +79,23 @@ test.each([
     message: 'MQTT publication exceeds maxPendingPublishBytes. Pass wait: true to wait for a place',
   });
   entryAt(broker.writes, 0).resolve();
+  await first;
+  await client.disconnect();
+});
+
+test('the error does not recommend waiting for a publication that the transport can never write', async () => {
+  const peer = exchangeBroker({ hold: ({ cmd }) => cmd === 'publish' });
+  const client = await createTransportClient(peer.transport, {
+    clientId: 'budget',
+    maxPendingPublishes: 1,
+    maxBufferedBytes: 128,
+  }).connect();
+  const first = client.publish('a', '');
+  const payload = 'x'.repeat(128);
+  await expect(client.publish('a', payload)).rejects.toThrow(/^MQTT publication exceeds maxPendingPublishes$/u);
+  await expect(client.publish('a', payload, { wait: true })).rejects.toThrow('Exchange broker write budget exceeded');
+  await expect(client.publish('a', '')).rejects.toThrow('Pass wait: true');
+  peer.releaseWrites();
   await first;
   await client.disconnect();
 });
@@ -171,7 +190,9 @@ test('default byte limit rejects an oversized publication before transport send 
   const broker = peer();
   const client = await connectPortable(broker.transport, { clientId: 'default-bytes' });
   const timer = vi.spyOn(globalThis, 'setTimeout');
-  await expect(client.publish('a', 'x'.repeat(1024 * 1024))).rejects.toThrow('MQTT publication exceeds maxPendingPublishBytes');
+  await expect(client.publish('a', 'x'.repeat(1024 * 1024))).rejects.toThrow(
+    'MQTT publication alone exceeds maxPendingPublishBytes',
+  );
   expect(broker.writes).toHaveLength(0);
   expect(timer).not.toHaveBeenCalled();
   await client.disconnect();

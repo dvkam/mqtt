@@ -50,6 +50,11 @@ export function capacityExceeded(limit: keyof PublicationLimits, hint = ''): Mqt
   return new MqttError('ERR_MQTT_CAPACITY', 'MQTT publication exceeds ' + limit + hint);
 }
 
+/** No free place helps a publication that is larger than the whole byte limit. */
+export function oversizedPublication(): MqttError {
+  return new MqttError('ERR_MQTT_CAPACITY', 'MQTT publication alone exceeds maxPendingPublishBytes');
+}
+
 export function oversizedPacket(): MqttError {
   return new MqttError('ERR_MQTT_CAPACITY', 'MQTT packet exceeds the Maximum Packet Size');
 }
@@ -139,7 +144,7 @@ export class PublicationAdmission {
     if (this.#stopped) throw this.#stopped;
     if (wait) signal?.throwIfAborted();
     if (this.#head !== undefined || !this.#fits(size) || blocked) {
-      if (size > this.byteLimit) throw capacityExceeded('maxPendingPublishBytes');
+      if (size > this.byteLimit) throw oversizedPublication();
       if (!wait) throw this.#full(size);
       return this.#queue(size, signal, internal);
     }
@@ -181,12 +186,22 @@ export class PublicationAdmission {
 
   /** The rejection of a call without `wait` that could take a place later. */
   #full(size: number): MqttError {
-    const { maxWaitingPublishes, maxWaitingPublishBytes } = this.limits;
-    const queueHasRoom = this.#waitingItems < maxWaitingPublishes && size <= maxWaitingPublishBytes - this.#waitingBytes;
-    const hint = queueHasRoom ? '. Pass wait: true to wait for a place' : '';
+    const hint = this.#canWait(size) ? '. Pass wait: true to wait for a place' : '';
     if (this.#items >= this.limits.maxPendingPublishes) return capacityExceeded('maxPendingPublishes', hint);
     if (!this.#fits(size)) return capacityExceeded('maxPendingPublishBytes', hint);
     return new MqttError('ERR_MQTT_CAPACITY', 'Earlier MQTT publications are waiting' + hint);
+  }
+
+  #canWait(size: number): boolean {
+    const { maxWaitingPublishes, maxWaitingPublishBytes } = this.limits;
+    if (this.#waitingItems >= maxWaitingPublishes || size > maxWaitingPublishBytes - this.#waitingBytes) return false;
+    try {
+      // Throws for a size that the transport can never write.
+      this.nativeDrain?.ready(size);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   #queue(size: number, signal: Readonly<AbortSignal> | undefined, internal = false) {

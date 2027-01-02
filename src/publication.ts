@@ -1,5 +1,5 @@
 import { MqttError } from './mqttError.js';
-import { capacityExceeded, oversizedPacket, publishSize } from './publicationAdmission.js';
+import { oversizedPacket, oversizedPublication, publishSize } from './publicationAdmission.js';
 import type { UserProperty } from './wireProperties.js';
 import { isBytes, maxBinaryBytes, ownByteLength, variableByteIntegerSize } from './util/bytes.js';
 import { loneSurrogate, utf8Length } from './util/utf8.js';
@@ -91,10 +91,9 @@ function oversizedText(
 ): MqttError {
   const propertyBytes = options === undefined ? 1 : capturedProperties(options).propertyBytes;
   if (publishSize(topicBytes, text.length, propertyBytes, qos) > packetLimit) return oversizedPacket();
-  if (publishSize(topicBytes, 3 * text.length, propertyBytes, qos) <= packetLimit)
-    return capacityExceeded('maxPendingPublishBytes');
+  if (publishSize(topicBytes, 3 * text.length, propertyBytes, qos) <= packetLimit) return oversizedPublication();
   const size = publishSize(topicBytes, utf8Length(text, packetLimit), propertyBytes, qos);
-  return size > packetLimit ? oversizedPacket() : capacityExceeded('maxPendingPublishBytes');
+  return size > packetLimit ? oversizedPacket() : oversizedPublication();
 }
 
 function validTag(tag: unknown, qos: 0 | 1 | 2): string {
