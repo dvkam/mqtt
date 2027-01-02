@@ -100,6 +100,33 @@ test('the error does not recommend waiting for a publication that the transport 
   await client.disconnect();
 });
 
+test('the error does not recommend waiting when the transport filled the queue while it was asked', async () => {
+  let refill = (): void => {};
+  const peer = exchangeBroker({
+    hold: ({ cmd }) => cmd === 'publish',
+    buffered: () => {
+      refill();
+      return 0;
+    },
+  });
+  const client = await createTransportClient(peer.transport, {
+    clientId: 'reentrant',
+    maxPendingPublishes: 1,
+    maxWaitingPublishes: 1,
+  }).connect();
+  const first = client.publish('a', '');
+  let waiting: Promise<void> | undefined;
+  refill = () => {
+    refill = () => {};
+    waiting = client.publish('a', '', { wait: true });
+  };
+  await expect(client.publish('a', '')).rejects.toThrow(/^MQTT publication exceeds maxPendingPublishes$/u);
+  await client.disconnect({ drain: false });
+  await expect(waiting).rejects.toThrow('closing');
+  peer.releaseWrites();
+  await Promise.allSettled([first]);
+});
+
 test.each(['resolve', 'reject', 'throw'] as const)('releases reservations when send will %s', async (outcome) => {
   const broker = peer();
   const client = await connectPortable(broker.transport, {

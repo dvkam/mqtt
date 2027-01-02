@@ -193,15 +193,15 @@ export class PublicationAdmission {
   }
 
   #canWait(size: number): boolean {
-    const { maxWaitingPublishes, maxWaitingPublishBytes } = this.limits;
-    if (this.#waitingItems >= maxWaitingPublishes || size > maxWaitingPublishBytes - this.#waitingBytes) return false;
     try {
-      // Throws for a size that the transport can never write.
+      // Throws for a size that the transport can never write. It reads a getter of the transport, which can publish and
+      // fill the queue, so the queue is checked afterwards.
       this.nativeDrain?.ready(size);
-      return true;
     } catch {
       return false;
     }
+    const { maxWaitingPublishes, maxWaitingPublishBytes } = this.limits;
+    return this.#waitingItems < maxWaitingPublishes && size <= maxWaitingPublishBytes - this.#waitingBytes;
   }
 
   #queue(size: number, signal: Readonly<AbortSignal> | undefined, internal = false) {
