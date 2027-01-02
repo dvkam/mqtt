@@ -7,7 +7,7 @@ await session.publish('sensor/7/reading', '24.1');
 await session.publish('sensor/7/frame', Uint8Array.of(0x01, 0x02, 0x03), { qos: 1 });
 ```
 
-By default the client accepts 32 unfinished publications at a time, with 1 MiB together. The next call rejects with `ERR_MQTT_CAPACITY`. If you send 100 short messages at once, 68 calls reject. This is the same at every QoS. Pass `wait: true` and each call waits for its place instead.
+By default the client accepts 32 pending publications at a time, with 1 MiB together. The next call rejects with `ERR_MQTT_CAPACITY`. If you send 100 short messages at once, 68 calls reject. This is the same at every QoS. Pass `wait: true` and each call waits for its place instead.
 
 ```ts
 const orders = Array.from({ length: 100 }, (_, index) => `order ${index}`);

@@ -23,7 +23,7 @@ A waiting call holds no publication slot, broker quota, Packet Identifier or ope
 
 ### Error messages
 
-Each rejection has the code `ERR_MQTT_CAPACITY` and `fatal: false`. Its message starts with `MQTT publication capacity exceeded: ` and then names the limit.
+Each rejection by a publication limit has the code `ERR_MQTT_CAPACITY` and `fatal: false`. Its message starts with `MQTT publication capacity exceeded: ` and then names the limit.
 
 | Rest of the message | What to do |
 | --- | --- |
@@ -34,7 +34,7 @@ Each rejection has the code `ERR_MQTT_CAPACITY` and `fatal: false`. Its message 
 | `maxWaitingPublishes` | Too many calls wait. Send more slowly or raise the option. |
 | `maxWaitingPublishBytes` | The waiting calls and this publication together exceed the waiting byte limit. Wait for a pending publication to finish, or raise the option. |
 
-A call with `wait: true` can reject too. The message then names the waiting limit, or the [write budget](#waiting-for-the-transport) if the transport can never write the publication.
+A call with `wait: true` can reject too, with one of the last three messages. If the transport can never write the publication, the call rejects with the same code and a message about the [write budget](#waiting-for-the-transport).
 
 The text can change in a later release. Check the code in your program.
 
