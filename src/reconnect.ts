@@ -32,9 +32,9 @@ export interface Reconnectable {
   /** With `resume`, later attempts use the identifier the broker assigned to an empty one. */
   clientId?: string;
   /**
-   * Defaults to false with a session file and true otherwise. With `resume`, the attempts use this flag until a session
-   * connects. Later attempts send false, and true again after `resetSession()`. Without `resume`, false needs a
-   * `sessionState`. If the broker resumes a session the state does not hold, the client stops with reason `fatal` and
+   * Defaults to false with a session file and true otherwise. With `resume`, the attempts use this flag until the client
+   * has accepted a CONNACK. Later attempts send false, and true again after `resetSession()`. Without `resume`, false
+   * needs a `sessionState`. If the broker resumes a session the state does not hold, the client stops with reason `fatal` and
    * `ERR_MQTT_SESSION_MISSING`. This can happen when the first CONNACK was lost.
    */
   cleanStart?: boolean;
@@ -333,8 +333,8 @@ export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
   disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
   /**
    * With `resume`, start a new session on the next attempt. That attempt drops the stored QoS 1 and QoS 2 publications, lists them in
-   * `dropped` of the next `connected` event and sends Clean Start true until a session connects. A connected session
-   * keeps running. Has no effect without `resume`.
+   * `dropped` of the next `connected` event and sends Clean Start true until the client has accepted a CONNACK. A
+   * connected session keeps running. Has no effect without `resume`.
    */
   resetSession(): void;
 }
@@ -660,6 +660,10 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
 
   const events: SessionEvents = {
     dropped(publications) {
+      // The state calls this for every CONNACK that starts a session, also with an empty list. The broker can already queue
+      // messages for that session when the connection ends before `connect()` resolves, so the next attempt must not
+      // discard it. A reset calls this too and sets Clean Start true afterwards.
+      cleanStart = false;
       // Without an observer nobody can take the payloads, so the client does not keep them.
       if (onReconnect !== undefined) for (const publication of publications) dropped.push(publication);
     },

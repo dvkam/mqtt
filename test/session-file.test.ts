@@ -9,8 +9,9 @@ import { bindSessionState, createSessionState, registerSessionBinding } from '..
 import { encodePacket } from '../src/codec.js';
 import { createReconnectingClient, type ReconnectEvent } from '../src/reconnect.js';
 import { capturePublication } from '../src/publication.js';
+import type { ClientDiagnostic } from '../src/diagnostics.js';
 import type { ByteClientOptions } from '../src/transportCore.js';
-import type { ReadonlyBytes } from '../src/util/bytes.js';
+import type { ReadonlyBytes, ReadonlyDeep } from '../src/util/bytes.js';
 import { createTransportClient } from '../src/portableClient.js';
 import { createTcpClient } from '../src/tcpClient.js';
 import { acknowledge, exchangeBroker } from './experiments/exchange-broker.js';
@@ -1530,6 +1531,64 @@ test('Clean Start until the file holds a session recovers from a lost first CONN
   await using next = await openSessionFile(path);
   expect(next.clientId).toBe('client');
   expect(next.firstConnectPending).toBeUndefined();
+});
+
+test('a restart continues a session whose first connection ended right after its CONNACK', async () => {
+  const path = await location();
+  {
+    await using file = await openSessionFile(path);
+    const retried = Promise.withResolvers<undefined>();
+    let retries = 0;
+    let active = 0;
+    // The second connection ends without an answer to its CONNECT.
+    const peer = exchangeBroker({
+      answer({ cmd }, index) {
+        if (cmd === 'connect' && index === 2) peer.connection(1).end();
+        return undefined;
+      },
+    });
+    const client = createReconnectingClient(
+      (options: ReadonlyDeep<ByteClientOptions>) => createTransportClient(peer.transport, options),
+      {
+        ...settings,
+        sessionState: file,
+        cleanStart: file.clientId === undefined,
+        onDiagnostic(event: ClientDiagnostic) {
+          if (event.kind === 'connection' && event.state === 'active' && ++active === 1) peer.connection(0).end();
+        },
+      },
+      {
+        resume: true,
+        initialDelayMs: 1,
+        onReconnect(event) {
+          if (event.kind === 'retrying' && ++retries === 2) retried.resolve(undefined);
+        },
+      },
+    );
+    try {
+      await retried.promise;
+    } finally {
+      await client.disconnect();
+    }
+    expect(peer.connections.slice(0, 2).map(({ packets }) => packets[0])).toMatchObject([
+      { cmd: 'connect', cleanStart: true },
+      { cmd: 'connect', cleanStart: false },
+    ]);
+  }
+  await using file = await openSessionFile(path);
+  expect(file.clientId).toBe('client');
+  const peer = exchangeBroker({ connack: () => ({ sessionPresent: true }) });
+  const client = createReconnectingClient(
+    (options: FileOptions) => createTransportClient(peer.transport, options),
+    { ...settings, sessionState: file, cleanStart: file.clientId === undefined },
+    { resume: true, initialDelayMs: 1 },
+  );
+  try {
+    expect((await client.session()).connection.sessionPresent).toBe(true);
+    expect(peer.connection(0).packets[0]).toMatchObject({ cmd: 'connect', cleanStart: false });
+  } finally {
+    await client.disconnect();
+  }
 });
 
 test.each([1, 2] as const)(

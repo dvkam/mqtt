@@ -878,7 +878,7 @@ interface Supervised {
 function supervise(
   transport: Readonly<ByteTransport>,
   reconnect: Readonly<ReconnectOptions> = {},
-  factory: Readonly<SessionOptions & Pick<ByteClientOptions, 'onMessage'>> = {
+  factory: Readonly<SessionOptions & Partial<Pick<ByteClientOptions, 'clientId' | 'onDiagnostic' | 'onMessage'>>> = {
     sessionExpiryInterval: 600,
   },
 ): Supervised {
@@ -1335,6 +1335,56 @@ test.each([false, true])('the reconnecting client retries a lost Clean Start wit
   expect(peer.connection(lostAt + 1).packets[0]).toMatchObject({ cleanStart: false });
   expect(events.at(-1)).toMatchObject({ kind: 'connected', resumed: true });
   expect(events.at(-1)).not.toHaveProperty('dropped');
+  await reconnecting.disconnect();
+});
+
+test.each([
+  { start: 'the first connection', clientId: 'resume', reset: false },
+  { start: 'the first connection with an assigned identifier', clientId: '', reset: false },
+  { start: 'the connection after resetSession()', clientId: 'resume', reset: true },
+])('a connection that ends right after its CONNACK keeps the session of $start', async ({ clientId, reset }) => {
+  // The connection that starts the session and ends before `connect()` resolves.
+  const lostAt = reset ? 2 : 1;
+  const peer = exchangeBroker({
+    connack: (index) => ({
+      sessionPresent: index > lostAt,
+      ...(clientId === '' && index === 1 ? { assignedClientIdentifier: 'assigned' } : {}),
+    }),
+    // The broker queued this message for the session while the client was away.
+    answer: ({ cmd }, index) =>
+      cmd === 'connect' && index === lostAt + 1
+        ? [{ cmd: 'publish', topic: 'commands/queued', payload: 'x', qos: 1, messageId: 1 }]
+        : undefined,
+  });
+  let active = 0;
+  const {
+    client: reconnecting,
+    events,
+    messages,
+  } = supervise(
+    peer.transport,
+    {},
+    {
+      clientId,
+      sessionExpiryInterval: 600,
+      onDiagnostic(event) {
+        if (event.kind === 'connection' && event.state === 'active' && ++active === lostAt) peer.connection(lostAt - 1).end();
+      },
+    },
+  );
+  if (reset) {
+    await reconnecting.session();
+    reconnecting.resetSession();
+    peer.connection(0).end();
+  }
+  await vi.advanceTimersByTimeAsync(2000);
+  await reconnecting.session();
+  expect(peer.connections.map(({ packets }) => packets[0])).toMatchObject([
+    ...Array.from({ length: lostAt }, () => ({ cmd: 'connect', cleanStart: true })),
+    { cmd: 'connect', cleanStart: false, clientId: clientId === '' ? 'assigned' : clientId },
+  ]);
+  expect(messages).toEqual([{ topic: 'commands/queued', dup: false }]);
+  expect(events.at(-1)).toMatchObject({ kind: 'connected', resumed: true });
   await reconnecting.disconnect();
 });
 

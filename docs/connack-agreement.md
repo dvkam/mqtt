@@ -14,7 +14,7 @@ The session also validates Receive Maximum and Maximum QoS and checks the sessio
 
 A broker that accepts Clean Start replaces the old session, even if its CONNACK never reaches the client. Session Present on the next connection can then refer to the new session. Repeating an old PUBLISH or PUBREL there would continue an exchange the broker discarded. An old inbound QoS 2 Packet Identifier could also hide a new message.
 
-If a `sessionState` already holds a session and the transport took a CONNECT with `cleanStart: true` without a valid answer, `connect()` with that state and `cleanStart: false` rejects with `ERR_MQTT_INVALID_ARGUMENT` before opening the transport. Read `sessionState.inFlight` for the unfinished publications. Connect with `cleanStart: true` again to start a new session and clear the old state. A [reconnecting client](reconnect.md#resuming-the-session) with `resume` retries Clean Start on its own until it connects, also after `resetSession()`.
+If a `sessionState` already holds a session and the transport took a CONNECT with `cleanStart: true` without a valid answer, `connect()` with that state and `cleanStart: false` rejects with `ERR_MQTT_INVALID_ARGUMENT` before opening the transport. Read `sessionState.inFlight` for the unfinished publications. Connect with `cleanStart: true` again to start a new session and clear the old state. A [reconnecting client](reconnect.md#resuming-the-session) with `resume` retries Clean Start on its own until it has accepted a CONNACK, also after `resetSession()`.
 
 A failure before the transport takes the write leaves the state as it was. So does a refused CONNACK. The broker processes Clean Start only when it accepts CONNECT, and a refusal says nothing about an earlier unanswered CONNECT. See [MQTT 5 sections 3.1.2.4 and 3.1.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html).
 
@@ -28,7 +28,7 @@ The constructor captures the requested client ID before listener registration. B
 
 Refused CONNACK packets do not require an assigned identifier. Their existing refusal reason remains the result when assignment is absent. Without a provider the client rejects authentication fields before handling refusal. A later AUTH or transport close cannot replace an earlier terminal error.
 
-The portable codec reads and writes Assigned Client Identifier in CONNACK, rejects duplicate or misplaced occurrences, and forwards it through the browser adapter. The accepted identifier is available as `session.connection.clientId`. Sessions use Clean Start true unless the caller sets `cleanStart: false`, and a [reconnecting client](reconnect.md#resuming-the-session) with `resume` sends Clean Start false after its first session. Durable identity storage is tracked separately. [Connection metadata](public-types.md#broker-acknowledgment-results)
+The portable codec reads and writes Assigned Client Identifier in CONNACK, rejects duplicate or misplaced occurrences, and forwards it through the browser adapter. The accepted identifier is available as `session.connection.clientId`. Sessions use Clean Start true unless the caller sets `cleanStart: false`, and a [reconnecting client](reconnect.md#resuming-the-session) with `resume` sends Clean Start false once it has accepted a CONNACK. Durable identity storage is tracked separately. [Connection metadata](public-types.md#broker-acknowledgment-results)
 
 ## Session Present and a second CONNACK
 
