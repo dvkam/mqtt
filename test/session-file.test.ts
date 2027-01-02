@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { fork, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { openSessionFile } from '../src/sessionFileEntry.js';
+import { openSessionFile, type SessionFile } from '../src/sessionFileEntry.js';
 import { enhancedAuthentication } from '../src/auth.js';
 import { parallel } from '../src/delivery.js';
 import { bindSessionState, createSessionState, registerSessionBinding } from '../src/sessionState.js';
@@ -21,6 +21,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, test, vi } from 'vitest';
 import { MqttError } from '../src/mqttError.js';
+import { openOutbox } from '../src/outbox.js';
 import { openSessionStore, type SessionFileStore } from '../src/sessionFile.js';
 import { filterIdentifier } from '../src/storedRoutes.js';
 import { connectionInfo } from './experiments/durable-session.js';
@@ -1760,6 +1761,78 @@ test('a reset before a failed attempt reaches the disk before close resolves', a
   expect(events).toMatchObject([{ kind: 'stopped', dropped: [{ tag: 'row-1' }] }]);
   await state.close();
   expect((await open(path)).binding.state.inFlight).toEqual([]);
+});
+
+test.each(['a stored publication', 'an unanswered first CONNECT'])(
+  'a reset under another Client Identifier keeps %s in the file',
+  async (held) => {
+    const path = await location();
+    if (held === 'a stored publication') await (await openWithPublication(path)).shutdown();
+    else writeUntil(path, 'reset');
+    const contents = ({ clientId, firstConnectPending, inFlight }: Readonly<SessionFile>) => ({
+      clientId,
+      firstConnectPending,
+      inFlight,
+    });
+    const peer = exchangeBroker();
+    const state = await openSessionFile(path);
+    const before = contents(state);
+    expect(before.clientId ?? before.firstConnectPending).toBe('client');
+    // A stored session replaces an empty identifier. Without one in the options only `create` knows it.
+    for (const clientId of held === 'a stored publication' ? ['other', undefined] : ['other', '', undefined]) {
+      const events: ReconnectEvent[] = [];
+      const client = createReconnectingClient(
+        (options: Omit<FileOptions, 'clientId'> & Readonly<{ clientId?: string }>) =>
+          createTransportClient(peer.transport, { clientId: 'other', ...options }),
+        { sessionExpiryInterval: 60, sessionState: state, ...(clientId === undefined ? {} : { clientId }) },
+        { resume: true, onReconnect: (event) => void events.push(event) },
+      );
+      client.resetSession();
+      await expect(client.session()).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+      expect(events).toMatchObject([{ kind: 'stopped', reason: 'fatal' }]);
+      expect(events[0]).not.toHaveProperty('dropped');
+      expect(client.status().failure).toMatchObject({ stage: 'create', code: 'ERR_MQTT_INVALID_ARGUMENT' });
+      await client.disconnect();
+    }
+    expect(peer.connections).toHaveLength(0);
+    await state.close();
+    await using next = await openSessionFile(path);
+    expect(contents(next)).toEqual(before);
+  },
+);
+
+test.each(['session file', 'outbox'])('a reset of a new %s needs a Client Identifier in the options', async (kind) => {
+  const path = await location();
+  await using state = kind === 'outbox' ? await openOutbox(path, { onResults() {} }) : await openSessionFile(path);
+  const peer = exchangeBroker();
+  const client = createReconnectingClient(
+    (options: Omit<FileOptions, 'clientId'>) => createTransportClient(peer.transport, { ...options, clientId: 'client' }),
+    { sessionExpiryInterval: 60, sessionState: state },
+    { resume: true },
+  );
+  client.resetSession();
+  await expect(client.session()).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+  await client.disconnect();
+  expect(peer.connections).toHaveLength(0);
+});
+
+test('a reset that a failed store cannot save reports no dropped publication', async () => {
+  const path = await location();
+  const store = await openWithPublication(path);
+  store.fail(new Error('No space'));
+  const events: ReconnectEvent[] = [];
+  const client = createReconnectingClient(
+    (options: FileOptions) => createTransportClient(exchangeBroker().transport, options),
+    { ...settings, sessionState: store.binding.state },
+    { resume: true, onReconnect: (event) => void events.push(event) },
+  );
+  client.resetSession();
+  await expect(client.session()).rejects.toMatchObject({ code: 'ERR_MQTT_SESSION_STORE' });
+  await client.disconnect();
+  expect(events).toMatchObject([{ kind: 'stopped', reason: 'fatal' }]);
+  expect(events[0]).not.toHaveProperty('dropped');
+  await store.shutdown();
+  expect((await open(path)).binding.state.inFlight).toMatchObject([{ tag: 'row-1' }]);
 });
 
 test('close reports a reset that the file could not save', async () => {
