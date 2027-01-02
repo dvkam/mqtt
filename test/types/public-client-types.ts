@@ -317,6 +317,19 @@ export async function publishAgain(session: Readonly<ClientSession>, event: Reco
     console.log(answer.reasonCode, tag);
   }
 }
+/** Every stop except the one after a `disconnect()` call has an error, so a check of the reason is enough. */
+export function stopMessage(event: ReconnectEvent): string | undefined {
+  if (event.kind !== 'stopped') return undefined;
+  if (event.reason !== 'disconnect') return event.error.message;
+  const nothing: undefined = event.error;
+  return nothing;
+}
+export function uncheckedStop(event: ReconnectEvent): string | undefined {
+  if (event.kind !== 'stopped') return undefined;
+  // @ts-expect-error A `disconnect()` call stops the client without an error.
+  console.log(event.error.message);
+  return event.error?.message;
+}
 export type UncertainPublicationNamesTheTag = RequireTrue<Same<string | undefined, UncertainPublication['tag']>>;
 export type AcknowledgmentNamesTheTag = RequireTrue<Same<string | undefined, Extract<ReconnectEvent, { kind: Ack }>['tag']>>;
 export type ConnectedEventReportsResumption = RequireTrue<Same<boolean, Extract<ReconnectEvent, { kind: 'connected' }>['resumed']>>;

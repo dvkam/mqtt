@@ -799,6 +799,38 @@ test('an accepted ACK is durable even before the native write returns', async ()
   }
 });
 
+test('a reset under another Client Identifier keeps the exchanges of the outbox', async () => {
+  const path = await location();
+  const first = await openOutbox(path, discard);
+  await first.add('t', 'v', { id: 'row' });
+  const peer = exchangeBroker();
+  const session = await createTransportClient(peer.transport, { ...settings, sessionState: first }).connect();
+  await expect.poll(() => peer.sent(0).length).toBe(1);
+  const direct = session.publish('d', 'direct', { qos: 1 }).catch(() => {});
+  await expect.poll(() => peer.sent(0).length).toBe(2);
+  await session.disconnect({ drain: false });
+  await direct;
+  const before = first.inFlight;
+  expect(before).toMatchObject([{ topic: 't', outboxId: 'row' }, { topic: 'd' }]);
+  for (const requested of [{ clientId: 'other' }, {}]) {
+    const client = createReconnectingClient(
+      (options: ReadonlyDeep<Partial<ByteClientOptions>>) =>
+        createTransportClient(peer.transport, { clientId: 'other', ...options }),
+      { sessionExpiryInterval: settings.sessionExpiryInterval, sessionState: first, ...requested },
+      { resume: true },
+    );
+    client.resetSession();
+    await expect(client.session()).rejects.toMatchObject(invalid);
+    await client.disconnect();
+  }
+  expect(peer.connections).toHaveLength(1);
+  await first.close();
+  await using box = await openOutbox(path, discard);
+  expect(box.clientId).toBe(settings.clientId);
+  expect(box.inFlight).toEqual(before);
+  expect(await box.lookup('row')).toMatchObject({ kind: 'linked' });
+});
+
 test('a reset keeps the device identity and drops only direct exchanges even when their tag matches an outbox ID', async () => {
   const path = await location();
   const first = await openOutbox(path, discard);

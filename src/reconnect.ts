@@ -33,9 +33,9 @@ export interface Reconnectable {
   /** With `resume`, later attempts use the identifier the broker assigned to an empty one. */
   clientId?: string;
   /**
-   * Defaults to false with a session file and true otherwise. With `resume`, the attempts use this flag until a session
-   * connects. Later attempts send false, and true again after `resetSession()`. Without `resume`, false needs a
-   * `sessionState`. If the broker resumes a session the state does not hold, the client stops with reason `fatal` and
+   * Defaults to false with a session file and true otherwise. With `resume`, the attempts use this flag until the client
+   * has accepted a CONNACK. Later attempts send false, and true again after `resetSession()`. Without `resume`, false
+   * needs a `sessionState`. If the broker resumes a session the state does not hold, the client stops with reason `fatal` and
    * `ERR_MQTT_SESSION_MISSING`. This can happen when the first CONNACK was lost.
    */
   cleanStart?: boolean;
@@ -192,15 +192,25 @@ export type ReconnectEvent<Bytes extends Uint8Array = Uint8Array> =
       error: Readonly<Error>;
     }>
   | Readonly<{
-      /** The client stopped and opens no more connections. */
+      /** The client stopped after a `disconnect()` call and opens no more connections. */
+      kind: 'stopped';
+      /** `disconnect` after a disconnect call. Every other reason comes with an `error`. */
+      reason: 'disconnect';
+      /** Absent for this reason. `session()` now rejects with `ERR_MQTT_CLOSING`. */
+      error?: never;
+      /** The publications that the client dropped since the last `connected` event, as in that event. Absent when there are none. */
+      dropped?: readonly DroppedPublication[];
+    }>
+  | Readonly<{
+      /** The client stopped without a `disconnect()` call and opens no more connections. */
       kind: 'stopped';
       /**
-       * `disconnect` after a disconnect call, `aborted` after the signal aborted, `refused` after a CONNACK refusal that
-       * does not retry, `fatal` after another error that does not retry, and `exhausted` after `maxAttempts` attempts.
+       * `aborted` after the signal aborted, `refused` after a CONNACK refusal that does not retry, `fatal` after another
+       * error that does not retry, and `exhausted` after `maxAttempts` attempts.
        */
-      reason: 'disconnect' | 'aborted' | 'refused' | 'fatal' | 'exhausted';
-      /** The error that `session()` now rejects with. Absent for reason `disconnect`. */
-      error?: Readonly<Error>;
+      reason: 'aborted' | 'refused' | 'fatal' | 'exhausted';
+      /** The error that `session()` now rejects with. */
+      error: Readonly<Error>;
       /** The publications that the client dropped since the last `connected` event, as in that event. Absent when there are none. */
       dropped?: readonly DroppedPublication[];
     }>;
@@ -271,8 +281,8 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
 /** Why the last attempt or session failed. It has no message and no cause, because both can hold a URL or a credential. */
 export interface ReconnectFailure {
   /**
-   * `create` when the function that builds the factory failed, `connect` when no session opened, and `session` when an open
-   * session ended.
+   * `create` when the client got no factory, because the function that builds it failed or a session file refused a reset.
+   * `connect` when no session opened, and `session` when an open session ended.
    */
   readonly stage: 'create' | 'connect' | 'session';
   /** The code of an `MqttError`. Absent for any other error, such as one of a socket. */
@@ -334,8 +344,9 @@ export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
   disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
   /**
    * With `resume`, start a new session on the next attempt. That attempt drops the stored QoS 1 and QoS 2 publications, lists them in
-   * `dropped` of the next `connected` event and sends Clean Start true until a session connects. A connected session
-   * keeps running. Has no effect without `resume`.
+   * `dropped` of the next `connected` event and sends Clean Start true until the client has accepted a CONNACK. A
+   * connected session keeps running. It has no effect without `resume`. With a session file or an outbox, the client stops
+   * with reason `fatal` if the `clientId` in the options is missing or is not the one that the file belongs to.
    */
   resetSession(): void;
 }
@@ -675,6 +686,10 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
 
   const events: SessionEvents = {
     dropped(publications) {
+      // The state calls this for every CONNACK that starts a session, also with an empty list. The broker can already queue
+      // messages for that session when the connection ends before `connect()` resolves, so the next attempt must not
+      // discard it. A reset calls this too and sets Clean Start true afterwards.
+      cleanStart = false;
       // Without an observer nobody can take the payloads, so the client does not keep them.
       if (onReconnect !== undefined) for (const publication of publications) dropped.push(publication);
     },
@@ -844,23 +859,24 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     let attemptOptions: AttemptOptions<Options> = replaced;
     // A getter in the options can stop the client. Its stopped event is out, so a reset could no longer report anything.
     if (stopped()) return;
-    if (shared !== undefined) {
-      // A reset must replace the session under its assigned identifier, even if the first Clean Start goes unanswered.
-      if (attemptOptions.clientId === '') assignedClientId ??= shared.state.clientId;
-      if (resetRequested) {
-        resetRequested = false;
-        events.dropped(shared.drop());
-        cleanStart = true;
-      }
-      stored = shared.state.inFlight;
-      held = [];
-      attemptOptions = { ...attemptOptions, cleanStart, sessionState: shared.state };
-      if (attemptOptions.clientId === '' && assignedClientId !== undefined)
-        attemptOptions = { ...attemptOptions, clientId: assignedClientId };
-    }
     let factory: ClientFactory<Bytes> | undefined;
     let created: ClientFactory<Bytes> | Promise<ClientFactory<Bytes>>;
     try {
+      if (shared !== undefined) {
+        // A reset must replace the session under its assigned identifier, even if the first Clean Start goes unanswered.
+        if (attemptOptions.clientId === '') {
+          assignedClientId ??= shared.state.clientId;
+          if (assignedClientId !== undefined) attemptOptions = { ...attemptOptions, clientId: assignedClientId };
+        }
+        if (resetRequested) {
+          resetRequested = false;
+          events.dropped(shared.drop(attemptOptions.clientId ?? ''));
+          cleanStart = true;
+        }
+        stored = shared.state.inFlight;
+        held = [];
+        attemptOptions = { ...attemptOptions, cleanStart, sessionState: shared.state };
+      }
       created = create(attemptOptions);
     } catch (error) {
       failed(error);
