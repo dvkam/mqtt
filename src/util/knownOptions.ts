@@ -23,8 +23,13 @@ export function checkOptionNames(options: object, kind: string, known: OptionNam
 export function checkOptionNames(options: object, kind: string, known: OptionNames = {}, own: OptionNames = known): void {
   // The client reads an option through the prototype chain, so a getter or a method of a class counts as well. `in` also
   // finds the names on Object.prototype, such as the `constructor` of a class.
+  const read = new Set<string>();
   for (let source: object | null = options; source !== null; source = Reflect.getPrototypeOf(source))
-    for (const name of Object.getOwnPropertyNames(source))
-      if (!(name in known || name in own) && Reflect.get(options, name) !== undefined)
+    for (const name of Object.getOwnPropertyNames(source)) {
+      // A getter that a subclass overrides appears twice. Read it once, because it can return another value the next time.
+      if (name in known || name in own || read.has(name)) continue;
+      read.add(name);
+      if (Reflect.get(options, name) !== undefined)
         throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', `Unknown MQTT ${kind} option ${JSON.stringify(name.slice(0, 64))}`);
+    }
 }

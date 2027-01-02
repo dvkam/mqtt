@@ -167,6 +167,22 @@ test('the check ignores symbols and a name that an own undefined hides', () => {
   expect(check(Object.assign(hiding, { [Symbol('own')]: 1 }))).not.toThrow();
 });
 
+test('the check reads an unknown getter once, also when a subclass overrides it', () => {
+  const read = vi.fn<() => number | undefined>().mockReturnValueOnce(undefined).mockReturnValue(1);
+  class Config {
+    get extra(): number | undefined {
+      return read();
+    }
+  }
+  class Changed extends Config {
+    override get extra(): number | undefined {
+      return read();
+    }
+  }
+  checkOptionNames(new Changed(), 'test', { clientId: 0 });
+  expect(read).toHaveBeenCalledOnce();
+});
+
 test('the error escapes control characters and cuts a long name', () => {
   expect(() => {
     checkOptionNames({ 'a\n\u001b[31m': 1 }, 'test', {});
