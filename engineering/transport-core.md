@@ -19,9 +19,7 @@ Step 3 moved the `ws` client onto the core and kept the core's rules where they 
 
 ## What the core owns
 
-`src/transportCore.ts` holds `createByteClient(transport, options, platform)`. It returns the same cached `ClientFactory` the built-in factories return, and does the following for one connection attempt:
-
-- It frames and checks inbound packets with the framer the platform supplies, and applies the inbound rules.
+`src/transportCore.ts` holds `createByteClient(transport, options, platform)`. It returns the same cached `ClientFactory` the built-in factories return. It frames and checks inbound packets with the framer the platform supplies, and applies the inbound rules. The [byte transport guide](../docs/byte-transport.md#what-the-client-does-for-you) lists its other tasks for one connection attempt.
 
 The TCP opener in `src/tcpClient.ts` creates the socket, maps its `data`, `end`, `close` and `error` events to `ByteInbound`, and owns the messages that name TCP or TLS. The `ws` opener in `src/websocketClient.ts` creates the WebSocket with the `mqtt` subprotocol, maps `message`, `close` and `error`, rejects text messages and owns the close deadline. `ws` itself refuses a handshake response without the `mqtt` subprotocol. The browser opener in `src/browserClient.ts` opens the native WebSocket through `openMqttWebSocket`, maps `message`, `error` and `close`, checks the message limit, rejects text messages and stops listening once the socket or the core closes it. Its writer rejects a write on a socket that is not open, because `WebSocket.send()` on a closing socket drops data silently, and it owns its close deadline: a graceful close the peer does not finish within the operation timeout stops waiting. It reports no frame overhead, as the browser client before it did not.
 

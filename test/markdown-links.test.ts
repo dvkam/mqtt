@@ -204,7 +204,7 @@ test('llms.txt lists the README, the changelog, the playground, the engineering 
     'CHANGELOG.md',
     'playground/README.md',
     'engineering/README.md',
-    ...globSync('docs/**/*.md', { cwd: root, exclude: ['docs/baseline/**', '**/node_modules/**'] }),
+    ...globSync('docs/**/*.md', { cwd: root, exclude: ['**/node_modules/**'] }),
   ];
   const titles = pages.map((page) => {
     const [, title] = /^# (.+)$/mu.exec(readFileSync(join(root, page), 'utf8')) ?? [];

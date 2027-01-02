@@ -7,7 +7,7 @@ import { createTcpClient } from 'durable-mqtt';
 
 const client = await createTcpClient({
   host: 'broker.example',
-  clientId: 'secure-preview',
+  clientId: 'secure-client',
   tls: {},
 }).connect();
 
@@ -70,7 +70,7 @@ If Node cannot verify the issuer, check the CA file and the chain the broker sen
 
 ## ALPN
 
-A broker that shares port 443 with other protocols can require ALPN. Offer the protocol name the broker documents, for example `durable-mqtt`:
+A broker that shares port 443 with other protocols can require ALPN. Offer the protocol name the broker documents, for example `mqtt`:
 
 ```ts
 import { createTcpClient } from 'durable-mqtt';

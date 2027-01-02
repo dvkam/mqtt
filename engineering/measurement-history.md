@@ -112,7 +112,7 @@ For the fresh array variant, five paired runs of 100,000 packed TCP echoes yield
 | 4 | 600.4 | 443.4 | 37,797 | 57,777 | 0.094 / 0.063 |
 | 5 | 618.3 | 439.4 | 40,697 | 44,922 | 0.083 / 0.074 |
 
-To reproduce the encoder timing, save this as `encode-empty-properties.mjs` in both installed consumer directories. Run `node encode-empty-properties.mjs` in each directory for five pairs, alternating which goes first. For the packed comparison, run the paired echo command above with `MQTT_TEST_ITERATIONS=100000`.
+To reproduce the encoder timing, save this as `encode-empty-properties.mjs` in both installed consumer directories. Run `node encode-empty-properties.mjs` in each directory for five pairs, alternating which goes first. For the packed comparison, run the paired echo command from [Packed echo and V8 profiles](../docs/measurements.md#packed-echo-and-v8-profiles) with `MQTT_TEST_ITERATIONS=100000`.
 
 ```js
 import assert from 'node:assert/strict';
