@@ -130,9 +130,14 @@ test('null counts as no options where no option can get lost', async () => {
   await invoke(client.disconnect.bind(client), null);
   await invoke(session.disconnect.bind(session), null);
   expect(session.status().state).toBe('ended');
-  // The path is in no directory, so the store reports the path and not the options.
-  const path = join(tmpdir(), 'never-opened', 'state.db');
-  await expect(invoke(openSessionFile, path, null)).rejects.toMatchObject({ code: 'ERR_MQTT_SESSION_STORE' });
+  const directory = await mkdtemp(join(tmpdir(), 'mqtt-null-'));
+  try {
+    // The path is in a directory that does not exist, so the store reports the path and not the options.
+    const path = join(directory, 'missing', 'state.db');
+    await expect(invoke(openSessionFile, path, null)).rejects.toMatchObject({ code: 'ERR_MQTT_SESSION_STORE' });
+  } finally {
+    await rm(directory, { recursive: true });
+  }
 });
 
 test('a wrong client option stops the reconnecting client at the first attempt', async () => {
