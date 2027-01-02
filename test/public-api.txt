@@ -840,7 +840,8 @@ export interface Reconnectable {
     onSessionEnd?: SessionEndObserver;
     signal?: AbortSignal;
 }
-type InlineOptions = {
+type InlineOptions<Bytes extends Uint8Array> = {
+    onMessage?: MessageHandler<Bytes>;
     will?: {
         readonly qos?: 0 | 1 | 2;
         readonly payloadFormatIndicator?: 0 | 1;
@@ -946,7 +947,7 @@ type Fields<Type> = {
     [Key in keyof Type]: Type[Key];
 };
 type AttemptOptions<Options> = Fields<ReplacedOptions<Options> & Attempt>;
-export declare function createReconnectingClient<Options extends Reconnectable & InlineOptions, Bytes extends Uint8Array = Uint8Array>(create: (options: AttemptOptions<Options>) => ClientFactory<Bytes> | Promise<ClientFactory<Bytes>>, options: Options, reconnect?: Readonly<ReconnectOptions<Bytes>>): ReconnectingClient<Bytes>;
+export declare function createReconnectingClient<Options extends Reconnectable & InlineOptions<Bytes>, Bytes extends Uint8Array = Uint8Array>(create: (options: AttemptOptions<Options>) => ClientFactory<Bytes> | Promise<ClientFactory<Bytes>>, options: Options, reconnect?: Readonly<ReconnectOptions<Bytes>>): ReconnectingClient<Bytes>;
 
 ## request.d.ts
 import type { PublishProperties } from './publication.js';

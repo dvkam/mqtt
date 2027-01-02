@@ -59,6 +59,5 @@ The first release on npm contains the following.
 - MQTT 3.1.1 and automatic server redirects are not supported.
 - The state of a session in a browser lasts only as long as the page keeps it.
 - `subscribe()` and `unsubscribe()` take one topic filter for each call.
-- The browser client rejects shared subscriptions.
 - In [React Native](docs/support.md#react-native) `createBrowserClient` rejects, because the WebSocket there does not count its unsent bytes.
 - [The profile](docs/mqtt5-profile.md) maps the MQTT 5 clauses that apply to this client to their status.

@@ -114,7 +114,6 @@ export function createBrowserClient(options: BrowserClientOptions): ClientFactor
   return createByteClient(
     {
       name: 'WebSocket',
-      supportsSharedSubscriptions: false,
       async open(inbound: ByteInbound, context: ReadonlyDeep<OpenContext>) {
         return openBrowserSocket(options, inbound, context);
       },

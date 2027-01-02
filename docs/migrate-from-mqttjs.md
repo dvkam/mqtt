@@ -8,7 +8,7 @@ Stay with MQTT.js if one of these applies.
 
 - Your broker speaks only MQTT 3.1.1. This client speaks only MQTT 5. MQTT.js uses 3.1.1 unless you set `protocolVersion: 5`, so check the broker first.
 - You need to read an existing MQTT.js store or persist a session across browser restarts. On Node you can start a new [session file](session-file.md).
-- You need a SOCKS proxy or a mini program platform.
+- Your application is a mini program, for example for WeChat or Alipay.
 - Your project runs on another Node version than 24.x from 24.24.0 or 26.x from 26.13.0.
 
 The package ships ES modules with named exports. Import the factory for your transport. In CommonJS you can write `const { createTcpClient } = require('durable-mqtt')`. This needs a Node version that can [load ES modules with `require()`](https://nodejs.org/api/modules.html#loading-ecmascript-modules-using-require), which all supported versions do.
@@ -40,6 +40,7 @@ MQTT.js gives you one client object that hides the connection. It queues your ca
 | A handler that throws at QoS 1 or QoS 2 | The exception leaves the client | The session ends without the acknowledgment |
 | The promise of a QoS 0 publish | On an open connection it can settle when the packet is in the buffer of the stream | [Settles when the socket took the bytes](publishing.md#when-a-qos-0-publish-settles). Send groups instead of awaiting each message in a loop |
 | Many publishes at once | No limit | 32 pending publications by default. More reject with `ERR_MQTT_CAPACITY` unless you pass `wait: true` |
+| A failed publish that nobody handles | `publish()` without a callback ignores the error. The promise of `publishAsync()` rejects | The promise rejects, and [Node ends the process](publishing.md#handle-every-rejection) |
 | Payload in a browser | `Buffer` | `Uint8Array`, so decode text with `TextDecoder` |
 
 ## Connect, subscribe and publish
@@ -325,9 +326,10 @@ MQTT.js ignores an option that it does not know. This client [rejects it](option
 | `packet.properties.contentType` on a received message | `message.contentType` |
 | `end()` | `disconnect()`. It waits for your QoS 1 and QoS 2 publishes in flight, and not for the handlers of received messages |
 | `end(true)` | `disconnect({ drain: false })` |
-| `connected` | No such field. Await a call, or `client.session()` |
+| `connected` | `client.status().state === 'connected'` of the reconnecting client, or `session.status().state === 'active'` of one session. To wait for a connection, await `client.session()` |
 | `reconnect()` | `retryNow()` of the reconnecting client. It ends the delay before the next attempt and does nothing in any other state |
 | `serverProperties` and the `connect` event's packet | `session.connection` |
+| `socksProxy` | An agent in `agent` for WebSocket, or your own connection for TCP. [Connect through a SOCKS proxy](tcp-tls.md#connect-through-a-socks-proxy) |
 | `packetsend` and `packetreceive` events | [`onDiagnostic`](recipes/using-logs-to-debug.md) |
 
 ## Errors

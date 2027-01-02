@@ -16,6 +16,7 @@ From 1.0 on, a minor release keeps the documented uses of the API working. It ca
 
 - A member of a union that the client gives to your code. That is a code in `MqttErrorCode`, a `kind` of `ClientDiagnostic`, `ReconnectEvent` or `SessionEnd`, a `reason` of the `stopped` event, or a packet in `BrokerPacket`, `ClientPacket`, `ReceivedPacket` or `WirePacket`.
 - An optional option of a client, a publication, a subscription or another call. An option can also accept a value that the client rejects today.
+- An optional member of an object that your code supplies, such as a `ByteTransport`, a `ByteWriter` or an `AuthenticationProvider`.
 - A field or a method of an object that the client creates, such as an error, an event, a result, a session or `session.connection`.
 - An export or an entry point.
 
@@ -57,7 +58,7 @@ Only a major release can do one of these:
 
 - remove or rename an export, an option, a field or a member of a union
 - make an optional option required
-- require another member of an object that your code supplies, such as a `ByteTransport`, a `ByteWriter`, or the client that a factory for `createReconnectingClient` returns
+- require another member of an object that your code supplies, such as a `ByteTransport`, a `ByteWriter`, an `AuthenticationProvider`, or the client that a factory for `createReconnectingClient` returns
 - change a documented default, or the error code of a failure that has one today
 
 ## Public exports
@@ -211,7 +212,7 @@ Call `createTransportClient(transport, options).connect()`. Import it from `dura
 - Pass received bytes to `inbound.bytes(chunk)` at any chunk boundary. Pass a peer end to `inbound.end()` and a transport error to `inbound.fail(error)`. The core copies the bytes it keeps and owns framing, decoding, and MQTT validation.
 - Return a `ByteWriter` whose `bufferedBytes` reports accepted bytes that have yet to flush. Use `frameOverhead(length)` when the transport adds bytes per write. Hand each chunk to the transport in call order and settle `write` when the transport takes it.
 - `close(false)` closes gracefully. `close(true)` releases the transport promptly, settles pending writes, and makes later writes reject. Close must accept repeated calls. Each transport owns its close deadline and any limits on its own messages, including WebSocket messages.
-- Set `supportsSharedSubscriptions` or `supportsPassword` to `false` if the transport cannot support that option. Both default to `true`. The built-in browser client disables shared subscriptions.
+- Set `supportsSharedSubscriptions` or `supportsPassword` to `false` if the transport cannot support that option. Both default to `true`.
 
 See [Using a custom transport](recipes/using-custom-transports.md) for a Node `Duplex` example, [Connect from React Native](recipes/react-native.md) for one over a native WebSocket module and [Byte transport](byte-transport.md) for lifecycle details.
 
