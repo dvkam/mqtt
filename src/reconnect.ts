@@ -32,8 +32,8 @@ export interface Reconnectable {
   /** With `resume`, later attempts use the identifier the broker assigned to an empty one. */
   clientId?: string;
   /**
-   * Defaults to false with a session file and true otherwise. With `resume`, the attempts use this flag until a session
-   * connects. Later attempts send false, and true again after `resetSession()`. Without `resume`, false needs a
+   * Defaults to false with a session file and true otherwise. With `resume`, the attempts use this flag until the
+   * broker accepts a session. Later attempts send false, and true again after `resetSession()`. Without `resume`, false needs a
    * `sessionState`. If the broker resumes a session the state does not hold, the client stops with reason `fatal` and
    * `ERR_MQTT_SESSION_MISSING`. This can happen when the first CONNACK was lost.
    */
@@ -333,7 +333,7 @@ export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
   disconnect(options?: Readonly<DisconnectOptions>): Promise<void>;
   /**
    * With `resume`, start a new session on the next attempt. That attempt drops the stored QoS 1 and QoS 2 publications, lists them in
-   * `dropped` of the next `connected` event and sends Clean Start true until a session connects. A connected session
+   * `dropped` of the next `connected` event and sends Clean Start true until the broker accepts a session. A connected session
    * keeps running. Has no effect without `resume`.
    */
   resetSession(): void;
