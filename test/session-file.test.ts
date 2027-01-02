@@ -1729,7 +1729,7 @@ test.each(['a stored publication', 'an unanswered first CONNECT'])(
       await expect(client.session()).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
       expect(events).toMatchObject([{ kind: 'stopped', reason: 'fatal' }]);
       expect(events[0]).not.toHaveProperty('dropped');
-      expect(client.status().failure).toMatchObject({ stage: 'connect', code: 'ERR_MQTT_INVALID_ARGUMENT' });
+      expect(client.status().failure).toMatchObject({ stage: 'create', code: 'ERR_MQTT_INVALID_ARGUMENT' });
       await client.disconnect();
     }
     expect(peer.connections).toHaveLength(0);

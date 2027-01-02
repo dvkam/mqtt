@@ -788,7 +788,6 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     const known = subscribed;
     subscribed = false;
     const thisAttempt = { accepted: false, ended: false };
-    let factory: ClientFactory<Bytes> | undefined;
     const end = (event: SessionEnd, unsent = false): void => {
       if (thisAttempt.ended) return;
       thisAttempt.ended = true;
@@ -830,30 +829,24 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     let attemptOptions: AttemptOptions<Options> = replaced;
     // A getter in the options can stop the client. Its stopped event is out, so a reset could no longer report anything.
     if (stopped()) return;
-    if (shared !== undefined) {
-      // A reset must replace the session under its assigned identifier, even if the first Clean Start goes unanswered.
-      if (attemptOptions.clientId === '') assignedClientId ??= shared.state.clientId;
-      if (resetRequested) {
-        // A file can belong to another Client Identifier. The attempt would refuse it too, but only after the reset had
-        // deleted what that client has to continue. A `create` function that supplies the identifier itself leaves it out.
-        const clientId = attemptOptions.clientId === '' ? (assignedClientId ?? '') : attemptOptions.clientId;
-        const refusal = clientId === undefined ? undefined : shared.refusesReset?.(clientId);
-        if (refusal !== undefined) {
-          end({ kind: 'error', error: refusal });
-          return;
-        }
-        resetRequested = false;
-        events.dropped(shared.drop());
-        cleanStart = true;
-      }
-      stored = shared.state.inFlight;
-      held = [];
-      attemptOptions = { ...attemptOptions, cleanStart, sessionState: shared.state };
-      if (attemptOptions.clientId === '' && assignedClientId !== undefined)
-        attemptOptions = { ...attemptOptions, clientId: assignedClientId };
-    }
+    let factory: ClientFactory<Bytes> | undefined;
     let created: ClientFactory<Bytes> | Promise<ClientFactory<Bytes>>;
     try {
+      if (shared !== undefined) {
+        // A reset must replace the session under its assigned identifier, even if the first Clean Start goes unanswered.
+        if (attemptOptions.clientId === '') {
+          assignedClientId ??= shared.state.clientId;
+          if (assignedClientId !== undefined) attemptOptions = { ...attemptOptions, clientId: assignedClientId };
+        }
+        if (resetRequested) {
+          resetRequested = false;
+          events.dropped(shared.drop(attemptOptions.clientId));
+          cleanStart = true;
+        }
+        stored = shared.state.inFlight;
+        held = [];
+        attemptOptions = { ...attemptOptions, cleanStart, sessionState: shared.state };
+      }
       created = create(attemptOptions);
     } catch (error) {
       failed(error);

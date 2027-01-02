@@ -204,11 +204,9 @@ export interface SessionBinding {
   /**
    * Delete every stored publication and inbound Packet Identifier, reset the delivery QoS, start the next session epoch
    * and return the publications. The state then holds no session until a connection with it accepts a CONNACK. A lease
-   * that is held ends.
+   * that is held ends. A session file throws an `MqttError` and deletes nothing if it belongs to another `clientId`.
    */
-  readonly drop: () => readonly DroppedPublication[];
-  /** Why a client with this identifier must not call `drop`. Only a session file sets it. */
-  readonly refusesReset?: (clientId: string) => MqttError | undefined;
+  readonly drop: (clientId?: string) => readonly DroppedPublication[];
 }
 
 const bindings = new WeakMap<object, SessionBinding>();
