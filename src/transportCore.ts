@@ -42,6 +42,7 @@ import {
   type ClientPacket,
 } from './wireCodec.js';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
+import { checkOptionNames, type OptionNames } from './util/knownOptions.js';
 import { rejected } from './util/rejected.js';
 import { checkConnectionSignal } from './util/signal.js';
 import { validateMqttString } from './util/validateTopic.js';
@@ -124,14 +125,37 @@ export interface SessionOptions {
   sessionState?: SessionState;
 }
 
-// Reject raw packet fields so a caller cannot silently fall back to an ordinary CONNECT.
-function checkAuthentication(options: object): void {
-  if (
-    ('authenticationMethod' in options && options.authenticationMethod !== undefined) ||
-    ('authenticationData' in options && options.authenticationData !== undefined)
-  )
-    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Use the authentication option for MQTT enhanced authentication');
-}
+const clientNames: Readonly<Record<keyof ByteClientOptions, 0>> = {
+  clientId: 0,
+  username: 0,
+  password: 0,
+  will: 0,
+  keepAlive: 0,
+  cleanStart: 0,
+  sessionExpiryInterval: 0,
+  sessionState: 0,
+  authentication: 0,
+  onMessage: 0,
+  onSessionEnd: 0,
+  onDiagnostic: 0,
+  signal: 0,
+  delivery: 0,
+  receiveMaximum: 0,
+  connectTimeoutMs: 0,
+  timeoutMs: 0,
+  handlerTimeoutMs: 0,
+  maxPacketBytes: 0,
+  maxPendingPublishes: 0,
+  maxPendingPublishBytes: 0,
+  maxWaitingPublishes: 0,
+  maxWaitingPublishBytes: 0,
+  maxPendingSubscriptions: 0,
+  maxPendingSubscriptionBytes: 0,
+  maxBufferedBytes: 0,
+  reservedControlBytes: 0,
+  outboundTopicAliasMaximum: 0,
+  inboundTopicAliasMaximum: 0,
+};
 
 /** A value that MQTT cannot encode fails here, before the transport opens, because no later attempt can send it either. */
 function checkConnectString(value: unknown, name: 'clientId' | 'username'): void {
@@ -237,6 +261,7 @@ export function createByteClient<Bytes extends Uint8Array>(
   transport: Readonly<ByteTransport>,
   options: ReadonlyDeep<ByteClientOptions<Bytes>>,
   platform: Readonly<BytePlatform<Bytes>>,
+  ownNames?: OptionNames,
 ): ClientFactory<Bytes> {
   let connection: Promise<ClientSession<Bytes>> | undefined;
   let sessionState: SessionState | undefined;
@@ -250,7 +275,7 @@ export function createByteClient<Bytes extends Uint8Array>(
       let start = () => {};
       connection = new Promise((resolve, reject) => {
         start = () => {
-          void connectOverBytes(transport, options, platform, (state) => {
+          void connectOverBytes(transport, options, platform, ownNames, (state) => {
             sessionState = state;
           }).then(resolve, reject);
         };
@@ -270,6 +295,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   transport: Readonly<ByteTransport>,
   options: ReadonlyDeep<ByteClientOptions<Bytes>>,
   platform: Readonly<BytePlatform<Bytes>>,
+  ownNames: OptionNames | undefined,
   onSessionState: (state: SessionState) => void,
 ): Promise<ClientSession<Bytes>> {
   const { name, supportsSharedSubscriptions = true, supportsPassword = true } = transport;
@@ -304,7 +330,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   let createDelivery: ReturnType<typeof deliveryProvider>;
   let createAuthentication: ReturnType<typeof authenticationProvider>;
   try {
-    checkAuthentication(options);
+    checkOptionNames(options, 'client', clientNames, ownNames);
     createAuthentication = authenticationProvider(options.authentication);
     keepAlive = resolveKeepAlive(options.keepAlive);
     receiveMaximum = resolveReceiveMaximum(options.receiveMaximum);

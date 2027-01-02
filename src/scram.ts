@@ -2,6 +2,7 @@ import { enhancedAuthentication, type Authentication, type AuthenticationExchang
 import { AuthenticationFailure } from './authBinding.js';
 import { MqttError } from './mqttError.js';
 import type { ReadonlyBytes } from './util/bytes.js';
+import { checkOptionNames } from './util/knownOptions.js';
 
 /** The options of `scram`, which reads them once. */
 export interface ScramOptions {
@@ -100,7 +101,8 @@ interface Salted {
  * page without a secure context, and React Native does not have it.
  */
 export function scram(options: ScramOptions): Authentication {
-  const { username, password, hash = 'SHA-256', minIterations = 4096, maxIterations = 1_000_000 } = options;
+  const { username, password, hash = 'SHA-256', minIterations = 4096, maxIterations = 1_000_000, ...rest } = options;
+  checkOptionNames(rest, 'scram');
   const length = hashLengths.get(hash);
   if (length === undefined) throw invalid('The SCRAM hash must be SHA-256 or SHA-512');
   for (const [name, value] of Object.entries({ username, password }))

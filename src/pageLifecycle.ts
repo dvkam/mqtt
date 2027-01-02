@@ -2,6 +2,7 @@ import { notifyObserver } from './diagnostics.js';
 import { MqttError } from './mqttError.js';
 import type { ReconnectingClient } from './reconnect.js';
 import type { ClientSession } from './session.js';
+import { checkOptionNames, optionalOptions } from './util/knownOptions.js';
 
 /** What `onReturn` receives once the adapter has checked the connection after the page came back. */
 export interface PageReturn {
@@ -54,8 +55,9 @@ type Outcome = PageReturn['outcome'];
  * fulfilled promise while a session is connected. Throws `ERR_MQTT_INVALID_ARGUMENT` at once for an invalid `checkAfterMs`. Returns a function that
  * removes the listeners and stops `onReturn`.
  */
-export function watchPageLifecycle(client: Readonly<ReconnectingClient>, options: Readonly<PageLifecycleOptions> = {}): () => void {
-  const { checkAfterMs = 0, onReturn } = options;
+export function watchPageLifecycle(client: Readonly<ReconnectingClient>, options?: Readonly<PageLifecycleOptions>): () => void {
+  const { checkAfterMs = 0, onReturn, ...rest } = optionalOptions(options, 'page lifecycle');
+  checkOptionNames(rest, 'page lifecycle');
   if (!(Number.isFinite(checkAfterMs) && checkAfterMs >= 0))
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'checkAfterMs must be a finite number of 0 or more');
   if (typeof window === 'undefined' || typeof document === 'undefined') return () => {};

@@ -891,8 +891,13 @@ export type ReconnectEvent<Bytes extends Uint8Array = Uint8Array> = Readonly<{
     error: Readonly<Error>;
 }> | Readonly<{
     kind: 'stopped';
-    reason: 'disconnect' | 'aborted' | 'refused' | 'fatal' | 'exhausted';
-    error?: Readonly<Error>;
+    reason: 'disconnect';
+    error?: never;
+    dropped?: readonly DroppedPublication[];
+}> | Readonly<{
+    kind: 'stopped';
+    reason: 'aborted' | 'refused' | 'fatal' | 'exhausted';
+    error: Readonly<Error>;
     dropped?: readonly DroppedPublication[];
 }>;
 export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {

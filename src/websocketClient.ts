@@ -7,27 +7,13 @@ import type { ClientFactory } from './session.js';
 import { nodePlatform } from './nodePlatform.js';
 import { createByteClient, type ByteClientOptions } from './transportCore.js';
 import { resolveWebSocketMessageLimit } from './websocketLimits.js';
+import { checkTlsNames, tlsNames } from './tlsNames.js';
 import { joinWrites } from './joinedWrites.js';
 import { MqttError } from './mqttError.js';
 import type { ClientOptions, RawData } from 'ws';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 
-const tlsKeys = [
-  'ca',
-  'cert',
-  'key',
-  'pfx',
-  'passphrase',
-  'crl',
-  'minVersion',
-  'maxVersion',
-  'ciphers',
-  'sigalgs',
-  'ecdhCurve',
-  'secureContext',
-  'servername',
-  'ALPNProtocols',
-] as const satisfies readonly (keyof TcpTlsOptions)[];
+const tlsKeys = Object.keys(tlsNames);
 
 // Also reject options passed through a variable, where TypeScript skips excess property checks.
 type NoTopLevelTls = { [K in keyof TcpTlsOptions]?: never };
@@ -45,6 +31,16 @@ export interface WebSocketClientOptions extends ByteClientOptions<Buffer>, NoTop
   /** The largest incoming WebSocket message in bytes. Defaults to twice `maxPacketBytes`. */
   maxWebSocketMessageBytes?: number;
 }
+
+const webSocketNames: Readonly<Record<Exclude<keyof WebSocketClientOptions, keyof ByteClientOptions | keyof TcpTlsOptions>, 0>> = {
+  // `openSocket` rejects these with the place where they belong.
+  ...tlsNames,
+  url: 0,
+  tls: 0,
+  agent: 0,
+  headers: 0,
+  maxWebSocketMessageBytes: 0,
+};
 
 /**
  * Create a client for one WebSocket connection from Node. It needs the package `ws`. It connects when you call `connect()`.
@@ -66,6 +62,7 @@ export function createWebSocketClient(options: Readonly<WebSocketClientOptions>)
     },
     options,
     nodePlatform,
+    webSocketNames,
   );
 }
 
@@ -88,6 +85,7 @@ async function openSocket(
     if (key in options) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Move WebSocket option ' + key + ' into tls');
   }
   const { agent, headers, tls, url } = options;
+  checkTlsNames(tls);
   if (tls !== undefined) {
     const { protocol } = new URL(url);
     if (protocol !== 'wss:' && protocol !== 'https:')

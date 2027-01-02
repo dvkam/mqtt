@@ -183,20 +183,26 @@ test('without a Maximum Packet Size the publication byte limit applies', async (
   await expect(session.publish('t', new Uint8Array(300_000))).rejects.toMatchObject({
     code: 'ERR_MQTT_CAPACITY',
     fatal: false,
-    message: 'MQTT publication capacity exceeded',
+    message: 'MQTT publication capacity exceeded: larger than maxPendingPublishBytes',
   });
   expect(peer.writes.at(-1)?.bytes).toBe(publishSize(200_000, 0));
   await session.disconnect();
 });
 
-const capacity = { code: 'ERR_MQTT_CAPACITY', fatal: false, message: 'MQTT publication capacity exceeded' };
+const capacity = {
+  code: 'ERR_MQTT_CAPACITY',
+  fatal: false,
+  message: 'MQTT publication capacity exceeded: larger than maxPendingPublishBytes',
+};
 
 test('a PUBLISH over the limit reports the limit even when every publication slot is taken', async () => {
   const peer = broker(64, true);
   const session = await peer.connect({ maxPendingPublishes: 1 });
   const held = session.publish('t', 'held', { qos: 1 }).catch((reason: unknown) => reason);
   await expect(session.publish('t', new Uint8Array(100))).rejects.toMatchObject(oversized);
-  await expect(session.publish('t', 'fits')).rejects.toMatchObject(capacity);
+  await expect(session.publish('t', 'fits')).rejects.toThrow(
+    'MQTT publication capacity exceeded: maxPendingPublishes. Pass wait: true to wait for a place',
+  );
   await session.disconnect({ drain: false });
   await held;
 });

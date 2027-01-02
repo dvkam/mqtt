@@ -61,6 +61,33 @@ The client writes a QoS 0 PUBLISH without options straight into its frame. A loo
 | Reconnecting browser | 115,366 | 115,694 | 34,899 | 35,050 | 115,700 and 35,075 |
 | Node TCP | 106,454 | 106,789 | 32,286 | 32,426 | 106,800 and 32,450 |
 
+The rejection of a publication that finds no place names the full limit and tells the caller about `wait: true`. This adds 342 to 346 minified bytes and 108 to 134 gzip bytes to each client application compared with `3398c8a`. The limits rise to the next 50 minified bytes and the next 25 gzip bytes above the new sizes:
+
+| Application | Minified bytes on `3398c8a` | Minified bytes with the limit names | Gzip bytes on `3398c8a` | Gzip bytes with the limit names | New limits |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Browser | 107,286 | 107,631 | 32,323 | 32,442 | 107,650 and 32,450 |
+| Browser with parallel delivery | 108,906 | 109,248 | 32,785 | 32,917 | 109,250 and 32,925 |
+| Browser with batches | 110,278 | 110,620 | 33,209 | 33,343 | 110,650 and 33,350 |
+| Browser with requests | 118,610 | 118,954 | 36,026 | 36,136 | 119,000 and 36,150 |
+| Browser with SCRAM | 115,311 | 115,655 | 35,204 | 35,330 | 115,700 and 35,350 |
+| Browser with authentication | 112,139 | 112,485 | 33,858 | 33,981 | 112,500 and 34,000 |
+| Reconnecting browser | 115,693 | 116,037 | 35,049 | 35,170 | 116,050 and 35,175 |
+| Node TCP | 106,789 | 107,135 | 32,426 | 32,534 | 107,150 and 32,550 |
+
+The [check for unknown option names](options.md) adds 1,174 to 1,531 minified bytes and 388 to 512 gzip bytes to each client application compared with `80b06be`. Most of it is the list of option names, because the names of a type do not exist at run time. The codec grows by the text of one error. The limits rise to the next 50 minified bytes and the next 25 gzip bytes above the new sizes:
+
+| Application | Minified bytes on `80b06be` | Minified bytes with the check | Gzip bytes on `80b06be` | Gzip bytes with the check | New limits |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Browser | 107,631 | 108,807 | 32,442 | 32,837 | 108,850 and 32,850 |
+| Browser with parallel delivery | 109,248 | 110,422 | 32,917 | 33,305 | 110,450 and 33,325 |
+| Browser with batches | 110,620 | 111,826 | 33,343 | 33,758 | 111,850 and 33,775 |
+| Browser with requests | 118,954 | 120,485 | 36,136 | 36,648 | 120,500 and 36,650 |
+| Browser with SCRAM | 115,655 | 116,895 | 35,330 | 35,735 | 116,900 and 35,750 |
+| Browser with authentication | 112,485 | 113,705 | 33,981 | 34,377 | 113,750 and 34,400 |
+| Reconnecting browser | 116,037 | 117,413 | 35,170 | 35,624 | 117,450 and 35,625 |
+| Codec | 26,861 | 26,910 | 8,052 | 8,089 | 26,950 and 8,100 |
+| Node TCP | 107,135 | 108,479 | 32,534 | 33,005 | 108,500 and 33,025 |
+
 In a separate build, an application that re-exports `createTransportClient` from `durable-mqtt/portable` took 107,513 minified bytes and 30,527 gzip bytes. Re-exporting [`withJoinedWrites`](byte-transport.md#join-writes) alongside it added 1,434 minified bytes and 512 gzip bytes. The nine applications above omit the helper.
 
 For comparison, MQTT.js 5.18.1 took **337,514 minified bytes and 99,959 gzip bytes** in a separate browser build with the same settings. Vite resolved its default import to the published `dist/mqtt.esm.js`, which includes automatic reconnection. CI skips this comparison. The application used the following code.

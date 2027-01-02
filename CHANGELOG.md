@@ -23,7 +23,7 @@ This is the first version on npm and a release candidate for 1.0.0. It contains 
 - At QoS 1 and QoS 2, `publish()` returns the answer of the broker. At QoS 0 it settles once the socket took the bytes. After a lost connection the client lists the QoS 1 and QoS 2 publications that it had written and that have no final answer. Give a message a [`tag`](docs/publishing.md#name-a-message) to recognize it there.
 - The client processes acknowledgments that arrive together in one microtask. If you abort a queued publication from a later microtask, it may already have left the queue. An abort after dispatch stops the caller’s wait and the exchange continues.
 - If a write fails after the broker acknowledged another QoS 1 or QoS 2 publication in the same turn, the acknowledged publication fulfills. Only the publications without a final answer reject and stay in the list of uncertain publications.
-- Pending publications, waiting publications and subscription calls have [limits in number and bytes](docs/memory-limits.md). With `publish(topic, payload, { wait: true })` a publication waits for a free place. It still rejects when the waiting queue is full or the message can never fit.
+- Pending publications, waiting publications and subscription calls have [limits in number and bytes](docs/memory-limits.md). By default the client accepts 32 pending publications and rejects the next one with an error that names the limit. With `publish(topic, payload, { wait: true })` a publication waits for a free place. It still rejects when the waiting queue is full or the message can never fit.
 - An [outbox](docs/outbox.md) from `durable-mqtt/outbox` stores QoS 1 publications in a file on Node while the client is offline and sends them later. If the broker loses the session, the outbox queues unfinished entries again unless they have expired.
 - `createRequester` from [`durable-mqtt/request`](docs/request-response.md) creates a requester whose `request()` sends a request and waits for its answer. `respond` creates the handler that answers requests.
 
@@ -39,8 +39,8 @@ This is the first version on npm and a release candidate for 1.0.0. It contains 
 
 ### Sessions
 
-- Set `resume: true` and a positive `sessionExpiryInterval` on a reconnecting client to [continue unfinished QoS 1 and QoS 2 exchanges](docs/reconnect.md#resuming-the-session) after a lost connection, when the broker kept the session. The client reports the messages that it had to drop. The state lives in memory.
-- A [session file](docs/session-file.md) on Node from `durable-mqtt/session-file` keeps the state, so a new process can continue the session.
+- Set `resume: true` and a positive `sessionExpiryInterval` on a reconnecting client to [continue unfinished QoS 1 and QoS 2 exchanges](docs/reconnect.md#resuming-the-session) after a lost connection, when the broker kept the session. The client reports the messages that it had to drop. Once it has accepted a CONNACK, it continues that session, even if the connection ends at once. The state lives in memory.
+- A [session file](docs/session-file.md) on Node from `durable-mqtt/session-file` keeps the state, so a new process can continue the session. The file belongs to one Client Identifier, and `resetSession()` with another one changes nothing in it.
 
 ### Platforms and types
 
@@ -49,6 +49,7 @@ This is the first version on npm and a release candidate for 1.0.0. It contains 
 - CI also tests the package in one version of [Bun and of Deno](docs/support.md#bun-and-deno) and in the [Cloudflare Workers](docs/recipes/cloudflare-workers.md) runtime, without a promise of support. In Workers `createTcpClient` accepts only `tls: {}`, and the entries `ws`, `outbox` and `session-file` do not work.
 - In [React Native](docs/recipes/react-native.md) `durable-mqtt` is the portable client, and the guide has a transport over `react-native-nitro-websockets`. We ran it on one Android phone, without a promise of support. The entries `ws`, `outbox` and `session-file` do not work there.
 - [`watchPageLifecycle`](docs/page-lifecycle.md) from `durable-mqtt/browser` checks the connection when a browser page comes back.
+- Every call of the client and its helpers except `publish()` [rejects an option name that it does not know](docs/options.md) with `ERR_MQTT_INVALID_ARGUMENT`, for example `keepalive` instead of `keepAlive`.
 - Every error that the client creates is an [`MqttError`](docs/errors.md) with a stable `code`.
 - `durable-mqtt/codec` contains an [encoder and a decoder](docs/codec.md) for MQTT 5 packets without a client.
 - The package has no required runtime dependency. `durable-mqtt/ws` needs `ws` 8.23.4 or later in the 8.x line.

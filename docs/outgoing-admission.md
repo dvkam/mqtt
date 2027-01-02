@@ -21,6 +21,25 @@ When a place and enough bytes are available, both modes reserve them in the call
 
 A waiting call holds no publication slot, broker quota, Packet Identifier or operation timer. Aborting its signal removes it and rejects with the signal's reason. Use `AbortSignal.timeout(ms)` to bound the wait. Once admitted, the usual [cancellation rules](publishing.md#cancellation) apply. A valid `disconnect()` rejects waiters with `ERR_MQTT_CLOSING` even when it drains active exchanges. A session failure rejects them with the session's error. A reconnecting client does not transfer them to a new connection.
 
+### Error messages
+
+Each rejection by a publication limit has the code `ERR_MQTT_CAPACITY` and `fatal: false`. Its message starts with `MQTT publication capacity exceeded: ` and then names the limit.
+
+| Rest of the message | What to do |
+| --- | --- |
+| `maxPendingPublishes. Pass wait: true to wait for a place` | Wait, or raise the option. |
+| `maxPendingPublishBytes. Pass wait: true to wait for a place` | Wait, or raise the option. |
+| `earlier publications wait. Pass wait: true to wait for a place` | Wait as well. A call without `wait: true` cannot overtake the calls that wait. |
+| `larger than maxPendingPublishBytes` | This publication can never fit. Send less or raise the option. |
+| `maxWaitingPublishes` | Too many calls wait. Send more slowly or raise the option. |
+| `maxWaitingPublishBytes` | The waiting calls and this publication together exceed the waiting byte limit. Wait for a pending publication to finish, or raise the option. |
+
+A call with `wait: true` can reject too, with one of the last three messages. If the transport can never write the publication, the call rejects with the same code and a message about the [write budget](#waiting-for-the-transport).
+
+The text can change in a later release. Check the code in your program.
+
+### Waiting limits
+
 If either waiting limit would be exceeded, the call rejects with `ERR_MQTT_CAPACITY` and `fatal: false`. A packet larger than the pending byte limit or the broker's Maximum Packet Size rejects at once even with `wait: true`. The waiting limits apply only when the call needs to queue.
 
 The two pools together hold at most `maxPendingPublishes + maxWaitingPublishes` publications and `maxPendingPublishBytes + maxWaitingPublishBytes` bytes of PUBLISH data measured on the wire. The defaults give 1,056 publications and 2 MiB. This bounds the encoded data. Promises, signals, property objects, application strings and the backing buffers of byte views also take memory. A small view can keep a larger buffer alive. Keep the payload and Correlation Data unchanged until the promise settles.
@@ -37,7 +56,7 @@ A drain tells the client to check the counter again. A control packet can use th
 
 ## Maximum Packet Size
 
-A broker can set Maximum Packet Size in CONNACK, and MQTT 5 section 3.2.2.3.6 forbids the client to send a larger packet. Admission compares the PUBLISH size it counts above with that limit. A PUBLISH one byte larger rejects with `ERR_MQTT_CAPACITY`, `fatal: false` and the message `MQTT packet exceeds the Maximum Packet Size`. The rejection comes before anything is written, so the session stays usable. Admission checks the limit before it checks for a free slot and free bytes, so a PUBLISH larger than the limit gets this message even when the slots or the bytes are also exhausted. This message means that the packet can never be sent on this connection. `MQTT publication capacity exceeded` means that the publication does not fit the pending limits. A retry can succeed once earlier publications settle, unless the publication alone is larger than `maxPendingPublishBytes`, which no retry changes. A string payload with more code units than `maxPendingPublishBytes` is not encoded. The client compares the encoded size of its PUBLISH with the packet limit, counting the UTF-8 bytes only when one byte or three bytes per code unit would give different answers, and rejects with the matching message. A SUBSCRIBE or UNSUBSCRIBE whose topic filter makes it larger than the limit rejects with the same message, also before the subscription slot and byte checks. Without the property, the limit is 268,435,460 bytes, the largest packet MQTT can frame. `session.connection.maximumPacketSize` holds the broker's value.
+A broker can set Maximum Packet Size in CONNACK, and MQTT 5 section 3.2.2.3.6 forbids the client to send a larger packet. Admission compares the PUBLISH size it counts above with that limit. A PUBLISH one byte larger rejects with `ERR_MQTT_CAPACITY`, `fatal: false` and the message `MQTT packet exceeds the Maximum Packet Size`. The rejection comes before anything is written, so the session stays usable. Admission checks the limit before it checks for a free slot and free bytes, so a PUBLISH larger than the limit gets this message even when the slots or the bytes are also exhausted. This message means that the packet can never be sent on this connection. [The other messages](#error-messages) name a limit of the client. A string payload with more code units than `maxPendingPublishBytes` is not encoded. The client compares the encoded size of its PUBLISH with the packet limit, counting the UTF-8 bytes only when one byte or three bytes per code unit would give different answers, and rejects with the matching message. A SUBSCRIBE or UNSUBSCRIBE whose topic filter makes it larger than the limit rejects with the same message, also before the subscription slot and byte checks. Without the property, the limit is 268,435,460 bytes, the largest packet MQTT can frame. `session.connection.maximumPacketSize` holds the broker's value.
 
 The client sends CONNECT before CONNACK arrives, so the limit does not apply to CONNECT or its Will. PINGREQ, DISCONNECT and the client's PUBACK are at most four bytes. A CONNACK Maximum Packet Size from 1 to 3 leaves no room for the PUBACK, so the connection fails with `ERR_MQTT_PROTOCOL` and the message `Unsupported broker Maximum Packet Size`.
 

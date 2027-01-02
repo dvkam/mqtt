@@ -214,7 +214,20 @@ test('OAUTH2-JWT obtains a fresh token for CONNECT and each renewal, including a
   });
   const session = await createTransportClient(broker.transport, { clientId: '', authentication }).connect();
   await session.reauthenticate();
-  await session.reauthenticate();
+  const wrong = { timeoutMs: 1000, timeout: 1000 };
+  await expect(session.reauthenticate(wrong)).rejects.toMatchObject({
+    code: 'ERR_MQTT_INVALID_ARGUMENT',
+    message: 'Unknown MQTT reauthenticate option "timeout"',
+  });
+  // The test passes values the types exclude, as a JavaScript caller could.
+  const renew = async (options: unknown): Promise<void> => {
+    await Reflect.apply(session.reauthenticate.bind(session), undefined, [options]);
+  };
+  await expect(renew(false)).rejects.toMatchObject({
+    code: 'ERR_MQTT_INVALID_ARGUMENT',
+    message: 'MQTT reauthenticate options must be an object',
+  });
+  await renew(null);
   expect(phases).toEqual(['connect ', 'reauthenticate assigned', 'reauthenticate assigned']);
   expect(verify).toHaveBeenCalledTimes(3);
   expect(broker.sent).toMatchObject([

@@ -1,6 +1,7 @@
 import { getEventListeners } from 'node:events';
 import { expect, test, vi } from 'vitest';
 import { NodePacketDecoder } from '../src/nodePacketDecoder.js';
+import { address } from './experiments/address.js';
 import { NodePacketInput } from './experiments/node-input.js';
 import { PacketDecoder } from '../src/codec.js';
 import { createTcpClient } from '../src/index.js';
@@ -183,10 +184,10 @@ test.each(
     try {
       const factory =
         'host' in peer
-          ? createTcpClient({ ...peer, ...options })
+          ? createTcpClient({ ...address(peer), ...options })
           : adapter === 'browser'
-            ? createBrowserClient({ ...peer, ...options })
-            : createWebSocketClient({ ...peer, ...options });
+            ? createBrowserClient({ ...address(peer), ...options })
+            : createWebSocketClient({ ...address(peer), ...options });
       const client = await factory.connect();
       const failure = await client.ping().catch((reason: unknown) => reason);
       expect(failure).toMatchObject({ code: 'ERR_MQTT_PROTOCOL', reasonCode: 0x81, fatal: true });
@@ -261,10 +262,10 @@ test.each(adapters.flatMap((adapter) => [0, 1].map((qos) => ({ adapter, qos })))
     try {
       const factory =
         'host' in peer
-          ? createTcpClient({ ...peer, ...options })
+          ? createTcpClient({ ...address(peer), ...options })
           : adapter === 'browser'
-            ? createBrowserClient({ ...peer, ...options })
-            : createWebSocketClient({ ...peer, ...options });
+            ? createBrowserClient({ ...address(peer), ...options })
+            : createWebSocketClient({ ...address(peer), ...options });
       const client = await factory.connect();
       await client.ping();
       expect(onMessage).toHaveBeenCalledTimes(1);

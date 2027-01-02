@@ -189,7 +189,7 @@ test.each(['TCP', 'TLS'] as const)(
   },
 );
 
-test('TLS setup forwards only supported fields and requires certificate verification', async () => {
+test('TLS setup forwards the supported fields and requires certificate verification', async () => {
   const socket = new tls.TLSSocket(new Socket());
   const connections = vi.spyOn(tls, 'connect').mockReturnValue(socket);
   const controller = new AbortController();
@@ -197,16 +197,11 @@ test('TLS setup forwards only supported fields and requires certificate verifica
   const ca = Buffer.from('fixture authority');
   const buffer: unknown = expect.any(Function);
   const callback: unknown = expect.any(Function);
-  const broaderSettings: tls.ConnectionOptions = {
-    ca,
-    rejectUnauthorized: false,
-    checkServerIdentity: () => undefined,
-  };
   try {
     const opening = createTcpClient({
       host: 'broker.example',
       clientId: 'strict-tls-settings',
-      tls: broaderSettings,
+      tls: { ca },
       signal: controller.signal,
     })
       .connect()

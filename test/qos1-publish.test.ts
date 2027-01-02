@@ -191,7 +191,9 @@ test('queued abort returns bytes and consumes neither a timer nor an identifier'
   const outcomes = Promise.allSettled([first, queued]);
   try {
     expect(timer).not.toHaveBeenCalled();
-    await expect(broker.client.publish('c', 'x', qosOne)).rejects.toThrow('MQTT publication capacity exceeded');
+    await expect(broker.client.publish('c', 'x', qosOne)).rejects.toThrow(
+      'MQTT publication capacity exceeded: maxPendingPublishBytes. Pass wait: true to wait for a place',
+    );
     controller.abort(reason);
     await expect(queued).rejects.toBe(reason);
     const third = broker.client.publish('c', 'x', qosOne);
@@ -223,7 +225,9 @@ test('abort after dispatch rejects the caller and retains quota and bytes until 
   try {
     controller.abort(reason);
     await expect(first).rejects.toBe(reason);
-    await expect(broker.client.publish('c', 'x')).rejects.toThrow('MQTT publication capacity exceeded');
+    await expect(broker.client.publish('c', 'x')).rejects.toThrow(
+      'MQTT publication capacity exceeded: maxPendingPublishes. Pass wait: true to wait for a place',
+    );
     await setImmediate();
     expect(broker.published()).toHaveLength(1);
     broker.receive({ cmd: 'puback', messageId: 1, reasonCode: 0 });
@@ -785,7 +789,9 @@ test.each(['é'.repeat(60) + 'a', 'é'.repeat(61)])(
       { protocolVersion: 5 },
     ).length;
     const small = await peer(undefined, { maxPendingPublishBytes: bytes - 1 });
-    await expect(small.client.publish('a', payload, qosOne)).rejects.toThrow('MQTT publication capacity exceeded');
+    await expect(small.client.publish('a', payload, qosOne)).rejects.toThrow(
+      'MQTT publication capacity exceeded: larger than maxPendingPublishBytes',
+    );
     expect(small.published()).toEqual([]);
     await small.client.disconnect();
     const exact = await peer(undefined, { maxPendingPublishBytes: bytes });

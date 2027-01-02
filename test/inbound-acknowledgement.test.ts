@@ -12,6 +12,7 @@ import {
   type SessionEnd,
 } from '../src/portableClient.js';
 import { createWebSocketClient } from '../src/ws.js';
+import { address } from './experiments/address.js';
 import { exchangeBroker, settle, type Delivery, type ExchangeScript } from './experiments/exchange-broker.js';
 import { startTcpPacketPeer } from './experiments/tcp-packet-peer.js';
 import { startWebSocketPacketPeer } from './experiments/websocket-packet-peer.js';
@@ -288,10 +289,10 @@ test.each(adapters.flatMap((adapter) => ([1, 2] as const).map((qos) => ({ adapte
     try {
       const client = await (
         'host' in peer
-          ? createTcpClient({ ...peer, ...options })
+          ? createTcpClient({ ...address(peer), ...options })
           : adapter === 'browser'
-            ? createBrowserClient({ ...peer, ...options })
-            : createWebSocketClient({ ...peer, ...options })
+            ? createBrowserClient({ ...address(peer), ...options })
+            : createWebSocketClient({ ...address(peer), ...options })
       ).connect();
       await client.ping();
       expect(publishes).toBe(2);
