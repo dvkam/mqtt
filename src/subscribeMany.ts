@@ -1,6 +1,6 @@
 import { MqttError } from './mqttError.js';
 import type { ClientSession, SubscribeOptions, SubscribeOutcome } from './session.js';
-import { checkOptionNames } from './util/knownOptions.js';
+import { checkOptionNames, optionalOptions } from './util/knownOptions.js';
 import type { UserProperty } from './wireProperties.js';
 
 /** The SUBACK of one SUBSCRIBE with several filters, with a reason code for each filter in their order. */
@@ -61,7 +61,7 @@ export async function subscribeMany<Bytes extends Uint8Array>(
   // The second would replace the first (MQTT 5 section 3.8.4), and its outcome would say nothing about the first.
   if (new Set(filters).size !== filters.length) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Duplicate MQTT topic filter');
   // Each option is read once, in the order of `subscribe()`, so that every filter gets the same values.
-  const { onMessage, noLocal, retainAsPublished, retainHandling, qos, ...rest } = options ?? {};
+  const { onMessage, noLocal, retainAsPublished, retainHandling, qos, ...rest } = optionalOptions(options, 'subscribe');
   checkOptionNames(rest, 'subscribe');
   const captured: SubscribeOptions<Bytes> = {};
   if (noLocal !== undefined) captured.noLocal = noLocal;

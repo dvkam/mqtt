@@ -62,7 +62,7 @@ import {
 } from './subscriptionRoutes.js';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
 import { captureDisconnect } from './disconnectOptions.js';
-import { checkOptionNames } from './util/knownOptions.js';
+import { checkOptionNames, optionalOptions } from './util/knownOptions.js';
 
 export type { ClientDiagnostic, DiagnosticObserver } from './diagnostics.js';
 export type { SessionEnd, SessionEndObserver } from './session.js';
@@ -869,7 +869,14 @@ class PortableClient<Bytes extends Uint8Array> {
     options: Readonly<SubscribeOptions<Bytes>> | undefined,
     batch: boolean,
   ): Promise<SubscribeResult | UnsubscribeResult | BatchAnswer> {
-    const { onMessage, noLocal, retainAsPublished, retainHandling, qos: level = 0, ...rest } = options ?? {};
+    const {
+      onMessage,
+      noLocal,
+      retainAsPublished,
+      retainHandling,
+      qos: level = 0,
+      ...rest
+    } = optionalOptions(options, 'subscribe');
     checkOptionNames(rest, 'subscribe');
     // A JavaScript caller can pass any value. Only a missing QoS means 0.
     const qos: number = level;

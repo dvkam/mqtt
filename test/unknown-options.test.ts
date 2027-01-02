@@ -89,7 +89,13 @@ test('the reconnecting client throws for an option that it does not know', () =>
   expect(create).not.toHaveBeenCalled();
 });
 
-test.each([5, 'fast', null])('the options %j are an error, because they are not an object', async (value) => {
+/** Call a function as JavaScript can, without the types of its parameters. */
+function invoke(target: (...given: never) => unknown, ...given: readonly unknown[]): unknown {
+  const result: unknown = Reflect.apply(target, undefined, given);
+  return result;
+}
+
+test.each([5, 'fast', true, null])('the options %j are an error, because they are not an object', async (value) => {
   const wrong: unknown = value;
   const create = vi.fn<() => never>();
   const error = (kind: string) => ({ code: 'ERR_MQTT_INVALID_ARGUMENT', message: `MQTT ${kind} options must be an object` });
@@ -98,9 +104,21 @@ test.each([5, 'fast', null])('the options %j are an error, because they are not 
   }).toThrow(expect.objectContaining(error('reconnect')));
   const client = createReconnectingClient(create, { clientId: 'unknown' });
   const requester = createRequester(client, { replyTopic: 'replies' });
-  await expect(Promise.resolve(Reflect.apply(requester.request, undefined, ['q', 'x', wrong]))).rejects.toMatchObject(
-    error('request'),
-  );
+  const session = await createTransportClient(exchangeBroker().transport, { clientId: 'session' }).connect();
+  const path = join(tmpdir(), 'never-opened', 'state.db');
+  const calls: readonly (readonly [kind: string, call: () => unknown])[] = [
+    ['request', () => invoke(requester.request, 'q', 'x', wrong)],
+    ['subscribe', () => invoke(session.subscribe.bind(session), 'a', wrong)],
+    ['subscribe', () => invoke(subscribeMany, session, ['a', 'b'], wrong)],
+    ['disconnect', () => invoke(session.disconnect.bind(session), wrong)],
+    ['disconnect', () => invoke(client.disconnect.bind(client), wrong)],
+    ['session file', () => invoke(openSessionFile, path, wrong)],
+    ['page lifecycle', () => invoke(watchPageLifecycle, client, wrong)],
+  ];
+  for (const [kind, call] of calls) await expect(Promise.try(call)).rejects.toMatchObject(error(kind));
+  expect(session.status().state).toBe('active');
+  await session.disconnect();
+  await client.disconnect();
 });
 
 test('a wrong client option stops the reconnecting client at the first attempt', async () => {
@@ -262,7 +280,10 @@ test('a wrong option of disconnect() leaves the reconnecting client connected', 
   await client.session();
   const options = { drain: false, timeoutMs: 5 };
   await expect(client.disconnect(options)).rejects.toMatchObject(unknown('timeoutMs', 'disconnect'));
-  await expect(client.disconnect({ drainTimeoutMs: 0 })).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+  for (const wrong of [{ drainTimeoutMs: 0 }, { drain: 0 }, { drain: 'false' }, { reasonCode: 1 }])
+    await expect(Promise.resolve(Reflect.apply(client.disconnect.bind(client), undefined, [wrong]))).rejects.toMatchObject({
+      code: 'ERR_MQTT_INVALID_ARGUMENT',
+    });
   expect(client.status().state).toBe('connected');
   await client.disconnect();
 });

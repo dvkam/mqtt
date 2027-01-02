@@ -19,7 +19,7 @@ import { StoredRoutes, type FilterTarget } from './storedRoutes.js';
 import { routeTarget } from './subscriptionRoutes.js';
 import type { Batch, Change, Reply, Snapshot } from './sessionFileWorker.js';
 import type { ReadonlyDeep } from './util/bytes.js';
-import { checkOptionNames } from './util/knownOptions.js';
+import { checkOptionNames, optionalOptions } from './util/knownOptions.js';
 import { validateMqttString, validateTopic, validateTopicName } from './util/validateTopic.js';
 import { encodePacket, PacketDecoder } from './wireCodec.js';
 
@@ -66,8 +66,8 @@ export interface SessionFileOptions {
 }
 
 /** Open one file for one broker, tenant and Client Identifier. The worker keeps Node running until close. */
-export async function openSessionFile(path: string, options: Readonly<SessionFileOptions> = {}): Promise<SessionFile> {
-  const { handlers, ...rest } = options;
+export async function openSessionFile(path: string, options?: Readonly<SessionFileOptions>): Promise<SessionFile> {
+  const { handlers, ...rest } = optionalOptions(options, 'session file');
   checkOptionNames(rest, 'session file');
   const store = await openSessionStore(path, handlers === undefined ? {} : { handlers });
   return store.binding.state;

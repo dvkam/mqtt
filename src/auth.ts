@@ -11,7 +11,7 @@ import { ProtocolInputError } from './protocolInputError.js';
 import { optionalUserProperties } from './publication.js';
 import { resolveTimeout } from './timeout.js';
 import { copyBinaryData, type ReadonlyDeep } from './util/bytes.js';
-import { checkOptionNames } from './util/knownOptions.js';
+import { checkOptionNames, optionalOptions } from './util/knownOptions.js';
 import { isAbortSignal } from './util/signal.js';
 import { validateMqttString } from './util/validateTopic.js';
 import { encodeAfterConnack, type UserProperty } from './wireCodec.js';
@@ -308,7 +308,7 @@ function createFlow(host: AuthHost, method: string, start: AuthenticationProvide
       verify(packet);
     },
     async renew(options) {
-      const { signal, timeoutMs = host.timeoutMs, ...rest } = options ?? {};
+      const { signal, timeoutMs = host.timeoutMs, ...rest } = optionalOptions(options, 'reauthenticate');
       checkOptionNames(rest, 'reauthenticate');
       if (signal !== undefined && !isAbortSignal(signal)) throw invalid();
       const timeout = resolveTimeout(timeoutMs);
