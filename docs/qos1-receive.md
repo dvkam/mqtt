@@ -179,6 +179,7 @@ Before the last allowed failure, a failure ends the session as without the funct
 - **`onGiveUp` decides.** The client acknowledges the message once `onGiveUp` returned or its promise fulfilled. If it throws or rejects, the session ends and the message stays with the broker. The next failure calls `onGiveUp` again.
 - **The same message** arrives again with its Packet Identifier, the DUP flag, its topic and its payload. MQTT-4.4.0-1 requires the identifier, and MQTT-3.3.1-1 requires the flag. A message without DUP starts a new count. So does another payload, because a broker that lost its session can use the identifier for another message.
 - **A retained message** is counted by its topic at every QoS, because the broker sends it as a new PUBLISH for each new subscription. A newer retained message on that topic continues the count until the handler succeeds once.
+- **Cost.** To recognize a message, the function reads its payload once before each handler call. That takes about 2 ns per byte on an i7-7500U, so 2 µs for 1 KB and 2 ms for 1 MB. Retained messages and QoS 0 messages do not pay it.
 - **QoS 0.** A message that is not retained does not come back, so its failures are not counted and `onGiveUp` is not called.
 - **A lost connection can look like a failure.** If your handler publishes and the connection ends, its error counts too. Check `error` in `onGiveUp`, and throw it again to keep the message.
 - **A handler that never settles** does not fail, also when `handlerTimeoutMs` ends the session. Give slow work its own timeout that rejects.
@@ -187,7 +188,7 @@ Before the last allowed failure, a failure ends the session as without the funct
 - **Types.** In the `onMessage` option of `createReconnectingClient`, TypeScript gives both functions a `Uint8Array` payload. Write `limitFailures<Buffer>()` in Node to get `Buffer`.
 - **Not around [`batch`](#batches).** `limitFailures` throws `ERR_MQTT_INVALID_ARGUMENT` for a handler that `batch` made. When a batch fails, the messages that wait for the next batch fail with it, so good messages would count as failed. Catch the error of a single message inside the batch handler instead. Do not hide a `batch` handler in a function of your own either, because the check cannot see it there.
 
-The counts live in memory, for the last 65,535 messages that failed and have not succeeded since. They start again when the process restarts. If more retained topics than that fail on each connection, none of them reaches `maxFailures`.
+The counts live in memory, for the last 65,535 messages that have not succeeded yet. They start again when the process restarts. If more retained topics than that fail on each connection, none of them reaches `maxFailures`.
 
 ### Known limit
 

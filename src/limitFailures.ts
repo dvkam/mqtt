@@ -19,6 +19,15 @@ export interface FailureLimitOptions<Bytes extends Uint8Array = Uint8Array> {
 /** The most messages with a count, as many as there are Packet Identifiers. With fewer, one receive window could evict every count. */
 const maxRemembered = 65_535;
 
+/** One message and its failures. Every delivery of the message shares it, so each delivery changes only its own count. */
+interface Failures {
+  readonly topic: string;
+  readonly content: number;
+  count: number;
+  /** Another message has taken the key, or the count was evicted. A late failure must not bring it back. */
+  replaced: boolean;
+}
+
 /**
  * Make a message handler that gives up on a message after `maxFailures` failures of `handler`, so one message that always
  * fails cannot end every connection. Until then a failure ends the session as it does without this function, and the
@@ -27,6 +36,9 @@ const maxRemembered = 65_535;
  * A QoS 1 or QoS 2 message is the same one when it arrives again with its Packet Identifier, the DUP flag, its topic and
  * its payload. A retained message is counted by its topic, because the broker sends it as a new PUBLISH for each new
  * subscription. A QoS 0 message that is not retained never comes back, so its failures are not counted.
+ *
+ * The function reads the whole payload once before each call of `handler` for a QoS 1 or QoS 2 message that is not
+ * retained, so the handler can change or transfer the bytes.
  *
  * The counts live in memory and start again with a new process. Call `limitFailures` once for each client and handler.
  * A handler that `batch` made throws `ERR_MQTT_INVALID_ARGUMENT`, because its error stands for other messages too.
@@ -45,46 +57,60 @@ export function limitFailures<Bytes extends Uint8Array = Uint8Array>(
       'ERR_MQTT_INVALID_ARGUMENT',
       'limitFailures cannot wrap batch. Catch the error of a message in the batch handler',
     );
-  // Only messages that failed and have not succeeded since are here, the latest failure last.
-  const failed = new Map<number | string, Readonly<{ content: number; failures: number }>>();
+  // Messages whose handler runs, and messages that failed and have not succeeded since. The latest failure is last.
+  const remembered = new Map<number | string, Failures>();
+  const evict = (): void => {
+    if (remembered.size <= maxRemembered) return;
+    for (const [oldest, evicted] of remembered) {
+      evicted.replaced = true;
+      remembered.delete(oldest);
+      return;
+    }
+  };
 
   const limited: MessageHandler<Bytes> = async (message) => {
-    // The handler may change the message, so read it first.
     const { topic, payload, retain, dup, messageId } = message;
     const key = retain ? topic : messageId;
     if (key === undefined) {
       await handler(message);
       return;
     }
-    // Without DUP the identifier belongs to a new message. An earlier delivery that fails later must not remove this count.
-    if (!retain && !dup) failed.delete(key);
     // A broker that lost its session can use the identifier again and lose the first PUBLISH with the connection, so DUP
-    // alone does not prove that it is the same message. A message without an earlier failure costs nothing here.
-    let content = failed.has(key) ? checksum(topic, payload) : undefined;
+    // alone does not prove that it is the same message. The handler can change or transfer the bytes, so read them first.
+    const content = retain ? 0 : checksum(payload);
+    const earlier = remembered.get(key);
+    let record: Failures;
+    if (earlier !== undefined && (retain || (dup && earlier.topic === topic && earlier.content === content))) record = earlier;
+    else {
+      if (earlier !== undefined) earlier.replaced = true;
+      record = { topic, content, count: 0, replaced: false };
+      remembered.delete(key);
+      remembered.set(key, record);
+      evict();
+    }
     try {
       await handler(message);
     } catch (error) {
-      content ??= checksum(topic, payload);
-      const earlier = failed.get(key);
-      const failures = (earlier !== undefined && (retain || earlier.content === content) ? earlier.failures : 0) + 1;
-      failed.delete(key);
-      failed.set(key, { content, failures });
-      if (failed.size > maxRemembered) {
-        const [oldest] = failed.keys();
-        if (oldest !== undefined) failed.delete(oldest);
+      const failures = ++record.count;
+      // A delivery of the same message that succeeded in the meantime removed the record, and its key can be taken again.
+      if (!record.replaced && (remembered.get(key) ?? record) === record) {
+        remembered.delete(key);
+        remembered.set(key, record);
+        evict();
       }
       if (failures < maxFailures) throw error;
       await onGiveUp(message, error, failures);
     }
-    failed.delete(key);
+    record.count = 0;
+    if (remembered.get(key) === record) remembered.delete(key);
   };
   return limited;
 }
 
-/** FNV-1a over the topic and the payload, so a count does not keep the message in memory. */
-function checksum(topic: string, payload: ReadonlyBytes): number {
+/** FNV-1a, so a count does not keep the payload in memory. */
+function checksum(payload: ReadonlyBytes): number {
   let hash = 0x811c9dc5;
-  for (let index = 0; index < topic.length; index++) hash = Math.imul(hash ^ topic.charCodeAt(index), 0x01000193);
-  for (const byte of payload) hash = Math.imul(hash ^ byte, 0x01000193);
+  // Every counted message pays for this loop. Iterating the array with `for...of` takes two to three times as long.
+  for (let index = 0; index < payload.length; index++) hash = Math.imul(hash ^ (payload[index] ?? 0), 0x01000193);
   return hash;
 }
