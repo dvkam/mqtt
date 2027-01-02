@@ -214,6 +214,11 @@ test('OAUTH2-JWT obtains a fresh token for CONNECT and each renewal, including a
   });
   const session = await createTransportClient(broker.transport, { clientId: '', authentication }).connect();
   await session.reauthenticate();
+  const wrong = { timeoutMs: 1000, timeout: 1000 };
+  await expect(session.reauthenticate(wrong)).rejects.toMatchObject({
+    code: 'ERR_MQTT_INVALID_ARGUMENT',
+    message: 'Unknown MQTT reauthenticate option "timeout"',
+  });
   await session.reauthenticate();
   expect(phases).toEqual(['connect ', 'reauthenticate assigned', 'reauthenticate assigned']);
   expect(verify).toHaveBeenCalledTimes(3);

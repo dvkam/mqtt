@@ -1,19 +1,30 @@
+import type { DisconnectOptions } from '../session.js';
 import { MqttError } from '../mqttError.js';
 
 /** The names that a function accepts as options. A `Record` of a type's keys makes the compiler report a missing name. */
 export type OptionNames = Readonly<Record<string, 0>>;
 
+export const disconnectNames: Readonly<Record<keyof DisconnectOptions, 0>> = {
+  drain: 0,
+  drainTimeoutMs: 0,
+  reasonCode: 0,
+};
+
 /**
  * Reject an option that no code reads. TypeScript reports it in an object literal, but not in a variable and not in
- * JavaScript, and the client would then run with a default that the caller believes to have changed.
+ * JavaScript, and the client would then run with a default that the caller believes to have changed. An unknown name with
+ * the value `undefined` passes, so that a caller can leave an option out with a condition.
+ *
+ * A function that takes its options apart passes the rest of them without names. The compiler then reports an option that
+ * the function did not take.
  */
-export function checkOptionNames(options: object, kind: string, ...known: readonly OptionNames[]): void {
-  // A getter of a class counts as an option as in `ownOptions`. A subclass can override it, so collect the names first and
-  // read each unknown one once. Reading a known getter here would run it before the other checks.
-  const names = new Set<string | symbol>();
-  for (let source: object | null = options; source !== null && source !== Object.prototype; source = Reflect.getPrototypeOf(source))
-    for (const name of Reflect.ownKeys(source)) if (source === options || !(name in Object.prototype)) names.add(name);
-  for (const name of names)
-    if (typeof name === 'string' && !known.some((list) => Object.hasOwn(list, name)) && Reflect.get(options, name) !== undefined)
-      throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Unknown ' + kind + ' option ' + name);
+export function checkOptionNames<Rest extends object>(rest: [keyof Rest] extends [never] ? Rest : never, kind: string): void;
+export function checkOptionNames(options: object, kind: string, known: OptionNames, own?: OptionNames): void;
+export function checkOptionNames(options: object, kind: string, known: OptionNames = {}, own: OptionNames = known): void {
+  // The client reads an option through the prototype chain, so a getter or a method of a class counts as well. `in` also
+  // finds the names on Object.prototype, such as the `constructor` of a class.
+  for (let source: object | null = options; source !== null; source = Reflect.getPrototypeOf(source))
+    for (const name of Object.getOwnPropertyNames(source))
+      if (!(name in known || name in own) && Reflect.get(options, name) !== undefined)
+        throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', `Unknown MQTT ${kind} option ${JSON.stringify(name.slice(0, 64))}`);
 }

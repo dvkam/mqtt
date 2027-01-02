@@ -291,7 +291,7 @@ For several requests in flight, the [requester](request-response.md) matches rep
 
 ## Options
 
-MQTT.js ignores an option that it does not know. This client [rejects it](options.md) with `ERR_MQTT_INVALID_ARGUMENT`, so an option that you forget to rename, such as `keepalive`, fails the first `connect()`.
+MQTT.js ignores an option that it does not know. This client [rejects it](options.md) with `ERR_MQTT_INVALID_ARGUMENT`. If you forget to rename `keepalive`, the first `connect()` fails, and `subscribe()` rejects `nl`, `rap` and `rh`. Only `publish()` ignores an unknown name. Take the fields out of `properties` there, because the client does not read them from that object.
 
 | MQTT.js | This client |
 | --- | --- |
@@ -308,7 +308,7 @@ MQTT.js ignores an option that it does not know. This client [rejects it](option
 | `will.properties.willDelayInterval` | `will.delayInterval`. The other Will properties are also fields of `will` |
 | `username`, `password` | The same names. `password` is a string or a `Uint8Array` |
 | `ca`, `cert`, `key`, `pfx`, `servername`, `ALPNProtocols` | Use the same names inside `tls` for TCP and Node WebSocket. [TCP TLS](tcp-tls.md) |
-| `rejectUnauthorized: false` | Not available. Pass the certificate of your authority as `ca` |
+| `rejectUnauthorized: false` | Not available, and rejected in `tls`. Pass the certificate of your authority as `ca` |
 | `transformWsUrl` | Pass a function to `createReconnectingClient` that builds the factory with a fresh URL. It runs for each attempt |
 | `incomingStore`, `outgoingStore` | One `sessionState` covers both directions. Use `createSessionState()` for memory or [`openSessionFile(path)`](session-file.md) from `durable-mqtt/session-file` for a file on Node. The client cannot read an MQTT.js store. Finish its exchanges before switching. |
 | `queueQoSZero` | Not needed, because nothing is queued while offline |

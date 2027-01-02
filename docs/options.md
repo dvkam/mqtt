@@ -2,7 +2,17 @@
 
 These tables list every option that the client factories, `createReconnectingClient` and the session calls accept. [A test](../test/options-reference.test.ts) compares them with the declarations, the comments and most default values in the source. The options of `publish()` have [their own table](publishing.md#options).
 
-A client factory and `createReconnectingClient` reject a name that they do not know with `ERR_MQTT_INVALID_ARGUMENT`. `connect()` rejects before the transport opens, and `createReconnectingClient` throws. TypeScript reports such a name only in an object literal, not in a variable. An unknown name with the value `undefined` is ignored. The one exception is a TLS option such as `ca` beside `url`, which `createWebSocketClient` rejects with any value. If you pass an instance of a class, its getters and methods count as names too, so give a helper method a `#` name. The client does not check the names inside `will` and `tls`, nor those in the options of `publish()` and `subscribe()`.
+The client rejects an option name that it does not know with `ERR_MQTT_INVALID_ARGUMENT`. The message names the option but never its value, for example `Unknown MQTT client option "keepalive"`. TypeScript reports such a name only in an object literal, not in a variable. The check covers the following options:
+
+- The options of the client factories, with the names inside `will` and `tls`. `connect()` rejects before the transport opens.
+- The reconnect options and each entry of `subscriptions`. `createReconnectingClient` throws. It does not check the client options itself, because your own factory can take more of them.
+- The options of `subscribe()`, `subscribeMany()`, `disconnect()` and `reauthenticate()`.
+- The options of `openSessionFile`, `openOutbox`, `outbox.add()` and `outbox.drain()`, and each entry of `handlers`.
+- The options of `batch`, `createRequester`, `request()`, `respond`, `scram` and `watchPageLifecycle`.
+
+The client does not check the names in the options of `publish()`, so that you can [pass a received message](publishing.md#options). It does not check the reply of a `respond` handler or a packet of the codec as options either.
+
+An unknown name with the value `undefined` counts as not given, also when a getter returns it. The one exception is a TLS option such as `ca` beside `url`, which `createWebSocketClient` rejects with any value. Symbols are ignored too. If you pass an instance of a class to a client factory, its getters and methods count as names, so give a helper method a `#` name.
 
 If one object of yours holds more than the client options, take out the client options before you pass them:
 

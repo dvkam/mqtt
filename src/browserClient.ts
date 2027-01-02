@@ -95,7 +95,7 @@ export interface BrowserClientOptions
   onMessage?: MessageHandler;
 }
 
-const browserOptions: Readonly<Record<Exclude<keyof BrowserClientOptions, keyof ByteClientOptions>, 0>> = {
+const browserNames: Readonly<Record<Exclude<keyof BrowserClientOptions, keyof ByteClientOptions>, 0>> = {
   url: 0,
   maxWebSocketMessageBytes: 0,
 };
@@ -121,7 +121,7 @@ export function createBrowserClient(options: BrowserClientOptions): ClientFactor
     },
     options,
     { ...portablePlatform, publicationFrames },
-    browserOptions,
+    browserNames,
   );
 }
 

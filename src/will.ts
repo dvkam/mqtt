@@ -1,6 +1,7 @@
 import type { MessageProperties } from './messageProperties.js';
 import type { UserProperty } from './wireProperties.js';
 import { copyBinaryData, maxBinaryBytes, type ReadonlyBytes, type ReadonlyDeep } from './util/bytes.js';
+import { checkOptionNames } from './util/knownOptions.js';
 import { validateMqttString, validateTopicName } from './util/validateTopic.js';
 
 /**
@@ -87,7 +88,7 @@ function validateWill(input: RuntimeWill, textPayload: boolean): WillMessage {
     userProperties,
     ...extraFields
   } = input;
-  if (Object.keys(extraFields).length !== 0) throw new Error('Unsupported MQTT Will field');
+  checkOptionNames(extraFields, 'will');
   if (typeof topic !== 'string' || !validateTopicName(topic)) throw new Error('Invalid MQTT Will topic');
   if (qos !== undefined && qos !== 0 && qos !== 1 && qos !== 2) throw new RangeError('Invalid MQTT Will QoS');
   if (retain !== undefined && typeof retain !== 'boolean') throw new TypeError('Invalid MQTT Will Retain flag');

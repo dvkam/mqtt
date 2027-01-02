@@ -7,11 +7,11 @@ import type { ReadonlyDeep } from '../src/util/bytes.js';
 import { createWebSocketClient } from '../src/ws.js';
 import { broker } from './experiments/scripted-broker.js';
 
-const unsupported = {
+const unsupported = (field: string) => ({
   code: 'ERR_MQTT_INVALID_ARGUMENT',
   fatal: false,
-  message: 'Use the authentication option for MQTT enhanced authentication',
-};
+  message: `Unknown MQTT client option "${field}"`,
+});
 
 test.each(['authenticationMethod', 'authenticationData'])('rejects %s before opening any transport', async (field) => {
   const opening = vi.fn<() => never>(() => {
@@ -38,7 +38,7 @@ test.each(['authenticationMethod', 'authenticationData'])('rejects %s before ope
   ]) {
     const attempt = factory.connect();
     expect(factory.connect()).toBe(attempt);
-    await expect(attempt).rejects.toMatchObject(unsupported);
+    await expect(attempt).rejects.toMatchObject(unsupported(field));
   }
   expect(opening).not.toHaveBeenCalled();
 });
@@ -60,9 +60,10 @@ test('a reconnecting client stops before opening when authentication data is set
     credentials,
     { onReconnect },
   );
-  await expect(client.session()).rejects.toMatchObject(unsupported);
+  const error = unsupported('authenticationData');
+  await expect(client.session()).rejects.toMatchObject(error);
   expect(peer.connections).toHaveLength(0);
-  expect(onReconnect.mock.calls).toMatchObject([[{ kind: 'stopped', reason: 'fatal', error: unsupported }]]);
+  expect(onReconnect.mock.calls).toMatchObject([[{ kind: 'stopped', reason: 'fatal', error }]]);
   const trace = inspect(onReconnect.mock.calls, { depth: null }) + JSON.stringify(onReconnect.mock.calls);
   expect(trace.includes('unused-secret')).toBe(false);
   expect(trace.includes(JSON.stringify([...credentials.authenticationData]))).toBe(false);

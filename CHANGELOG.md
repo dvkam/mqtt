@@ -49,7 +49,7 @@ The first release on npm contains the following.
 - CI also tests the package in one version of [Bun and of Deno](docs/support.md#bun-and-deno) and in the [Cloudflare Workers](docs/recipes/cloudflare-workers.md) runtime, without a promise of support. In Workers `createTcpClient` accepts only `tls: {}`, and the entries `ws`, `outbox` and `session-file` do not work.
 - In [React Native](docs/recipes/react-native.md) `durable-mqtt` is the portable client, and the guide has a transport over `react-native-nitro-websockets`. We ran it on one Android phone, without a promise of support. The entries `ws`, `outbox` and `session-file` do not work there.
 - [`watchPageLifecycle`](docs/page-lifecycle.md) from `durable-mqtt/browser` checks the connection when a browser page comes back.
-- The client factories and `createReconnectingClient` [reject an option that they do not know](docs/options.md), such as `keepalive` instead of `keepAlive`, with `ERR_MQTT_INVALID_ARGUMENT`.
+- Every call except `publish()` [rejects an option name that it does not know](docs/options.md) with `ERR_MQTT_INVALID_ARGUMENT`, for example `keepalive` instead of `keepAlive`.
 - Every error that the client creates is an [`MqttError`](docs/errors.md) with a stable `code`.
 - `durable-mqtt/codec` contains an [encoder and a decoder](docs/codec.md) for MQTT 5 packets without a client.
 - The package has no required runtime dependency. `durable-mqtt/ws` needs `ws` 8.23.4 or later in the 8.x line.

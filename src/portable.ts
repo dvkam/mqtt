@@ -61,6 +61,7 @@ import {
   type SessionRoutes,
 } from './subscriptionRoutes.js';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
+import { checkOptionNames, disconnectNames } from './util/knownOptions.js';
 
 export type { ClientDiagnostic, DiagnosticObserver } from './diagnostics.js';
 export type { SessionEnd, SessionEndObserver } from './session.js';
@@ -872,9 +873,10 @@ class PortableClient<Bytes extends Uint8Array> {
     options: Readonly<SubscribeOptions<Bytes>> | undefined,
     batch: boolean,
   ): Promise<SubscribeResult | UnsubscribeResult | BatchAnswer> {
-    const { onMessage, noLocal, retainAsPublished, retainHandling } = options ?? {};
+    const { onMessage, noLocal, retainAsPublished, retainHandling, qos: level = 0, ...rest } = options ?? {};
+    checkOptionNames(rest, 'subscribe');
     // A JavaScript caller can pass any value. Only a missing QoS means 0.
-    const { qos = 0 }: Readonly<{ qos?: number }> = options ?? {};
+    const qos: number = level;
     const subscribing = command === 'subscribe';
     for (const topic of topics) {
       if (this.#closing) throw closingError();
@@ -1842,6 +1844,7 @@ class PortableClient<Bytes extends Uint8Array> {
     let reasonCode: DisconnectOptions['reasonCode'];
     try {
       if (!this.#failure) {
+        if (options !== undefined) checkOptionNames(options, 'disconnect', disconnectNames);
         const { drain = true, drainTimeoutMs, reasonCode: code } = options ?? {};
         const validatedTimeout = drainTimeoutMs === undefined ? this.#timeoutMs : resolveTimeout(drainTimeoutMs);
         timeout = drain ? validatedTimeout : undefined;

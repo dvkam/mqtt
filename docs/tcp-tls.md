@@ -30,7 +30,7 @@ await client.disconnect();
 | `ciphers`, `sigalgs`, `ecdhCurve` | The cipher suites, signature algorithms and key exchange groups to offer |
 | `secureContext` | A context from `tls.createSecureContext()`. Node then ignores the options above that build a context: the authorities, certificates, keys, revocation lists, versions and ciphers. |
 
-The adapter forwards these options by name and always verifies the broker's certificate. It drops `rejectUnauthorized`, `checkServerIdentity` and every other field.
+The client always verifies the broker's certificate. Any other name in `tls`, such as `rejectUnauthorized` or `checkServerIdentity`, makes `connect()` reject with `ERR_MQTT_INVALID_ARGUMENT`.
 
 For `wss:`, pass the same `tls` object to `createWebSocketClient`. The URL selects TLS even when you omit `tls`. A TLS setting at the top level or a `tls` object on a plain `ws:` URL makes `connect()` reject with `ERR_MQTT_INVALID_ARGUMENT`. The WebSocket handshake uses HTTP/1.1. If you offer ALPN protocols, the server must select `http/1.1` before the client sends the upgrade request.
 

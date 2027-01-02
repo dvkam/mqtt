@@ -1,12 +1,22 @@
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
-import { createBrowserClient } from '../src/browser.js';
+import { batch, type BatchOptions } from '../src/batch.js';
+import { createBrowserClient, watchPageLifecycle } from '../src/browser.js';
 import { createReconnectingClient, createTcpClient, createTransportClient, type ByteTransport } from '../src/index.js';
+import { openOutbox } from '../src/outbox.js';
+import { createRequester, respond } from '../src/request.js';
+import { scram } from '../src/scram.js';
+import { openSessionFile } from '../src/sessionFile.js';
+import { subscribeMany } from '../src/subscribeMany.js';
 import { checkOptionNames } from '../src/util/knownOptions.js';
 import { createWebSocketClient } from '../src/ws.js';
+import { acknowledge, exchangeBroker } from './experiments/exchange-broker.js';
 
-const unknown = (name: string, kind = 'MQTT client') => ({
+const unknown = (name: string, kind = 'client') => ({
   code: 'ERR_MQTT_INVALID_ARGUMENT',
-  message: `Unknown ${kind} option ${name}`,
+  message: `Unknown MQTT ${kind} option "${name}"`,
 });
 
 /** Open nothing, so that a check that passes ends in this error. */
@@ -26,7 +36,7 @@ const clients = {
 
 test.each(Object.entries(clients))('the %s client names an option that it does not know', async (_kind, create) => {
   await expect(create({ keepalive: 30 }).connect()).rejects.toMatchObject(unknown('keepalive'));
-  await expect(create({ constructor: 1 }).connect()).rejects.toMatchObject(unknown('constructor'));
+  await expect(create({ keepalive: null }).connect()).rejects.toMatchObject(unknown('keepalive'));
 });
 
 test.each([
@@ -54,9 +64,17 @@ test('an unknown name with the value undefined is ignored', async () => {
   expect(open).toHaveBeenCalledOnce();
 });
 
-test('the two checks with advice of their own still give it', async () => {
-  await expect(clients.WebSocket({ ca: 'certificate' }).connect()).rejects.toThrow(/Move WebSocket option ca into tls/u);
-  await expect(clients.TCP({ authenticationMethod: 'X' }).connect()).rejects.toThrow(/^Use the authentication option/u);
+test('a TLS setting beside the URL of a WebSocket gets its own advice', async () => {
+  await expect(clients.WebSocket({ ca: 'certificate' }).connect()).rejects.toThrow('Move WebSocket option ca into tls');
+});
+
+test.each(['TCP', 'WebSocket'] as const)('the %s client checks the names inside tls', async (kind) => {
+  const secure = kind === 'TCP' ? {} : { url: 'wss://127.0.0.1:1' };
+  const attempt = async (tls: unknown) => clients[kind]({ ...secure, tls }).connect();
+  await expect(attempt({ rejectUnauthorized: false })).rejects.toMatchObject(unknown('rejectUnauthorized', 'tls'));
+  await expect(attempt({ checkServerIdentity: () => undefined })).rejects.toMatchObject(unknown('checkServerIdentity', 'tls'));
+  for (const tls of [true, null])
+    await expect(attempt(tls)).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT', message: 'tls must be an object' });
 });
 
 test('the reconnecting client throws for an option that it does not know', () => {
@@ -116,38 +134,159 @@ test('the check does not read a known getter of a class', async () => {
   expect(open).toHaveBeenCalledOnce();
 });
 
-test('the check reads an unknown getter once, also when a subclass overrides it', () => {
-  const read = vi.fn<() => void>();
-  class Config {
-    get extra(): undefined {
-      read();
+test('a getter that returns undefined counts as not given, directly and in a reconnecting client', async () => {
+  class Shared {
+    readonly clientId = 'shared';
+    get tls(): undefined {
       return undefined;
     }
   }
-  class Changed extends Config {
-    override get extra(): undefined {
-      read();
-      return undefined;
-    }
-  }
-  checkOptionNames(new Changed(), 'test', { clientId: 0 });
-  expect(read).toHaveBeenCalledOnce();
+  const { open, transport } = refusing();
+  await expect(createTransportClient(transport, new Shared()).connect()).rejects.toThrow('opened');
+  const client = createReconnectingClient(
+    (given: Readonly<{ clientId: string }>) => createTransportClient(transport, given),
+    new Shared(),
+    { maxAttempts: 1 },
+  );
+  await expect(client.session()).rejects.toThrow('opened');
+  expect(open).toHaveBeenCalledTimes(2);
 });
 
-test('a client reads the two authentication fields once', async () => {
-  const { transport } = refusing();
-  const read = vi.fn<(name: string) => void>();
-  class Config {
-    readonly clientId = 'once';
-    get authenticationMethod(): undefined {
-      read('authenticationMethod');
-      return undefined;
-    }
-    get authenticationData(): undefined {
-      read('authenticationData');
-      return undefined;
+test('the check ignores symbols and a name that an own undefined hides', () => {
+  class Shared {
+    readonly clientId = 'shared';
+    get keepalive(): number {
+      return 30;
     }
   }
-  await expect(createTransportClient(transport, new Config()).connect()).rejects.toThrow('opened');
-  expect(read.mock.calls).toEqual([['authenticationMethod'], ['authenticationData']]);
+  const check = (options: Readonly<Shared>) => () => {
+    checkOptionNames(options, 'test', { clientId: 0 });
+  };
+  expect(check(new Shared())).toThrow('keepalive');
+  const hiding = Object.defineProperty(new Shared(), 'keepalive', { value: undefined });
+  expect(check(Object.assign(hiding, { [Symbol('own')]: 1 }))).not.toThrow();
+});
+
+test('the error escapes control characters and cuts a long name', () => {
+  expect(() => {
+    checkOptionNames({ 'a\n\u001b[31m': 1 }, 'test', {});
+  }).toThrow('Unknown MQTT test option "a\\n\\u001b[31m"');
+  expect(() => {
+    checkOptionNames({ ['x'.repeat(1000)]: 1 }, 'test', {});
+  }).toThrow(new RegExp(`"x{64}"$`, 'u'));
+});
+
+test('the calls of an open session name an option that they do not know and send nothing', async () => {
+  const peer = exchangeBroker({ answer: acknowledge });
+  const client = await createTransportClient(peer.transport, { clientId: 'session' }).connect();
+  const requester = createRequester(client, { replyTopic: 'replies' });
+  const extra = { typo: 1 };
+  const calls: readonly (readonly [kind: string, call: () => unknown])[] = [
+    ['subscribe', async () => client.subscribe('a', { qos: 0, ...extra })],
+    ['subscribe', async () => subscribeMany(client, ['a', 'b'], { qos: 0, ...extra })],
+    ['disconnect', async () => client.disconnect({ drain: false, ...extra })],
+    ['requester', () => createRequester(client, { replyTopic: 'r', ...extra })],
+    ['request', async () => requester.request('q', 'x', { timeoutMs: 50, ...extra })],
+    [
+      'respond',
+      () =>
+        respond(
+          () => client,
+          () => 'x',
+          { allow: () => true, onReplyError() {}, ...extra },
+        ),
+    ],
+  ];
+  const before = peer.sent(0).length;
+  for (const [kind, call] of calls) await expect(Promise.try(call)).rejects.toMatchObject(unknown('typo', kind));
+  expect(peer.sent(0)).toHaveLength(before);
+  expect(client.status().state).toBe('active');
+  await client.disconnect();
+});
+
+test('publish() takes a received message and every other name', async () => {
+  const peer = exchangeBroker({ answer: acknowledge });
+  const client = await createTransportClient(peer.transport, { clientId: 'forward' }).connect();
+  const extra = {
+    topic: 'a',
+    payload: new Uint8Array(1),
+    cmd: 'publish',
+    qos: 0,
+    dup: false,
+    retain: false,
+    properties: {},
+  } as const;
+  await expect(client.publish('b', 'x', extra)).resolves.toBeUndefined();
+  await client.disconnect();
+});
+
+test('a wrong option of disconnect() leaves the reconnecting client connected', async () => {
+  const peer = exchangeBroker({ answer: acknowledge });
+  const client = createReconnectingClient(
+    (options: Readonly<{ clientId: string }>) => createTransportClient(peer.transport, options),
+    { clientId: 'typo' },
+  );
+  await client.session();
+  const options = { drain: false, timeoutMs: 5 };
+  await expect(client.disconnect(options)).rejects.toMatchObject(unknown('timeoutMs', 'disconnect'));
+  expect(client.status().state).toBe('connected');
+  await client.disconnect();
+});
+
+test('the compiler reports an option that a call does not take', () => {
+  const { maxItems, ...rest }: BatchOptions = { maxItems: 1 };
+  // @ts-expect-error The list has no `maxWaitMs` and no `maxWaitingItems`.
+  const names: Readonly<Record<keyof BatchOptions, 0>> = { maxItems: 0 };
+  expect(() => {
+    // @ts-expect-error The rest still has `maxWaitMs` and `maxWaitingItems`.
+    checkOptionNames(rest, 'batch');
+    checkOptionNames({ maxItems }, 'batch', names);
+  }).not.toThrow();
+});
+
+test('the helpers and the entries of a list name an option that they do not know', () => {
+  const extra = { typo: 1 };
+  const create = vi.fn<() => never>();
+  const calls: readonly (readonly [kind: string, call: () => unknown])[] = [
+    ['subscription', () => createReconnectingClient(create, { clientId: 'x' }, { subscriptions: [{ topic: 'a', ...extra }] })],
+    ['batch', () => batch({ maxItems: 2, ...extra }, async () => {})],
+    ['scram', () => scram({ username: 'u', password: 'p', ...extra })],
+    [
+      'page lifecycle',
+      () => watchPageLifecycle(createReconnectingClient(create, { clientId: 'x' }), { checkAfterMs: 0, ...extra }),
+    ],
+  ];
+  for (const [kind, call] of calls) expect(call).toThrow(expect.objectContaining(unknown('typo', kind)));
+});
+
+test('a Will names an option that it does not know and takes undefined', async () => {
+  const will = { topic: 'a', payload: 'x' };
+  await expect(clients.transport({ will: { ...will, properties: {} } }).connect()).rejects.toMatchObject(
+    unknown('properties', 'will'),
+  );
+  await expect(clients.transport({ will: { ...will, properties: undefined } }).connect()).rejects.toThrow('opened');
+});
+
+test('the session file and the outbox name an option that they do not know before they open the file', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'mqtt-names-'));
+  try {
+    const extra = { typo: 1 };
+    const path = join(directory, 'state.db');
+    const entry = { topic: 'a', onMessage() {}, ...extra };
+    await expect(openSessionFile(path, { handlers: [], ...extra })).rejects.toMatchObject(unknown('typo', 'session file'));
+    await expect(openSessionFile(path, { handlers: [entry] })).rejects.toMatchObject(unknown('typo', 'session file handler'));
+    await expect(openOutbox(path, { onResults() {}, ...extra })).rejects.toMatchObject(unknown('typo', 'outbox'));
+    await expect(openOutbox(path, { onResults() {}, handlers: [entry] })).rejects.toMatchObject(
+      unknown('typo', 'session file handler'),
+    );
+    expect(await readdir(directory)).toEqual([]);
+    await using box = await openOutbox(path, { onResults() {} });
+    await expect(box.add('a', 'x', { wait: true, ...extra })).rejects.toMatchObject(unknown('typo', 'outbox add'));
+    await expect(box.drain({ signal: new AbortController().signal, ...extra })).rejects.toMatchObject(
+      unknown('typo', 'outbox drain'),
+    );
+    expect(box.stats()).toMatchObject({ pendingAdds: 0, queued: 0 });
+  } finally {
+    await rm(directory, { recursive: true });
+  }
 });

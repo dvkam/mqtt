@@ -3,7 +3,7 @@ import { handlerFailures } from './deliveryBinding.js';
 import { notifyObserver } from './diagnostics.js';
 import { checkConnectionSignal } from './util/signal.js';
 import { ownOptions } from './util/ownOptions.js';
-import { checkOptionNames } from './util/knownOptions.js';
+import { checkOptionNames, disconnectNames } from './util/knownOptions.js';
 import { validateTopic } from './util/validateTopic.js';
 import { MqttError, transportFailure, type MqttErrorCode } from './mqttError.js';
 import { resolveConnectTimeout } from './timeout.js';
@@ -351,7 +351,7 @@ export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
   resetSession(): void;
 }
 
-const reconnectOptions: Readonly<Record<keyof ReconnectOptions, 0>> = {
+const reconnectNames: Readonly<Record<keyof ReconnectOptions, 0>> = {
   subscriptions: 0,
   resume: 0,
   initialDelayMs: 0,
@@ -478,7 +478,8 @@ function invalid(message: string): MqttError {
 function captureIntent<Bytes extends Uint8Array>(entry: Readonly<SubscriptionIntent<Bytes>>): SubscriptionIntent<Bytes> {
   const given: unknown = entry;
   if (typeof given !== 'object' || given === null) throw invalid('An MQTT subscription must be an object');
-  const { topic, qos, noLocal, retainAsPublished, retainHandling, onMessage } = entry;
+  const { topic, qos, noLocal, retainAsPublished, retainHandling, onMessage, ...rest } = entry;
+  checkOptionNames(rest, 'subscription');
   if (!validateTopic(topic)) throw invalid('Invalid MQTT subscription topic filter');
   const { level, handler }: Readonly<Record<'level' | 'handler', unknown>> = { level: qos, handler: onMessage };
   if (level !== undefined && level !== 0 && level !== 1 && level !== 2) throw invalid('Invalid MQTT subscription QoS');
@@ -603,7 +604,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
   options: Options,
   reconnect: Readonly<ReconnectOptions<Bytes>> = {},
 ): ReconnectingClient<Bytes> {
-  checkOptionNames(reconnect, 'reconnect', reconnectOptions);
+  checkOptionNames(reconnect, 'reconnect', reconnectNames);
   const initialDelayMs = milliseconds(reconnect.initialDelayMs, 1000, 'initialDelayMs');
   const maxDelayMs = Math.max(initialDelayMs, milliseconds(reconnect.maxDelayMs, 30_000, 'maxDelayMs'));
   const {
@@ -979,6 +980,8 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       });
     },
     async disconnect(disconnectOptions) {
+      // Before the client stops, so that the caller can correct the call.
+      if (disconnectOptions !== undefined) checkOptionNames(disconnectOptions, 'disconnect', disconnectNames);
       const session = current;
       stop('disconnect', closed());
       if (session !== undefined) await session.disconnect(disconnectOptions);

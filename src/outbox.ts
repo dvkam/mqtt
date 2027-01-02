@@ -15,6 +15,7 @@ import {
   type ResultPage,
 } from './outboxProtocol.js';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
+import { checkOptionNames } from './util/knownOptions.js';
 import { validateMqttString, validateTopicName } from './util/validateTopic.js';
 import { encodePacket } from './wireCodec.js';
 
@@ -193,6 +194,19 @@ function invalid(reason: string): MqttError {
 function capacity(limit: string): MqttError {
   return new MqttError('ERR_MQTT_CAPACITY', 'MQTT outbox exceeds ' + limit);
 }
+const addNames: Readonly<Record<keyof OutboxAddOptions, 0>> = {
+  wait: 0,
+  signal: 0,
+  id: 0,
+  retain: 0,
+  correlationData: 0,
+  contentType: 0,
+  messageExpiryInterval: 0,
+  payloadFormatIndicator: 0,
+  responseTopic: 0,
+  userProperties: 0,
+};
+
 function isObject(value: unknown): boolean {
   return typeof value === 'object' && value !== null;
 }
@@ -210,6 +224,7 @@ interface Request {
 export async function openOutbox(path: string, options: Readonly<OutboxOptions>): Promise<Outbox> {
   if (!isObject(options)) throw invalid('options');
   const {
+    handlers,
     onResults,
     maxInFlight = 16,
     maxItems = 10_000,
@@ -219,7 +234,9 @@ export async function openOutbox(path: string, options: Readonly<OutboxOptions>)
     maxPendingBytes = 4 * 1024 * 1024,
     maxWaitingAdds = 1024,
     maxWaitingBytes = 4 * 1024 * 1024,
+    ...rest
   } = options;
+  checkOptionNames(rest, 'outbox');
   if (typeof onResults !== 'function') throw invalid('onResults');
   for (const [name, value] of Object.entries({
     maxInFlight,
@@ -429,7 +446,7 @@ export async function openOutbox(path: string, options: Readonly<OutboxOptions>)
     capturing++;
     try {
       if (!isObject(given) || !validateTopicName(topic)) throw invalid('topic or options');
-      for (const field of ['qos', 'tag', 'expiresAt']) if (field in given) throw invalid(field);
+      checkOptionNames(given, 'outbox add', addNames);
       const { wait = false, signal, id: supplied } = given;
       if (typeof wait !== 'boolean') throw invalid('wait');
       if (signal !== undefined && !isAbortSignal(signal)) throw invalid('signal');
@@ -522,7 +539,8 @@ export async function openOutbox(path: string, options: Readonly<OutboxOptions>)
   async function drain(options: Readonly<{ signal?: AbortSignal }> = {}): Promise<void> {
     available();
     if (!isObject(options)) throw invalid('drain options');
-    const { signal } = options;
+    const { signal, ...rest } = options;
+    checkOptionNames(rest, 'outbox drain');
     if (signal !== undefined && !isAbortSignal(signal)) throw invalid('signal');
     signal?.throwIfAborted();
     if (drains.size >= 64) throw capacity('concurrent drains');
@@ -667,7 +685,7 @@ export async function openOutbox(path: string, options: Readonly<OutboxOptions>)
 
   const store = await openFile(
     path,
-    options,
+    handlers === undefined ? {} : { handlers },
     { add, drain, lookup, stats },
     {
       guard: () => counts.guard,

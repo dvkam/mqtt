@@ -4,6 +4,7 @@ import type { ByteInbound, ByteWriter, OpenContext } from './byteTransport.js';
 import type { ClientFactory } from './session.js';
 import { nodePlatform, publicationFrames } from './nodePlatform.js';
 import { createByteClient, flushNativeWrites, type ByteClientOptions, type ByteWriterWithFlush } from './transportCore.js';
+import { checkTlsNames } from './tlsNames.js';
 import { joinWrites } from './joinedWrites.js';
 import { MqttError } from './mqttError.js';
 import type { ReadonlyBytes, ReadonlyDeep } from './util/bytes.js';
@@ -45,7 +46,11 @@ export interface TcpClientOptions extends ByteClientOptions<Buffer> {
   tls?: TcpTlsOptions;
 }
 
-const tcpOptions: Readonly<Record<Exclude<keyof TcpClientOptions, keyof ByteClientOptions>, 0>> = { host: 0, port: 0, tls: 0 };
+const tcpNames: Readonly<Record<Exclude<keyof TcpClientOptions, keyof ByteClientOptions>, 0>> = {
+  host: 0,
+  port: 0,
+  tls: 0,
+};
 
 /**
  * Create a client for one connection over TCP, or over TLS with the `tls` option. It connects when you call `connect()`.
@@ -69,7 +74,7 @@ export function createTcpClient(options: Readonly<TcpClientOptions>): ClientFact
     },
     options,
     { ...nodePlatform, publicationFrames },
-    tcpOptions,
+    tcpNames,
   );
 }
 
@@ -94,6 +99,7 @@ async function openTcpSocket(
   context: ReadonlyDeep<OpenContext>,
 ): Promise<ByteWriter> {
   const tlsOptions = options.tls;
+  checkTlsNames(tlsOptions);
   // The caller can reuse and change the options while the handshake runs, so this list is read once.
   const alpnProtocols = tlsOptions?.ALPNProtocols;
   const connectionLabel = tlsOptions === undefined ? 'TCP' : 'TLS';

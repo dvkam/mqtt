@@ -125,7 +125,7 @@ export interface SessionOptions {
   sessionState?: SessionState;
 }
 
-const clientOptions: Readonly<Record<keyof ByteClientOptions, 0>> = {
+const clientNames: Readonly<Record<keyof ByteClientOptions, 0>> = {
   clientId: 0,
   username: 0,
   password: 0,
@@ -156,18 +156,6 @@ const clientOptions: Readonly<Record<keyof ByteClientOptions, 0>> = {
   outboundTopicAliasMaximum: 0,
   inboundTopicAliasMaximum: 0,
 };
-
-/** `checkAuthentication` reads these, so the check of the option names skips them. */
-const authenticationFields = { authenticationMethod: 0, authenticationData: 0 } as const;
-
-// Reject raw packet fields so a caller cannot silently fall back to an ordinary CONNECT.
-function checkAuthentication(options: object): void {
-  if (
-    ('authenticationMethod' in options && options.authenticationMethod !== undefined) ||
-    ('authenticationData' in options && options.authenticationData !== undefined)
-  )
-    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'Use the authentication option for MQTT enhanced authentication');
-}
 
 /** A value that MQTT cannot encode fails here, before the transport opens, because no later attempt can send it either. */
 function checkConnectString(value: unknown, name: 'clientId' | 'username'): void {
@@ -273,7 +261,7 @@ export function createByteClient<Bytes extends Uint8Array>(
   transport: Readonly<ByteTransport>,
   options: ReadonlyDeep<ByteClientOptions<Bytes>>,
   platform: Readonly<BytePlatform<Bytes>>,
-  ownNames: OptionNames = {},
+  ownNames?: OptionNames,
 ): ClientFactory<Bytes> {
   let connection: Promise<ClientSession<Bytes>> | undefined;
   let sessionState: SessionState | undefined;
@@ -307,7 +295,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   transport: Readonly<ByteTransport>,
   options: ReadonlyDeep<ByteClientOptions<Bytes>>,
   platform: Readonly<BytePlatform<Bytes>>,
-  ownNames: OptionNames,
+  ownNames: OptionNames | undefined,
   onSessionState: (state: SessionState) => void,
 ): Promise<ClientSession<Bytes>> {
   const { name, supportsSharedSubscriptions = true, supportsPassword = true } = transport;
@@ -342,8 +330,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   let createDelivery: ReturnType<typeof deliveryProvider>;
   let createAuthentication: ReturnType<typeof authenticationProvider>;
   try {
-    checkAuthentication(options);
-    checkOptionNames(options, 'MQTT client', clientOptions, ownNames, authenticationFields);
+    checkOptionNames(options, 'client', clientNames, ownNames);
     createAuthentication = authenticationProvider(options.authentication);
     keepAlive = resolveKeepAlive(options.keepAlive);
     receiveMaximum = resolveReceiveMaximum(options.receiveMaximum);
