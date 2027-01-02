@@ -4,6 +4,7 @@ import { expect, test, vi } from 'vitest';
 import { encodePacket } from '../src/codec.js';
 import { createTcpClient } from '../src/tcpClient.js';
 import type { ReadonlyBytes } from '../src/util/bytes.js';
+import { address } from './experiments/address.js';
 import { startCancellationPeer } from './experiments/node-cancellation-peer.js';
 import { startTcpPacketPeer } from './experiments/tcp-packet-peer.js';
 
@@ -15,7 +16,7 @@ test('a held TCP write cannot admit another publication before timeout', async (
   let restore: (() => void) | undefined;
   try {
     const client = await createTcpClient({
-      ...peer,
+      ...address(peer),
       clientId: 'bounded-tcp',
       signal: controller.signal,
       maxPendingPublishes: 1,
@@ -36,7 +37,9 @@ test('a held TCP write cannot admit another publication before timeout', async (
     expect(queued).toBeGreaterThan(0);
     const excess = client.publish('a', 'excess').catch((reason: unknown) => reason);
     expect(owner.writableLength).toBe(queued);
-    await expect(excess).resolves.toMatchObject({ message: 'MQTT publication capacity exceeded' });
+    await expect(excess).resolves.toMatchObject({
+      message: 'MQTT publication capacity exceeded: maxPendingPublishes. Pass wait: true to wait for a place',
+    });
     const reason = new Error('stop held write');
     controller.abort(reason);
     await expect(pending).resolves.toBe(reason);
@@ -87,7 +90,7 @@ test('aborting before the joined TCP write rejects each queued write with the ca
   const writes = vi.spyOn(Socket.prototype, 'write');
   let socket: Socket | undefined;
   try {
-    const client = await createTcpClient({ ...peer, clientId: 'abort-native-batch', signal: controller.signal }).connect();
+    const client = await createTcpClient({ ...address(peer), clientId: 'abort-native-batch', signal: controller.signal }).connect();
     const connected: unknown = writes.mock.contexts.find(
       (candidate: unknown) => candidate instanceof Socket && candidate.remotePort === peer.port,
     );

@@ -2,6 +2,30 @@
 
 These tables list every option that the client factories, `createReconnectingClient` and the session calls accept. [A test](../test/options-reference.test.ts) compares them with the declarations, the comments and most default values in the source. The options of `publish()` have [their own table](publishing.md#options).
 
+The client rejects an option name that it does not know with `ERR_MQTT_INVALID_ARGUMENT`. The message names the option but never its value, for example `Unknown MQTT client option "keepalive"`. TypeScript reports such a name only in an object literal, not in a variable. The check covers the following options:
+
+- The options of the client factories, with the names inside `will` and `tls`. `connect()` rejects before the transport opens.
+- The reconnect options and each entry of `subscriptions`. `createReconnectingClient` throws. It does not check the client options itself, because your own factory can take more of them.
+- The options of `subscribe()`, `subscribeMany()`, `disconnect()` and `reauthenticate()`.
+- The options of `openSessionFile`, `openOutbox`, `outbox.add()` and `outbox.drain()`, and each entry of `handlers`.
+- The options of `batch`, `createRequester`, `request()`, `respond`, `scram` and `watchPageLifecycle`.
+
+The client does not check the names in the options of `publish()`, so that you can [pass a received message](publishing.md#options). It does not check the names in the reply of a `respond` handler, and the [codec](codec.md) does not check the names in its options.
+
+An unknown name with the value `undefined` counts as not given. The client reads an unknown option to see if it is `undefined`, so a getter with that name runs. The one exception is a TLS option such as `ca` beside `url`, which `createWebSocketClient` rejects with any value. Symbols are ignored too. The client options, the reconnect options, `tls` and the options of `request()` and `outbox.add()` also count the names that an object inherits. If you pass an instance of a class there, its getters and methods count, so give a helper method a `#` name. All other checks look only at the object's own enumerable names.
+
+If one object of yours holds more than the client options, take out the client options before you pass them:
+
+```ts
+import { createTcpClient } from 'durable-mqtt';
+
+const config = { host: '127.0.0.1', clientId: 'meter-7', floor: 2 };
+const { floor, ...options } = config;
+const session = await createTcpClient(options).connect();
+await session.publish('meters/7/floor', String(floor));
+await session.disconnect();
+```
+
 The column "Playground" says whether the [playground](../playground/README.md) uses the option.
 
 ## Client factories

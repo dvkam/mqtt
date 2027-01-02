@@ -9,9 +9,13 @@ test.each(['tcp', 'websocket'] as const)(
   async (kind) => {
     const peer = await startCancellationPeer(kind);
     const controller = new AbortController();
-    const options = { ...peer, clientId: 'active-abort', signal: controller.signal, timeoutMs: 1000 };
+    const options = { clientId: 'active-abort', signal: controller.signal, timeoutMs: 1000 };
     try {
-      const client = await (kind === 'tcp' ? createTcpClient(options) : createWebSocketClient(options)).connect();
+      const client = await (
+        kind === 'tcp'
+          ? createTcpClient({ host: peer.host, port: peer.port, ...options })
+          : createWebSocketClient({ url: peer.url, ...options })
+      ).connect();
       const pending = client.ping().catch((reason: unknown) => reason);
       await peer.pingSeen;
       const reason = new Error('cancel active connection');
@@ -37,9 +41,13 @@ test.each(['tcp', 'websocket'] as const)(
 test.each(['tcp', 'websocket'] as const)('%s retains active cancellation until normal disconnect cleans it up', async (kind) => {
   const peer = await startCancellationPeer(kind);
   const controller = new AbortController();
-  const options = { ...peer, clientId: 'normal-close', signal: controller.signal };
+  const options = { clientId: 'normal-close', signal: controller.signal };
   try {
-    const client = await (kind === 'tcp' ? createTcpClient(options) : createWebSocketClient(options)).connect();
+    const client = await (
+      kind === 'tcp'
+        ? createTcpClient({ host: peer.host, port: peer.port, ...options })
+        : createWebSocketClient({ url: peer.url, ...options })
+    ).connect();
     expect(getEventListeners(controller.signal, 'abort')).toHaveLength(1);
     await client.disconnect();
     await peer.peerClosed;
@@ -52,9 +60,13 @@ test.each(['tcp', 'websocket'] as const)('%s retains active cancellation until n
 test.each(['tcp', 'websocket'] as const)('%s normalizes a primitive cancellation reason once', async (kind) => {
   const peer = await startCancellationPeer(kind);
   const controller = new AbortController();
-  const options = { ...peer, clientId: 'primitive-abort', signal: controller.signal };
+  const options = { clientId: 'primitive-abort', signal: controller.signal };
   try {
-    const client = await (kind === 'tcp' ? createTcpClient(options) : createWebSocketClient(options)).connect();
+    const client = await (
+      kind === 'tcp'
+        ? createTcpClient({ host: peer.host, port: peer.port, ...options })
+        : createWebSocketClient({ url: peer.url, ...options })
+    ).connect();
     controller.abort('stop');
     const failure = await client.publish('late', 'not sent').catch((reason: unknown) => reason);
     expect(failure).toBeInstanceOf(Error);
@@ -70,9 +82,13 @@ test.each(['tcp', 'websocket'] as const)('%s normalizes a primitive cancellation
 test.each(['tcp', 'websocket'] as const)('%s remote close releases cancellation and keeps the original failure', async (kind) => {
   const peer = await startCancellationPeer(kind);
   const controller = new AbortController();
-  const options = { ...peer, clientId: 'remote-close', signal: controller.signal };
+  const options = { clientId: 'remote-close', signal: controller.signal };
   try {
-    const client = await (kind === 'tcp' ? createTcpClient(options) : createWebSocketClient(options)).connect();
+    const client = await (
+      kind === 'tcp'
+        ? createTcpClient({ host: peer.host, port: peer.port, ...options })
+        : createWebSocketClient({ url: peer.url, ...options })
+    ).connect();
     const pending = client.ping().catch((reason: unknown) => reason);
     await peer.pingSeen;
     peer.drop();
@@ -91,9 +107,12 @@ test.each(['tcp', 'websocket'] as const)('%s rejects an already aborted signal w
   const controller = new AbortController();
   const reason = new Error('do not open');
   controller.abort(reason);
-  const options = { ...peer, clientId: 'never-open', signal: controller.signal };
+  const options = { clientId: 'never-open', signal: controller.signal };
   try {
-    const factory = kind === 'tcp' ? createTcpClient(options) : createWebSocketClient(options);
+    const factory =
+      kind === 'tcp'
+        ? createTcpClient({ host: peer.host, port: peer.port, ...options })
+        : createWebSocketClient({ url: peer.url, ...options });
     await expect(factory.connect()).rejects.toBe(reason);
     expect(peer.commands).toEqual([]);
     expect(getEventListeners(controller.signal, 'abort')).toEqual([]);

@@ -24,7 +24,7 @@ Each return runs one check:
 3. While an attempt opens, the adapter does nothing more. The attempt has its own `connectTimeoutMs` limit, 30 seconds by default. A page that returns while an attempt hangs on a dead network can wait that long, so set about 5,000 to 10,000 for a page on a mobile network.
 4. When a session is connected, the adapter sends one ping on it. The client's `timeoutMs`, 3,000 milliseconds by default, bounds the ping. A session that answers stays. A ping that fails ends the session, as every failed ping does, and the adapter calls `retryNow()` so the next attempt does not wait for the backoff.
 
-So a session that stopped answering while the page was away ends at most `timeoutMs` after the return. Until then `session()` still returns it. Every publish, subscribe and ping keeps its own `timeoutMs` deadline. A hidden tab can run that deadline late, as [timers in a hidden tab](#timers-in-a-hidden-tab) describes. A frozen page runs no timer, and its overdue timers run once it resumes. In Chromium 159, the WebSocket also failed when the page resumed, both after a freeze through DevTools and after a restore from the back-forward cache. So an operation that was pending through a freeze rejects as soon as the page runs again, with `ERR_MQTT_TRANSPORT` when the WebSocket failed first and with `ERR_MQTT_TIMEOUT` otherwise.
+So a session that stopped answering while the page was away ends when the ping of the check passes its `timeoutMs`. Until then `session()` still returns it. A check that sends no ping, as in steps 1 to 3, does not set this limit. Every publish, subscribe and ping keeps its own `timeoutMs` deadline. A hidden tab can run that deadline late, as [timers in a hidden tab](#timers-in-a-hidden-tab) describes. A frozen page runs no timer, and its overdue timers run once it resumes. In Chromium 159, the WebSocket also failed when the page resumed, both after a freeze through DevTools and after a restore from the back-forward cache. So an operation that was pending through a freeze rejects as soon as the page runs again, with `ERR_MQTT_TRANSPORT` when the WebSocket failed first and with `ERR_MQTT_TIMEOUT` otherwise.
 
 While a ping from an earlier check is pending, a new check sends no second ping. `retryNow()` starts no attempt while one is open, so the checks never start a second attempt or a second timer.
 
@@ -81,7 +81,7 @@ An application that must send DISCONNECT before the page enters the cache discon
 | Chromium 162 on Android 11 | The page kept its session for 30 seconds in the background. After 60 seconds Chromium froze it, and the client reconnected 0.14 to 0.17 seconds after the return. |
 | Safari 27.3.1 on an iPhone | Safari closed the connection about 3 seconds after the page was hidden. The client reconnected 0.2 to 0.4 seconds after the return. With `resume: true` no message was missing, and six arrived twice at QoS 1. |
 
-The tests cover no current Android phone, no Firefox on Android and no change between two networks.
+The tests cover no current Android phone, no Firefox on Android and no change between two networks. [Page lifecycle checks](../engineering/page-lifecycle-checks.md) has the steps, the versions and every result.
 
 ## System sleep
 

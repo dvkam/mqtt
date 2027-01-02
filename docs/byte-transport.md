@@ -1,6 +1,6 @@
 # Byte transport
 
-Write a byte transport when your bytes travel over something other than TCP or a WebSocket. `createTransportClient` from `durable-mqtt` or `durable-mqtt/portable` runs the MQTT client over it. [Using a custom transport](recipes/using-custom-transports.md) has a complete example.
+Write a byte transport when your bytes travel over something other than TCP or a WebSocket. `createTransportClient` from `durable-mqtt` or `durable-mqtt/portable` runs the MQTT client over it. [Using a custom transport](recipes/using-custom-transports.md) has a complete example. [Transport core](../engineering/transport-core.md) describes the code behind it, for contributors.
 
 ## Contract
 

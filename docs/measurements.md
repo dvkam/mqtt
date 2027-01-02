@@ -95,7 +95,7 @@ A separate Node optimization trace recorded 13 wrong-map deoptimizations across 
 
 ### WebSocket bursts
 
-On 29 December 2026, five pairs of runs compared the WebSocket clients before and after they joined the packets of one turn into one message. Each run publishes bursts of 32 messages of 20 bytes and starts the next burst when all of them came back. The runs used Node 26.13.0, Chromium 159.0.8154.6 and the pinned Mosquitto 2.0.22 fixture on a laptop with an i7-7500U, which has two cores. The cells are medians, with the lowest and the highest run in parentheses.
+On 29 December 2026, five pairs of runs compared the WebSocket clients before and after they [joined the packets of one turn](../engineering/design-decisions.md#several-packets-in-one-websocket-message) into one message. Each run publishes bursts of 32 messages of 20 bytes and starts the next burst when all of them came back. The runs used Node 26.13.0, Chromium 159.0.8154.6 and the pinned Mosquitto 2.0.22 fixture on a laptop with an i7-7500U, which has two cores. The cells are medians, with the lowest and the highest run in parentheses.
 
 | Client | QoS | One message for each packet | Joined |
 | --- | ---: | ---: | ---: |
@@ -229,7 +229,7 @@ On 29 December 2026 a packed TCP client received 128 QoS 1 messages from a secon
 
 With one handler the rate stayed close to one message per 10 ms even with a larger window. Four independent waits overlapped. This measures a timer delay and excludes database contention, CPU-intensive work and time to the last PUBACK. The shorter runs had about 32 pings each, so their p99 is the slowest ping.
 
-The [mixed traffic probe](../test/experiments/mixed-traffic.ts) uses QoS 0, which never consumes receive credit. For comparison, each TCP run below made 250 bursts, received 2,000 echoes and completed 250 pings or subscriptions. It used the same machine and runtime, with a scripted peer in the same process. The two right columns give the medians of the three per-run control latencies in milliseconds.
+The [mixed traffic probe](../engineering/mixed-traffic-probe.md) uses QoS 0, which never consumes receive credit. For comparison, each TCP run below made 250 bursts, received 2,000 echoes and completed 250 pings or subscriptions. It used the same machine and runtime, with a scripted peer in the same process. The two right columns give the medians of the three per-run control latencies in milliseconds.
 
 | Receive Maximum | Echoes/s | Control p50 | Control p99 |
 | ---: | ---: | ---: | ---: |
@@ -524,7 +524,7 @@ A process that opened 1,000 connections and published once on each grew by 49.1 
 
 ### One write for the packets of one turn
 
-On 29 December 2026 the TCP and TLS clients started to join the packets of one turn themselves. The first packet still leaves at once. Before, the TCP client corked the socket for the rest, so Node kept an object and a callback for each packet and passed a list of buffers to `writev`. The TLS client passed each packet to Node on its own. Now the rest of the turn is usually one buffer with one callback. It takes more than one write when the packets reach 16 KiB or when the write budget needs room earlier. PUBLISH frames from 65 to 1,024 bytes [lie next to each other in memory](#storage-for-outgoing-tcp-frames) until their 4 KiB block is full. While one block holds them all, one view covers them without a copy. Otherwise the client copies the packets of the write together.
+On 29 December 2026 the TCP and TLS clients started to [join the packets of one turn](../engineering/design-decisions.md#several-packets-in-one-websocket-message) themselves. The first packet still leaves at once. Before, the TCP client corked the socket for the rest, so Node kept an object and a callback for each packet and passed a list of buffers to `writev`. The TLS client passed each packet to Node on its own. Now the rest of the turn is usually one buffer with one callback. It takes more than one write when the packets reach 16 KiB or when the write budget needs room earlier. PUBLISH frames from 65 to 1,024 bytes [lie next to each other in memory](#storage-for-outgoing-tcp-frames) until their 4 KiB block is full. While one block holds them all, one view covers them without a copy. Otherwise the client copies the packets of the write together.
 
 The packed client before and after the change ran on an i7-7500U with Node 26.13.0 against a loopback peer in another process. `perf stat` counted the instructions of the client process at two message counts. The difference divided by the added messages leaves out the start. The TCP cells are medians of three runs in alternating order with the range, and the TLS cells are the means of two. The peers and the counter scripts are outside the repository.
 

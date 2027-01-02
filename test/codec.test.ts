@@ -345,7 +345,7 @@ test('rejects unsupported encoder fields instead of silently changing protocol s
   };
   const disconnect = { cmd: 'disconnect' as const, sessionExpiryInterval: 5 };
   expect(() => encodePacket(publish)).toThrow('Unsupported');
-  expect(() => encodePacket(connect)).toThrow('Unsupported');
+  expect(() => encodePacket(connect)).toThrow('Unknown MQTT will option "unknownField"');
   expect(() => encodePacket(disconnect)).toThrow('Unsupported');
   expect(() => encodePacket({ cmd: 'disconnect', reasonCode: 0x01 })).toThrow('Invalid DISCONNECT reason code');
 });

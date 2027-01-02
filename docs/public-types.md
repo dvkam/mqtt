@@ -15,7 +15,7 @@ The check compares declaration text. It records references to external types suc
 From 1.0 on, a minor release keeps the documented uses of the API working. It can still add the following:
 
 - A member of a union that the client gives to your code. That is a code in `MqttErrorCode`, a `kind` of `ClientDiagnostic`, `ReconnectEvent` or `SessionEnd`, a `reason` of the `stopped` event, or a packet in `BrokerPacket`, `ClientPacket`, `ReceivedPacket` or `WirePacket`.
-- An optional option of a client, a publication, a subscription or `disconnect()`. An option can also accept a value that the client rejects today.
+- An optional option of a client, a publication, a subscription or another call. An option can also accept a value that the client rejects today.
 - A field or a method of an object that the client creates, such as an error, an event, a result, a session or `session.connection`.
 - An export or an entry point.
 
@@ -25,7 +25,7 @@ Code that follows these rules keeps compiling and running:
 
 - Expect members of a union that you do not know. A `switch` over a `kind` needs a `default` branch, and an observer can do nothing there. An unknown error code still means that the call failed, so handle it like any other failure.
 - Do not require that a union is complete, for example with an assignment to `never` or with a `Record<MqttErrorCode, string>`. Use `Partial<Record<MqttErrorCode, string>>` for a table of messages.
-- Pass only documented options. The client reserves every other name, so keep your own fields in an object of your own.
+- Pass only documented options. The client [rejects most other names](options.md), and an older release also rejects an option that a later one added. A minor release does not add this check to a call that has none in 1.0. In `publish()` you can pass a received message, but the client reserves every other name there. Keep your own fields in an object of your own.
 - Use the types of results, sessions and events to read what the client gives you. A test double that builds a whole object of such a type can need a new field after an update.
 - Export by name if your module passes on exports of this package. With `export *` from two packages, a new name here can collide with a name there.
 
@@ -141,7 +141,7 @@ Node and browser factories share a session interface. Repeated `connect()` calls
 
 `ClientFactory.sessionState` and `ClientSession.sessionState` expose the supplied state or the one the client creates for a positive effective Session Expiry Interval. `ReconnectingClient.sessionState` exposes the last accepted state. Check `sessionState !== undefined` on all three. The property can exist before there is any state, even with TypeScript’s `exactOptionalPropertyTypes`. `SessionState.clientId` is the Client Identifier, including one the broker assigned, or `undefined` when the state holds no session. [Keep the state for a manual resume](reconnect.md#keep-the-state-for-a-manual-resume)
 
-The connection options accept `username` and `password`. Pass an `authentication` provider from [durable-mqtt/auth](authentication.md) for enhanced authentication. If JavaScript sets `authenticationMethod` or `authenticationData` to any value other than `undefined`, `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before opening the transport.
+The connection options accept `username` and `password`. Pass an `authentication` provider from [durable-mqtt/auth](authentication.md) for enhanced authentication. `authenticationMethod` and `authenticationData` are fields of a packet. As client options they are [unknown names](options.md), which `connect()` rejects before it opens the transport.
 
 Each acknowledgment in `ReconnectEvent` has its own `kind`. For example, `Extract<ReconnectEvent, { kind: 'puback' }>` selects the QoS 1 acknowledgment. Use `'pubrec'` or `'pubcomp'` for either step of QoS 2.
 

@@ -30,10 +30,10 @@ Transport details live in the guides for [receive limits](receive-limits.md), [T
 | Credentials and Will | CONNECT supports `username`, UTF-8 string or `Uint8Array` `password` (up to 65,535 bytes), `sessionExpiryInterval`, `inboundTopicAliasMaximum`, and a QoS 0, 1 or 2 `will` with all MQTT 5 Will properties. | [Will messages](will-message.md) |
 | Outbound publishing | QoS 0, 1 and 2 with `retain`, `payloadFormatIndicator`, `messageExpiryInterval`, `contentType`, `responseTopic`, `correlationData` and ordered `userProperties`. Honors broker CONNACK `maximumQos`, `retainAvailable`, `receiveMaximum`, `maximumPacketSize` and `topicAliasMaximum`. | [Publishing](publishing.md), [QoS 1 publishing](qos1-publish.md), [QoS 2](qos2.md), [Outbound Topic Aliases](outbound-topic-aliases.md) |
 | Inbound delivery | A handler for each subscription, and `onMessage` in the client options for every message that no subscription handler takes, at QoS 0, 1 and 2. CONNECT sends `receiveMaximum`, 16 by default. Inbound Topic Aliases are opt-in via `inboundTopicAliasMaximum`. | [QoS 1 receive](qos1-receive.md), [QoS 2](qos2.md), [Inbound publication validation](inbound-publication-validation.md) |
-| Subscriptions | Single-filter `subscribe(topic, { qos, noLocal, retainAsPublished, retainHandling, onMessage })` and `unsubscribe(topic)` with concurrent packet-ID correlation and bounded admission. The client rejects a wildcard or shared filter that the broker said it does not support. A subscription with a handler sends a Subscription Identifier when the broker supports them. | [Concurrent subscriptions](concurrent-subscriptions.md), [Handlers for one subscription](subscription-handlers.md) |
+| Subscriptions | `subscribe(topic, { qos, noLocal, retainAsPublished, retainHandling, onMessage })` and `unsubscribe(topic)` take one filter. [`subscribeMany(session, topics, options)`](concurrent-subscriptions.md#several-filters-in-one-call) takes several filters and returns one outcome for each. Requests can run at the same time, each with its own Packet Identifier, within the limits for pending subscriptions. The client rejects a wildcard or shared filter that the broker said it does not support. A subscription with a handler sends a Subscription Identifier when the broker supports them. | [Concurrent subscriptions](concurrent-subscriptions.md), [Handlers for one subscription](subscription-handlers.md) |
 | Packet framing and limits | Local incoming packet limit `maxPacketBytes` defaults to 1 MiB (configurable from 2 to 268,435,460 bytes). CONNECT sends an explicitly set limit as Maximum Packet Size (`0x27`) and never sends the default. WebSocket clients also enforce `maxWebSocketMessageBytes` (default `2 * maxPacketBytes`). | [Receive limits](receive-limits.md) |
 | Graceful disconnect | `disconnect()` sends compact two-byte DISCONNECT (`0xE0 0x00`) or reason 4 (`0xE0 0x01 0x04`) to request Will publication, draining active QoS 1 and QoS 2 exchanges and the commits that hold back replies up to `drainTimeoutMs`. | [Will messages](will-message.md), [QoS 1 publishing](qos1-publish.md) |
-| Session files | On Node, a [session file](session-file.md) keeps the state for the next process. |
+| Session files | On Node, a [session file](session-file.md) keeps the state for the next process. | [Session file](session-file.md) |
 | Reconnect and page lifecycle | `createReconnectingClient` retries after retryable failures, restores subscriptions or resumes a `sessionState`, and stops on fatal protocol, refusal or session-missing outcomes. Browser apps can pair it with `watchPageLifecycle`. | [Reconnecting](reconnect.md), [Page lifecycle](page-lifecycle.md) |
 
 ### Out-of-profile features
@@ -41,8 +41,9 @@ Transport details live in the guides for [receive limits](receive-limits.md), [T
 The following MQTT 5 features are not implemented in this preview:
 
 - MQTT 3.1.1 protocol support.
-- Automatic redirect following, tracked under [#16](https://github.com/dvkam/mqtt/issues/16).
-- Multi-filter `subscribe()` or `unsubscribe()` calls, and Subscription Identifiers that the application chooses.
+- Automatic redirect following. The client gives the server that the broker names to the application in [`MqttError.serverReference`](errors.md).
+- `unsubscribe()` takes one filter. Call it once for each filter.
+- The application cannot choose Subscription Identifiers.
 - CONNECT Request Problem Information, Request Response Information and standalone User Properties on the high-level client factories (`durable-mqtt/codec` supports CONNECT User Properties directly).
 
 ## Response to unsupported options and broker capabilities
@@ -232,7 +233,7 @@ The count includes rules that apply to both peers. A conditional rule is out of 
 | --- | --- | --- | --- |
 | `MQTT-3.8.1-1` | Implemented | SUBSCRIBE must set the low four header bits to 0010. | [codec](../test/codec.test.ts), [subscribe-options](../test/subscribe-options.test.ts) |
 | `MQTT-3.8.3-1` | Implemented | Each SUBSCRIBE filter must be an MQTT UTF-8 string. | [topic-filter](../test/topic-filter.test.ts), [subscription-adapters](../test/subscription-adapters.test.ts) |
-| `MQTT-3.8.3-2` | Implemented | SUBSCRIBE must carry at least one filter with its options. The client sends one pair per call. | [codec](../test/codec.test.ts), [subscribe-options](../test/subscribe-options.test.ts) |
+| `MQTT-3.8.3-2` | Implemented | SUBSCRIBE must carry at least one filter with its options. `subscribe()` sends one. `subscribeMany()` without `onMessage` sends all its filters in one SUBSCRIBE on a built-in session, and nothing for an empty list. | [codec](../test/codec.test.ts), [subscribe-options](../test/subscribe-options.test.ts), [subscribe-many](../test/subscribe-many.test.ts) |
 | `MQTT-3.8.3-4` | Implemented | A shared subscription must keep No Local clear. The client rejects the invalid combination before it writes. | [subscribe-options](../test/subscribe-options.test.ts) |
 | `MQTT-3.10.1-1` | Implemented | UNSUBSCRIBE must set the low four header bits to 0010. | [unsubscribe](../test/unsubscribe.test.ts) |
 | `MQTT-3.10.3-1` | Implemented | Each UNSUBSCRIBE filter must be an MQTT UTF-8 string. | [unsubscribe](../test/unsubscribe.test.ts), [topic-filter](../test/topic-filter.test.ts) |

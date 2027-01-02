@@ -19,6 +19,7 @@ import { StoredRoutes, type FilterTarget } from './storedRoutes.js';
 import { routeTarget } from './subscriptionRoutes.js';
 import type { Batch, Change, Reply, Snapshot } from './sessionFileWorker.js';
 import type { ReadonlyDeep } from './util/bytes.js';
+import { checkOptionNames, optionalOptions } from './util/knownOptions.js';
 import { validateMqttString, validateTopic, validateTopicName } from './util/validateTopic.js';
 import { encodePacket, PacketDecoder } from './wireCodec.js';
 
@@ -65,8 +66,10 @@ export interface SessionFileOptions {
 }
 
 /** Open one file for one broker, tenant and Client Identifier. The worker keeps Node running until close. */
-export async function openSessionFile(path: string, options: Readonly<SessionFileOptions> = {}): Promise<SessionFile> {
-  const store = await openSessionStore(path, options);
+export async function openSessionFile(path: string, options?: Readonly<SessionFileOptions>): Promise<SessionFile> {
+  const { handlers, ...rest } = optionalOptions(options, 'session file');
+  checkOptionNames(rest, 'session file');
+  const store = await openSessionStore(path, handlers === undefined ? {} : { handlers });
   return store.binding.state;
 }
 
@@ -87,7 +90,8 @@ function captureHandlers({ handlers }: Readonly<SessionFileOptions>): readonly F
   for (const entry of handlers) {
     const given: unknown = entry;
     if (typeof given !== 'object' || given === null) throw invalid('An MQTT session file handler must be an object');
-    const { topic, onMessage } = entry;
+    const { topic, onMessage, ...rest } = entry;
+    checkOptionNames(rest, 'session file handler');
     if (!validateTopic(topic)) throw invalid('Invalid topic filter in the MQTT session file handlers');
     if (!isHandler(onMessage)) throw invalid('MQTT onMessage must be a function');
     if (targets.has(topic)) throw invalid('The MQTT session file handlers name a topic filter twice');
@@ -205,7 +209,11 @@ function bind(
   beginFirstConnect: SessionFileStore['beginFirstConnect'],
   { attach, detach, attached, fallbackQos, resumed }: Readonly<Attachment>,
   driver?: BoxDriver,
-): Pick<SessionFileStore, 'binding'> & { inUse: () => boolean; isEnding: () => boolean; released: () => Promise<void> } {
+): Pick<SessionFileStore, 'binding'> & {
+  inUse: () => boolean;
+  isEnding: () => boolean;
+  released: () => Promise<void>;
+} {
   let current: SessionLease | undefined;
   // Set while a canceled attempt still holds the lease.
   let ending: PromiseWithResolvers<void> | undefined;
@@ -240,7 +248,16 @@ function bind(
       if (client && !attached(client) && actual === state) sender?.ready();
     },
     fallbackQos,
-    drop() {
+    drop(clientId) {
+      // The next attempt would refuse another Client Identifier too, but only after the owner lost what it has to continue.
+      if (clientId !== undefined) {
+        if (clientId === '') throw invalid('resetSession() with an MQTT session file or outbox needs a clientId in the options');
+        const owner = memory.state.clientId;
+        const error = unavailable(clientId);
+        if (error) throw error;
+        if (owner !== undefined && owner !== clientId)
+          throw invalid('A reset needs the clientId whose session the MQTT session file holds');
+      }
       vacate();
       reset();
       return memory.drop();

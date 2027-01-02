@@ -83,13 +83,16 @@ test.each([
 test.each(['tcp', 'websocket'] as const)('%s preserves pre-aborted precedence over invalid limits', async (kind) => {
   const reason = new Error('already aborted');
   const options = {
-    host: 'unused',
-    url: 'ws://unused',
     clientId: 'abort',
     signal: AbortSignal.abort(reason),
     reservedControlBytes: -1,
   };
-  await expect((kind === 'tcp' ? createTcpClient(options) : createWebSocketClient(options)).connect()).rejects.toBe(reason);
+  await expect(
+    (kind === 'tcp'
+      ? createTcpClient({ host: 'unused', ...options })
+      : createWebSocketClient({ url: 'ws://unused', ...options })
+    ).connect(),
+  ).rejects.toBe(reason);
 });
 
 test('rejects a BigInt budget although the default reserve is a part of the budget', () => {

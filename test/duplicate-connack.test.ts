@@ -5,6 +5,7 @@ import { PacketDecoder } from '../src/codec.js';
 import { createTcpClient } from '../src/index.js';
 import { createWebSocketClient } from '../src/ws.js';
 import { createBrowserClient } from '../src/browser.js';
+import { address } from './experiments/address.js';
 import { startTcpPacketPeer } from './experiments/tcp-packet-peer.js';
 import { startWebSocketPacketPeer } from './experiments/websocket-packet-peer.js';
 
@@ -168,10 +169,10 @@ test.each(adapters)('%s rejects coalesced duplicate CONNACK before opening hando
     const options = { clientId: 'duplicate-wire', timeoutMs: 1000, signal: controller.signal, onMessage, onSessionEnd: ended };
     const factory =
       'host' in peer
-        ? createTcpClient({ ...peer, ...options })
+        ? createTcpClient({ ...address(peer), ...options })
         : adapter === 'browser'
-          ? createBrowserClient({ ...peer, ...options })
-          : createWebSocketClient({ ...peer, ...options });
+          ? createBrowserClient({ ...address(peer), ...options })
+          : createWebSocketClient({ ...address(peer), ...options });
     const opening = factory.connect();
     expect(factory.connect()).toBe(opening);
     const failure = await opening.catch((reason: unknown) => reason);
@@ -219,10 +220,10 @@ test.each([
       };
       const factory =
         'host' in peer
-          ? createTcpClient({ ...peer, ...options })
+          ? createTcpClient({ ...address(peer), ...options })
           : adapter === 'browser'
-            ? createBrowserClient({ ...peer, ...options })
-            : createWebSocketClient({ ...peer, ...options });
+            ? createBrowserClient({ ...address(peer), ...options })
+            : createWebSocketClient({ ...address(peer), ...options });
       const client = await factory.connect();
       const failure = await client.ping().catch((reason: unknown) => reason);
       expect(failure).toMatchObject({ message: 'Duplicate MQTT CONNACK', reasonCode: 0x82 });

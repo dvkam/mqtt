@@ -5,7 +5,7 @@ import { startTcpPacketPeer } from '../experiments/tcp-packet-peer.ts';
 for (const mode of ['limit-connect', 'prefix-connect']) {
   const peer = await startTcpPacketPeer(mode);
   try {
-    await assert.rejects(createTcpClient({ ...peer, clientId: mode, maxPacketBytes: 8 }).connect(), {
+    await assert.rejects(createTcpClient({ host: peer.host, port: peer.port, clientId: mode, maxPacketBytes: 8 }).connect(), {
       code: 'ERR_MQTT_RECEIVE_LIMIT',
       message: 'MQTT packet allocation limit exceeded',
     });
@@ -18,7 +18,8 @@ for (const mode of ['limit-ping', 'prefix-subscribe', 'fragmented-limit', 'eof-b
   const peer = await startTcpPacketPeer(mode);
   try {
     const client = await createTcpClient({
-      ...peer,
+      host: peer.host,
+      port: peer.port,
       clientId: mode,
       maxPendingPublishBytes: 16 * 1024 * 1024,
       maxBufferedBytes: 16 * 1024 * 1024,
@@ -46,7 +47,8 @@ const peer = await startTcpPacketPeer('exact');
 try {
   let payload: Buffer | undefined;
   const client = await createTcpClient({
-    ...peer,
+    host: peer.host,
+    port: peer.port,
     clientId: 'packed-exact',
     maxPacketBytes: 8,
     onMessage(packet: unknown) {

@@ -19,7 +19,7 @@ At the standard defaults, a publication's native charge can be at most 896 KiB. 
 | Node ws | bufferedAmount        | Generated MQTT packet plus its masked WebSocket frame header     |
 | Browser | Native bufferedAmount | Encoded MQTT message payload bytes, matching the browser counter |
 
-Every adapter adds the packets of the current turn that still wait to be joined to the queue it observes. The Node ws adapter counts one frame header for them.
+Every adapter adds the packets of the current turn that still [wait to be joined](../engineering/design-decisions.md#several-packets-in-one-websocket-message) to the queue it observes. The Node ws adapter counts one frame header for them.
 
 The pinned Node ws path sends uncompressed Buffer messages in one masked frame. Its header is six bytes below 126 payload bytes, eight below 65,536, and fourteen otherwise. The check includes that header for both publications and controls. Browser counters exclude WebSocket framing, so browser accounting intentionally uses different units.
 

@@ -4,6 +4,7 @@ import { createTcpClient, type TcpClientOptions } from '../src/index.js';
 import { createWebSocketClient } from '../src/ws.js';
 import type { ClientDiagnostic } from '../src/diagnostics.js';
 import { ProtocolInputError } from '../src/protocolInputError.js';
+import { address } from './experiments/address.js';
 import { startTcpPacketPeer } from './experiments/tcp-packet-peer.js';
 import { startWebSocketPacketPeer } from './experiments/websocket-packet-peer.js';
 
@@ -25,9 +26,9 @@ async function openPeer(
     disconnectReasons: peer.disconnectReasons,
     connects: peer.connects,
     open: async () => {
-      if ('host' in peer) return createTcpClient({ ...peer, ...options }).connect();
-      if (adapter === 'browser') return createBrowserClient({ ...peer, ...options }).connect();
-      return createWebSocketClient({ ...peer, ...options }).connect();
+      if ('host' in peer) return createTcpClient({ ...address(peer), ...options }).connect();
+      if (adapter === 'browser') return createBrowserClient({ ...address(peer), ...options }).connect();
+      return createWebSocketClient({ ...address(peer), ...options }).connect();
     },
   };
 }

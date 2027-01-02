@@ -70,7 +70,7 @@ You can import `durable-mqtt/browser` and call `createBrowserClient` on a server
 
 ## Compiling the client at page load
 
-On one Android phone, a page using [Chromium's compile hint](https://v8.dev/blog/explicit-compile-hints) sent a message and received it back about 35 ms sooner on repeat visits, with no clear change on the first visit. Chromium 136 and later can use the hint, and browsers without support ignore the comment.
+On one Android phone, a page using [Chromium's compile hint](https://v8.dev/blog/explicit-compile-hints) sent a message and received it back about 35 ms sooner on repeat visits, with [no clear change on the first visit](../engineering/phone-startup.md#compiling-the-client-before-it-runs). Chromium 136 and later can use the hint, and browsers without support ignore the comment.
 
 Use it only for a file that holds the client and little else. The browser compiles every function in that file up front, which can waste time and memory.
 

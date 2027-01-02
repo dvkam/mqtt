@@ -4,6 +4,7 @@ import type { ReconnectingClient } from './reconnect.js';
 import type { ClientSession, MessageHandler, ReceivedMessage } from './session.js';
 import { resolveTimeout } from './timeout.js';
 import type { ReadonlyBytes } from './util/bytes.js';
+import { checkOptionNames } from './util/knownOptions.js';
 import { isAbortSignal } from './util/signal.js';
 import { validateTopicName } from './util/validateTopic.js';
 
@@ -60,6 +61,16 @@ interface Call<Bytes extends Uint8Array> {
 
 const tokenBytes = 16;
 
+const requestNames: Readonly<Record<keyof RequestOptions, 0>> = {
+  qos: 0,
+  timeoutMs: 0,
+  signal: 0,
+  contentType: 0,
+  messageExpiryInterval: 0,
+  payloadFormatIndicator: 0,
+  userProperties: 0,
+};
+
 /** A string for the bytes, so that a Map compares their values. */
 function tokenKey(token: ReadonlyBytes): string {
   return String.fromCharCode(...token);
@@ -98,8 +109,9 @@ export function createRequester<Bytes extends Uint8Array>(
   client: Readonly<ClientSession<Bytes>> | Readonly<ReconnectingClient<Bytes>>,
   options: RequesterOptions,
 ): Requester<Bytes> {
-  const { replyTopic, maxPending = 32 } = options;
-  const defaultTimeoutMs = resolveTimeout(options.timeoutMs ?? 5000);
+  const { replyTopic, maxPending = 32, timeoutMs: limit, ...rest } = options;
+  checkOptionNames(rest, 'requester');
+  const defaultTimeoutMs = resolveTimeout(limit ?? 5000);
   if (!validateTopicName(replyTopic) || replyTopic.startsWith('$share/')) throw invalid('Invalid MQTT reply topic');
   if (!Number.isInteger(maxPending) || maxPending < 1 || maxPending > 65_535)
     throw invalid('MQTT maxPending must be an integer from 1 to 65535');
@@ -175,8 +187,9 @@ export function createRequester<Bytes extends Uint8Array>(
     payload: string | ReadonlyBytes,
     given: RequestOptions = {},
   ): Promise<ReceivedMessage<Bytes>> {
-    const { qos = 1, signal } = given;
-    const timeoutMs = given.timeoutMs === undefined ? defaultTimeoutMs : resolveTimeout(given.timeoutMs);
+    checkOptionNames(given, 'request', requestNames);
+    const { qos = 1, signal, timeoutMs: limit } = given;
+    const timeoutMs = limit === undefined ? defaultTimeoutMs : resolveTimeout(limit);
     if (!validateTopicName(topic) || topic === replyTopic) throw invalid('Invalid MQTT request topic');
     if (signal !== undefined && !isAbortSignal(signal)) throw invalid('MQTT request signal must be an AbortSignal');
     signal?.throwIfAborted();
@@ -300,7 +313,8 @@ export function respond<Bytes extends Uint8Array>(
   handler: RequestHandler<Bytes>,
   options: RespondOptions<Bytes>,
 ): MessageHandler<Bytes> {
-  const { allow, onReplyError, qos = 1 } = options;
+  const { allow, onReplyError, qos = 1, ...rest } = options;
+  checkOptionNames(rest, 'respond');
   for (const callback of [client, handler, allow, onReplyError])
     if (typeof callback !== 'function') throw invalid('MQTT respond needs a client function, a handler, allow and onReplyError');
 

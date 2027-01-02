@@ -13,7 +13,7 @@ The last column says what CI checks. Other versions may work, but nobody checks 
 | Vercel Functions | Not promised | CI does not deploy to Vercel. We ran [a stress test](#stress-test-on-vercel-and-cloudflare) there once. [What to look out for](#vercel-and-other-serverless-functions) |
 | React Native | Not promised | Nothing runs React Native. We ran [the guide](recipes/react-native.md#what-we-checked) on one Android phone. |
 | Operating system | Ubuntu 26.04 and Windows | The test suite on both. The installed package on Ubuntu. |
-| Browser | Chrome 119, Firefox 124 and Safari 17.4, or later | [CI](../.github/workflows/ci.yml) runs the Chromium, Firefox and WebKit builds pinned by Playwright weekly, on request and for changes to the source, packed checks or build setup. |
+| Browser | Chrome 119, Firefox 124 and Safari 17.4, or later | [CI](../.github/workflows/ci.yml) runs the Chromium, Firefox and WebKit builds pinned by Playwright weekly, on request and for changes to the source, packed checks or build setup. See the [manual checks near the minimums](../engineering/toolchain-baseline.md#browser-minimums). |
 | Broker | Any MQTT 5 broker | Eclipse Mosquitto 2.0.22 and EMQX 6.1.1. [Packed broker checks](packed-broker.md) |
 | TypeScript | 7.0.2 or later | 7.0.2 and 7.1.2 |
 | Bundler | Any that reads `exports` in `package.json` | Vite 8 for browsers and for server-side rendering |
@@ -90,6 +90,8 @@ With 30 messages on their way at QoS 1, the broker confirmed about 8,500 per sec
 | Command line tool | `mosquitto_pub` and `mosquitto_sub`, or the tool of MQTT.js. |
 | WeChat and Alipay mini programs | [A byte transport](public-types.md#custom-transport-contract) over the socket of the platform. Nobody has tested one. |
 | Unix sockets, QUIC and other transports | A byte transport too. [Adapt a Node stream](recipes/using-custom-transports.md) |
+
+[The decision](../engineering/design-decisions.md#one-protocol-version-and-one-calling-style) has the reasons.
 
 ## Versions
 

@@ -2,6 +2,7 @@ import { expect, test, vi } from 'vitest';
 import { createBrowserClient } from '../src/browser.js';
 import { createTcpClient } from '../src/index.js';
 import { createWebSocketClient } from '../src/ws.js';
+import { address } from './experiments/address.js';
 import { startTcpPacketPeer } from './experiments/tcp-packet-peer.js';
 import { startWebSocketPacketPeer } from './experiments/websocket-packet-peer.js';
 
@@ -34,10 +35,10 @@ async function failureAfter(adapter: Adapter, bytes: readonly number[], reasonCo
   try {
     const client = await (
       'host' in peer
-        ? createTcpClient({ ...peer, ...options })
+        ? createTcpClient({ ...address(peer), ...options })
         : adapter === 'browser'
-          ? createBrowserClient({ ...peer, ...options })
-          : createWebSocketClient({ ...peer, ...options })
+          ? createBrowserClient({ ...address(peer), ...options })
+          : createWebSocketClient({ ...address(peer), ...options })
     ).connect();
     const failure = await client.ping().catch((reason: unknown) => reason);
     expect(failure).toMatchObject({ code: 'ERR_MQTT_PROTOCOL', fatal: true, reasonCode });

@@ -64,6 +64,7 @@ There is no `connect()` export. Create a factory with `createTcpClient` from `du
 
 ## For contributors
 
+- [Engineering notes](engineering/README.md): design decisions, experiments, earlier measurements and the details behind the guides
 - [Releasing the package](docs/releasing.md): how an owner publishes a version to npm
 - [Type policy](docs/type-policy.md): compiler-backed rules for this repository
 - [Measurement records](docs/measurements.md): the index of workloads and commands

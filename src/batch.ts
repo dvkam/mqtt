@@ -1,6 +1,7 @@
 import { FifoQueue } from './fifoQueue.js';
 import { MqttError } from './mqttError.js';
 import type { MessageHandler, ReceivedMessage } from './session.js';
+import { checkOptionNames } from './util/knownOptions.js';
 
 /** The limits of `batch`, which reads them once. */
 export interface BatchOptions {
@@ -53,9 +54,11 @@ export function batch<Bytes extends Uint8Array = Uint8Array>(
   options: BatchOptions,
   handler: BatchHandler<Bytes>,
 ): MessageHandler<Bytes> {
-  const maxItems = limit('maxItems', options.maxItems, 1, 65_535);
-  const maxWaitMs = limit('maxWaitMs', options.maxWaitMs ?? 0, 0, 2_147_483_647);
-  const maxWaitingItems = limit('maxWaitingItems', options.maxWaitingItems ?? Math.max(16_384, maxItems), maxItems, 2_147_483_647);
+  const { maxItems: items, maxWaitMs: wait, maxWaitingItems: waiting, ...rest } = options;
+  checkOptionNames(rest, 'batch');
+  const maxItems = limit('maxItems', items, 1, 65_535);
+  const maxWaitMs = limit('maxWaitMs', wait ?? 0, 0, 2_147_483_647);
+  const maxWaitingItems = limit('maxWaitingItems', waiting ?? Math.max(16_384, maxItems), maxItems, 2_147_483_647);
   if (typeof handler !== 'function') throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'MQTT batch handler must be a function');
   const full = new FifoQueue<Batch<Bytes>>();
   // The one batch that can take another message. It is younger than every full one.

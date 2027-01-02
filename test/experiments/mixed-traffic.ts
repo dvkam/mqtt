@@ -149,7 +149,6 @@ export async function runMixedTrafficProbe(
   };
   try {
     const factoryOptions = {
-      ...peer,
       clientId: 'mixed-probe',
       receiveMaximum: options.receiveMaximum,
       signal: controller.signal,
@@ -161,7 +160,9 @@ export async function runMixedTrafficProbe(
       onMessage,
     };
     const factory =
-      transport === 'tcp' ? factories.createTcpClient(factoryOptions) : factories.createWebSocketClient(factoryOptions);
+      transport === 'tcp'
+        ? factories.createTcpClient({ host: peer.host, port: peer.port, ...factoryOptions })
+        : factories.createWebSocketClient({ url: peer.url, ...factoryOptions });
     client = await wait(factory.connect());
     await wait(client.subscribe('probe/echo'));
     observation = observeProbe(peer.port);

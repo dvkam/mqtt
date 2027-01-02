@@ -190,11 +190,20 @@ test('every Markdown link into the repository resolves', () => {
   expect(punctuation).toEqual([]);
 });
 
-test('llms.txt lists the README, the changelog, the playground and every page in docs once with its title', () => {
+test('the index of the engineering notes links each page once', () => {
+  const pages = globSync('**/*.md', { cwd: join(root, 'engineering'), exclude: ['README.md', '**/node_modules/**'] });
+  const index = readFileSync(join(root, 'engineering/README.md'), 'utf8');
+  const listed = index.split(/\r?\n/u).flatMap((line) => /^- \[.+?\]\((.+?\.md)\)/u.exec(line)?.[1] ?? []);
+  const byText = (left: string, right: string): number => left.localeCompare(right);
+  expect(listed.toSorted(byText)).toEqual(pages.map((page) => page.replaceAll('\\', '/')).toSorted(byText));
+});
+
+test('llms.txt lists the README, the changelog, the playground, the engineering index and every page in docs once with its title', () => {
   const pages = [
     'README.md',
     'CHANGELOG.md',
     'playground/README.md',
+    'engineering/README.md',
     ...globSync('docs/**/*.md', { cwd: root, exclude: ['docs/baseline/**', '**/node_modules/**'] }),
   ];
   const titles = pages.map((page) => {

@@ -5,6 +5,7 @@ import { PacketDecoder, encodePacket } from '../src/codec.js';
 import { createTcpClient } from '../src/index.js';
 import { createWebSocketClient } from '../src/ws.js';
 import { createBrowserClient } from '../src/browser.js';
+import { address } from './experiments/address.js';
 import { startTcpPacketPeer } from './experiments/tcp-packet-peer.js';
 import { startWebSocketPacketPeer } from './experiments/websocket-packet-peer.js';
 
@@ -126,10 +127,10 @@ test.each(adapters.flatMap((adapter) => [false, true].map((accepted) => ({ adapt
       const options = { clientId: 'clean-start', timeoutMs: 1000, signal: controller.signal, onMessage, onSessionEnd: ended };
       const factory =
         'host' in peer
-          ? createTcpClient({ ...peer, ...options })
+          ? createTcpClient({ ...address(peer), ...options })
           : adapter === 'browser'
-            ? createBrowserClient({ ...peer, ...options })
-            : createWebSocketClient({ ...peer, ...options });
+            ? createBrowserClient({ ...address(peer), ...options })
+            : createWebSocketClient({ ...address(peer), ...options });
       const opening = factory.connect();
       expect(factory.connect()).toBe(opening);
       const failure = await opening.catch((reason: unknown) => reason);
@@ -162,10 +163,10 @@ test.each(adapters)('%s preserves a valid refusal with Session Present false', a
     const options = { clientId: 'clean-start', timeoutMs: 1000 };
     const factory =
       'host' in peer
-        ? createTcpClient({ ...peer, ...options })
+        ? createTcpClient({ ...address(peer), ...options })
         : adapter === 'browser'
-          ? createBrowserClient({ ...peer, ...options })
-          : createWebSocketClient({ ...peer, ...options });
+          ? createBrowserClient({ ...address(peer), ...options })
+          : createWebSocketClient({ ...address(peer), ...options });
     const failure = await factory.connect().catch((reason: unknown) => reason);
     expect(failure).toMatchObject({
       message: 'MQTT connection refused with reason code 135',
@@ -190,10 +191,10 @@ test.each(adapters)('%s retires active Session Present before ping and publicati
     const options = { clientId: 'clean-start', timeoutMs: 1000, signal: controller.signal, onMessage, onSessionEnd: ended };
     const factory =
       'host' in peer
-        ? createTcpClient({ ...peer, ...options })
+        ? createTcpClient({ ...address(peer), ...options })
         : adapter === 'browser'
-          ? createBrowserClient({ ...peer, ...options })
-          : createWebSocketClient({ ...peer, ...options });
+          ? createBrowserClient({ ...address(peer), ...options })
+          : createWebSocketClient({ ...address(peer), ...options });
     const client = await factory.connect();
     const failure = await client.ping().catch((reason: unknown) => reason);
     expect(failure).toMatchObject({ message: 'Duplicate MQTT CONNACK', reasonCode: 0x82 });

@@ -15,7 +15,7 @@ declare const client: import('durable-mqtt/portable').ClientSession;
 `;
 
 const count = { node: 0, portable: 0, 'react-native': 0 };
-for (const page of ['README.md', ...globSync('docs/**/*.md', { exclude: ['**/node_modules/**'] })]) {
+for (const page of ['README.md', ...globSync(['docs/**/*.md', 'engineering/**/*.md'], { exclude: ['**/node_modules/**'] })]) {
   const lines = readFileSync(page, 'utf8').split(/\r?\n/u);
   for (const [index, line] of lines.entries()) {
     // Also finds a fence in a quotation or a list, so that the assertion below refuses it.
