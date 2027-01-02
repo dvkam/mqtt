@@ -788,6 +788,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
     const known = subscribed;
     subscribed = false;
     const thisAttempt = { accepted: false, ended: false };
+    let factory: ClientFactory<Bytes> | undefined;
     const end = (event: SessionEnd, unsent = false): void => {
       if (thisAttempt.ended) return;
       thisAttempt.ended = true;
@@ -833,6 +834,14 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       // A reset must replace the session under its assigned identifier, even if the first Clean Start goes unanswered.
       if (attemptOptions.clientId === '') assignedClientId ??= shared.state.clientId;
       if (resetRequested) {
+        // A file can belong to another Client Identifier. The attempt would refuse it too, but only after the reset had
+        // deleted what that client has to continue. A `create` function that supplies the identifier itself leaves it out.
+        const clientId = attemptOptions.clientId === '' ? (assignedClientId ?? '') : attemptOptions.clientId;
+        const refusal = clientId === undefined ? undefined : shared.refusesReset?.(clientId);
+        if (refusal !== undefined) {
+          end({ kind: 'error', error: refusal });
+          return;
+        }
         resetRequested = false;
         events.dropped(shared.drop());
         cleanStart = true;
@@ -843,7 +852,6 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       if (attemptOptions.clientId === '' && assignedClientId !== undefined)
         attemptOptions = { ...attemptOptions, clientId: assignedClientId };
     }
-    let factory: ClientFactory<Bytes> | undefined;
     let created: ClientFactory<Bytes> | Promise<ClientFactory<Bytes>>;
     try {
       created = create(attemptOptions);

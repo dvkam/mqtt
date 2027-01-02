@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { fork, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { openSessionFile } from '../src/sessionFileEntry.js';
+import { openSessionFile, type SessionFile } from '../src/sessionFileEntry.js';
 import { enhancedAuthentication } from '../src/auth.js';
 import { parallel } from '../src/delivery.js';
 import { bindSessionState, createSessionState, registerSessionBinding } from '../src/sessionState.js';
@@ -1702,6 +1702,42 @@ test('a reset before a failed attempt reaches the disk before close resolves', a
   await state.close();
   expect((await open(path)).binding.state.inFlight).toEqual([]);
 });
+
+test.each(['a stored publication', 'an unanswered first CONNECT'])(
+  'a reset under another Client Identifier keeps %s in the file',
+  async (held) => {
+    const path = await location();
+    if (held === 'a stored publication') await (await openWithPublication(path)).shutdown();
+    else writeUntil(path, 'reset');
+    const contents = ({ clientId, firstConnectPending, inFlight }: Readonly<SessionFile>) => ({
+      clientId,
+      firstConnectPending,
+      inFlight,
+    });
+    const peer = exchangeBroker();
+    const state = await openSessionFile(path);
+    const before = contents(state);
+    expect(before.clientId ?? before.firstConnectPending).toBe('client');
+    for (const clientId of held === 'a stored publication' ? ['other'] : ['other', '']) {
+      const events: ReconnectEvent[] = [];
+      const client = createReconnectingClient(
+        (options: FileOptions) => createTransportClient(peer.transport, options),
+        { ...settings, clientId, sessionState: state },
+        { resume: true, onReconnect: (event) => void events.push(event) },
+      );
+      client.resetSession();
+      await expect(client.session()).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+      expect(events).toMatchObject([{ kind: 'stopped', reason: 'fatal' }]);
+      expect(events[0]).not.toHaveProperty('dropped');
+      expect(client.status().failure).toMatchObject({ stage: 'connect', code: 'ERR_MQTT_INVALID_ARGUMENT' });
+      await client.disconnect();
+    }
+    expect(peer.connections).toHaveLength(0);
+    await state.close();
+    await using next = await openSessionFile(path);
+    expect(contents(next)).toEqual(before);
+  },
+);
 
 test('close reports a reset that the file could not save', async () => {
   const store = await openWithPublication(await location());

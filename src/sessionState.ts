@@ -207,6 +207,8 @@ export interface SessionBinding {
    * that is held ends.
    */
   readonly drop: () => readonly DroppedPublication[];
+  /** Why a client with this identifier must not call `drop`. Only a session file sets it. */
+  readonly refusesReset?: (clientId: string) => MqttError | undefined;
 }
 
 const bindings = new WeakMap<object, SessionBinding>();

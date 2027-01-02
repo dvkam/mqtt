@@ -240,6 +240,12 @@ function bind(
       if (client && !attached(client) && actual === state) sender?.ready();
     },
     fallbackQos,
+    refusesReset(clientId) {
+      const error = unavailable(clientId);
+      const owner = memory.state.clientId;
+      if (error !== undefined || owner === undefined || owner === clientId) return error;
+      return invalid('MQTT session state holds the session of another Client Identifier');
+    },
     drop() {
       vacate();
       reset();
