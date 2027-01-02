@@ -10,7 +10,7 @@ Only an owner of the npm package can release. CI builds and tests one tarball fo
 
 ## Prepare a version
 
-Open a pull request that sets `version` in `package.json` and renames the "Unreleased" section of the [changelog](../CHANGELOG.md) to exactly `## 1.0.0`, with the new version. Search the repository for the old version. For a version without a hyphen, also remove the sentences about a release candidate and the tag `@next` from the README and `llms.txt`. The package contains the README of the commit, so merge the pull request shortly before you publish. Then wait until CI passes on `main`.
+Open a pull request that sets `version` in `package.json` and renames the "Unreleased" section of the [changelog](../CHANGELOG.md) to exactly `## 1.0.0`, with the new version. Search the repository for the old version. For a version without a hyphen, also remove the sentences about a release candidate and the tag `@next` from the README and `llms.txt`. The package contains the README of the commit, so merge the pull request shortly before you publish. npm keeps the README of a published version, and the engineering notes can move. README links to these notes therefore name a commit. Set them to the newest commit of `main` that has the notes. Then wait until CI passes on `main`.
 
 A version with a hyphen, such as `1.0.0-rc.2`, gets the npm tag `next`. Every other version gets `latest`.
 
