@@ -98,7 +98,7 @@ MQTT_TEST_CHROMIUM=1 bash test/packed/emqx-container.sh "$consumer"
 
 ## Check the packed types
 
-Build and pack the package. Install the tarball and the pinned Node types into a clean ESM consumer. Run `test/packed/tcp-only-check.mjs` there before anything else, because it needs a consumer without `ws`. Then install `ws` at the version in `devDependencies` because the Node fixtures import `durable-mqtt/ws`.
+Build and pack the package. Install the tarball and the pinned Node types into a clean ESM consumer. Copy `test/packed/tcp-only-check.mjs` into the consumer and run it there before anything else, because it needs a consumer without `ws`. Then install `ws` at the version in `devDependencies` because the Node fixtures import `durable-mqtt/ws`.
 
 For a single browser check, copy `consumer.ts`, `consumer.cts`, `tsconfig.json` and `browser.mjs` from `test/packed` into the consumer. For repeated checks, copy those files into a fresh subdirectory each time. The launcher leaves a link to `mqtt-packet` in the directory you pass to it.
 

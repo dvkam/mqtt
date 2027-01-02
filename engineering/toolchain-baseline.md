@@ -18,7 +18,7 @@ The comparator used `mqtt@5.16.1`, `vite@8.2.2` and Node 26.13.0 on WSL. The Nod
 
 The Vite browser entry exports a function that calls `mqtt.connect(url, { protocolVersion: 5 })`. With a default import, the minified ESM output measured 419,157 bytes and gzip measured 108,960 bytes. The released package's named `connect` import failed to bundle. Chromium 156.0.8078.4 loaded the built ESM and received a successful MQTT 5 CONNACK from the scripted WebSocket peer. Sustained-load comparisons still need independent tests.
 
-To reproduce, run `npm ci` in [the isolated comparator directory](../docs/baseline) and run `node measure.mjs` there with Node 26. Set `CHROMIUM_PATH` to a Chromium executable, or install Playwright's Chromium for the pinned driver. The fixture uses local ephemeral ports. [Raw results](baseline/results.jsonl)
+To reproduce, run `npm ci` in [the isolated comparator directory](baseline) and run `node measure.mjs` there with Node 26. Set `CHROMIUM_PATH` to a Chromium executable, or install Playwright's Chromium for the pinned driver. The fixture uses local ephemeral ports. [Raw results](baseline/results.jsonl)
 
 For the same loopback fixture, use provisional budgets of at least 11,000 acknowledged publishes per second and p99 at most 0.4 ms on the same host. Require a smaller equivalent browser artifact in both byte measures. For the first sustained workload, start with a proposed library-owned queue cap of 4 MiB and 1,024 entries. Measure it under saturation before adopting it as a release default. The sequential loopback workload does not measure queue memory.
 

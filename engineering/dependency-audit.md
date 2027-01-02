@@ -109,7 +109,7 @@ pnpm list --depth Infinity
 pnpm audit
 pnpm build
 bash engineering/codec-comparison/setup.sh
-(cd docs/codec-comparison && npm audit)
+(cd engineering/codec-comparison && npm audit)
 node engineering/codec-comparison/run.mjs --check
 ```
 
