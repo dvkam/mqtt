@@ -38,7 +38,7 @@ const entries = [
     source:
       'import {createBrowserClient} from "durable-mqtt/browser"; export const open = (url, clientId) => createBrowserClient({url, clientId}).connect();',
     module: 'browserClient.js',
-    minifiedLimit: 109_100,
+    minifiedLimit: 109_050,
     gzipLimit: 32_925,
   },
   {
@@ -47,7 +47,7 @@ const entries = [
       'import {createBrowserClient} from "durable-mqtt/browser"; import {parallel} from "durable-mqtt/delivery"; export const open = (url, clientId, onMessage) => createBrowserClient({url, clientId, onMessage, delivery: parallel(4)}).connect();',
     module: 'delivery.js',
     minifiedLimit: 110_700,
-    gzipLimit: 33_400,
+    gzipLimit: 33_375,
   },
   {
     name: 'Browser with batches',
@@ -62,7 +62,7 @@ const entries = [
     source:
       'import {createBrowserClient, createReconnectingClient} from "durable-mqtt/browser"; import {createRequester} from "durable-mqtt/request"; export const open = (url, clientId, replyTopic) => createRequester(createReconnectingClient(createBrowserClient, {url, clientId}), {replyTopic});',
     module: 'request.js',
-    minifiedLimit: 120_800,
+    minifiedLimit: 120_750,
     gzipLimit: 36_725,
   },
   {
@@ -70,7 +70,7 @@ const entries = [
     source:
       'import {createBrowserClient} from "durable-mqtt/browser"; import {scram} from "durable-mqtt/scram"; export const open = (url, clientId, username, password) => createBrowserClient({url, clientId, username, authentication: scram({username, password})}).connect();',
     module: 'scram.js',
-    minifiedLimit: 117_200,
+    minifiedLimit: 117_150,
     gzipLimit: 35_825,
   },
   {
@@ -78,8 +78,8 @@ const entries = [
     source:
       'import {createBrowserClient} from "durable-mqtt/browser"; import {enhancedAuthentication} from "durable-mqtt/auth"; export const open = (url, clientId, provider) => createBrowserClient({url, clientId, authentication: enhancedAuthentication(provider)}).connect();',
     module: 'auth.js',
-    minifiedLimit: 114_000,
-    gzipLimit: 34_475,
+    minifiedLimit: 113_950,
+    gzipLimit: 34_450,
   },
   {
     name: 'Reconnecting browser',
