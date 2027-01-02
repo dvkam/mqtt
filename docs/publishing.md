@@ -20,7 +20,7 @@ The client keeps a reference to a `Uint8Array` payload and to Correlation Data, 
 
 ## Handle every rejection
 
-`publish()` rejects when the client has no room for the message, when the broker refuses it and when the connection ends first. If your code does not handle the rejection, [Node ends the process](https://nodejs.org/api/cli.html#--unhandled-rejectionsmode). With the default limits, a loop that starts 33 publications at once and awaits none of them can already do that. A browser reports an `unhandledrejection` event, and the page goes on.
+`publish()` rejects when the client has no room for the message, when the broker refuses it and when the connection ends first. If your code does not handle the rejection, [Node ends the process by default](https://nodejs.org/api/cli.html#--unhandled-rejectionsmode). With the default limits, a loop that starts 33 publications at once and awaits none of them can already do that. A browser reports an `unhandledrejection` event, and the page goes on.
 
 Await each call. If you do not want to wait for the result, handle the error where you start the call:
 
@@ -42,7 +42,7 @@ for (const [index, result] of results.entries()) {
 }
 ```
 
-The client did not send a message that rejected with `ERR_MQTT_CAPACITY`, so you can send it again. After a lost connection the broker may already have the message. [Lost publications](reconnect.md#lost-publications) explains how to find out which ones are uncertain.
+The client did not send a message that rejected with `ERR_MQTT_CAPACITY` and `fatal: false`, so you can send it again. With `fatal: true` the session has ended. After that, or after a lost connection, the broker may already have the message. [Lost publications](reconnect.md#lost-publications) explains how to find out which ones are uncertain.
 
 ## The broker's answer
 
