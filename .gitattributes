@@ -10,3 +10,4 @@ test/**/*.mjs text eol=lf
 test/packed/*.sh text eol=lf
 playground/** text eol=lf
 verification/*.md text eol=lf
+test/packed/*.md text eol=lf
