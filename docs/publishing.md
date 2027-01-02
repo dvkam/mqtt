@@ -100,11 +100,13 @@ const archive = await createTcpClient({ host: 'archive.example', clientId: 'arch
 const source = await createTcpClient({
   host: 'broker.example',
   clientId: 'forwarder',
-  onMessage(message) {
-    archive.publish('archive/' + message.topic, message.payload, message).catch(console.error);
+  async onMessage(message) {
+    await archive.publish('archive/' + message.topic, message.payload, message);
   },
 }).connect();
 ```
+
+The handler waits for `publish()`, so the client acknowledges a QoS 1 or QoS 2 message only after the archive broker accepted it. If `publish()` rejects, the handler fails and ends the `source` session without an acknowledgment. A handler that only logs the error would acknowledge a message that never reached the archive.
 
 The client reads only the options above from the message, including its `retain` flag, and ignores the other fields.
 
