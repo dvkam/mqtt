@@ -43,4 +43,4 @@ A call can reject although its answer arrived just before the packet that ended 
 
 ## Received payloads
 
-Node clients deliver a `Buffer`, and the browser client delivers a `Uint8Array`. Each payload belongs to you. You can change it or transfer its `ArrayBuffer` to a worker without an effect on other packets. The `ArrayBuffer` can also contain other fields of the same packet, so use `byteOffset` and `byteLength` of the payload.
+The clients from `durable-mqtt` and `durable-mqtt/ws` deliver a `Buffer`. Those from `durable-mqtt/portable` and `durable-mqtt/browser` deliver a `Uint8Array`. Each payload belongs to you. You can change it or transfer its `ArrayBuffer` to a worker without an effect on other packets. The `ArrayBuffer` can also contain other fields of the same packet, so use `byteOffset` and `byteLength` of the payload.
