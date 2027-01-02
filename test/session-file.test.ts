@@ -21,6 +21,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, expect, test, vi } from 'vitest';
 import { MqttError } from '../src/mqttError.js';
+import { openOutbox } from '../src/outbox.js';
 import { openSessionStore, type SessionFileStore } from '../src/sessionFile.js';
 import { filterIdentifier } from '../src/storedRoutes.js';
 import { connectionInfo } from './experiments/durable-session.js';
@@ -1799,6 +1800,21 @@ test.each(['a stored publication', 'an unanswered first CONNECT'])(
     expect(contents(next)).toEqual(before);
   },
 );
+
+test.each(['session file', 'outbox'])('a reset of a new %s needs a Client Identifier in the options', async (kind) => {
+  const path = await location();
+  await using state = kind === 'outbox' ? await openOutbox(path, { onResults() {} }) : await openSessionFile(path);
+  const peer = exchangeBroker();
+  const client = createReconnectingClient(
+    (options: Omit<FileOptions, 'clientId'>) => createTransportClient(peer.transport, { ...options, clientId: 'client' }),
+    { sessionExpiryInterval: 60, sessionState: state },
+    { resume: true },
+  );
+  client.resetSession();
+  await expect(client.session()).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT' });
+  await client.disconnect();
+  expect(peer.connections).toHaveLength(0);
+});
 
 test('a reset that a failed store cannot save reports no dropped publication', async () => {
   const path = await location();
