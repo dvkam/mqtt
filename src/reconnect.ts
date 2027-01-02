@@ -660,6 +660,10 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
 
   const events: SessionEvents = {
     dropped(publications) {
+      // The state reports this for every CONNACK that accepts a new session, also with an empty list. The broker can queue
+      // messages for that session even when the connection ends before `connect()` resolved, so a later attempt must not
+      // discard it. `open` calls this for a reset too and asks for Clean Start true afterwards.
+      cleanStart = false;
       // Without an observer nobody can take the payloads, so the client does not keep them.
       if (onReconnect !== undefined) for (const publication of publications) dropped.push(publication);
     },

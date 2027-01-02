@@ -416,6 +416,9 @@ export function durable(file: Readonly<SessionFile>): void {
     createTcpClient({ ...options, host: 'localhost' });
   // @ts-expect-error The function also passes Clean Start true and the interval of the caller.
   createDurableClient(fixed, file, { clientId: 'meter-7' });
+  const narrow: { clientId: string; sessionExpiryInterval?: 60 } = { clientId: 'meter-7' };
+  // @ts-expect-error The function passes 86,400 for an interval that the caller left out.
+  createDurableClient((options: Readonly<typeof narrow>) => createTcpClient({ ...options, host: 'localhost' }), file, narrow);
   // @ts-expect-error TCP needs a host.
   createDurableClient(createTcpClient, file, { clientId: 'meter-7' });
   // @ts-expect-error The session needs a name that stays the same.

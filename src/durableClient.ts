@@ -40,8 +40,13 @@ export interface DurableAttempt {
   readonly sessionState: SessionState;
 }
 
+// Also widens the fields that the caller declared with a narrower type, so the factory must accept what it gets.
+type WithAddedValues<Options> = {
+  [Key in keyof Options]: Options[Key] | (Key extends keyof DurableAttempt ? DurableAttempt[Key] : never);
+};
+
 /** What the factory gets for each attempt. */
-type DurableAttemptOptions<Options> = Fields<AttemptOptions<Options> & DurableAttempt>;
+type DurableAttemptOptions<Options> = Fields<WithAddedValues<AttemptOptions<Options>> & DurableAttempt>;
 
 /** The reconnect policy of `createDurableClient`, which always resumes the session. */
 export interface DurableReconnectOptions<Bytes extends Uint8Array = Uint8Array> extends Omit<ReconnectOptions<Bytes>, 'resume'> {

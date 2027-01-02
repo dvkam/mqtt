@@ -101,6 +101,66 @@ test('each attempt reads the options again and keeps those of a class', async ()
   await file.close();
 });
 
+test('a session that the broker accepted survives a connection that ends before connect() resolved', async () => {
+  const path = join(directory, 'state.db');
+  const file = await openSessionFile(path);
+  const { create, connect, peer } = start({
+    connack: (connection) => ({ sessionPresent: connection > 1 }),
+    // The broker subscribed the client by itself and queued this message while the client was away.
+    answer: ({ cmd }, connection) =>
+      cmd === 'connect' && connection > 1
+        ? [{ cmd: 'publish', topic: 'assigned', payload: 'queued', qos: 1, messageId: 1 }]
+        : undefined,
+  });
+  const handled = Promise.withResolvers<string>();
+  let active = 0;
+  const client = createDurableClient(
+    create,
+    file,
+    {
+      clientId: 'meter-7',
+      onMessage: ({ topic }) => {
+        handled.resolve(topic);
+      },
+      onDiagnostic: ({ kind, state }: Readonly<{ kind: string; state?: string }>) => {
+        if (kind === 'connection' && state === 'active' && ++active === 1) peer.connection(0).end();
+      },
+    },
+    { initialDelayMs: 0 },
+  );
+  await expect(client.currentSession()).rejects.toMatchObject({ fatal: true });
+  expect(await handled.promise).toBe('assigned');
+  expect([connect(0), connect(1)]).toMatchObject([{ cleanStart: true }, { cleanStart: false }]);
+  await client.disconnect();
+  await file.close();
+});
+
+test('a reset whose CONNACK never arrived asks for Clean Start again', async () => {
+  const path = join(directory, 'state.db');
+  const first = await openSessionFile(path);
+  const before = start({}, false);
+  const client = createDurableClient(before.create, first, { clientId: 'meter-7' });
+  await client.session();
+  await client.disconnect();
+  await first.close();
+
+  const second = await openSessionFile(path);
+  const after = start({
+    connack: () => ({ sessionPresent: false }),
+    answer: ({ cmd }, connection) => {
+      // The broker answers one microtask later, so this connection ends before its CONNACK.
+      if (cmd === 'connect' && connection === 1) after.peer.connection(0).end();
+      return undefined;
+    },
+  });
+  const next = createDurableClient(after.create, second, { clientId: 'meter-7' }, { initialDelayMs: 0 });
+  next.resetSession();
+  await next.session();
+  expect([after.connect(0), after.connect(1)]).toMatchObject([{ cleanStart: true }, { cleanStart: true }]);
+  await next.disconnect();
+  await second.close();
+});
+
 test('resetSession() before the first attempt replaces the stored session', async () => {
   const path = join(directory, 'state.db');
   const first = await openSessionFile(path);

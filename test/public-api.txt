@@ -515,7 +515,10 @@ export interface DurableAttempt {
     readonly sessionExpiryInterval: number;
     readonly sessionState: SessionState;
 }
-type DurableAttemptOptions<Options> = Fields<AttemptOptions<Options> & DurableAttempt>;
+type WithAddedValues<Options> = {
+    [Key in keyof Options]: Options[Key] | (Key extends keyof DurableAttempt ? DurableAttempt[Key] : never);
+};
+type DurableAttemptOptions<Options> = Fields<WithAddedValues<AttemptOptions<Options>> & DurableAttempt>;
 export interface DurableReconnectOptions<Bytes extends Uint8Array = Uint8Array> extends Omit<ReconnectOptions<Bytes>, 'resume'> {
     readonly resume?: never;
 }
