@@ -233,6 +233,8 @@ How can a producer wait for capacity without retrying on a timer?
 
 The default remains rejection. Waiting calls have [separate limits on count and wire bytes](outgoing-admission.md#waiting-for-admission). The same option covers the native write budget. A writer can report a drain. The browser client checks its buffered amount on a timer only while blocked.
 
+Update, 2 January 2027: the owner accepted the `wait` option and its default of false. A later change from rejecting to waiting breaks fewer applications than the other way round. The error now names the full limit and the option.
+
 ## Handlers can overlap while acknowledgments stay in order
 
 This updates the earlier [Receive Maximum decision](#the-caller-sets-the-inbound-receive-maximum-and-handlers-still-run-one-at-a-time) for [#158](https://github.com/dvkam/mqtt/issues/158).

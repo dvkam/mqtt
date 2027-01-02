@@ -23,18 +23,18 @@ A waiting call holds no publication slot, broker quota, Packet Identifier or ope
 
 ### Error messages
 
-Each rejection has the code `ERR_MQTT_CAPACITY` and `fatal: false`. Its message says which limit was full and whether waiting helps.
+Each rejection has the code `ERR_MQTT_CAPACITY` and `fatal: false`. Its message starts with `MQTT publication capacity exceeded: ` and then names the limit.
 
-| Message | What to do |
+| Rest of the message | What to do |
 | --- | --- |
-| `MQTT publication exceeds maxPendingPublishes. Pass wait: true to wait for a place` | Wait, or raise the option. |
-| `MQTT publication exceeds maxPendingPublishBytes. Pass wait: true to wait for a place` | Wait, or raise the option. |
-| `Earlier MQTT publications are waiting. Pass wait: true to wait for a place` | Wait as well. A call without `wait: true` cannot overtake the calls that wait. |
-| `MQTT publication alone exceeds maxPendingPublishBytes` | It can never fit. Send less or raise the option. |
-| `MQTT publication exceeds maxWaitingPublishes` | Too many calls wait. Send more slowly or raise the option. |
-| `MQTT publication exceeds maxWaitingPublishBytes` | The calls that wait hold too many bytes. Send more slowly or raise the option. |
+| `maxPendingPublishes. Pass wait: true to wait for a place` | Wait, or raise the option. |
+| `maxPendingPublishBytes. Pass wait: true to wait for a place` | Wait, or raise the option. |
+| `earlier publications wait. Pass wait: true to wait for a place` | Wait as well. A call without `wait: true` cannot overtake the calls that wait. |
+| `larger than maxPendingPublishBytes` | This publication can never fit. Send less or raise the option. |
+| `maxWaitingPublishes` | Too many calls wait. Send more slowly or raise the option. |
+| `maxWaitingPublishBytes` | The calls that wait hold too many bytes. Send more slowly or raise the option. |
 
-The first three messages end after the first sentence when a call with `wait: true` would reject too. That happens when the waiting calls leave no room for the publication, or when the [transport](#waiting-for-the-transport) can never write its full size.
+A call with `wait: true` can reject too. The message then names the waiting limit, or the [write budget](#waiting-for-the-transport) if the transport can never write the publication.
 
 The text can change in a later release. Check the code in your program.
 

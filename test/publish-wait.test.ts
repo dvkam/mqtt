@@ -41,14 +41,14 @@ test('bounds waiting calls and bytes separately and returns both on abort', asyn
   await expect(client.publish('c', '', { wait: true })).rejects.toMatchObject({
     code: 'ERR_MQTT_CAPACITY',
     fatal: false,
-    message: 'MQTT publication exceeds maxWaitingPublishBytes',
+    message: 'MQTT publication capacity exceeded: maxWaitingPublishBytes',
   });
   const cause = Symbol('cancel');
   controller.abort(cause);
   const next = client.publish('d', '', { wait: true });
   const last = client.publish('e', '', { wait: true });
   await expect(large).rejects.toBe(cause);
-  await expect(client.publish('f', '', { wait: true })).rejects.toThrow('MQTT publication exceeds maxWaitingPublishes');
+  await expect(client.publish('f', '', { wait: true })).rejects.toThrow('MQTT publication capacity exceeded: maxWaitingPublishes');
   await client.ping();
   expect(broker.sent(0)).toEqual(['publish a qos 0 id undefined', 'pingreq']);
   broker.releaseWrites();
@@ -74,7 +74,7 @@ test('the waiter count rejects an excess call even with spare bytes', async () =
   }).connect();
   const first = client.publish('a', '', { qos: 1 });
   const queued = client.publish('b', '', { wait: true });
-  await expect(client.publish('c', '', { wait: true })).rejects.toThrow('MQTT publication exceeds maxWaitingPublishes');
+  await expect(client.publish('c', '', { wait: true })).rejects.toThrow('MQTT publication capacity exceeded: maxWaitingPublishes');
   broker.connection(0).deliver({ cmd: 'puback', messageId: 1, reasonCode: 0 });
   await Promise.all([first, queued]);
   expect(broker.sent(0)).toEqual(['publish a qos 1 id 1', 'publish b qos 0 id undefined']);
@@ -89,7 +89,7 @@ test('a call without wait that would overtake a waiting call says so', async () 
   await expect(client.publish('c', '')).rejects.toMatchObject({
     code: 'ERR_MQTT_CAPACITY',
     fatal: false,
-    message: 'Earlier MQTT publications are waiting. Pass wait: true to wait for a place',
+    message: 'MQTT publication capacity exceeded: earlier publications wait. Pass wait: true to wait for a place',
   });
   broker.releaseWrites();
   await first;
@@ -123,7 +123,7 @@ test('rejects a packet that cannot fit even without earlier work', async () => {
   const client = await createTransportClient(broker.transport, { clientId: 'size', maxPendingPublishBytes: 10 }).connect();
   const first = client.publish('a', '', { qos: 1 });
   await expect(client.publish('a', '€', { wait: true, qos: 1 })).rejects.toThrow(
-    'MQTT publication alone exceeds maxPendingPublishBytes',
+    'MQTT publication capacity exceeded: larger than maxPendingPublishBytes',
   );
   await expect(client.publish('a', '€€€', { wait: true })).rejects.toThrow('Maximum Packet Size');
   broker.connection(0).deliver({ cmd: 'puback', messageId: 1, reasonCode: 0 });
@@ -251,20 +251,27 @@ test('aborting the head, middle and tail returns their places and bytes and keep
   await client.disconnect();
 });
 
-test('the error does not recommend wait when the waiting queue has no room for the publication', async () => {
-  const broker = exchangeBroker();
-  const client = await createTransportClient(broker.transport, {
-    clientId: 'no-room',
-    maxPendingPublishes: 1,
-    maxWaitingPublishes: 1,
-    maxWaitingPublishBytes: 6,
-  }).connect();
+test('a full limit rejects without reading the signal or the transport', async () => {
+  const reads: string[] = [];
+  const broker = exchangeBroker({
+    buffered: () => {
+      reads.push('transport');
+      return 0;
+    },
+  });
+  const client = await createTransportClient(broker.transport, { clientId: 'full', maxPendingPublishes: 1 }).connect();
   const first = client.publish('a', '', { qos: 1 });
-  const tooLarge = client.publish('b', 'x', { qos: 1 });
-  await expect(tooLarge).rejects.toThrow(/^MQTT publication exceeds maxPendingPublishes$/u);
-  const waiting = client.publish('b', '', { wait: true });
-  await expect(client.publish('c', '')).rejects.toThrow(/^MQTT publication exceeds maxPendingPublishes$/u);
+  const { signal } = new AbortController();
+  Object.defineProperty(signal, 'aborted', {
+    get() {
+      reads.push('signal');
+      throw new Error('broken signal');
+    },
+  });
+  reads.length = 0;
+  await expect(client.publish('b', '', { signal })).rejects.toMatchObject({ code: 'ERR_MQTT_CAPACITY', fatal: false });
+  expect(reads).toEqual([]);
   broker.connection(0).deliver({ cmd: 'puback', messageId: 1, reasonCode: 0 });
-  await Promise.all([first, waiting]);
+  await first;
   await client.disconnect();
 });

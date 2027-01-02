@@ -45,14 +45,14 @@ export function publishSize(topicBytes: number, payloadBytes: number, propertyBy
   return 1 + variableByteIntegerSize(remaining) + remaining;
 }
 
-/** Names the limit, so a caller knows which option to raise. */
-export function capacityExceeded(limit: keyof PublicationLimits, hint = ''): MqttError {
-  return new MqttError('ERR_MQTT_CAPACITY', 'MQTT publication exceeds ' + limit + hint);
+/** `detail` names the limit, so a caller knows which option to raise. */
+export function capacityExceeded(detail: string): MqttError {
+  return new MqttError('ERR_MQTT_CAPACITY', 'MQTT publication capacity exceeded: ' + detail);
 }
 
 /** No free place helps a publication that is larger than the whole byte limit. */
 export function oversizedPublication(): MqttError {
-  return new MqttError('ERR_MQTT_CAPACITY', 'MQTT publication alone exceeds maxPendingPublishBytes');
+  return capacityExceeded('larger than maxPendingPublishBytes');
 }
 
 export function oversizedPacket(): MqttError {
@@ -145,7 +145,7 @@ export class PublicationAdmission {
     if (wait) signal?.throwIfAborted();
     if (this.#head !== undefined || !this.#fits(size) || blocked) {
       if (size > this.byteLimit) throw oversizedPublication();
-      if (!wait) throw this.#full(size, signal);
+      if (!wait) throw this.#full(size);
       return this.#queue(size, signal, internal);
     }
     return this.#admit(size);
@@ -185,24 +185,11 @@ export class PublicationAdmission {
   }
 
   /** The rejection of a call without `wait` that could take a place later. */
-  #full(size: number, signal: Readonly<AbortSignal> | undefined): MqttError {
-    const hint = this.#canWait(size, signal) ? '. Pass wait: true to wait for a place' : '';
-    if (this.#items >= this.limits.maxPendingPublishes) return capacityExceeded('maxPendingPublishes', hint);
-    if (!this.#fits(size)) return capacityExceeded('maxPendingPublishBytes', hint);
-    return new MqttError('ERR_MQTT_CAPACITY', 'Earlier MQTT publications are waiting' + hint);
-  }
-
-  #canWait(size: number, signal: Readonly<AbortSignal> | undefined): boolean {
-    try {
-      // Throws for a size that the transport can never write. It reads a getter of the transport, which can publish,
-      // abort the signal or end the session, so the other checks come afterwards.
-      this.nativeDrain?.ready(size);
-    } catch {
-      return false;
-    }
-    if (this.#stopped !== undefined || signal?.aborted === true) return false;
-    const { maxWaitingPublishes, maxWaitingPublishBytes } = this.limits;
-    return this.#waitingItems < maxWaitingPublishes && size <= maxWaitingPublishBytes - this.#waitingBytes;
+  #full(size: number): MqttError {
+    let detail = 'earlier publications wait';
+    if (this.#items >= this.limits.maxPendingPublishes) detail = 'maxPendingPublishes';
+    else if (!this.#fits(size)) detail = 'maxPendingPublishBytes';
+    return capacityExceeded(detail + '. Pass wait: true to wait for a place');
   }
 
   #queue(size: number, signal: Readonly<AbortSignal> | undefined, internal = false) {
