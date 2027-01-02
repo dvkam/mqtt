@@ -1343,7 +1343,7 @@ test.each([
   { start: 'the first connection with an assigned identifier', clientId: '', reset: false },
   { start: 'the connection after resetSession()', clientId: 'resume', reset: true },
 ])('a connection that ends right after its CONNACK keeps the session of $start', async ({ clientId, reset }) => {
-  // The connection that starts the session and ends before `connect()` resolves.
+  // This connection starts the session and ends before `connect()` resolves.
   const lostAt = reset ? 2 : 1;
   const peer = exchangeBroker({
     connack: (index) => ({

@@ -344,7 +344,7 @@ export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
   /**
    * With `resume`, start a new session on the next attempt. That attempt drops the stored QoS 1 and QoS 2 publications, lists them in
    * `dropped` of the next `connected` event and sends Clean Start true until the client has accepted a CONNACK. A
-   * connected session keeps running. Has no effect without `resume`.
+   * connected session keeps running. It has no effect without `resume`.
    */
   resetSession(): void;
 }
