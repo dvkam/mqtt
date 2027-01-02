@@ -77,13 +77,6 @@ export interface Route extends RouteTarget {
   readonly identified: boolean;
 }
 
-/** A SUBSCRIBE or UNSUBSCRIBE without an answer. */
-interface PendingCommand {
-  /** The handler that it brings, or undefined when it brings none or can no longer take effect. */
-  route: Route | undefined;
-  sent: boolean;
-}
-
 /** What the client knows about one filter while it has a handler or an unanswered command. */
 interface FilterState {
   /** The filter that a topic must match. */
@@ -107,21 +100,26 @@ interface FilterState {
    * SUBSCRIBE had none, or an earlier process made it and this one cannot tell.
    */
   ambiguous: boolean;
-  /** The commands without an answer by their number. */
-  readonly pending: Map<number, PendingCommand>;
-  /** The last command that the broker accepted. */
-  applied: number;
+  /**
+   * The written commands without an answer, in the order of their numbers. Each has the handler that it brings, or undefined
+   * when it brings none or can no longer take effect.
+   */
+  readonly pending: Map<number, Route | undefined>;
+  /** How many commands with a handler the client has not written yet. */
+  unsent: number;
+  /** The command that decided `route`, which is the last accepted one unless `route` is unconfirmed. */
+  latest: number;
 }
 
 /** A SUBSCRIBE or UNSUBSCRIBE that can change a route. */
 export interface RouteChange {
   /** The Subscription Identifier to send, 0 for none. */
   readonly identifier: number;
-  /** The client writes the command next, so the broker can send messages for it. */
+  /** The client writes the command next, which decides its place among the commands. The broker can now send messages for it. */
   readonly sent: () => void;
   /**
    * The broker accepted or refused the command, or its connection ended without an answer, which is undefined. A command
-   * that was never sent counts as refused. Only the first call counts.
+   * that was never written counts as refused. Only the first call counts.
    */
   readonly settle: (accepted: boolean | undefined) => void;
 }
@@ -132,7 +130,9 @@ export interface RouteChange {
  *
  * A route changes when the client reads the SUBACK or UNSUBACK, before it reads the next packet. Answers to concurrent
  * commands can arrive in another order than the commands. Each command therefore has a number, and an answer to an older
- * command than the last accepted one for the filter changes nothing.
+ * command than the last accepted one for the filter changes nothing. A command gets its number when the client writes it,
+ * because the broker handles the commands in that order. A transport can subscribe while the client asks it for room, and
+ * then the later call is written first.
  */
 export class SubscriptionRoutes {
   protected readonly filters = new Map<string, FilterState>();
@@ -150,8 +150,8 @@ export class SubscriptionRoutes {
     return this.filters.size === 0;
   }
 
-  /** A SUBSCRIBE is about to be sent. Without a target or a known filter there is no route to change. */
-  subscribe(filter: string, target: Readonly<RouteTarget> | undefined, identifiers: boolean): RouteChange | undefined {
+  /** Prepare the route change of a SUBSCRIBE. */
+  subscribe(filter: string, target: Readonly<RouteTarget> | undefined, identifiers: boolean): RouteChange {
     if (target === undefined || !identifiers) this.unidentified = true;
     if (target === undefined) return this.unsubscribe(filter);
     const state = this.filter(filter);
@@ -159,10 +159,9 @@ export class SubscriptionRoutes {
     return this.change(filter, state, { ...target, identified: identifiers });
   }
 
-  /** An UNSUBSCRIBE is about to be sent. */
-  unsubscribe(filter: string): RouteChange | undefined {
-    const state = this.filters.get(filter);
-    return state === undefined ? undefined : this.change(filter, state);
+  /** Prepare the route change of an UNSUBSCRIBE. */
+  unsubscribe(filter: string): RouteChange {
+    return this.change(filter);
   }
 
   /**
@@ -219,7 +218,8 @@ export class SubscriptionRoutes {
         candidate: undefined,
         ambiguous: false,
         pending: new Map(),
-        applied: 0,
+        unsent: 0,
+        latest: 0,
       };
       this.filters.set(filter, state);
     }
@@ -236,37 +236,59 @@ export class SubscriptionRoutes {
     else others.push(state);
   }
 
+  /** `state` belongs to a command with a handler. Any other command looks for the filter when the client writes it. */
   // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. `change` counts the command in `state`, which the table shares between the commands of a filter. The rule accepts only a read-only type, and that would be false for this parameter.
-  private change(filter: string, state: FilterState, target?: Route): RouteChange {
-    const command = ++this.commands;
-    const pending: PendingCommand = { route: target, sent: false };
-    state.pending.set(command, pending);
+  private change(filter: string, state?: FilterState, target?: Route): RouteChange {
+    let command = 0;
+    let settled = false;
+    let known = state;
+    if (state !== undefined) state.unsent++;
+    const number = (): void => {
+      if (command !== 0) return;
+      command = ++this.commands;
+      if (state === undefined) known = this.filters.get(filter);
+      else state.unsent--;
+      known?.pending.set(command, target);
+    };
     const choose = (): void => {
-      state.candidate = undefined;
-      for (const { route, sent } of state.pending.values()) if (sent) state.candidate ??= route;
+      if (known === undefined) return;
+      known.candidate = undefined;
+      for (const route of known.pending.values()) {
+        if (route === undefined) continue;
+        known.candidate = route;
+        return;
+      }
     };
     return {
-      identifier: target?.identified === true ? state.identifier : 0,
+      identifier: target?.identified === true && state !== undefined ? state.identifier : 0,
       // The broker may send matching messages before the SUBACK (MQTT 5 section 3.8.4).
       sent: () => {
-        pending.sent = true;
+        if (settled) return;
+        number();
         choose();
       },
       settle: (accepted) => {
-        if (!state.pending.delete(command)) return;
-        if (accepted === true && command > state.applied) {
-          state.applied = command;
-          state.route = target;
-          state.confirmed = target !== undefined;
+        if (settled) return;
+        settled = true;
+        if (accepted !== false) number();
+        if (known === undefined) return;
+        if (command === 0) known.unsent--;
+        else known.pending.delete(command);
+        if (accepted === true && command > known.latest) {
+          known.latest = command;
+          known.route = target;
+          known.confirmed = target !== undefined;
           // The broker handled the earlier commands before this one, so their handlers never take effect.
-          for (const [earlier, entry] of state.pending) if (earlier < command) entry.route = undefined;
-        } else if (accepted === undefined && target !== undefined && command > state.applied && !state.confirmed) {
+          for (const earlier of known.pending.keys()) if (earlier < command) known.pending.set(earlier, undefined);
+        } else if (accepted === undefined && target !== undefined && command > known.latest && !known.confirmed) {
           // The broker can hold the subscription although no SUBACK arrived. Its messages would find no handler later.
-          state.route = target;
+          known.latest = command;
+          known.route = target;
         }
-        if (accepted !== false && target?.identified === false) state.ambiguous = true;
+        if (accepted !== false && target?.identified === false) known.ambiguous = true;
         choose();
-        if (state.route === undefined && state.pending.size === 0 && this.filters.get(filter) === state) this.forget(filter, state);
+        if (known.route === undefined && known.pending.size === 0 && known.unsent === 0 && this.filters.get(filter) === known)
+          this.forget(filter, known);
       },
     };
   }
