@@ -17,7 +17,7 @@ If you have Docker on Linux and no local Mosquitto, save the same file in a new 
 MQTT_BROKER_DIR="$PWD/local-broker" bash test/packed/mosquitto-container.sh -c "$PWD/local-broker/mosquitto-local.conf"
 ```
 
-Both listeners accept anonymous local connections. Use them for the sample. In a separate ESM project, install the preview tarball, copy `sample/sample.ts`, and run `node sample.ts` with a [supported Node version](../README.md). `MQTT_HOST` defaults to `127.0.0.1`. `MQTT_PORT` defaults to `1883`. From the checkout, `pnpm build` followed by `node sample/sample.ts` also works.
+Both listeners accept anonymous local connections. Use them for the sample. In a separate ESM project, install the package, copy `sample/sample.ts`, and run `node sample.ts` with a [supported Node version](../README.md). `MQTT_HOST` defaults to `127.0.0.1`. `MQTT_PORT` defaults to `1883`. From the checkout, `pnpm build` followed by `node sample/sample.ts` also works.
 
 The example subscribes and publishes on `example/echo`. It checks the response within five seconds, sends a ping, and disconnects. After disconnect it prints `Received an echo on example/echo`.
 

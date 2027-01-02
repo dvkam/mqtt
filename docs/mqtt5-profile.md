@@ -38,7 +38,7 @@ Transport details live in the guides for [receive limits](receive-limits.md), [T
 
 ### Out-of-profile features
 
-The following MQTT 5 features are not implemented in this preview:
+The following MQTT 5 features are not implemented:
 
 - MQTT 3.1.1 protocol support.
 - Automatic redirect following. The client gives the server that the broker names to the application in [`MqttError.serverReference`](errors.md).

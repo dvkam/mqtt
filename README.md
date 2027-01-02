@@ -2,7 +2,7 @@
 
 An MQTT 5 client for Node and browsers. It can continue a session after a lost connection, and on Node it can save messages in a file that outlives the process. It is written in TypeScript, uses promises throughout and has no runtime dependency.
 
-The package is a preview and is not on npm yet. [#24](https://github.com/dvkam/mqtt/issues/24) prepares the first release. Until version 1.0, a minor release can change the API.
+This is a release candidate for version 1.0. We change its API before 1.0.0 only if somebody finds a mistake in it. Please [report a problem](https://github.com/dvkam/mqtt/issues) now. Report a security problem [privately](https://github.com/dvkam/mqtt/blob/main/.github/SECURITY.md).
 
 - **Publish while offline.** [An outbox](https://github.com/dvkam/mqtt/blob/main/docs/outbox.md) saves QoS 1 publications in a SQLite file on Node and sends them when a connection exists. CI kills the process while the outbox sends, restarts the broker and checks that the saved messages arrive.
 - **Continue after a crash.** [A session file](https://github.com/dvkam/mqtt/blob/main/docs/session-file.md) lets a new Node process resume the MQTT session with its unfinished QoS 1 and QoS 2 exchanges, as long as the broker kept that session.
@@ -10,7 +10,7 @@ The package is a preview and is not on npm yet. [#24](https://github.com/dvkam/m
 - **Know what happened.** At QoS 1 and QoS 2, `publish()` returns the answer of the broker. After a lost connection, [the client lists the publications](https://github.com/dvkam/mqtt/blob/main/docs/reconnect.md) that have no final answer. MQTT gives no answer at QoS 0.
 - **Bounded memory.** Publications that wait have [a limit in messages and in bytes](https://github.com/dvkam/mqtt/blob/main/docs/memory-limits.md), and the other queues of the client have limits too. By default the client accepts 32 pending publications and rejects the next one. Pass `wait: true` to `publish()` to wait for a place instead. [Handle every rejection](https://github.com/dvkam/mqtt/blob/main/docs/publishing.md#handle-every-rejection), because Node by default ends a process that ignores one.
 - **Requests and logins.** [Send a request and await the answer](https://github.com/dvkam/mqtt/blob/main/docs/request-response.md), [log in with SCRAM](https://github.com/dvkam/mqtt/blob/main/docs/authentication.md#log-in-with-scram) and renew credentials on an open connection.
-- **Small.** A browser application that reconnects takes 121 KB minified and 35 KB with gzip. The same application takes 338 KB and 100 KB with MQTT.js 5.18.1. [Bundle sizes](https://github.com/dvkam/mqtt/blob/main/docs/bundle-size.md)
+- **Small.** A browser application that reconnects takes 118 KB minified and 36 KB with gzip. The same application takes 338 KB and 100 KB with MQTT.js 5.18.1. [Bundle sizes](https://github.com/dvkam/mqtt/blob/main/docs/bundle-size.md)
 
 Use [MQTT.js](https://github.com/mqttjs/MQTT.js) if your broker speaks only MQTT 3.1.1 or if you need callbacks or a mini program platform. [Moving from MQTT.js](https://github.com/dvkam/mqtt/blob/main/docs/migrate-from-mqttjs.md) compares the two clients and shows the same work in both.
 
@@ -18,29 +18,23 @@ You need Node 24.24.0 or later in the 24.x line, Node 26.13.0 or later in the 26
 
 In CommonJS, use `const { createTcpClient } = require('durable-mqtt')`. All supported Node versions can load the same ES module with `require()` and `import`.
 
-## Try the preview
+## Install
 
-To try a publish and a subscription without a broker, run the [playground](https://github.com/dvkam/mqtt/blob/main/playground/README.md#run-it) in scripted mode. For your own project, use the tarball below. The [public API reference](https://github.com/dvkam/mqtt/blob/main/docs/public-types.md#public-exports) lists the imports and types for each platform.
+To try a publish and a subscription without a broker, run the [playground](https://github.com/dvkam/mqtt/blob/main/playground/README.md#run-it) in scripted mode. The [public API reference](https://github.com/dvkam/mqtt/blob/main/docs/public-types.md#public-exports) lists the imports and types for each platform.
 
-Use the downloadable `mqtt-tarball` artifact from a successful [CI run](https://github.com/dvkam/mqtt/actions), or build and pack this checkout. Install that tarball into a separate project.
-
-```sh
-pnpm install --frozen-lockfile
-pnpm build
-pnpm pack --pack-destination ./artifacts
-```
-
-If you downloaded the CI artifact, unzip it first. In a separate directory, create an ESM project and install the tarball. Replace the path below with the path to your `.tgz` file.
+Create an ESM project in an empty directory and install the release candidate. `npm install mqtt` installs MQTT.js, which has a different API.
 
 ```sh
 npm init -y
 npm pkg set type=module
-npm install /absolute/path/to/artifacts/durable-mqtt-0.1.0.tgz
+npm install durable-mqtt@next
 ```
+
+To try a change that is not released yet, download the `mqtt-tarball` artifact of a successful [CI run](https://github.com/dvkam/mqtt/actions), unzip it and install the `.tgz` file by its path.
 
 ## Node TCP
 
-Start a local MQTT 5 broker first. Save this as `echo.mjs` and run `node echo.mjs` in the project where you installed the tarball. A successful run prints `Received an echo on example/echo`. [Local broker setup](https://github.com/dvkam/mqtt/blob/main/docs/running-the-sample.md)
+Start a local MQTT 5 broker first. Save this as `echo.mjs` and run `node echo.mjs` in the project where you installed the package. A successful run prints `Received an echo on example/echo`. [Local broker setup](https://github.com/dvkam/mqtt/blob/main/docs/running-the-sample.md)
 
 ```js
 import { createTcpClient } from 'durable-mqtt';
@@ -130,7 +124,7 @@ The file holds up to 10,000 messages by default, which is less than three hours 
 
 The broker must expose an MQTT WebSocket endpoint. The local configuration uses `ws://127.0.0.1:18884/mqtt` with an HTTP development page. Use `wss://` when the page is served over HTTPS. Browser TLS trust, client certificates and proxy settings belong to the browser. [Local broker setup](https://github.com/dvkam/mqtt/blob/main/docs/running-the-sample.md)
 
-In the project where you installed the tarball, run `npm install -D vite`. Save the example as `echo.ts` and create an `index.html` containing `<script type="module" src="/echo.ts"></script>`. Run `npx vite` and open its local URL. The browser console prints `Received an echo on example/echo`.
+In the project where you installed the package, run `npm install -D vite`. Save the example as `echo.ts` and create an `index.html` containing `<script type="module" src="/echo.ts"></script>`. Run `npx vite` and open its local URL. The browser console prints `Received an echo on example/echo`.
 
 ```ts
 import { createBrowserClient } from 'durable-mqtt/browser';
@@ -167,7 +161,7 @@ console.log('Received an echo on example/echo');
 
 ## Node WebSocket
 
-Run `npm install ws@^8.23.4` in the project where you installed the tarball. Without this optional peer, importing `durable-mqtt/ws` fails with `ERR_MODULE_NOT_FOUND`. The other entry points work without it.
+Run `npm install ws@^8.23.4` in the project where you installed the package. Without this optional peer, importing `durable-mqtt/ws` fails with `ERR_MODULE_NOT_FOUND`. The other entry points work without it.
 
 Save this as `echo-ws.mjs`. With the same [local broker](https://github.com/dvkam/mqtt/blob/main/docs/running-the-sample.md) running, `node echo-ws.mjs` prints `Received an echo on example/echo`. Use the WebSocket listener on port 18884. The TCP listener on 1883 cannot accept a WebSocket upgrade.
 

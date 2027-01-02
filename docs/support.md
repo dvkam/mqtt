@@ -96,7 +96,7 @@ With 30 messages on their way at QoS 1, the broker confirmed about 8,500 per sec
 
 ## Versions
 
-The package follows semantic versioning. While the version starts with 0, a minor release can change the public API or raise a minimum in this table. [The changelog](../CHANGELOG.md) says so.
+The package follows semantic versioning. A release candidate, such as `1.0.0-rc.1`, can still change the public API or raise a minimum in this table. [The changelog](../CHANGELOG.md) says so.
 
 ## Help and fixes
 
