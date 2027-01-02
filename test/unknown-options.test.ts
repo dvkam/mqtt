@@ -133,3 +133,21 @@ test('the check reads an unknown getter once, also when a subclass overrides it'
   checkOptionNames(new Changed(), 'test', { clientId: 0 });
   expect(read).toHaveBeenCalledOnce();
 });
+
+test('a client reads the two authentication fields once', async () => {
+  const { transport } = refusing();
+  const read = vi.fn<(name: string) => void>();
+  class Config {
+    readonly clientId = 'once';
+    get authenticationMethod(): undefined {
+      read('authenticationMethod');
+      return undefined;
+    }
+    get authenticationData(): undefined {
+      read('authenticationData');
+      return undefined;
+    }
+  }
+  await expect(createTransportClient(transport, new Config()).connect()).rejects.toThrow('opened');
+  expect(read.mock.calls).toEqual([['authenticationMethod'], ['authenticationData']]);
+});

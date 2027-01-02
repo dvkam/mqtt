@@ -61,18 +61,18 @@ The client writes a QoS 0 PUBLISH without options straight into its frame. A loo
 | Reconnecting browser | 115,366 | 115,694 | 34,899 | 35,050 | 115,700 and 35,075 |
 | Node TCP | 106,454 | 106,789 | 32,286 | 32,426 | 106,800 and 32,450 |
 
-The check for unknown option names adds the name of every option to each bundle. That costs 925 to 1,113 minified bytes and 274 to 308 gzip bytes, because the names of a type do not exist at run time.
+The check for unknown option names adds the name of every option to each bundle. That costs 977 to 1,165 minified bytes and 281 to 320 gzip bytes, because the names of a type do not exist at run time.
 
 | Application | Minified bytes on `d783fe4` | Minified bytes with the check | Gzip bytes on `d783fe4` | Gzip bytes with the check | New limits |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Browser | 107,286 | 108,228 | 32,323 | 32,613 | 108,250 and 32,625 |
-| Browser with parallel delivery | 108,906 | 109,845 | 32,785 | 33,077 | 109,850 and 33,100 |
-| Browser with batches | 110,278 | 111,215 | 33,209 | 33,517 | 111,250 and 33,525 |
-| Browser with requests | 118,610 | 119,723 | 36,027 | 36,326 | 119,750 and 36,350 |
-| Browser with SCRAM | 115,311 | 116,248 | 35,204 | 35,478 | 116,250 and 35,500 |
-| Browser with authentication | 112,139 | 113,083 | 33,858 | 34,140 | 113,100 and 34,150 |
-| Reconnecting browser | 115,694 | 116,801 | 35,050 | 35,356 | 116,850 and 35,375 |
-| Node TCP | 106,789 | 107,714 | 32,426 | 32,728 | 107,750 and 32,750 |
+| Browser | 107,286 | 108,280 | 32,323 | 32,625 | 108,300 and 32,625 |
+| Browser with parallel delivery | 108,906 | 109,895 | 32,785 | 33,096 | 109,900 and 33,100 |
+| Browser with batches | 110,278 | 111,267 | 33,209 | 33,529 | 111,300 and 33,550 |
+| Browser with requests | 118,610 | 119,775 | 36,027 | 36,336 | 119,800 and 36,350 |
+| Browser with SCRAM | 115,311 | 116,300 | 35,204 | 35,485 | 116,300 and 35,500 |
+| Browser with authentication | 112,139 | 113,135 | 33,858 | 34,147 | 113,150 and 34,150 |
+| Reconnecting browser | 115,694 | 116,853 | 35,050 | 35,368 | 116,900 and 35,375 |
+| Node TCP | 106,789 | 107,766 | 32,426 | 32,741 | 107,800 and 32,750 |
 
 In a separate build, an application that re-exports `createTransportClient` from `durable-mqtt/portable` took 107,513 minified bytes and 30,527 gzip bytes. Re-exporting [`withJoinedWrites`](byte-transport.md#join-writes) alongside it added 1,434 minified bytes and 512 gzip bytes. The nine applications above omit the helper.
 

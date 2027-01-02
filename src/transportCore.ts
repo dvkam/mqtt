@@ -157,6 +157,9 @@ const clientOptions: Readonly<Record<keyof ByteClientOptions, 0>> = {
   inboundTopicAliasMaximum: 0,
 };
 
+/** `checkAuthentication` reads these, so the check of the option names skips them. */
+const authenticationFields = { authenticationMethod: 0, authenticationData: 0 } as const;
+
 // Reject raw packet fields so a caller cannot silently fall back to an ordinary CONNECT.
 function checkAuthentication(options: object): void {
   if (
@@ -340,7 +343,7 @@ async function connectOverBytes<Bytes extends Uint8Array>(
   let createAuthentication: ReturnType<typeof authenticationProvider>;
   try {
     checkAuthentication(options);
-    checkOptionNames(options, 'MQTT client', clientOptions, ownNames);
+    checkOptionNames(options, 'MQTT client', clientOptions, ownNames, authenticationFields);
     createAuthentication = authenticationProvider(options.authentication);
     keepAlive = resolveKeepAlive(options.keepAlive);
     receiveMaximum = resolveReceiveMaximum(options.receiveMaximum);
