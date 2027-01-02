@@ -74,6 +74,20 @@ The rejection of a publication that finds no place names the full limit and tell
 | Reconnecting browser | 115,693 | 116,037 | 35,049 | 35,170 | 116,050 and 35,175 |
 | Node TCP | 106,789 | 107,135 | 32,426 | 32,534 | 107,150 and 32,550 |
 
+The [check for unknown option names](options.md) adds 769 to 1,159 minified bytes and 284 to 424 gzip bytes to each client application compared with `80b06be`. Most of it is the list of option names, because the names of a type do not exist at run time. The codec grows by the text of one error. The limits rise to the next 50 minified bytes and the next 25 gzip bytes above the new sizes:
+
+| Application | Minified bytes on `80b06be` | Minified bytes with the check | Gzip bytes on `80b06be` | Gzip bytes with the check | New limits |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Browser | 107,631 | 108,400 | 32,442 | 32,738 | 108,400 and 32,750 |
+| Browser with parallel delivery | 109,248 | 110,017 | 32,917 | 33,201 | 110,050 and 33,225 |
+| Browser with batches | 110,620 | 111,421 | 33,343 | 33,657 | 111,450 and 33,675 |
+| Browser with requests | 118,954 | 120,113 | 36,136 | 36,560 | 120,150 and 36,575 |
+| Browser with SCRAM | 115,655 | 116,471 | 35,330 | 35,643 | 116,500 and 35,650 |
+| Browser with authentication | 112,485 | 113,283 | 33,981 | 34,277 | 113,300 and 34,300 |
+| Reconnecting browser | 116,037 | 117,032 | 35,170 | 35,532 | 117,050 and 35,550 |
+| Codec | 26,861 | 26,883 | 8,052 | 8,079 | 26,900 and 8,100 |
+| Node TCP | 107,135 | 108,166 | 32,534 | 32,919 | 108,200 and 32,925 |
+
 In a separate build, an application that re-exports `createTransportClient` from `durable-mqtt/portable` took 107,513 minified bytes and 30,527 gzip bytes. Re-exporting [`withJoinedWrites`](byte-transport.md#join-writes) alongside it added 1,434 minified bytes and 512 gzip bytes. The nine applications above omit the helper.
 
 For comparison, MQTT.js 5.18.1 took **337,514 minified bytes and 99,959 gzip bytes** in a separate browser build with the same settings. Vite resolved its default import to the published `dist/mqtt.esm.js`, which includes automatic reconnection. CI skips this comparison. The application used the following code.

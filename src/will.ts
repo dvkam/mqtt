@@ -1,7 +1,6 @@
 import type { MessageProperties } from './messageProperties.js';
 import type { UserProperty } from './wireProperties.js';
 import { copyBinaryData, maxBinaryBytes, type ReadonlyBytes, type ReadonlyDeep } from './util/bytes.js';
-import { checkOptionNames } from './util/knownOptions.js';
 import { validateMqttString, validateTopicName } from './util/validateTopic.js';
 
 /**
@@ -88,7 +87,9 @@ function validateWill(input: RuntimeWill, textPayload: boolean): WillMessage {
     userProperties,
     ...extraFields
   } = input;
-  checkOptionNames(extraFields, 'will');
+  // `checkOptionNames` would add its walk through the prototypes to the codec, which also encodes a Will.
+  const unknown: Readonly<Record<string, unknown>> = extraFields;
+  for (const name in unknown) if (unknown[name] !== undefined) throw new Error('Unknown MQTT will option ' + JSON.stringify(name));
   if (typeof topic !== 'string' || !validateTopicName(topic)) throw new Error('Invalid MQTT Will topic');
   if (qos !== undefined && qos !== 0 && qos !== 1 && qos !== 2) throw new RangeError('Invalid MQTT Will QoS');
   if (retain !== undefined && typeof retain !== 'boolean') throw new TypeError('Invalid MQTT Will Retain flag');
