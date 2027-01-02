@@ -251,7 +251,13 @@ export class SubscriptionRoutes {
       known?.pending.set(command, target);
     };
     const choose = (): void => {
-      if (known !== undefined) known.candidate = [...known.pending.values()].find((route) => route !== undefined);
+      if (known === undefined) return;
+      known.candidate = undefined;
+      for (const route of known.pending.values()) {
+        if (route === undefined) continue;
+        known.candidate = route;
+        return;
+      }
     };
     return {
       identifier: target?.identified === true && state !== undefined ? state.identifier : 0,
