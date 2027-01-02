@@ -127,6 +127,32 @@ test('the error does not recommend waiting when the transport filled the queue w
   await Promise.allSettled([first]);
 });
 
+test.each(['abort', 'disconnect'] as const)('the error does not recommend waiting after an %s by the transport', async (kind) => {
+  let interrupt = (): void => {};
+  const peer = exchangeBroker({
+    hold: ({ cmd }) => cmd === 'publish',
+    buffered: () => {
+      interrupt();
+      return 0;
+    },
+  });
+  const client = await createTransportClient(peer.transport, { clientId: 'ended', maxPendingPublishes: 1 }).connect();
+  const first = client.publish('a', '');
+  const controller = new AbortController();
+  let closing: Promise<void> | undefined;
+  interrupt = () => {
+    interrupt = () => {};
+    if (kind === 'abort') controller.abort();
+    else closing = client.disconnect({ drain: false });
+  };
+  await expect(client.publish('a', '', { signal: controller.signal })).rejects.toThrow(
+    /^MQTT publication exceeds maxPendingPublishes$/u,
+  );
+  peer.releaseWrites();
+  await Promise.allSettled([first]);
+  await (closing ?? client.disconnect());
+});
+
 test.each(['resolve', 'reject', 'throw'] as const)('releases reservations when send will %s', async (outcome) => {
   const broker = peer();
   const client = await connectPortable(broker.transport, {

@@ -61,18 +61,18 @@ The client writes a QoS 0 PUBLISH without options straight into its frame. A loo
 | Reconnecting browser | 115,366 | 115,694 | 34,899 | 35,050 | 115,700 and 35,075 |
 | Node TCP | 106,454 | 106,789 | 32,286 | 32,426 | 106,800 and 32,450 |
 
-The rejection of a publication that finds no place names the full limit and says when `wait: true` helps. The texts and the code that chooses between them add 581 to 585 minified bytes and 150 to 179 gzip bytes to each client application. The limits rise to the next 50 minified bytes and the next 25 gzip bytes above the new sizes:
+The rejection of a publication that finds no place names the full limit and says when `wait: true` helps. The texts and the code that chooses between them add 635 to 639 minified bytes and 165 to 191 gzip bytes to each client application. The limits rise to the next 50 minified bytes and the next 25 gzip bytes above the new sizes:
 
 | Application | Minified bytes on `d783fe4` | Minified bytes with the limit names | Gzip bytes on `d783fe4` | Gzip bytes with the limit names | New limits |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Browser | 107,286 | 107,870 | 32,323 | 32,488 | 107,900 and 32,500 |
-| Browser with parallel delivery | 108,906 | 109,487 | 32,785 | 32,962 | 109,550 and 32,975 |
-| Browser with batches | 110,278 | 110,859 | 33,209 | 33,388 | 110,900 and 33,400 |
-| Browser with requests | 118,610 | 119,193 | 36,027 | 36,177 | 119,250 and 36,200 |
-| Browser with SCRAM | 115,311 | 115,894 | 35,204 | 35,379 | 115,950 and 35,400 |
-| Browser with authentication | 112,139 | 112,724 | 33,858 | 34,031 | 112,750 and 34,050 |
-| Reconnecting browser | 115,694 | 116,275 | 35,050 | 35,212 | 116,300 and 35,225 |
-| Node TCP | 106,789 | 107,374 | 32,426 | 32,580 | 107,400 and 32,600 |
+| Browser | 107,286 | 107,924 | 32,323 | 32,499 | 107,950 and 32,500 |
+| Browser with parallel delivery | 108,906 | 109,541 | 32,785 | 32,974 | 109,550 and 32,975 |
+| Browser with batches | 110,278 | 110,913 | 33,209 | 33,400 | 110,950 and 33,400 |
+| Browser with requests | 118,610 | 119,247 | 36,027 | 36,192 | 119,250 and 36,200 |
+| Browser with SCRAM | 115,311 | 115,948 | 35,204 | 35,394 | 115,950 and 35,400 |
+| Browser with authentication | 112,139 | 112,778 | 33,858 | 34,044 | 112,800 and 34,050 |
+| Reconnecting browser | 115,694 | 116,329 | 35,050 | 35,225 | 116,350 and 35,225 |
+| Node TCP | 106,789 | 107,428 | 32,426 | 32,594 | 107,450 and 32,600 |
 
 In a separate build, an application that re-exports `createTransportClient` from `durable-mqtt/portable` took 107,513 minified bytes and 30,527 gzip bytes. Re-exporting [`withJoinedWrites`](byte-transport.md#join-writes) alongside it added 1,434 minified bytes and 512 gzip bytes. The nine applications above omit the helper.
 
