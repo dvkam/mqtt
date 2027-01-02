@@ -23,7 +23,7 @@ The packed callback fixture was 21,563 minified bytes and 5,919 gzip bytes in th
 
 ## Reproduction
 
-Set `consumer` to the [installed consumer directory](public-types.md#packed-verification). Install Chromium, Firefox and WebKit with Playwright. Run these commands from the checkout. The launcher creates a link to `mqtt-packet` on each run. A fresh subdirectory keeps the links separate while all five runs use the same installed package. Runs two and four start with the batch session.
+Set `consumer` to the [installed consumer directory](../docs/packed-broker.md#check-the-packed-types). Install Chromium, Firefox and WebKit with Playwright. Run these commands from the checkout. The launcher creates a link to `mqtt-packet` on each run. A fresh subdirectory keeps the links separate while all five runs use the same installed package. Runs two and four start with the batch session.
 
 ```sh
 (

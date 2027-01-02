@@ -1,6 +1,6 @@
 # Node WebSocket packet input
 
-`createWebSocketClient` from `durable-mqtt/ws` runs on the same [byte transport core](byte-transport.md) as TCP, with the same private bounded decoder and input helper. It parses each frame with the portable codec and keeps mutable Buffer payloads. The browser client continues to use the portable codec; accepted packet profiles have not converged.
+`createWebSocketClient` from `durable-mqtt/ws` runs on the same [byte transport core](../docs/byte-transport.md) as TCP, with the same private bounded decoder and input helper. It parses each frame with the portable codec and keeps mutable Buffer payloads. The browser client continues to use the portable codec; accepted packet profiles have not converged.
 
 ```ts
 import { createWebSocketClient } from 'durable-mqtt/ws';
@@ -21,7 +21,7 @@ Factory construction performs no I/O. Call `factory.connect()` to start the MQTT
 
 `maxWebSocketMessageBytes` separately limits each assembled binary WebSocket message. It defaults to twice the MQTT packet limit, or 2,097,152 bytes with the default packet limit. Explicit values accept integers from 1 through 2,147,483,647. ws enforces this through maxPayload, before the MQTT input helper receives the message. Compression remains disabled.
 
-The Node client joins packets from the same turn in WebSocket messages of up to 16 KiB. Only the [browser client](browser-client.md) also limits how many chunks it joins in the first group of a turn.
+The Node client joins packets from the same turn in WebSocket messages of up to 16 KiB. Only the [browser client](../docs/browser-client.md) also limits how many chunks it joins in the first group of a turn.
 
 A broker can split an MQTT packet across many individually admitted WebSocket messages. This is why an explicit message limit can be smaller than the packet limit. The packet limit spans those messages and rejects an oversized declaration before waiting for a body. Conversely, several MQTT packets can share one message, so a valid packet does not bypass the message limit. Tests accept an eight-byte MQTT publication delivered as eight one-byte WebSocket messages. Separate tests reject a native message excess and a packet excess with distinct causes.
 
@@ -41,6 +41,6 @@ Completed application publications can precede a later failing declaration in th
 
 Public tests cover invalid settings before URL access, declaration-only rejection, one-byte messages, fragmented lengths, exact limits, native WebSocket fragmentation, acknowledgment prefixes, partial EOF, refusal, timeout, abort, disconnect, text rejection and compact Buffer ownership. A native-client check requires packet rejection to reach CLOSED before peer cleanup. The installed-package probe repeats capacity, split-message, EOF and Buffer checks through the public export. Packed WS/WSS broker sessions set an explicit packet cap.
 
-NodePacketAdmission and NodeInputLifecycle map to the shared decoder/helper. Existing NodeReceive and NodeCancellation models cover native message limits and signal ownership. The models do not prove native parser conformance, actual buffer ownership, exact Error identity, physical closure or timing. Concrete tests and wire probes supply the relevant observations. The [measurement index](measurements.md) links each measured workload and its limits.
+NodePacketAdmission and NodeInputLifecycle map to the shared decoder/helper. Existing NodeReceive and NodeCancellation models cover native message limits and signal ownership. The models do not prove native parser conformance, actual buffer ownership, exact Error identity, physical closure or timing. Concrete tests and wire probes supply the relevant observations. The [measurement index](../docs/measurements.md) links each measured workload and its limits.
 
 The #75 admission decision uses compact assembly for both supported Node adapters. It adds bounded admission and compact retention while preserving the sampled Node packet profile. The measured contiguous-input cost remains documented. Broader malformed-packet rules remain #9, negotiated behavior #16, and repeatable performance thresholds #18.

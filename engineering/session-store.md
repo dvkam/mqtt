@@ -1,6 +1,6 @@
 # The session state and its store
 
-The client keeps the state of an MQTT session behind one internal interface. `createSessionState()` keeps it in memory, and the [Node session file](session-file.md) keeps it in SQLite. This page says what a store has to do and when the client waits for it. An application does not need it.
+The client keeps the state of an MQTT session behind one internal interface. `createSessionState()` keeps it in memory, and the [Node session file](../docs/session-file.md) keeps it in SQLite. This page says what a store has to do and when the client waits for it. An application does not need it.
 
 The interface is `SessionBinding` in `src/sessionState.ts`. Each store provides its members and registers them with `registerSessionBinding`. The same rules hold for both, and `test/session-store-conformance.ts` states them as tests that any store has to pass.
 
@@ -26,11 +26,11 @@ A connection claims the state before its transport opens and gets a lease. One l
 | `commit` | Before each packet of the next table. A store that keeps nothing durable has no `commit`. |
 | `release` | When the connection ended. |
 
-If the state held a session and a Clean Start went unanswered, `release` leaves `requiresCleanStart()` true. The next connection must [start a new session](connack-agreement.md#an-unanswered-clean-start). The session file records that possibility before the CONNECT write, in `beforeConnect`. The state in memory tracks it within one process.
+If the state held a session and a Clean Start went unanswered, `release` leaves `requiresCleanStart()` true. The next connection must [start a new session](../docs/connack-agreement.md#an-unanswered-clean-start). The session file records that possibility before the CONNECT write, in `beforeConnect`. The state in memory tracks it within one process.
 
 The lease has a session epoch. The epoch counts the broker sessions that the state has held. It goes up when a CONNACK with Session Present false replaces a session that the state held, and when a reconnecting client resets the state. A step through a lease of an earlier epoch changes nothing, and neither does a step through a lease that was released. There is one exception. A handler of an inbound QoS 2 message can settle after its connection ended, so `inbound.delivered` and `inbound.failed` still count, and the token of the delivery keeps them away from a later session. The client calls `answered` for each filter of a SUBSCRIBE that it never wrote before it calls `release`, so the last commit includes that.
 
-Several [parallel deliveries](qos1-receive.md#parallel-delivery) can still be running when their connection ends. A resumed connection waits for each earlier QoS 2 outcome separately. When its lease ends, `inbound.stopWaiting` detaches those waits. The identifiers and tokens remain so the handlers can still record their outcomes.
+Several [parallel deliveries](../docs/qos1-receive.md#parallel-delivery) can still be running when their connection ends. A resumed connection waits for each earlier QoS 2 outcome separately. When its lease ends, `inbound.stopWaiting` detaches those waits. The identifiers and tokens remain so the handlers can still record their outcomes.
 
 ## What waits for a commit
 
@@ -43,7 +43,7 @@ Several [parallel deliveries](qos1-receive.md#parallel-delivery) can still be ru
 | PUBREC | That the handler fulfilled | Has no record of the delivery. When the PUBREC did not reach the broker, the broker sends the PUBLISH again and the handler runs a second time, so the window depends on the network. With the wait, only a stop between the handler's return and the commit runs the handler twice. |
 | PUBCOMP | That the PUBREL arrived | Keeps a Packet Identifier that the broker has freed. The broker may give it to a new message (MQTT-4.3.3-12), which then gets PUBREC without a delivery. |
 | Any packet after a CONNACK that started a session | The new session | Continues, after a restart, the session that the broker replaced. |
-| SUBSCRIBE at QoS 1 or 2 | The highest QoS the broker may deliver, including this request | Can resume without a handler and [lose a message](qos1-receive.md#a-message-without-a-handler) that the broker queued for this subscription. |
+| SUBSCRIBE at QoS 1 or 2 | The highest QoS the broker may deliver, including this request | Can resume without a handler and [lose a message](../docs/qos1-receive.md#a-message-without-a-handler) that the broker queued for this subscription. |
 
 The client also waits before `publish()` rejects for a refusal by the broker or for a write budget error. The caller may publish the message again once it knows, and a restarted process must not send the stored copy as well (MQTT-4.4.0-2). `disconnect()` resolves once the last changes are durable. It waits for them after the DISCONNECT went out and the transport closed, and `onSessionEnd` has reported `disconnect` by then. When the store fails in that wait, `disconnect()` rejects with the error of the store, because the last changes are not durable and no other channel reports an error after the session ended. When the wait outlasts `timeoutMs`, `disconnect()` rejects with `ERR_MQTT_TIMEOUT`. In both cases the client writes nothing more and closes nothing again.
 

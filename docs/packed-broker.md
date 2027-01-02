@@ -95,3 +95,13 @@ For the browser check, install the checkout dependencies and Playwright Chromium
 cp test/packed/{native-websocket,websocket-session}.mjs "$consumer/"
 MQTT_TEST_CHROMIUM=1 bash test/packed/emqx-container.sh "$consumer"
 ```
+
+## Check the packed types
+
+Build and pack the package. Install the tarball and the pinned Node types into a clean ESM consumer. Copy `test/packed/tcp-only-check.mjs` into the consumer and run it there before anything else, because it needs a consumer without `ws`. Then install `ws` at the version in `devDependencies` because the Node fixtures import `durable-mqtt/ws`.
+
+For a single browser check, copy `consumer.ts`, `consumer.cts`, `tsconfig.json` and `browser.mjs` from `test/packed` into the consumer. For repeated checks, copy those files into a fresh subdirectory each time. The launcher leaves a link to `mqtt-packet` in the directory you pass to it.
+
+The packed browser launcher copies the DOM-only fixture and uses the locked `typescript-stable` alias to check both projects. The normal build, Node packed step and browser launcher use the 7.1.2 compiler. The fixtures check contextual callbacks, mutable platform payloads, QoS discriminants and invalid publish options. The browser tsconfig uses an empty `types` list.
+
+Run Publint 0.3.25 and Are the Types Wrong 0.18.5 against the tarball. Use the latter's `esm-only` profile for the package's ESM and bundler resolution modes. The profile excludes Node 10 and Node 16 CommonJS resolution. The latter predates Node's support for loading ES modules with `require()`. The packed checks use `nodenext` for the [CommonJS consumer](../test/packed/consumer.cts) and check module identity in Node.

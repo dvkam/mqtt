@@ -432,4 +432,4 @@ MQTT_TEST_PORT=18882 MQTT_TEST_OUTAGE=cut MQTT_TEST_OUTAGE_MS=5400 MQTT_TEST_TUN
 
 ## Not covered yet
 
-- Server Reference redirects, tracked in #16.
+- Server Reference redirects.

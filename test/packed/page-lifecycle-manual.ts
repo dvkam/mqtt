@@ -3,7 +3,7 @@ import { networkInterfaces } from 'node:os';
 import { resolve } from 'node:path';
 import { createFixture } from './page-lifecycle-fixture.ts';
 
-// Serves the page of the manual checks in docs/page-lifecycle.md to other devices, and prints each change of the
+// Serves the page of the manual checks in page-lifecycle-manual.md to other devices, and prints each change of the
 // connections that the proxy in front of the broker holds.
 
 const inputRoot = process.argv[2];

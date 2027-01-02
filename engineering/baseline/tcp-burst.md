@@ -1,6 +1,6 @@
 # TCP burst writes
 
-This page records the first version, which corked the socket. The client now [joins the packets of one turn itself](../measurements.md#one-write-for-the-packets-of-one-turn), over TCP and TLS.
+This page records the first version, which corked the socket. The client now [joins the packets of one turn itself](../../docs/measurements.md#one-write-for-the-packets-of-one-turn), over TCP and TLS.
 
 The TCP writer sends the first packet immediately. A second write in the same turn corks the socket. One microtask uncorks it, and Node can write the remaining packets together. Each write keeps its callback and contributes to `writableLength`. This preserves MQTT packet order and control headroom. [#157](https://github.com/dvkam/mqtt/issues/157)
 
