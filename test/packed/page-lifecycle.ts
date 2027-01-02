@@ -229,6 +229,13 @@ async function check(engine: string): Promise<void> {
   await page.goto(fixture.origin + '/a');
   await start();
   assert.equal(await fixture.openedSince(before), 1);
+  const shared = await page.evaluate(
+    async ({ url, group }: Readonly<{ url: string; group: string }>) =>
+      (await import('/lifecycle.js')).shareSubscription(url, group, 20),
+    { url: brokerUrl.href, group: `shared-${engine}-${String(process.pid)}` },
+  );
+  assert.ok(shared[0] > 0 && shared[1] > 0 && shared[0] + shared[1] === 20, `Shared as ${shared.join(' and ')}`);
+  console.log(`${engine}: two clients shared 20 messages as ${shared.join(' and ')}`);
   await navigateConnected(engine, notCached);
   await navigateWaiting(engine);
 
