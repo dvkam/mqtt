@@ -1,4 +1,3 @@
-import { MqttError } from './mqttError.js';
 import type { TcpTlsOptions } from './tcpClient.js';
 import { checkOptionNames } from './util/knownOptions.js';
 
@@ -22,7 +21,5 @@ export const tlsNames: Readonly<Record<keyof TcpTlsOptions, 0>> = {
 
 /** `tls: true` would connect, but with none of the settings that the caller may expect from it. */
 export function checkTlsNames(tls: unknown): void {
-  if (tls === undefined) return;
-  if (typeof tls !== 'object' || tls === null) throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', 'tls must be an object');
-  checkOptionNames(tls, 'tls', tlsNames);
+  if (tls !== undefined) checkOptionNames(tls, 'tls', tlsNames);
 }

@@ -74,7 +74,10 @@ test.each(['TCP', 'WebSocket'] as const)('the %s client checks the names inside 
   await expect(attempt({ rejectUnauthorized: false })).rejects.toMatchObject(unknown('rejectUnauthorized', 'tls'));
   await expect(attempt({ checkServerIdentity: () => undefined })).rejects.toMatchObject(unknown('checkServerIdentity', 'tls'));
   for (const tls of [true, null])
-    await expect(attempt(tls)).rejects.toMatchObject({ code: 'ERR_MQTT_INVALID_ARGUMENT', message: 'tls must be an object' });
+    await expect(attempt(tls)).rejects.toMatchObject({
+      code: 'ERR_MQTT_INVALID_ARGUMENT',
+      message: 'MQTT tls options must be an object',
+    });
 });
 
 test('the reconnecting client throws for an option that it does not know', () => {
@@ -84,6 +87,20 @@ test('the reconnecting client throws for an option that it does not know', () =>
     expect.objectContaining(unknown('reconnectPeriod', 'reconnect')),
   );
   expect(create).not.toHaveBeenCalled();
+});
+
+test.each([5, 'fast', null])('the options %j are an error, because they are not an object', async (value) => {
+  const wrong: unknown = value;
+  const create = vi.fn<() => never>();
+  const error = (kind: string) => ({ code: 'ERR_MQTT_INVALID_ARGUMENT', message: `MQTT ${kind} options must be an object` });
+  expect(() => {
+    Reflect.apply(createReconnectingClient, undefined, [create, { clientId: 'unknown' }, wrong]);
+  }).toThrow(expect.objectContaining(error('reconnect')));
+  const client = createReconnectingClient(create, { clientId: 'unknown' });
+  const requester = createRequester(client, { replyTopic: 'replies' });
+  await expect(Promise.resolve(Reflect.apply(requester.request, undefined, ['q', 'x', wrong]))).rejects.toMatchObject(
+    error('request'),
+  );
 });
 
 test('a wrong client option stops the reconnecting client at the first attempt', async () => {

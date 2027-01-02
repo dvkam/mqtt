@@ -12,8 +12,10 @@ export type OptionNames = Readonly<Record<string, 0>>;
  * the function did not take.
  */
 export function checkOptionNames<Rest extends object>(rest: [keyof Rest] extends [never] ? Rest : never, kind: string): void;
-export function checkOptionNames(options: object, kind: string, known: OptionNames, own?: OptionNames): void;
-export function checkOptionNames(options: object, kind: string, known: OptionNames = {}, own: OptionNames = known): void {
+export function checkOptionNames(options: unknown, kind: string, known: OptionNames, own?: OptionNames): void;
+export function checkOptionNames(options: unknown, kind: string, known: OptionNames = {}, own: OptionNames = known): void {
+  if (typeof options !== 'object' || options === null)
+    throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', `MQTT ${kind} options must be an object`);
   // The client reads an option through the prototype chain, so a getter or a method of a class counts as well. `in` also
   // finds the names on Object.prototype, such as the `constructor` of a class.
   const read = new Set<string>();

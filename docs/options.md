@@ -10,7 +10,7 @@ The client rejects an option name that it does not know with `ERR_MQTT_INVALID_A
 - The options of `openSessionFile`, `openOutbox`, `outbox.add()` and `outbox.drain()`, and each entry of `handlers`.
 - The options of `batch`, `createRequester`, `request()`, `respond`, `scram` and `watchPageLifecycle`.
 
-The client does not check the names in the options of `publish()`, so that you can [pass a received message](publishing.md#options). It does not check the reply of a `respond` handler or a packet of the codec as options either.
+The client does not check the names in the options of `publish()`, so that you can [pass a received message](publishing.md#options). It does not check the names in the reply of a `respond` handler, and the [codec](codec.md) does not check the names in its options.
 
 An unknown name with the value `undefined` counts as not given. The client reads an unknown option to see if it is `undefined`, so a getter with that name runs. The one exception is a TLS option such as `ca` beside `url`, which `createWebSocketClient` rejects with any value. Symbols are ignored too. The client options, the reconnect options, `tls` and the options of `request()` and `outbox.add()` also count the names that an object inherits. If you pass an instance of a class there, its getters and methods count, so give a helper method a `#` name. All other checks look only at the object's own enumerable names.
 

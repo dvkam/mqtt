@@ -19,9 +19,9 @@ On 2 January 2027 the owner decided that the client rejects an option name that 
 | --- | --- |
 | Ignore the name and only document it. | Nothing to ship. A typing error stays hidden in JavaScript and in a TypeScript variable. |
 | Report it to `onDiagnostic` in 1.0 and reject it in 2.0. | No call stops working. A caller with a typing error has probably set no observer. |
-| Reject it from 1.0 on (chosen). | The caller sees the mistake at the first call. An object with fields of its own has to be taken apart first. Each client bundle grows by 0.8 to 1.2 KB before compression. |
+| Reject it from 1.0 on (chosen). | The caller sees the mistake at the first call. An object with fields of its own has to be taken apart first. Each client bundle grows by 1.0 to 1.3 KB before compression. |
 
-A release can drop a check later without breaking a caller, but it cannot add one. So 1.0 checks every call that takes options, with one exception. `publish()` accepts a received message as its options and runs for every message, so it never gets the check.
+A release can drop a check later without breaking a caller, but it cannot add one. So 1.0 checks every call of the client and its helpers that takes options, with one exception. `publish()` accepts a received message as its options and runs for every message, so it never gets the check.
 
 MQTT 5 does not define client options. It shows what an ignored name costs: with the default Clean Start the broker discards the session ([section 3.1.2.4](https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html)), and without No Local a client receives its own messages (section 3.8.3.1). Paho JavaScript 1.1.0 also throws for an unknown name. MQTT.js 5.18.1 and `ws` 8.23.4 ignore it. The [options guide](options.md) lists the checked calls.
 
