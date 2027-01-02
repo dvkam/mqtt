@@ -113,22 +113,10 @@ An invalid first matching SUBACK or UNSUBACK retires the session before admittin
 
 After accepting CONNACK, the client tries to write one reasoned DISCONNECT within the operation deadline before forced closure. While waiting for CONNACK it submits the notice and closes immediately. During the drain it can still report an error until it writes DISCONNECT. Pending callers retain the first Error instance.
 
-Both built-in decoders report reserved SUBACK and UNSUBACK reason bytes as 0x82. The browser decoder also reports a zero identifier as 0x82 and an empty results list as 0x81. Node delivers those fields to the session for the same validation. The Node mapping for reserved reason bytes uses the pinned mqtt-packet parser diagnostics. Other decoder failures retain the adapter close path.
-
-The browser dispatches complete packets before a later decoder error. An earlier CONNACK refusal keeps its reason and stops the batch. A successful CONNACK lets the session attempt a reasoned DISCONNECT for a classified acknowledgment error. The browser stops dispatch when the session removes its listener. Broader parser diagnostics remain under #9.
-
 A subscription send rejection can mean that bytes reached the peer. The client retires the session, rejects other operations with its first failure and requests forced closure. It does not reuse that session's identifiers. A timeout or connection failure also retires all pending subscription ownership. Graceful disconnect rejects unfinished exchanges. A late acknowledgment or send callback cannot reactivate the session.
 
 The browser codec supports ordinary filters. The session rejects a browser request for a shared filter before reservation. The Node adapters keep shared-filter support. A custom byte transport can declare the same restriction with `supportsSharedSubscriptions: false`.
 
-Identifiers use the range 1 through 65,535. Allocation wraps and skips occupied identifiers. Each release owns its entry identity. An old callback cannot delete a newer entry after numeric identifier reuse. A local identity token cannot distinguish an arbitrary stale same-kind wire acknowledgment after legitimate reuse within one connection. This design assumes the peer follows MQTT exchange and ordering rules. Reconnect generation fencing remains separate work under #12.
+The client assigns the Packet Identifiers itself, from 1 through 65,535, and skips the ones in use.
 
 The native [control reserve](native-write-reserve.md), [publication admission](outgoing-admission.md), subscription pool and ping response fence describe different resources. Concurrent subscriptions preserve native write order. [Outbound QoS 1 publications](qos1-publish.md) share the identifier allocator and own separate negotiated quota.
-
-## Verification
-
-The initial four regressions failed on the previous implementation. Focused tests cover both completion orders, reversed and wrong-kind replies, duplicate results, refusal, count/byte rejection, timeout, disconnect and uncertain sends. A full-range test keeps ID 1 occupied while allocation wraps and reuses ID 2. It also checks exhaustion and an old release after reuse. TCP, Node WS and browser wire fixtures independently exercise count and byte limits during mutable-option handoff. Packed Mosquitto fixtures run concurrent subscriptions through the installed public clients.
-
-The SubscriptionOwnership model separates reservation, send completion, acknowledgment, successful release, old cleanup and terminal retirement. It uses three abstract identifiers and three lease identities, a two-entry limit, a three-unit byte budget and one- or three-unit request charges. It checks entry/byte bounds, ownership until completion, no early release, kind correlation and no new admission after retirement. Free-ID selection abstracts the numeric cursor. Concrete tests establish wraparound, UTF-8 arithmetic and the full identifier range.
-
-The model assumes synchronous JavaScript state changes and conforming peer/session ordering. It checks safety without a liveness or scheduling guarantee. It excludes refusal codes, payload bytes, native buffers, physical closure and arbitrary stale same-kind wire frames after valid ID reuse. The existing lifecycle models retain their earlier scope. The [allocator comparison](baseline/packet-id-allocator.md) measures both sparse and nearly full ownership. See [inbound QoS 1](qos1-receive.md) for the receive window and delivery contract.

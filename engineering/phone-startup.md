@@ -4,7 +4,7 @@ On a OnePlus 2, durable-mqtt connected about 21 ms later than u8-mqtt and Opifex
 
 ## What the page did
 
-On 30 December 2026, Chromium 162 on Android 11 opened a fresh foreground tab for each run. The [clients and broker](client-comparison.md#in-a-browser-on-a-phone) were the same as in the measurements with Mosquitto on the phone. We checked that [1b9fa39](https://github.com/dvkam/mqtt/tree/1b9fa39575590da80aad9e34edb44031c7692af8) produced the same browser module byte for byte.
+On 30 December 2026, Chromium 162 on Android 11 opened a fresh foreground tab for each run. The [clients and broker](../docs/client-comparison.md#in-a-browser-on-a-phone) were the same as in the measurements with Mosquitto on the phone. We checked that [1b9fa39](https://github.com/dvkam/mqtt/tree/1b9fa39575590da80aad9e34edb44031c7692af8) produced the same browser module byte for byte.
 
 After the module began to run, the page created one client, connected, published 64 bytes at QoS 1, waited for PUBACK, subscribed, waited for SUBACK and published again. We stopped the clock when the handler received the echo. These times include the adapter for each client. The page recorded the WebSocket events and calls to `send` as well as the times when promises settled.
 
@@ -73,7 +73,7 @@ On the first visit, measuring only from script start misses 44.21 ms of extra wo
 
 The result applies to this file on one phone. An application can try the same hint with another MQTT client, so the comparison above uses the ordinary output for all four clients.
 
-[The browser guide](browser-client.md#compiling-the-client-at-page-load) shows how to keep the comment in a Vite build.
+[The browser guide](../docs/browser-client.md#compiling-the-client-at-page-load) shows how to keep the comment in a Vite build.
 
 ## Individual runs
 
@@ -89,7 +89,7 @@ import json
 from decimal import Decimal
 from statistics import median
 
-with open('docs/baseline/phone-startup.jsonl') as source:
+with open('engineering/baseline/phone-startup.jsonl') as source:
     runs = [json.loads(line, parse_float=Decimal) for line in source]
 for series in ('bundle-first', 'bundle-repeat'):
     times = {(r['round'], r['build']): r['firstEcho'] - r['requestStart']

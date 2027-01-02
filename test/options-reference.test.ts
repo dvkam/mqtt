@@ -185,10 +185,7 @@ test('no example publishes to a topic with a wildcard', () => {
   // The migration guide shows this topic because the call rejects.
   const allowed = 'guide/#';
   const wrong: string[] = [];
-  for (const page of [
-    'README.md',
-    ...globSync('docs/**/*.md', { cwd: root, exclude: ['docs/baseline/**', '**/node_modules/**'] }),
-  ]) {
+  for (const page of ['README.md', ...globSync('docs/**/*.md', { cwd: root, exclude: ['**/node_modules/**'] })]) {
     for (const topic of captures(read(page), /\bpublish(?:Async)?\(\s*['"`]([^'"`]*[+#][^'"`]*)['"`]/gu))
       if (topic !== allowed) wrong.push(`${page} publishes to ${topic}`);
   }

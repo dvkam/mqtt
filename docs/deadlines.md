@@ -16,10 +16,6 @@ When a session store commits a QoS 1 or QoS 2 publication, the commit has its ow
 
 These are relative timeout budgets. They do not guarantee exact scheduling. `connectTimeoutMs` covers a whole attempt. A QoS 2 exchange and a graceful close have several steps, and each step can use `timeoutMs`. Event-loop stalls can delay timer callbacks.
 
-The validation review added failing-before tests for TCP endpoint access, opening a custom transport and fractional native WebSocket timeouts. It also caught a browser handoff leak introduced by revalidating caller-mutated options after opening the socket. A regression now changes timeoutMs during each adapter's handshake and checks that the original attempt completes and disconnects.
-
-The TimeoutAdmission model abstracts valid and invalid configuration, resource acquisition, one caller mutation and one operation. It checks admission before acquisition and reuse of the accepted deadline. Concrete tests cover actual numeric boundaries and adapter handoff. The model does not prove native timer behavior, callback fairness or physical socket cleanup.
-
 With [enhanced authentication](authentication.md), the connection deadline includes preparing credentials, answering every challenge and checking the final proof. A renewal has a single deadline for all of those steps. It uses `timeoutMs` unless the call to `reauthenticate()` sets its own limit. A renewal that times out before the first AUTH leaves the connection usable.
 
 Every other operation timeout retires the session in its timer callback. Pending publication, subscription and ping calls reject with the first timeout error. Create a new client factory for another connection attempt. A timed-out QoS 0 write may already have reached the broker.

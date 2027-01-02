@@ -7,7 +7,7 @@ The library and sample use TypeScript. Node runs the codec benchmarks and the pa
 | `test/packed/broker.mjs`, `browser.mjs`, `websocket-browser.mjs`, `websocket-session.mjs` | Installed ESM consumers. Their public imports resolve from the clean consumer. The checkout type-checks them with checkJs. |
 | `test/packed/browser-build.mjs`, `websocket-check.mjs` | One-line entry points for the paths in GitHub Actions. Each imports its TypeScript launcher. They are checked with checkJs. |
 | `oxlint.config.mjs`, `oxfmt.config.mjs` | Flat tool configuration loaded directly by the tools. |
-| `docs/baseline/browser.mjs`, `measure.mjs` | Historical baseline runners for the pinned upstream comparison. |
+| `engineering/baseline/browser.mjs`, `measure.mjs` | Historical baseline runners for the pinned upstream comparison. |
 
 The binding audit uses the compiler AST for declarations, callback parameters, destructuring, catch bindings and type parameters. It checks single-letter names and a list of common ambiguous abbreviations. Protocol terms and upstream property names stay readable in context. The audit is evidence for those checks. It does not certify every name choice.
 

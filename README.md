@@ -77,7 +77,7 @@ console.log('Received an echo on example/echo');
 
 `createTcpClient` opens no connection. The first `connect()` starts one attempt, and later calls return its promise. Create a new client to try again, or use [`createReconnectingClient`](https://github.com/dvkam/mqtt/blob/main/docs/reconnect.md), which does that for you. [First connection and recovery](https://github.com/dvkam/mqtt/blob/main/docs/recipes/first-connection.md)
 
-Pass `username` and `password` for a broker that requires them, and use [TLS](https://github.com/dvkam/mqtt/blob/main/docs/tcp-tls.md) outside a local test. An incoming packet may take 1 MiB. Set `maxPacketBytes` for larger ones. [Packet input](https://github.com/dvkam/mqtt/blob/main/docs/tcp-packet-input.md)
+Pass `username` and `password` for a broker that requires them, and use [TLS](https://github.com/dvkam/mqtt/blob/main/docs/tcp-tls.md) outside a local test. An incoming packet may take 1 MiB. Set `maxPacketBytes` for larger ones. [Limits for received packets](https://github.com/dvkam/mqtt/blob/main/docs/receive-limits.md)
 
 ## Keep messages when the process stops
 
@@ -196,9 +196,9 @@ try {
 console.log('Received an echo on example/echo');
 ```
 
-For WSS, pass TLS settings under `tls`, for example `tls: { ca }`. See [certificates](https://github.com/dvkam/mqtt/blob/main/docs/tcp-tls.md) and [proxy settings](https://github.com/dvkam/mqtt/blob/main/docs/websocket-comparison.md).
+For WSS, pass TLS settings under `tls`, for example `tls: { ca }`. See [certificates](https://github.com/dvkam/mqtt/blob/main/docs/tcp-tls.md) and [proxies](https://github.com/dvkam/mqtt/blob/main/docs/tcp-tls.md#connect-through-an-http-proxy).
 
-An incoming MQTT packet may take 1 MiB, and one WebSocket message twice that. Set `maxPacketBytes` and `maxWebSocketMessageBytes` to change the limits. [WebSocket packet input](https://github.com/dvkam/mqtt/blob/main/docs/websocket-packet-input.md)
+An incoming MQTT packet may take 1 MiB, and one WebSocket message twice that. Set `maxPacketBytes` and `maxWebSocketMessageBytes` to change the limits. [Limits for received packets](https://github.com/dvkam/mqtt/blob/main/docs/receive-limits.md)
 
 ## TypeScript
 
@@ -252,7 +252,7 @@ Browser projects can use `durable-mqtt/browser` with the DOM library and no Node
 | `durable-mqtt/portable` | [Client over your own byte transport](https://github.com/dvkam/mqtt/blob/main/docs/byte-transport.md) |
 | `durable-mqtt/codec` | [Encoder and incremental decoder for MQTT 5 packets](https://github.com/dvkam/mqtt/blob/main/docs/codec.md) |
 
-There is no `connect()` export. [Public types](https://github.com/dvkam/mqtt/blob/main/docs/public-types.md) lists every export, and [the design decisions](https://github.com/dvkam/mqtt/blob/main/docs/design-decisions.md) give the reasons for the API.
+There is no `connect()` export. [Public types](https://github.com/dvkam/mqtt/blob/main/docs/public-types.md) lists every export, and [the design decisions](https://github.com/dvkam/mqtt/blob/main/engineering/design-decisions.md) give the reasons for the API.
 
 ## Development and evidence
 
@@ -260,7 +260,7 @@ Read the [contribution guide](https://github.com/dvkam/mqtt/blob/main/.github/co
 
 The [model notes](https://github.com/dvkam/mqtt/blob/main/verification/README.md) describe bounded lifecycle models and their limits. Models supplement regression and integration tests; they do not prove the entire implementation correct.
 
-The [measurement index](https://github.com/dvkam/mqtt/blob/main/docs/measurements.md) links workloads, individual observations, environments and reproduction commands. The [Node framing comparison](https://github.com/dvkam/mqtt/blob/main/docs/node-framing-experiment.md) records why supported TCP and WS/WSS input use compact assembly. The streaming alternative remains test-only.
+The [measurement index](https://github.com/dvkam/mqtt/blob/main/docs/measurements.md) links workloads, individual observations, environments and reproduction commands. The [engineering notes](https://github.com/dvkam/mqtt/blob/main/engineering/README.md) keep earlier experiments and the details behind the guides.
 
 The [playground](https://github.com/dvkam/mqtt/blob/main/playground/README.md) runs the browser client in a page against a scripted broker or a local Mosquitto.
 

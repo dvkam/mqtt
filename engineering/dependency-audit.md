@@ -20,7 +20,7 @@ The installed versions match the exact pins on Linux x64. The next column gives 
 | mqtt-packet | 9.0.2 | 10.0.0, 2026-11-29 | MIT | | 31,293 | Keep. [Codec tests](../test/codec.test.ts) compare bytes and [QoS 1 tests](../test/qos1-publish.test.ts) generate broker packets. MQTT.js 5.18.1 declares `^9.0.2`. |
 | oxfmt | 0.85.0 | 0.85.0, 2026-12-28 | MIT | ^20.19 or >=22.12 | 2,480,466 | Upgrade. The format and format:check scripts run its CLI. |
 | oxlint | 1.100.0 | 1.100.0, 2026-12-28 | MIT | ^20.19 or >=22.12 | 386,676 | Upgrade. The lint scripts use the [project rules](../oxlint.config.mjs). |
-| tsrs | 7.1.0 | 7.1.0, 2026-12-18 | Apache-2.0 | >=16.20 | 634,330 | Upgrade. Oxlint uses its type checker for the [type policy](type-policy.md). |
+| tsrs | 7.1.0 | 7.1.0, 2026-12-18 | Apache-2.0 | >=16.20 | 634,330 | Upgrade. Oxlint uses its type checker for the [type policy](../docs/type-policy.md). |
 | typescript | 7.1.2 | 7.1.2, 2026-12-17 | Apache-2.0 | >=16.20 | 608,322 | Upgrade. The build runs tsc. [API checks](../lint/publicApi.ts) and [lint](../lint/typePolicy.ts) import the compiler API. |
 | typescript-stable | 7.0.2 | 7.1.2, 2026-12-17 | Apache-2.0 | >=16.20 | 365,612 | Keep. This alias of TypeScript checks the oldest supported compiler in [browser builds](../test/packed/browser-build.ts) and [examples](../test/packed/quickstart-check.ts). |
 | playwright | 1.66.1 | 1.66.1, 2026-12-17 | Apache-2.0 | >=20 | 922,881 | Keep. The packed browser tests, playground and codec comparison launch browsers. |
@@ -108,9 +108,9 @@ pnpm install --frozen-lockfile
 pnpm list --depth Infinity
 pnpm audit
 pnpm build
-bash docs/codec-comparison/setup.sh
-(cd docs/codec-comparison && npm audit)
-node docs/codec-comparison/run.mjs --check
+bash engineering/codec-comparison/setup.sh
+(cd engineering/codec-comparison && npm audit)
+node engineering/codec-comparison/run.mjs --check
 ```
 
 Before the two updates, all 3,008 tests passed on Node 26.13.0. The type checks, lint, build and formatting also passed. After the updates, the same checks passed and the packed client completed the Mosquitto 2.0.22 tests over WS and WSS, including mutual TLS and a CONNECT proxy.

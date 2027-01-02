@@ -9,10 +9,10 @@ Run the following commands at the repository root with Node 26.13.0 and the deve
 ```sh
 pnpm build
 pnpm exec playwright install --with-deps chromium
-bash docs/codec-comparison/setup.sh
-node docs/codec-comparison/run.mjs --check
-node docs/codec-comparison/run.mjs > timings.jsonl
-node docs/codec-comparison/run.mjs --retained > retained.jsonl
+bash engineering/codec-comparison/setup.sh
+node engineering/codec-comparison/run.mjs --check
+node engineering/codec-comparison/run.mjs > timings.jsonl
+node engineering/codec-comparison/run.mjs --retained > retained.jsonl
 ```
 
 The [fixture](codec-comparison/package-lock.json) pins mqtt-packet 9.0.2, u8-mqtt-packet 0.4.1, esbuild-wasm 0.28.2 and the browser replacements for Node's Buffer, events and process. The script verifies the archive of [Opifex at 025d247](https://github.com/seriousme/opifex/tree/025d247a9397e0dba0625a456db7b8aa50e80069/mqttPacket) and extracts only its packet code. The npm package named opifex belongs to a different project. A separate install keeps these tools and the download out of ordinary CI. The root already uses mqtt-packet. The fixture pins its dependencies separately so that both runtimes get the same versions. [MQTT.js 5.18.1](https://github.com/mqttjs/MQTT.js/blob/v5.18.1/src/lib/client.ts) uses the parser and stream writer of mqtt-packet.
@@ -38,7 +38,7 @@ The three streaming parsers gave the same answers under both layouts for all 19 
 | PUBACK with reason 0x84 | Rejected | Rejected | Returned | Rejected |
 | AUTH without a reason code | Outside profile | Rejected | Rejected | Rejected |
 
-MQTT 5 sections 1.5.4, 1.5.5 and 2.1.4 govern UTF-8 and Remaining Length. Sections 2.2.2 and 3.3.2.3 define which properties PUBLISH permits and which can repeat. MQTT-3.3.2-18 requires a forwarding server to preserve the order of User Properties. Section 3.4.2.1 lists the PUBACK reasons. Sections 3.14.2 and 3.15.2 define the short DISCONNECT and AUTH inputs. The tables record the version tested. The [current codec](codec.md#supported-profile) reads AUTH and rejects this input because the method is missing.
+MQTT 5 sections 1.5.4, 1.5.5 and 2.1.4 govern UTF-8 and Remaining Length. Sections 2.2.2 and 3.3.2.3 define which properties PUBLISH permits and which can repeat. MQTT-3.3.2-18 requires a forwarding server to preserve the order of User Properties. Section 3.4.2.1 lists the PUBACK reasons. Sections 3.14.2 and 3.15.2 define the short DISCONNECT and AUTH inputs. The tables record the version tested. The [current codec](../docs/codec.md#supported-profile) reads AUTH and rejects this input because the method is missing.
 
 The [adapters](codec-comparison/codecs.mjs) use the local packet shape for the fields in these inputs. They preserve byte views and turn grouped properties into pairs without inventing lost data. For `k=""`, `x="a"`, `k="v"`, mqtt-packet and u8-mqtt-packet gave the adapter only `k="v"` and `x="a"`. Encoding those packets again cannot reproduce the original bytes.
 

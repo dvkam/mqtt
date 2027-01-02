@@ -2,7 +2,7 @@
 
 Use this fork's [issues](https://github.com/dvkam/mqtt/issues) to report bugs and discuss changes. State the runtime, transport, broker, package commit and reproduction steps. Remove credentials and private payloads from reports and traces. Report a security problem [privately](SECURITY.md) and not in an issue.
 
-The preview profile is described in the [README](../README.md), [browser guide](../docs/browser-client.md) and [codec guide](../docs/codec.md). Link the owning issue before broadening a public contract. Record a decision that changes the public API or the package layout at the top of [design-decisions.md](../docs/design-decisions.md).
+The preview profile is described in the [README](../README.md), [browser guide](../docs/browser-client.md) and [codec guide](../docs/codec.md). Link the owning issue before broadening a public contract. Record a decision that changes the public API or the package layout at the top of [design-decisions.md](../engineering/design-decisions.md), with the options that you weighed. The guides in `docs` are for people who use the package. Put test descriptions, model notes, experiments and the history of a change into [engineering](../engineering/README.md).
 
 ## Setup and checks
 
@@ -27,7 +27,7 @@ Use scripted peers for exact packet assertions and deliberate faults. Use the pa
 
 Keep commits focused. Put tests and remaining limits under Evidence. Run separate standards and specification reviews, challenge the conclusions, address findings and rerun affected checks. Report unavailable checks and review limitations.
 
-Changes to package exports or dependencies also need a packed consumer check. Browser changes need evidence that Node-only dependencies stay out of the browser graph. Record repeatable performance measurements before claiming an improvement.
+Check a change to `watchPageLifecycle` on a phone with the [manual steps](../test/packed/page-lifecycle-manual.md). Changes to package exports or dependencies also need a packed consumer check. Browser changes need evidence that Node-only dependencies stay out of the browser graph. Record repeatable performance measurements before claiming an improvement.
 
 Compare installed baseline and candidate packages with the same workload, as [Packed echo and V8 profiles](../docs/measurements.md#packed-echo-and-v8-profiles) describes. Add a browser or burst workload when it exercises the change more directly. Run CPU, allocation and deoptimization diagnostics separately from timings. Track profiling and measured bottlenecks under [#178](https://github.com/dvkam/mqtt/issues/178).
 
