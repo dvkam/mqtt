@@ -39,7 +39,7 @@ The first release on npm contains the following.
 
 ### Sessions
 
-- Set `resume: true` and a positive `sessionExpiryInterval` on a reconnecting client to [continue unfinished QoS 1 and QoS 2 exchanges](docs/reconnect.md#resuming-the-session) after a lost connection, when the broker kept the session. The client reports the messages that it had to drop. The state lives in memory.
+- Set `resume: true` and a positive `sessionExpiryInterval` on a reconnecting client to [continue unfinished QoS 1 and QoS 2 exchanges](docs/reconnect.md#resuming-the-session) after a lost connection, when the broker kept the session. The client reports the messages that it had to drop. Once it has accepted a CONNACK, it continues that session, even if the connection ends at once. The state lives in memory.
 - A [session file](docs/session-file.md) on Node from `durable-mqtt/session-file` keeps the state, so a new process can continue the session. The file belongs to one Client Identifier, and `resetSession()` with another one changes nothing in it.
 
 ### Platforms and types
