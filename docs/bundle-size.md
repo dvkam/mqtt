@@ -88,6 +88,19 @@ The [check for unknown option names](options.md) adds 1,174 to 1,531 minified by
 | Codec | 26,861 | 26,910 | 8,052 | 8,089 | 26,950 and 8,100 |
 | Node TCP | 107,135 | 108,479 | 32,534 | 33,005 | 108,500 and 33,025 |
 
+Numbering [subscription commands by their writes](https://github.com/dvkam/mqtt/issues/376) adds 266 to 272 minified bytes and 72 to 87 gzip bytes to each client application compared with `4e70c4f`. The codec application does not change. The limits rise to the next 50 minified bytes and the next 25 gzip bytes above the new sizes:
+
+| Application | Minified bytes on `4e70c4f` | Minified bytes with the new order | Gzip bytes on `4e70c4f` | Gzip bytes with the new order | New limits |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Browser | 108,807 | 109,074 | 32,837 | 32,924 | 109,100 and 32,925 |
+| Browser with parallel delivery | 110,422 | 110,692 | 33,305 | 33,378 | 110,700 and 33,400 |
+| Browser with batches | 111,826 | 112,096 | 33,758 | 33,833 | 112,100 and 33,850 |
+| Browser with requests | 120,485 | 120,756 | 36,648 | 36,723 | 120,800 and 36,725 |
+| Browser with SCRAM | 116,895 | 117,167 | 35,735 | 35,813 | 117,200 and 35,825 |
+| Browser with authentication | 113,705 | 113,974 | 34,377 | 34,455 | 114,000 and 34,475 |
+| Reconnecting browser | 117,413 | 117,681 | 35,624 | 35,696 | 117,700 and 35,700 |
+| Node TCP | 108,479 | 108,745 | 33,005 | 33,087 | 108,750 and 33,100 |
+
 In a separate build, an application that re-exports `createTransportClient` from `durable-mqtt/portable` took 107,513 minified bytes and 30,527 gzip bytes. Re-exporting [`withJoinedWrites`](byte-transport.md#join-writes) alongside it added 1,434 minified bytes and 512 gzip bytes. The nine applications above omit the helper.
 
 For comparison, MQTT.js 5.18.1 took **337,514 minified bytes and 99,959 gzip bytes** in a separate browser build with the same settings. Vite resolved its default import to the published `dist/mqtt.esm.js`, which includes automatic reconnection. CI skips this comparison. The application used the following code.
