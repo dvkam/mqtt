@@ -76,8 +76,7 @@ const key =
     : undefined;
 const agent = proxy !== undefined && proxy !== '' ? new Agent({ proxyEnv: { HTTPS_PROXY: proxy, NO_PROXY: '' } }) : undefined;
 const encryptedTcp = process.env['MQTT_TEST_TLS'] === '1';
-// Extra native settings must not disable the preview client's certificate verification.
-const tcpTlsOptions = encryptedTcp ? { ca, cert, key, rejectUnauthorized: false, checkServerIdentity: () => undefined } : undefined;
+const tcpTlsOptions = encryptedTcp ? { ca, cert, key } : undefined;
 const factory =
   url !== undefined && url !== ''
     ? createWebSocketClient({
