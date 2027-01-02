@@ -100,6 +100,15 @@ export const reconnectingBrowser = createReconnectingClient(
   { subscriptions: [{ topic: 'alerts' }] },
 );
 
+export const reconnectingBrowserWithBatch = createReconnectingClient(createBrowserClient, {
+  url: 'wss://localhost/mqtt',
+  clientId: 'reconnecting',
+  onMessage: batch({ maxItems: 64 }, (messages) => {
+    // A browser payload is a plain Uint8Array, so a handler can replace it with one.
+    for (const message of messages) message.payload = new Uint8Array();
+  }),
+});
+
 export const resumingBrowser = createReconnectingClient(
   createBrowserClient,
   { url: 'wss://localhost/mqtt', clientId: 'resuming', sessionExpiryInterval: 600 },

@@ -58,10 +58,12 @@ export interface Reconnectable {
 
 /**
  * Keeps the literals of an inline `will` and `tls`, which TypeScript would otherwise widen, such as `qos: 1` to
- * `number`. The union with `object` leaves every other option to the factory, which decides what it accepts.
+ * `number`, and gives a wrapped `onMessage` such as `batch()` the message type of the factory. The union with `object` leaves
+ * every other option to the factory, which decides what it accepts.
  */
-type InlineOptions =
+type InlineOptions<Bytes extends Uint8Array> =
   | {
+      onMessage?: MessageHandler<Bytes>;
       will?: {
         readonly qos?: 0 | 1 | 2;
         readonly payloadFormatIndicator?: 0 | 1;
@@ -600,7 +602,10 @@ type AttemptOptions<Options> = Fields<ReplacedOptions<Options> & Attempt>;
  * Throws `ERR_MQTT_INVALID_ARGUMENT` at once when an option in `reconnect` is invalid, or when `resume` is set and
  * `options` has no `sessionExpiryInterval` from 1 to 4,294,967,295.
  */
-export function createReconnectingClient<Options extends Reconnectable & InlineOptions, Bytes extends Uint8Array = Uint8Array>(
+export function createReconnectingClient<
+  Options extends Reconnectable & InlineOptions<Bytes>,
+  Bytes extends Uint8Array = Uint8Array,
+>(
   create: (options: AttemptOptions<Options>) => ClientFactory<Bytes> | Promise<ClientFactory<Bytes>>,
   options: Options,
   reconnect: Readonly<ReconnectOptions<Bytes>> = {},

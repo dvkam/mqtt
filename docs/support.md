@@ -89,6 +89,7 @@ With 30 messages on their way at QoS 1, the broker confirmed about 8,500 per sec
 | Callbacks in place of promises | `util.callbackify` in Node. |
 | Command line tool | `mosquitto_pub` and `mosquitto_sub`, or the tool of MQTT.js. |
 | WeChat and Alipay mini programs | [A byte transport](public-types.md#custom-transport-contract) over the socket of the platform. Nobody has tested one. |
+| SOCKS proxies | An agent for WebSocket or a byte transport for TCP. [Connect through a SOCKS proxy](tcp-tls.md#connect-through-a-socks-proxy) |
 | Unix sockets, QUIC and other transports | A byte transport too. [Adapt a Node stream](recipes/using-custom-transports.md) |
 
 [The decision](../engineering/design-decisions.md#one-protocol-version-and-one-calling-style) has the reasons.

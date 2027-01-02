@@ -24,6 +24,8 @@ After a [reconnecting client](reconnect.md) stops, its `session()` rejects with 
 
 Pass the code as the second argument of `isMqttError` to narrow `error.code`. If you omit the argument or its type includes `undefined`, TypeScript keeps the full `MqttErrorCode` union. An `undefined` argument accepts every `MqttError`.
 
+Node by default ends a process that ignores a rejected `publish()`, also for an error with `fatal: false` such as `ERR_MQTT_CAPACITY`. The publishing guide shows how to [handle every rejection](publishing.md#handle-every-rejection).
+
 A later release can add a code. Check for the codes you handle, as `isMqttError(error, 'ERR_MQTT_CAPACITY')` does, and treat any other code as unhandled. A `switch` on `error.code` needs a `default` branch.
 
 MQTT reason codes are in `error.reasonCode`, not `error.code`. `ProtocolInputError` extends `MqttError`. Before, its numeric `code` held the reason code. Read `reasonCode` instead. `PacketDecoder` from `durable-mqtt/codec` reports `ProtocolInputError` too. `durable-mqtt/codec` does not export the class, so import it from `durable-mqtt/portable` to narrow the error. When the broker sent them, the error also carries `reasonString` and `userProperties`. That holds for a broker DISCONNECT and for a refused CONNACK, SUBACK, UNSUBACK, PUBACK or PUBREC.

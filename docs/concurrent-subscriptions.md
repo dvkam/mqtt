@@ -115,7 +115,7 @@ After accepting CONNACK, the client tries to write one reasoned DISCONNECT withi
 
 A subscription send rejection can mean that bytes reached the peer. The client retires the session, rejects other operations with its first failure and requests forced closure. It does not reuse that session's identifiers. A timeout or connection failure also retires all pending subscription ownership. Graceful disconnect rejects unfinished exchanges. A late acknowledgment or send callback cannot reactivate the session.
 
-The browser codec supports ordinary filters. The session rejects a browser request for a shared filter before reservation. The Node adapters keep shared-filter support. A custom byte transport can declare the same restriction with `supportsSharedSubscriptions: false`.
+All built-in clients accept shared filters. With a custom byte transport that sets `supportsSharedSubscriptions: false`, the session rejects a shared filter before reservation.
 
 The client assigns the Packet Identifiers itself, from 1 through 65,535, and skips the ones in use.
 

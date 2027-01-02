@@ -18,6 +18,32 @@ Up to 1,024 calls can wait, with 1 MiB together. A call beyond that rejects too.
 
 The client keeps a reference to a `Uint8Array` payload and to Correlation Data, and copies them into the frame when it writes the PUBLISH. Do not change those bytes before the returned promise settles. Once it settled, also because of a [cancellation](#cancellation), the bytes are yours again.
 
+## Handle every rejection
+
+`publish()` rejects when the client has no room for the message, when the broker refuses it and when the connection ends first. If your code does not handle the rejection, [Node ends the process by default](https://nodejs.org/api/cli.html#--unhandled-rejectionsmode). With the default limits, a loop that starts 33 publications at once and awaits none of them can already do that. A browser reports an `unhandledrejection` event, and the page goes on.
+
+Await each call. If you do not want to wait for the result, handle the error where you start the call:
+
+```ts
+session.publish('sensor/7/reading', '24.1', { wait: true }).catch((error: unknown) => {
+  console.error('Reading not confirmed', error);
+});
+```
+
+`wait: true` alone is not enough, because a call that waits still rejects when the connection ends.
+
+`Promise.all` rejects with the first error and does not stop the other calls. If you then send the whole group again, some messages arrive twice. `Promise.allSettled` tells you the result of each message:
+
+```ts
+const invoices = ['invoice 1', 'invoice 2', 'invoice 3'];
+const results = await Promise.allSettled(invoices.map((invoice) => session.publish('invoices', invoice, { qos: 1 })));
+for (const [index, result] of results.entries()) {
+  if (result.status === 'rejected') console.error(invoices[index], result.reason);
+}
+```
+
+The client did not send a message that rejected with `ERR_MQTT_CAPACITY` and `fatal: false`, so you can send it again. With `fatal: true` the session has ended. After that, or after a lost connection, the broker may already have the message. [Lost publications](reconnect.md#lost-publications) explains how to find out which ones are uncertain.
+
 ## The broker's answer
 
 At QoS 0 the broker sends no acknowledgment and `publish()` fulfills with `undefined`. At QoS 1 you get the answer from PUBACK. At QoS 2 you get the answer from PUBREC once PUBCOMP ends the exchange.
@@ -35,13 +61,13 @@ The [`PublishResult`](public-types.md#broker-acknowledgment-results) also carrie
 
 The promise fulfills once the socket took the bytes of the PUBLISH, and it rejects when that write fails. In a browser it fulfills after the browser's `send()` accepted them. The broker may still never see the message. Use QoS 1 when you need to know that it arrived.
 
-A loop that awaits one publish at a time therefore gives each message its own write. The client can combine small publications that you send in the same turn, so send many messages in groups. The default limit is 32 pending publications.
+A loop that awaits one publish at a time therefore gives each message its own write. The client can combine small publications that you send in the same turn, so send many messages in groups. The default limit is 32 pending publications, and every part of the application that publishes on the session shares it. `wait: true` lets a group wait when another part takes some of the places.
 
 ```ts
 const readings = Array.from({ length: 1_000 }, (_, index) => `${index}`);
 for (let start = 0; start < readings.length; start += 32) {
   const group = readings.slice(start, start + 32);
-  await Promise.all(group.map((reading) => session.publish('sensor/7/reading', reading)));
+  await Promise.all(group.map((reading) => session.publish('sensor/7/reading', reading, { wait: true })));
 }
 ```
 
@@ -74,11 +100,13 @@ const archive = await createTcpClient({ host: 'archive.example', clientId: 'arch
 const source = await createTcpClient({
   host: 'broker.example',
   clientId: 'forwarder',
-  onMessage(message) {
-    archive.publish('archive/' + message.topic, message.payload, message).catch(console.error);
+  async onMessage(message) {
+    await archive.publish('archive/' + message.topic, message.payload, message);
   },
 }).connect();
 ```
+
+The handler waits for `publish()`, so the client acknowledges a QoS 1 or QoS 2 message only after the archive broker accepted it. If `publish()` rejects, the handler fails and ends the `source` session without an acknowledgment. A handler that only logs the error would acknowledge a message that never reached the archive.
 
 The client reads only the options above from the message, including its `retain` flag, and ignores the other fields.
 
