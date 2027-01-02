@@ -32,7 +32,7 @@ Each rejection has the code `ERR_MQTT_CAPACITY` and `fatal: false`. Its message 
 | `earlier publications wait. Pass wait: true to wait for a place` | Wait as well. A call without `wait: true` cannot overtake the calls that wait. |
 | `larger than maxPendingPublishBytes` | This publication can never fit. Send less or raise the option. |
 | `maxWaitingPublishes` | Too many calls wait. Send more slowly or raise the option. |
-| `maxWaitingPublishBytes` | The calls that wait hold too many bytes. Send more slowly or raise the option. |
+| `maxWaitingPublishBytes` | The waiting calls and this publication together exceed the waiting byte limit. Wait for a pending publication to finish, or raise the option. |
 
 A call with `wait: true` can reject too. The message then names the waiting limit, or the [write budget](#waiting-for-the-transport) if the transport can never write the publication.
 

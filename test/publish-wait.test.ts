@@ -251,7 +251,7 @@ test('aborting the head, middle and tail returns their places and bytes and keep
   await client.disconnect();
 });
 
-test('a full limit rejects without reading the signal or the transport', async () => {
+test('the error for a full limit reads neither signal.aborted nor the transport', async () => {
   const reads: string[] = [];
   const broker = exchangeBroker({
     buffered: () => {
