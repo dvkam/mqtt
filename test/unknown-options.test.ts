@@ -95,7 +95,7 @@ function invoke(target: (...given: never) => unknown, ...given: readonly unknown
   return result;
 }
 
-test.each([5, 'fast', true, null])('the options %j are an error, because they are not an object', async (value) => {
+test.each([5, 'fast', true])('the options %j are an error, because they are not an object', async (value) => {
   const wrong: unknown = value;
   const create = vi.fn<() => never>();
   const error = (kind: string) => ({ code: 'ERR_MQTT_INVALID_ARGUMENT', message: `MQTT ${kind} options must be an object` });
@@ -119,6 +119,20 @@ test.each([5, 'fast', true, null])('the options %j are an error, because they ar
   expect(session.status().state).toBe('active');
   await session.disconnect();
   await client.disconnect();
+});
+
+test('null counts as no options where no option can get lost', async () => {
+  const create = vi.fn<() => never>();
+  const client = createReconnectingClient(create, { clientId: 'unknown' });
+  const session = await createTransportClient(exchangeBroker().transport, { clientId: 'session' }).connect();
+  expect(invoke(watchPageLifecycle, client, null)).toBeTypeOf('function');
+  await invoke(subscribeMany, session, ['a', 'b'], null);
+  await invoke(client.disconnect.bind(client), null);
+  await invoke(session.disconnect.bind(session), null);
+  expect(session.status().state).toBe('ended');
+  // The path is in no directory, so the store reports the path and not the options.
+  const path = join(tmpdir(), 'never-opened', 'state.db');
+  await expect(invoke(openSessionFile, path, null)).rejects.toMatchObject({ code: 'ERR_MQTT_SESSION_STORE' });
 });
 
 test('a wrong client option stops the reconnecting client at the first attempt', async () => {

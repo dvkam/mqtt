@@ -8,9 +8,12 @@ function checkObject(options: unknown, kind: string): asserts options is object 
     throw new MqttError('ERR_MQTT_INVALID_ARGUMENT', `MQTT ${kind} options must be an object`);
 }
 
-/** The options of a call that works without them. Taking a value such as `false` apart would leave every option out. */
-export function optionalOptions<Options extends object>(options: Options | undefined, kind: string): Partial<Options> {
-  if (options === undefined) return {};
+/**
+ * The options of a call that works without them. `null` means none, as `undefined` does, because it holds no option that
+ * could get lost. Taking a value such as `false` apart would leave every option out.
+ */
+export function optionalOptions<Options extends object>(options: Options | null | undefined, kind: string): Partial<Options> {
+  if (options === undefined || options === null) return {};
   checkObject(options, kind);
   return options;
 }
