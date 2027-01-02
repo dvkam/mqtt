@@ -115,3 +115,21 @@ test('the check does not read a known getter of a class', async () => {
   await expect(createTransportClient(transport, new Config()).connect()).rejects.toThrow('opened');
   expect(open).toHaveBeenCalledOnce();
 });
+
+test('the check reads an unknown getter once, also when a subclass overrides it', () => {
+  const read = vi.fn<() => void>();
+  class Config {
+    get extra(): undefined {
+      read();
+      return undefined;
+    }
+  }
+  class Changed extends Config {
+    override get extra(): undefined {
+      read();
+      return undefined;
+    }
+  }
+  checkOptionNames(new Changed(), 'test', { clientId: 0 });
+  expect(read).toHaveBeenCalledOnce();
+});
