@@ -332,22 +332,37 @@ test('browser publication pressure leaves native admission room for unsubscribe,
   }
 });
 
-test.each(['subscribe', 'unsubscribe'] as const)(
-  'rejects unsupported browser shared filters before %s admission',
-  async (command) => {
-    const broker = await peer();
-    try {
-      const client = await createBrowserClient({ url: broker.url, clientId: 'shared-filter' }).connect();
-      await expect(client[command]('$share/group/a')).rejects.toThrow('Unsupported shared subscription');
-      await client.ping();
-      await client[command]('a');
-      expect(broker.packets[2]).toMatchObject({ cmd: command, messageId: 1 });
-      await client.disconnect();
-    } finally {
-      await broker.close();
-    }
-  },
-);
+test('subscribes to a shared filter, routes its messages to its handler and unsubscribes', async () => {
+  const broker = await peer();
+  const payloads: number[][] = [];
+  try {
+    const client = await createBrowserClient({ url: broker.url, clientId: 'shared-filter' }).connect();
+    await client.subscribe('$share/group/a/+', {
+      onMessage({ payload }) {
+        payloads.push([...payload]);
+      },
+    });
+    await client.publish('a/b', 'x');
+    await client.ping();
+    expect(payloads).toEqual([[0, 255, 128]]);
+    await expect(client.subscribe('$share/group/a/+', { noLocal: true })).rejects.toMatchObject({
+      code: 'ERR_MQTT_INVALID_ARGUMENT',
+      fatal: false,
+    });
+    await expect(client.unsubscribe('$share/group/a/+')).resolves.toEqual({ reasonCode: 17 });
+    await client.disconnect();
+    expect(broker.packets).toMatchObject([
+      { cmd: 'connect' },
+      { cmd: 'subscribe', subscriptions: [{ topic: '$share/group/a/+', qos: 0 }] },
+      { cmd: 'publish' },
+      { cmd: 'pingreq' },
+      { cmd: 'unsubscribe', unsubscriptions: ['$share/group/a/+'] },
+      { cmd: 'disconnect' },
+    ]);
+  } finally {
+    await broker.close();
+  }
+});
 
 test.each([
   { bytes: [0xb0, 5, 0, 1, 0, 0, 17, 0xc0, 0], code: 0x82 },

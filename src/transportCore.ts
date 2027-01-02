@@ -452,7 +452,11 @@ async function connectOverBytes<Bytes extends Uint8Array>(
       return allowsNativeWrite(writeLimits, opened.bufferedBytes, wireBytes, traffic);
     };
     const allocate = platform.publicationFrames?.();
-    let onSubscribeWrite: ((messageId: number) => void) | undefined;
+    let onSubscriptionWrite: ((messageId: number) => void) | undefined;
+    const reportWrite = <Bytes>(messageId: number, bytes: Bytes): Bytes => {
+      onSubscriptionWrite?.(messageId);
+      return bytes;
+    };
     const sender = sessionOptions.session?.sender;
     // oxlint-disable-next-line typescript/promise-function-async -- Removing it would cost performance. An async function allocates a second promise and a suspended call for every packet. docs/measurements.md#fewer-objects-per-publish records the cost.
     const send = (packet: ReadonlyDeep<ClientPacket>, wait?: boolean, topicBytes?: number): Promise<void> => {
@@ -467,7 +471,10 @@ async function connectOverBytes<Bytes extends Uint8Array>(
           }
           throw recordNativeBudgetFailure(packet, writeBudgetExceeded(name, traffic));
         }
-        if (packet.cmd === 'subscribe') onSubscribeWrite?.(packet.messageId);
+        // JavaScript reads `write` before it evaluates the argument. Even a getter of the transport that subscribes runs before
+        // this command gets its place.
+        if (packet.cmd === 'subscribe' || packet.cmd === 'unsubscribe')
+          return Promise.resolve(opened.write(reportWrite(packet.messageId, bytes)));
         // A custom transport written in JavaScript can return something other than a promise.
         if (packet.cmd !== 'connect') return Promise.resolve(opened.write(bytes));
         const connectBytes = bytes;
@@ -505,8 +512,8 @@ async function connectOverBytes<Bytes extends Uint8Array>(
     };
     const packets: PacketTransport<Bytes> = {
       nativeDrain,
-      watchSubscribe(onWrite) {
-        onSubscribeWrite = onWrite;
+      watchSubscriptions(onWrite) {
+        onSubscriptionWrite = onWrite;
       },
       supportsSharedSubscriptions,
       sendPublish: sender ? undefined : sendPublish,

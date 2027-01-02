@@ -2,7 +2,7 @@
 
 > An MQTT 5 client for Node and browsers, written in TypeScript. It is ESM only and has no runtime dependency. The package is a release candidate for version 1.0. `npm install durable-mqtt@next` installs it. `npm install mqtt` installs MQTT.js, which has a different API.
 
-There is no `connect()` export. Create a factory with `createTcpClient` from `durable-mqtt`, `createWebSocketClient` from `durable-mqtt/ws`, which needs `npm install ws`, or `createBrowserClient` from `durable-mqtt/browser`, and call its `connect()` once. It resolves to a session with `publish`, `subscribe`, `unsubscribe`, `ping`, `reauthenticate` and `disconnect`. `createReconnectingClient` wraps a factory and keeps a connection. Errors that the client creates are `MqttError` values with a stable `code`.
+There is no `connect()` export. Create a factory with `createTcpClient` from `durable-mqtt`, `createWebSocketClient` from `durable-mqtt/ws`, which needs `npm install ws`, or `createBrowserClient` from `durable-mqtt/browser`, and call its `connect()` once. It resolves to a session with `publish`, `subscribe`, `unsubscribe`, `ping`, `reauthenticate` and `disconnect`. `createReconnectingClient` wraps a factory and keeps a connection. Errors that the client creates are `MqttError` values with a stable `code`. Await every `publish()` or handle its rejection, because Node by default ends a process that ignores one. See [Handle every rejection](docs/publishing.md#handle-every-rejection).
 
 ## Start
 

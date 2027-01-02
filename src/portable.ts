@@ -109,10 +109,11 @@ export interface PacketTransport<Bytes extends Uint8Array = Uint8Array> {
   };
   readonly nativeDrain?: Pick<NativeDrain, 'ready' | 'watch' | 'stop'>;
   /**
-   * Call `onWrite` when the write of a SUBSCRIBE starts, after the write budget admitted it. The broker cannot have a
-   * SUBSCRIBE before that, so its handler gets no message. Without this method the client assumes that `send` writes.
+   * Call `onWrite` when the write of a SUBSCRIBE or UNSUBSCRIBE starts, after the write budget admitted it. The broker
+   * cannot have a SUBSCRIBE before that, so its handler gets no message. The order of the calls is the order in which the
+   * broker handles the commands. Without this method the client assumes that `send` writes.
    */
-  watchSubscribe?(onWrite: (messageId: number) => void): void;
+  watchSubscriptions?(onWrite: (messageId: number) => void): void;
   listen(
     onPacket: (packet: ReceivedPacket<Bytes>) => void,
     // oxlint-disable-next-line typescript/prefer-readonly-parameter-types -- Removing it would cost developer experience. A transport's close listener receives `error` as its own and may write its message (`PacketErrorMessageIsWritable` in test/types/mutable-contracts.ts). A read-only parameter type in this public declaration would be false.
@@ -403,7 +404,7 @@ class PortableClient<Bytes extends Uint8Array> {
         void this.abort(new MqttError('ERR_MQTT_TIMEOUT', 'MQTT message handler timed out')).catch(ignore);
       });
     this.#subscriptions = new SubscriptionExchanges(options, this.#identifiers);
-    transport.watchSubscribe?.((messageId) => {
+    transport.watchSubscriptions?.((messageId) => {
       this.#subscriptions.sent(messageId);
     });
     this.#transport = transport;
@@ -411,9 +412,9 @@ class PortableClient<Bytes extends Uint8Array> {
     this.#onSessionEnd = options.onSessionEnd;
     const send = packetSender(transport, this.#onDiagnostic);
     this.#sendPacket =
-      transport.watchSubscribe === undefined
+      transport.watchSubscriptions === undefined
         ? async (packet, wait) => {
-            if (packet.cmd === 'subscribe') this.#subscriptions.sent(packet.messageId);
+            if (packet.cmd === 'subscribe' || packet.cmd === 'unsubscribe') this.#subscriptions.sent(packet.messageId);
             await send(packet, wait);
           }
         : send;
@@ -928,7 +929,7 @@ class PortableClient<Bytes extends Uint8Array> {
         },
       );
     } catch (error) {
-      for (const each of changes) each?.settle(false);
+      for (const each of changes) each.settle(false);
       throw error;
     }
     if (subscribing) for (let index = 0; index < topics.length; index++) this.#subscriptionQos?.requested(requested, handled);

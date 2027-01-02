@@ -116,6 +116,8 @@ const session = await createTcpClient({
 await session.subscribe('readings/+', { qos: 1 });
 ```
 
+In Node the payloads are `Buffer` values. TypeScript cannot tell this if you pass an inline function without a parameter type to `createReconnectingClient`, for example `async (options) => createTcpClient({ ...options, password: await readToken() })`. Write `batch<Buffer>(...)` there.
+
 The client acknowledges the QoS 1 and QoS 2 messages of a batch only after the handler returned or its promise fulfilled. After a crash between the commit and the acknowledgment they can arrive a second time.
 
 **Set `delivery` too.** `parallel(n)` lets `n` QoS 1 and QoS 2 messages wait in batches at once. The default of one delivery at a time gives each of these messages a batch of its own. With `n` and `receiveMaximum` at twice `maxItems`, the next batch can fill while one is being stored. The broker has its own limit for unacknowledged messages, such as `max_inflight_messages` in Mosquitto, which is 20 by default. It limits the QoS 1 and QoS 2 messages in a batch as well.

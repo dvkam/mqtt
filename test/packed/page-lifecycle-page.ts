@@ -136,6 +136,47 @@ export function published(): Readonly<{ code: string; elapsedMs: number }> | und
   return pending;
 }
 
+/**
+ * Two reconnecting clients share one subscription. Returns how many of `count` messages each one got. This check has nothing
+ * to do with the page lifecycle. It is here because this page is the one that talks to a broker in all three browsers.
+ */
+export async function shareSubscription(url: string, group: string, count: number): Promise<[number, number]> {
+  const received: [number, number] = [0, 0];
+  const member = (index: 0 | 1) =>
+    createReconnectingClient(
+      createBrowserClient,
+      { url, clientId: `${group}-${String(index)}` },
+      {
+        subscriptions: [
+          {
+            topic: `$share/${group}/${group}/+`,
+            qos: 1,
+            onMessage() {
+              received[index]++;
+            },
+          },
+        ],
+      },
+    );
+  const members = [member(0), member(1)];
+  try {
+    const sessions = await Promise.all(members.map(async (each) => each.session()));
+    const [publisher] = sessions;
+    if (publisher === undefined) throw new Error('No session');
+    for (let index = 0; index < count; index++) await publisher.publish(`${group}/${String(index)}`, 'shared', { qos: 1 });
+    const deadline = performance.now() + 3000;
+    while (received[0] + received[1] < count && performance.now() < deadline)
+      await new Promise((resolve) => {
+        setTimeout(resolve, 10);
+      });
+    // A message that arrived twice would come before the answer to this UNSUBSCRIBE.
+    await Promise.all(sessions.map(async (session) => session.unsubscribe(`$share/${group}/${group}/+`)));
+    return received;
+  } finally {
+    await Promise.all(members.map(async (each) => each.disconnect()));
+  }
+}
+
 /** Runs `count` timers of `delayMs` one after another and returns the elapsed milliseconds, which shows timer throttling. */
 export async function timerChain(count: number, delayMs: number): Promise<number> {
   const started = performance.now();

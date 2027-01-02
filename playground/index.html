@@ -18,8 +18,9 @@
         connection.
       </p>
       <p>
-        The browser client does not support MQTT 3.1.1, enhanced authentication, automatic server redirects or shared subscriptions.
-        Only the Node client can resume a session after a process restart with a
+        The browser client does not support MQTT 3.1.1 or automatic server redirects. The scripted broker supports no shared
+        subscriptions. Use the local broker to try a filter that starts with <code>$share/</code>. Only the Node client can resume a
+        session after a process restart with a
         <a href="https://github.com/dvkam/mqtt/blob/main/docs/session-file.md">session file</a>.
         <a href="https://github.com/dvkam/mqtt/blob/main/docs/mqtt5-profile.md">See the MQTT 5 profile</a>
       </p>

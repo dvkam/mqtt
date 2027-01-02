@@ -12,10 +12,10 @@ All wire rules reference the [MQTT Version 5.0 OASIS Standard](https://docs.oasi
 | --- | --- | --- | --- | --- |
 | `durable-mqtt` | `createTcpClient` | Node TCP and TLS (`net`, `tls`) | `Buffer` | Supported |
 | `durable-mqtt/ws` | `createWebSocketClient` | Node WebSocket (`ws` optional peer, `mqtt` subprotocol) | `Buffer` | Supported |
-| `durable-mqtt/browser` | `createBrowserClient` | Browser `WebSocket` (`mqtt` subprotocol, `arraybuffer`) | `Uint8Array` | Rejected with `ERR_MQTT_INVALID_ARGUMENT` |
+| `durable-mqtt/browser` | `createBrowserClient` | Browser `WebSocket` (`mqtt` subprotocol, `arraybuffer`) | `Uint8Array` | Supported |
 | `durable-mqtt` | `createTransportClient` | Caller-supplied `ByteTransport` | `Buffer` | Controlled by transport capability |
 | `durable-mqtt/portable` | `createTransportClient` | Caller-supplied `ByteTransport` | `Uint8Array` | Controlled by transport capability |
-| `durable-mqtt/codec` | `encodePacket`, `PacketDecoder` | Framing-free portable codec | `Uint8Array` | Opt-in via `{ sharedSubscriptions: true }` |
+| `durable-mqtt/codec` | `encodePacket`, `PacketDecoder` | Framing-free portable codec | `Uint8Array` | The encoder accepts them with `{ sharedSubscriptions: true }`. The decoder refuses them |
 
 Transport details live in the guides for [receive limits](receive-limits.md), [TLS](tcp-tls.md), the [browser client](browser-client.md) and [byte transports](byte-transport.md).
 
@@ -57,7 +57,7 @@ Use `isMqttError` to check for a session error with a stable `code` and a `fatal
 | `publish()` with `retain: true` when broker CONNACK sets `retainAvailable: false` | Rejects before sending with `ERR_MQTT_INVALID_ARGUMENT` (`fatal: false`). | Active session stays usable. |
 | `publish()`, `subscribe()` or `unsubscribe()` encoded size above broker CONNACK `maximumPacketSize` | Rejects before sending with `ERR_MQTT_CAPACITY` (`fatal: false`). | Active session stays usable. |
 | `subscribe()` requesting a QoS [above the handlers](qos1-receive.md#a-message-without-a-handler) | Rejects before sending with `ERR_MQTT_INVALID_ARGUMENT` (`fatal: false`). | Active session stays usable. |
-| `subscribe()` or `unsubscribe()` with `$share/` on `createBrowserClient` | Rejects before sending with `ERR_MQTT_INVALID_ARGUMENT` (`fatal: false`). | Active session stays usable. |
+| `subscribe()` or `unsubscribe()` with `$share/` over a custom transport that sets `supportsSharedSubscriptions: false` | Rejects before sending with `ERR_MQTT_INVALID_ARGUMENT` (`fatal: false`). | Active session stays usable. |
 | Broker CONNACK sets `wildcardSubscriptionAvailable: false` or `sharedSubscriptionAvailable: false` | Exposed on `session.connection`. `subscribe()` with a filter of that kind rejects with `ERR_MQTT_INVALID_ARGUMENT` before SUBSCRIBE is sent. | Active session stays usable. |
 | Broker CONNACK sets `maximumPacketSize` from 1 to 3, or to 4 for a client without `onMessage` unless Maximum QoS is 0 | Rejects `connect()` with `ERR_MQTT_PROTOCOL` (`fatal: true`, no DISCONNECT) because the client's PUBACK cannot fit. One that refuses a message takes 5 bytes. | Transport closed. |
 | Broker sends a QoS 1 message that no handler takes | Refuses it with `0x83` in PUBACK and reports a `refused` diagnostic event. `onMessage` in the client options receives such messages instead. | Active session stays usable. |

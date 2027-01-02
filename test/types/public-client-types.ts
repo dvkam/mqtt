@@ -6,6 +6,7 @@ import {
   type ReconnectEvent,
 } from '../../dist/index.js';
 import { createWebSocketClient, type WebSocketClientOptions } from '../../dist/ws.js';
+import { batch, type BatchHandler } from '../../dist/delivery.js';
 import type {
   MessageHandler,
   ClientFactory,
@@ -217,6 +218,42 @@ export const reconnectingWebSocketWithWill = createReconnectingClient(createWebS
   tls: { maxVersion: 'TLSv1.3' },
   will: { topic: 'status', payload: 'offline', qos: 2 },
 });
+// A wrapped handler gets the message type of the factory, as an inline handler does.
+export const reconnectingWithBatch = createReconnectingClient(createTcpClient, {
+  host: 'localhost',
+  clientId: 'reconnecting',
+  onMessage: batch({ maxItems: 64 }, (messages) => {
+    for (const { payload } of messages) payload.readUInt16BE(0);
+  }),
+});
+declare function openWithFreshUrl(): Promise<ClientFactory<Buffer>>;
+export const reconnectingWithFreshUrl = createReconnectingClient(openWithFreshUrl, {
+  clientId: 'reconnecting',
+  onMessage: batch({ maxItems: 64 }, async (messages) => {
+    for (const { payload } of messages) payload.readUInt16BE(0);
+    return Promise.resolve();
+  }),
+});
+createReconnectingClient(createTcpClient, {
+  host: 'localhost',
+  clientId: 'reconnecting',
+  onMessage: batch({ maxItems: 64 }, (messages) => {
+    // @ts-expect-error The payload of this factory is a Buffer, so a handler cannot put plain bytes in its place.
+    for (const message of messages) message.payload = new Uint8Array();
+  }),
+});
+declare const storeAnyBytes: BatchHandler;
+// A handler for any bytes still fits, and a factory can give `onMessage` a meaning of its own.
+export const reconnectingWithAnyBytes = createReconnectingClient(createTcpClient, {
+  host: 'localhost',
+  clientId: 'reconnecting',
+  onMessage: batch({ maxItems: 64 }, storeAnyBytes),
+});
+export const reconnectingWithOwnMessages = createReconnectingClient(
+  ({ clientId }: Readonly<{ clientId: string; onMessage: (line: string) => number }>) =>
+    createTcpClient({ host: 'localhost', clientId }),
+  { clientId: 'reconnecting', onMessage: (line) => line.length },
+);
 // The factory alone decides about every other option.
 export const reconnectingWithCertificate = createReconnectingClient(createTcpClient, {
   host: 'localhost',

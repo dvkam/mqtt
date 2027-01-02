@@ -102,6 +102,27 @@ const factory = createWebSocketClient({
 
 In a browser the proxy settings of the browser apply. `createTcpClient` has no proxy option.
 
+## Connect through a SOCKS proxy
+
+Node has no SOCKS client, so use a package for it. For WebSocket, pass an agent from [`socks-proxy-agent`](https://www.npmjs.com/package/socks-proxy-agent):
+
+```js
+import { createWebSocketClient } from 'durable-mqtt/ws';
+import { SocksProxyAgent } from 'socks-proxy-agent';
+
+const factory = createWebSocketClient({
+  url: 'wss://broker.example/mqtt',
+  clientId: 'behind-socks',
+  agent: new SocksProxyAgent('socks5h://proxy.example:1080'),
+});
+```
+
+With `socks5h:` the proxy looks up the name of the broker, and with `socks5:` your machine does. The client checks the certificate of the broker in both cases.
+
+For TCP, open the connection with [`socks`](https://www.npmjs.com/package/socks) and pass its socket to [the adapter for a Node stream](recipes/using-custom-transports.md).
+
+On 2 January 2027 we connected both ways through a small SOCKS 5 proxy of our own, with `socks-proxy-agent` 10.1.1 and `socks` 2.8.11. WebSocket ran with and without TLS, and TCP ran without TLS. CI does not repeat this.
+
 ## Handshake and session
 
 The client waits for `secureConnect` before creating the MQTT CONNECT exchange. Its connection timeout covers the TLS handshake. Cancellation closes a pending attempt and preserves the caller's Error. A native failure selected before cancellation keeps its outcome through teardown. Factory calls still share one connection promise.

@@ -41,7 +41,7 @@ interface Entry {
   /** Whether the write of the command started, so that the broker can have it. */
   written: boolean;
   /** The route change of each filter. Each is told right before the write and once the command settled. */
-  changes: readonly (Readonly<RouteChange> | undefined)[];
+  changes: readonly Readonly<RouteChange>[];
   /**
    * Called with the reason codes of a valid acknowledgment, even when the write of the command never completes, or with
    * undefined when the command ended before its write started.
@@ -89,7 +89,7 @@ export class SubscriptionExchanges {
     kind: SubscriptionAckKind = 'suback',
     requestedQos: 0 | 1 | 2 = 0,
     subscriptionIdentifier = 0,
-    changes: readonly (Readonly<RouteChange> | undefined)[] = [],
+    changes: readonly Readonly<RouteChange>[] = [],
     answered?: (reasonCodes: readonly number[] | undefined) => void,
   ) {
     if (this.failure) throw this.failure;
@@ -134,7 +134,7 @@ export class SubscriptionExchanges {
         this.bytes -= entry.bytes;
         this.filters -= entry.filters;
         identifier.release();
-        for (const change of entry.changes) change?.settle(false);
+        for (const change of entry.changes) change.settle(false);
         if (!entry.written && !entry.accepted) entry.answered?.(undefined);
       },
     };
@@ -145,7 +145,7 @@ export class SubscriptionExchanges {
     const entry = this.entries.get(messageId);
     if (entry === undefined) return;
     entry.written = true;
-    for (const change of entry.changes) change?.sent();
+    for (const change of entry.changes) change.sent();
   }
 
   accept(packet: Receipt): 0x81 | 0x82 | undefined {
@@ -181,7 +181,7 @@ export class SubscriptionExchanges {
     for (const entry of this.entries.values()) {
       entry.reject(this.failure);
       entry.identifier.release();
-      for (const change of entry.changes) change?.settle(entry.written ? undefined : false);
+      for (const change of entry.changes) change.settle(entry.written ? undefined : false);
       if (!entry.written && !entry.accepted) entry.answered?.(undefined);
     }
     this.entries.clear();

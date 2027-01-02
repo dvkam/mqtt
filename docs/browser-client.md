@@ -47,7 +47,6 @@ The browser client has the same [publishing](publishing.md), [subscriptions](con
 | Topic | In a browser |
 | --- | --- |
 | Certificates and proxies | The browser decides which certificates it trusts and which proxy it uses. The client has no `tls`, `agent` or `headers` option. |
-| Shared subscriptions | `subscribe()` rejects a `$share/` filter with `ERR_MQTT_INVALID_ARGUMENT`. |
 | Session after a reload | The session state lives in the page and is lost with it. While the page stays open, a [reconnecting client](reconnect.md#resuming-the-session) with `resume: true` and a `sessionExpiryInterval` continues the session, as long as the broker still has it. |
 | Outbox and session file | Neither runs in a browser. |
 | Hidden pages | Timers run late in a hidden tab. [Page lifecycle](page-lifecycle.md) describes `watchPageLifecycle`, which checks the connection when the page comes back. |
