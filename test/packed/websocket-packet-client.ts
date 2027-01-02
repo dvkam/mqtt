@@ -6,7 +6,7 @@ for (const mode of ['limit-connect', 'prefix-connect', 'tiny-messages', 'fragmen
   const peer = await startWebSocketPacketPeer(mode);
   try {
     const opening = createWebSocketClient({
-      ...peer,
+      url: peer.url,
       clientId: mode,
       maxPacketBytes: mode === 'fragmented-limit' ? 130 : 8,
       maxWebSocketMessageBytes: mode === 'tiny-messages' ? 1 : 8,
@@ -32,7 +32,7 @@ const peer = await startWebSocketPacketPeer('mqtt-split');
 try {
   let payload: Buffer | undefined;
   const client = await createWebSocketClient({
-    ...peer,
+    url: peer.url,
     clientId: 'packed-split',
     maxPacketBytes: 8,
     maxWebSocketMessageBytes: 1,

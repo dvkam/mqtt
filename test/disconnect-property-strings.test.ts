@@ -1,6 +1,7 @@
 import { getEventListeners } from 'node:events';
 import { expect, test, vi } from 'vitest';
 import { NodePacketDecoder } from '../src/nodePacketDecoder.js';
+import { address } from './experiments/address.js';
 import { NodePacketInput } from './experiments/node-input.js';
 import { createTcpClient } from '../src/index.js';
 import { createWebSocketClient } from '../src/ws.js';
@@ -157,7 +158,7 @@ test.each(['tcp', 'node-websocket'] as const)(
     const options = { clientId: 'disconnect-strings', timeoutMs: 1000, signal: controller.signal, onMessage, onSessionEnd };
     try {
       const client = await (
-        'host' in peer ? createTcpClient({ ...peer, ...options }) : createWebSocketClient({ ...peer, ...options })
+        'host' in peer ? createTcpClient({ ...address(peer), ...options }) : createWebSocketClient({ ...address(peer), ...options })
       ).connect();
       const failure = await client.ping().catch((reason: unknown) => reason);
       expect(failure).toMatchObject({ message: 'Invalid MQTT DISCONNECT property UTF-8' });
@@ -185,10 +186,10 @@ test.each(['tcp', 'node-websocket', 'browser'] as const)('%s preserves a compact
   try {
     const factory =
       'host' in peer
-        ? createTcpClient({ ...peer, ...options })
+        ? createTcpClient({ ...address(peer), ...options })
         : adapter === 'browser'
-          ? createBrowserClient({ ...peer, ...options })
-          : createWebSocketClient({ ...peer, ...options });
+          ? createBrowserClient({ ...address(peer), ...options })
+          : createWebSocketClient({ ...address(peer), ...options });
     const client = await factory.connect();
     const failure = await client.ping().catch((reason: unknown) => reason);
     expect(failure).toMatchObject({ message: 'MQTT broker disconnected', code: 'ERR_MQTT_BROKER_DISCONNECT', reasonCode: 0x82 });

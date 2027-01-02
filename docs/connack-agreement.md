@@ -1,6 +1,6 @@
 # Authentication and assigned identity agreement
 
-The client supports a user name and password and [MQTT 5 enhanced authentication](authentication.md). If a JavaScript caller supplies `authenticationMethod` or `authenticationData` in the connection options, `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. An empty method or empty data counts. An explicit `undefined` has the same effect as omitting the option. A reconnecting client stops without retrying.
+The client supports a user name and password and [MQTT 5 enhanced authentication](authentication.md). Use the `authentication` option for the latter. If a JavaScript caller supplies `authenticationMethod` or `authenticationData` in the connection options, `connect()` rejects with `ERR_MQTT_INVALID_ARGUMENT` before the transport opens. An empty method or empty data counts. An explicit `undefined` has the same effect as omitting the option. A reconnecting client stops without retrying.
 
 Without an `authentication` provider the client sends CONNECT without an Authentication Method. The shared session rejects unsolicited AUTH packets and CONNACK Authentication Method or Authentication Data properties.
 

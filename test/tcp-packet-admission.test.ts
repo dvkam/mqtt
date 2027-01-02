@@ -2,6 +2,7 @@ import { expect, test, vi } from 'vitest';
 import { getEventListeners } from 'node:events';
 import { Socket } from 'node:net';
 import { createTcpClient } from '../src/index.js';
+import { address } from './experiments/address.js';
 import { startTcpPacketPeer } from './experiments/tcp-packet-peer.js';
 
 test.each([0, 1, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 268_435_461])(
@@ -25,7 +26,9 @@ test.each([0, 1, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 268_435_461])(
 test.each(['limit-connect', 'prefix-connect'])('TCP %s rejects pending opening before any body arrives', async (mode) => {
   const peer = await startTcpPacketPeer(mode);
   try {
-    await expect(createTcpClient({ ...peer, clientId: mode, maxPacketBytes: 8, timeoutMs: 1000 }).connect()).rejects.toMatchObject({
+    await expect(
+      createTcpClient({ ...address(peer), clientId: mode, maxPacketBytes: 8, timeoutMs: 1000 }).connect(),
+    ).rejects.toMatchObject({
       code: 'ERR_MQTT_RECEIVE_LIMIT',
       message: 'MQTT packet allocation limit exceeded',
     });
@@ -41,7 +44,7 @@ test.each(['limit-subscribe', 'prefix-subscribe', 'limit-ping', 'prefix-ping', '
     const onMessage = vi.fn<(packet: unknown) => void>();
     try {
       const client = await createTcpClient({
-        ...peer,
+        ...address(peer),
         clientId: mode,
         maxPacketBytes: mode === 'default-limit' ? undefined : mode === 'fragmented-limit' ? 130 : 8,
         timeoutMs: 1000,
@@ -63,7 +66,7 @@ test('TCP accepts exact-limit packets with compact mutable Buffer payloads', asy
   let payload: Buffer | undefined;
   try {
     const client = await createTcpClient({
-      ...peer,
+      ...address(peer),
       clientId: 'exact',
       maxPacketBytes: 8,
       onMessage(packet: unknown) {
@@ -87,7 +90,7 @@ test('TCP accepts exact-limit packets with compact mutable Buffer payloads', asy
 test('TCP remote EOF rejects a partial CONNACK', async () => {
   const peer = await startTcpPacketPeer('eof-connect');
   try {
-    await expect(createTcpClient({ ...peer, clientId: 'partial-opening' }).connect()).rejects.toThrow(
+    await expect(createTcpClient({ ...address(peer), clientId: 'partial-opening' }).connect()).rejects.toThrow(
       'Truncated MQTT packet at end of input',
     );
   } finally {
@@ -98,7 +101,7 @@ test('TCP remote EOF rejects a partial CONNACK', async () => {
 test.each(['eof-ping', 'eof-body'])('TCP %s reports truncation to the pending operation', async (mode) => {
   const peer = await startTcpPacketPeer(mode);
   try {
-    const client = await createTcpClient({ ...peer, clientId: mode }).connect();
+    const client = await createTcpClient({ ...address(peer), clientId: mode }).connect();
     const failure = await client.ping().catch((reason: unknown) => reason);
     expect(failure).toMatchObject({ code: 'ERR_MQTT_TRANSPORT', message: 'Truncated MQTT packet at end of input' });
     await expect(client.publish('a', 'late')).rejects.toBe(failure);
@@ -110,7 +113,7 @@ test.each(['eof-ping', 'eof-body'])('TCP %s reports truncation to the pending op
 test('TCP refusal retains its reason code ahead of trailing partial input', async () => {
   const peer = await startTcpPacketPeer('refusal-partial');
   try {
-    await expect(createTcpClient({ ...peer, clientId: 'refusal' }).connect()).rejects.toMatchObject({
+    await expect(createTcpClient({ ...address(peer), clientId: 'refusal' }).connect()).rejects.toMatchObject({
       code: 'ERR_MQTT_REFUSED',
       reasonCode: 135,
     });
@@ -123,7 +126,7 @@ test('TCP abort retains its reason ahead of partial-input EOF', async () => {
   const peer = await startTcpPacketPeer('partial-active');
   const controller = new AbortController();
   try {
-    const client = await createTcpClient({ ...peer, clientId: 'abort-partial', signal: controller.signal }).connect();
+    const client = await createTcpClient({ ...address(peer), clientId: 'abort-partial', signal: controller.signal }).connect();
     await client.ping();
     const reason = new Error('cancel partial input');
     controller.abort(reason);
@@ -137,7 +140,7 @@ test('TCP abort retains its reason ahead of partial-input EOF', async () => {
 test('TCP disconnect completes with partial input without reporting truncation', async () => {
   const peer = await startTcpPacketPeer('partial-active');
   try {
-    const client = await createTcpClient({ ...peer, clientId: 'disconnect-partial' }).connect();
+    const client = await createTcpClient({ ...address(peer), clientId: 'disconnect-partial' }).connect();
     await client.ping();
     await client.disconnect();
     await expect(client.publish('a', 'late')).rejects.toThrow('Client is closing');
@@ -155,7 +158,12 @@ test('TCP callback abort stops a coalesced publication suffix and pending ping',
     controller.abort(reason);
   });
   try {
-    const client = await createTcpClient({ ...peer, clientId: 'callback-abort', signal: controller.signal, onMessage }).connect();
+    const client = await createTcpClient({
+      ...address(peer),
+      clientId: 'callback-abort',
+      signal: controller.signal,
+      onMessage,
+    }).connect();
     await expect(client.ping()).rejects.toBe(reason);
     await expect(client.publish('a', 'late')).rejects.toBe(reason);
     expect(onMessage).toHaveBeenCalledTimes(1);
@@ -170,7 +178,7 @@ test('TCP readable EOF rejects a blocked write before native close can drain it'
   let releaseWrite: (() => void) | undefined;
   let owner: Socket | undefined;
   try {
-    const client = await createTcpClient({ ...peer, clientId: 'blocked-write-eof', timeoutMs: 1000 }).connect();
+    const client = await createTcpClient({ ...address(peer), clientId: 'blocked-write-eof', timeoutMs: 1000 }).connect();
     const connected: unknown = writes.mock.contexts.find(
       (candidate: unknown) => candidate instanceof Socket && candidate.remotePort === peer.port,
     );
@@ -200,7 +208,12 @@ test('TCP delivers a complete publication prefix before rejecting an oversized s
   const peer = await startTcpPacketPeer('publish-prefix-limit');
   const onMessage = vi.fn<(packet: unknown) => void>();
   try {
-    const client = await createTcpClient({ ...peer, clientId: 'publication-prefix', maxPacketBytes: 8, onMessage }).connect();
+    const client = await createTcpClient({
+      ...address(peer),
+      clientId: 'publication-prefix',
+      maxPacketBytes: 8,
+      onMessage,
+    }).connect();
     const reason = await client.ping().catch((failure: unknown) => failure);
     expect(reason).toMatchObject({ message: 'MQTT packet allocation limit exceeded' });
     expect(onMessage).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ cmd: 'publish', payload: Buffer.from('hi') }));
@@ -215,7 +228,7 @@ test('TCP ping timeout retains its reason with partial input and releases cancel
   const controller = new AbortController();
   try {
     const client = await createTcpClient({
-      ...peer,
+      ...address(peer),
       clientId: 'partial-timeout',
       signal: controller.signal,
       timeoutMs: 1000,
@@ -234,7 +247,7 @@ test('TCP payload transfer cannot detach the coalesced protocol input', async ()
   let transferred: Uint8Array | undefined;
   try {
     const client = await createTcpClient({
-      ...peer,
+      ...address(peer),
       clientId: 'transfer-payload',
       maxPacketBytes: 8,
       onMessage(packet: unknown) {
@@ -257,7 +270,7 @@ test('TCP payload transfer cannot detach the coalesced protocol input', async ()
 test('TCP rejects a PINGRESP with a non-canonical Remaining Length', async () => {
   const peer = await startTcpPacketPeer('noncanonical-ping');
   try {
-    const client = await createTcpClient({ ...peer, clientId: 'noncanonical-ping', timeoutMs: 1000 }).connect();
+    const client = await createTcpClient({ ...address(peer), clientId: 'noncanonical-ping', timeoutMs: 1000 }).connect();
     const failure = await client.ping().catch((reason: unknown) => reason);
     expect(failure).toMatchObject({ message: 'Non-canonical MQTT Remaining Length' });
     await expect(client.ping()).rejects.toBe(failure);

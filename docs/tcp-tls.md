@@ -30,7 +30,7 @@ await client.disconnect();
 | `ciphers`, `sigalgs`, `ecdhCurve` | The cipher suites, signature algorithms and key exchange groups to offer |
 | `secureContext` | A context from `tls.createSecureContext()`. Node then ignores the options above that build a context: the authorities, certificates, keys, revocation lists, versions and ciphers. |
 
-The adapter forwards these options by name and always verifies the broker's certificate. It drops `rejectUnauthorized`, `checkServerIdentity` and every other field.
+The client always verifies the broker's certificate. Any other name in `tls`, such as `rejectUnauthorized` or `checkServerIdentity`, makes `connect()` reject with `ERR_MQTT_INVALID_ARGUMENT`. So does a `tls` that is not an object, such as `true`.
 
 For `wss:`, pass the same `tls` object to `createWebSocketClient`. The URL selects TLS even when you omit `tls`. A TLS setting at the top level or a `tls` object on a plain `ws:` URL makes `connect()` reject with `ERR_MQTT_INVALID_ARGUMENT`. The WebSocket handshake uses HTTP/1.1. If you offer ALPN protocols, the server must select `http/1.1` before the client sends the upgrade request.
 
@@ -95,7 +95,7 @@ The established session uses the same parser, packet limits, publication and sub
 
 A real TCP peer holds the TLS handshake open. The test observes the actual TLS socket after TCP connection and checks that no MQTT CONNECT is submitted. A controlled timer checks timeout cleanup, and another test injects a native failure followed by cancellation. Source faults for early MQTT, replaced failure and retained abort listeners fail their regressions.
 
-The installed tarball completes MQTT 5 exchanges over TLS and mutual TLS against Mosquitto. It rejects an unknown CA, a wrong hostname and a missing client certificate. The fixture supplies extra verification-disable settings to confirm that the adapter discards them. The same broker script retains WS/WSS and proxy checks.
+The installed tarball completes MQTT 5 exchanges over TLS and mutual TLS against Mosquitto. It rejects an unknown CA, a wrong hostname and a missing client certificate. The same broker script retains WS/WSS and proxy checks.
 
 A test connects over TCP and WebSocket to brokers on `127.0.0.1` and `::1`. It checks the server name that the broker sees and that a certificate without the address is rejected.
 

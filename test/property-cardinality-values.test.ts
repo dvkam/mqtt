@@ -4,6 +4,7 @@ import { PacketDecoder } from '../src/codec.js';
 import { createTcpClient } from '../src/index.js';
 import { createWebSocketClient } from '../src/ws.js';
 import { createBrowserClient } from '../src/browser.js';
+import { address } from './experiments/address.js';
 import { startTcpPacketPeer } from './experiments/tcp-packet-peer.js';
 import { startWebSocketPacketPeer } from './experiments/websocket-packet-peer.js';
 import { entryAt } from './experiments/entry.js';
@@ -247,7 +248,8 @@ test.each(['tcp', 'node-websocket'] as const)('%s rejects an invalid flag before
     adapter === 'tcp' ? await startTcpPacketPeer('fixed-connect', reply) : await startWebSocketPacketPeer('fixed-connect', reply);
   try {
     const options = { clientId: 'invalid-capability', timeoutMs: 1000 };
-    const factory = 'host' in peer ? createTcpClient({ ...peer, ...options }) : createWebSocketClient({ ...peer, ...options });
+    const factory =
+      'host' in peer ? createTcpClient({ ...address(peer), ...options }) : createWebSocketClient({ ...address(peer), ...options });
     const failure = await factory.connect().catch((reason: unknown) => reason);
     expect(failure).toBeInstanceOf(Error);
     await expect(factory.connect()).rejects.toBe(failure);
@@ -269,10 +271,10 @@ test.each(['tcp', 'node-websocket', 'browser'] as const)(
     try {
       const factory =
         'host' in peer
-          ? createTcpClient({ ...peer, ...options })
+          ? createTcpClient({ ...address(peer), ...options })
           : adapter === 'browser'
-            ? createBrowserClient({ ...peer, ...options })
-            : createWebSocketClient({ ...peer, ...options });
+            ? createBrowserClient({ ...address(peer), ...options })
+            : createWebSocketClient({ ...address(peer), ...options });
       const client = await factory.connect();
       const failure = await client.publish('metadata', 'data', { qos: 1 }).catch((reason: unknown) => reason);
       expect(failure).toBeInstanceOf(Error);
@@ -321,7 +323,7 @@ test.each(['tcp', 'node-websocket'] as const)(
     const options = { clientId: 'invalid-response-topic', timeoutMs: 1000, onMessage };
     try {
       const client = await (
-        'host' in peer ? createTcpClient({ ...peer, ...options }) : createWebSocketClient({ ...peer, ...options })
+        'host' in peer ? createTcpClient({ ...address(peer), ...options }) : createWebSocketClient({ ...address(peer), ...options })
       ).connect();
       const failure = await client.ping().catch((reason: unknown) => reason);
       expect(failure).toMatchObject({ reasonCode: 0x82 });

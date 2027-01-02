@@ -5,6 +5,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { connectPortable, type PacketTransport } from '../src/portable.js';
 import { createTcpClient } from '../src/tcpClient.js';
 import { createWebSocketClient } from '../src/websocketClient.js';
+import { address } from './experiments/address.js';
 import { startCancellationPeer } from './experiments/node-cancellation-peer.js';
 import type { ClientPacket } from '../src/wireCodec.js';
 import type { ReadonlyDeep } from '../src/util/bytes.js';
@@ -211,7 +212,7 @@ test('TCP publication timeout destroys a socket with a held write and fences imm
   let restore: (() => void) | undefined;
   try {
     const client = await createTcpClient({
-      ...peer,
+      ...address(peer),
       clientId: 'held-timeout',
       timeoutMs: 1000,
       signal: controller.signal,
@@ -252,8 +253,12 @@ test.each(['tcp', 'websocket'] as const)('%s timeout releases cancellation befor
   const peer = await startCancellationPeer(kind);
   const controller = new AbortController();
   try {
-    const options = { ...peer, clientId: 'timeout-cleanup', timeoutMs: 1000, signal: controller.signal };
-    const client = await (kind === 'tcp' ? createTcpClient(options) : createWebSocketClient(options)).connect();
+    const options = { clientId: 'timeout-cleanup', timeoutMs: 1000, signal: controller.signal };
+    const client = await (
+      kind === 'tcp'
+        ? createTcpClient({ host: peer.host, port: peer.port, ...options })
+        : createWebSocketClient({ url: peer.url, ...options })
+    ).connect();
     vi.useFakeTimers();
     const pending = client.ping().catch((reason: unknown) => reason);
     vi.advanceTimersByTime(1000);

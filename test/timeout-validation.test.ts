@@ -39,9 +39,13 @@ test('CONNECT keeps the Client Identifier validated before opening the transport
 
 test.each(['tcp', 'websocket'] as const)('%s retains its deadline across transport-to-session handoff', async (kind) => {
   const peer = await startCancellationPeer(kind);
-  const options = { ...peer, clientId: 'stable-opening', timeoutMs: 3000, maxPendingPublishes: 1, maxPendingPublishBytes: 128 };
+  const limits = { clientId: 'stable-opening', timeoutMs: 3000, maxPendingPublishes: 1, maxPendingPublishBytes: 128 };
+  const tcp = { host: peer.host, port: peer.port, ...limits };
+  const websocket = { url: peer.url, ...limits };
+  // The factory gets this very object, so the changes below reach it.
+  const options = kind === 'tcp' ? tcp : websocket;
   try {
-    const opening = (kind === 'tcp' ? createTcpClient(options) : createWebSocketClient(options)).connect();
+    const opening = (kind === 'tcp' ? createTcpClient(tcp) : createWebSocketClient(websocket)).connect();
     options.timeoutMs = Infinity;
     options.maxPendingPublishes = 0;
     options.maxPendingPublishBytes = 0;

@@ -2,6 +2,7 @@ import { expect, test, vi } from 'vitest';
 import { createBrowserClient } from '../src/browser.js';
 import { createTcpClient } from '../src/index.js';
 import { createWebSocketClient } from '../src/ws.js';
+import { address } from './experiments/address.js';
 import { startTcpPacketPeer } from './experiments/tcp-packet-peer.js';
 import { startWebSocketPacketPeer } from './experiments/websocket-packet-peer.js';
 
@@ -34,10 +35,10 @@ async function receive(adapter: Adapter, qos: number, fields: readonly number[])
   try {
     const factory =
       'host' in peer
-        ? createTcpClient({ ...peer, ...options })
+        ? createTcpClient({ ...address(peer), ...options })
         : adapter === 'browser'
-          ? createBrowserClient({ ...peer, ...options })
-          : createWebSocketClient({ ...peer, ...options });
+          ? createBrowserClient({ ...address(peer), ...options })
+          : createWebSocketClient({ ...address(peer), ...options });
     const client = await factory.connect();
     await client.ping();
     expect(onMessage).toHaveBeenCalledTimes(1);

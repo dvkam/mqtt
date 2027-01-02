@@ -1,6 +1,7 @@
 import { getEventListeners } from 'node:events';
 import { expect, test, vi } from 'vitest';
 import { PacketDecoder } from '../src/codec.js';
+import { address } from './experiments/address.js';
 import { NodePacketInput } from './experiments/node-input.js';
 import { createTcpClient } from '../src/index.js';
 import { createWebSocketClient } from '../src/ws.js';
@@ -158,10 +159,10 @@ test.each(adapters.flatMap((adapter) => invalidStrings.slice(0, 2).map((vector) 
     try {
       const factory =
         'host' in peer
-          ? createTcpClient({ ...peer, ...options })
+          ? createTcpClient({ ...address(peer), ...options })
           : adapter === 'browser'
-            ? createBrowserClient({ ...peer, ...options })
-            : createWebSocketClient({ ...peer, ...options });
+            ? createBrowserClient({ ...address(peer), ...options })
+            : createWebSocketClient({ ...address(peer), ...options });
       const opening = factory.connect();
       expect(factory.connect()).toBe(opening);
       const failure = await opening.catch((reason: unknown) => reason);
@@ -240,10 +241,10 @@ test.each(adapters)('%s preserves an earlier refusal before a malformed property
     const options = { clientId: 'refusal-before-property', timeoutMs: 1000 };
     const factory =
       'host' in peer
-        ? createTcpClient({ ...peer, ...options })
+        ? createTcpClient({ ...address(peer), ...options })
         : adapter === 'browser'
-          ? createBrowserClient({ ...peer, ...options })
-          : createWebSocketClient({ ...peer, ...options });
+          ? createBrowserClient({ ...address(peer), ...options })
+          : createWebSocketClient({ ...address(peer), ...options });
     const failure = await factory.connect().catch((reason: unknown) => reason);
     expect(failure).toMatchObject({ code: 'ERR_MQTT_REFUSED', reasonCode: 0x87 });
     await expect(factory.connect()).rejects.toBe(failure);

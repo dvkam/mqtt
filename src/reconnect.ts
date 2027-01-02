@@ -1,8 +1,10 @@
 import { RetryableOpeningError } from './authBinding.js';
 import { handlerFailures } from './deliveryBinding.js';
 import { notifyObserver } from './diagnostics.js';
+import { captureDisconnect } from './disconnectOptions.js';
 import { checkConnectionSignal } from './util/signal.js';
 import { ownOptions } from './util/ownOptions.js';
+import { checkOptionNames } from './util/knownOptions.js';
 import { validateTopic } from './util/validateTopic.js';
 import { MqttError, transportFailure, type MqttErrorCode } from './mqttError.js';
 import { resolveConnectTimeout } from './timeout.js';
@@ -350,6 +352,19 @@ export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
   resetSession(): void;
 }
 
+const reconnectNames: Readonly<Record<keyof ReconnectOptions, 0>> = {
+  subscriptions: 0,
+  resume: 0,
+  initialDelayMs: 0,
+  maxDelayMs: 0,
+  maxAttempts: 0,
+  retryLogin: 0,
+  stableAfterMs: 0,
+  createTimeoutMs: 0,
+  onReconnect: 0,
+  random: 0,
+};
+
 // MQTT 5 CONNACK reasons worth another attempt: Server unavailable, Server busy, Quota exceeded, Connection rate exceeded.
 const retryRefusals: ReadonlySet<number | undefined> = new Set([0x88, 0x89, 0x97, 0x9f]);
 // Broker DISCONNECT reasons that stop: Malformed Packet, Protocol Error, Not authorized, Session taken over, Use another
@@ -464,7 +479,8 @@ function invalid(message: string): MqttError {
 function captureIntent<Bytes extends Uint8Array>(entry: Readonly<SubscriptionIntent<Bytes>>): SubscriptionIntent<Bytes> {
   const given: unknown = entry;
   if (typeof given !== 'object' || given === null) throw invalid('An MQTT subscription must be an object');
-  const { topic, qos, noLocal, retainAsPublished, retainHandling, onMessage } = entry;
+  const { topic, qos, noLocal, retainAsPublished, retainHandling, onMessage, ...rest } = entry;
+  checkOptionNames(rest, 'subscription');
   if (!validateTopic(topic)) throw invalid('Invalid MQTT subscription topic filter');
   const { level, handler }: Readonly<Record<'level' | 'handler', unknown>> = { level: qos, handler: onMessage };
   if (level !== undefined && level !== 0 && level !== 1 && level !== 2) throw invalid('Invalid MQTT subscription QoS');
@@ -589,6 +605,7 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
   options: Options,
   reconnect: Readonly<ReconnectOptions<Bytes>> = {},
 ): ReconnectingClient<Bytes> {
+  checkOptionNames(reconnect, 'reconnect', reconnectNames);
   const initialDelayMs = milliseconds(reconnect.initialDelayMs, 1000, 'initialDelayMs');
   const maxDelayMs = Math.max(initialDelayMs, milliseconds(reconnect.maxDelayMs, 30_000, 'maxDelayMs'));
   const {
@@ -964,9 +981,10 @@ export function createReconnectingClient<Options extends Reconnectable & InlineO
       });
     },
     async disconnect(disconnectOptions) {
+      const captured = captureDisconnect(disconnectOptions);
       const session = current;
       stop('disconnect', closed());
-      if (session !== undefined) await session.disconnect(disconnectOptions);
+      if (session !== undefined) await session.disconnect(captured);
     },
     resetSession() {
       if (shared !== undefined) resetRequested = true;
