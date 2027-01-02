@@ -45,8 +45,14 @@ export function publishSize(topicBytes: number, payloadBytes: number, propertyBy
   return 1 + variableByteIntegerSize(remaining) + remaining;
 }
 
-export function capacityExceeded(): MqttError {
-  return new MqttError('ERR_MQTT_CAPACITY', 'MQTT publication capacity exceeded');
+/** `detail` names the limit, so a caller knows which option to raise. */
+export function capacityExceeded(detail: string): MqttError {
+  return new MqttError('ERR_MQTT_CAPACITY', 'MQTT publication capacity exceeded: ' + detail);
+}
+
+/** No free place helps a publication that is larger than the whole byte limit. */
+export function oversizedPublication(): MqttError {
+  return capacityExceeded('larger than maxPendingPublishBytes');
 }
 
 export function oversizedPacket(): MqttError {
@@ -138,7 +144,8 @@ export class PublicationAdmission {
     if (this.#stopped) throw this.#stopped;
     if (wait) signal?.throwIfAborted();
     if (this.#head !== undefined || !this.#fits(size) || blocked) {
-      if (!wait || size > this.byteLimit) throw capacityExceeded();
+      if (size > this.byteLimit) throw oversizedPublication();
+      if (!wait) throw this.#full(size);
       return this.#queue(size, signal, internal);
     }
     return this.#admit(size);
@@ -177,12 +184,19 @@ export class PublicationAdmission {
     return this.#items < this.limits.maxPendingPublishes && size <= this.byteLimit - this.#bytes;
   }
 
+  /** The rejection of a call without `wait` that could take a place later. */
+  #full(size: number): MqttError {
+    let detail = 'earlier publications wait';
+    if (this.#items >= this.limits.maxPendingPublishes) detail = 'maxPendingPublishes';
+    else if (!this.#fits(size)) detail = 'maxPendingPublishBytes';
+    return capacityExceeded(detail + '. Pass wait: true to wait for a place');
+  }
+
   #queue(size: number, signal: Readonly<AbortSignal> | undefined, internal = false) {
-    if (
-      !internal &&
-      (this.#waitingItems >= this.limits.maxWaitingPublishes || size > this.limits.maxWaitingPublishBytes - this.#waitingBytes)
-    )
-      throw capacityExceeded();
+    if (!internal) {
+      if (this.#waitingItems >= this.limits.maxWaitingPublishes) throw capacityExceeded('maxWaitingPublishes');
+      if (size > this.limits.maxWaitingPublishBytes - this.#waitingBytes) throw capacityExceeded('maxWaitingPublishBytes');
+    }
     let cancellation: AbortSignal | undefined;
     const { promise, resolve } = Promise.withResolvers<void>();
     let cancelled = false;

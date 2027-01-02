@@ -37,7 +37,9 @@ test('a held TCP write cannot admit another publication before timeout', async (
     expect(queued).toBeGreaterThan(0);
     const excess = client.publish('a', 'excess').catch((reason: unknown) => reason);
     expect(owner.writableLength).toBe(queued);
-    await expect(excess).resolves.toMatchObject({ message: 'MQTT publication capacity exceeded' });
+    await expect(excess).resolves.toMatchObject({
+      message: 'MQTT publication capacity exceeded: maxPendingPublishes. Pass wait: true to wait for a place',
+    });
     const reason = new Error('stop held write');
     controller.abort(reason);
     await expect(pending).resolves.toBe(reason);
