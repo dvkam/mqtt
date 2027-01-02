@@ -188,7 +188,7 @@ Before the last allowed failure, a failure ends the session as without the funct
 - **Types.** In the `onMessage` option of `createReconnectingClient`, TypeScript gives both functions a `Uint8Array` payload. Write `limitFailures<Buffer>()` in Node to get `Buffer`.
 - **Not around [`batch`](#batches).** `limitFailures` throws `ERR_MQTT_INVALID_ARGUMENT` for a handler that `batch` made. When a batch fails, the messages that wait for the next batch fail with it, so good messages would count as failed. Catch the error of a single message inside the batch handler instead. Do not hide a `batch` handler in a function of your own either, because the check cannot see it there.
 
-The counts live in memory, for the last 65,535 messages that have not succeeded yet. They start again when the process restarts. If more retained topics than that fail on each connection, none of them reaches `maxFailures`.
+The counts live in memory for 65,535 messages. A message takes a place while its handler runs and keeps it after a failure. A new message takes the place of the one that failed longest ago, also when the new one then succeeds. They start again when the process restarts. If more retained topics than that fail on each connection, none of them reaches `maxFailures`.
 
 ### Known limit
 

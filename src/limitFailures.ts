@@ -24,6 +24,8 @@ interface Failures {
   readonly topic: string;
   readonly content: number;
   count: number;
+  /** The deliveries whose handler has not ended. The record stays until the last one, because each can still fail. */
+  running: number;
   /** Another message has taken the key, or the count was evicted. A late failure must not bring it back. */
   replaced: boolean;
 }
@@ -59,11 +61,15 @@ export function limitFailures<Bytes extends Uint8Array = Uint8Array>(
     );
   // Messages whose handler runs, and messages that failed and have not succeeded since. The latest failure is last.
   const remembered = new Map<number | string, Failures>();
-  const evict = (): void => {
-    if (remembered.size <= maxRemembered) return;
-    for (const [oldest, evicted] of remembered) {
-      evicted.replaced = true;
-      remembered.delete(oldest);
+  const forget = (key: number | string): void => {
+    const record = remembered.get(key);
+    if (record === undefined) return;
+    record.replaced = true;
+    remembered.delete(key);
+  };
+  const forgetOldest = (): void => {
+    for (const key of remembered.keys()) {
+      forget(key);
       return;
     }
   };
@@ -78,31 +84,35 @@ export function limitFailures<Bytes extends Uint8Array = Uint8Array>(
     // A broker that lost its session can use the identifier again and lose the first PUBLISH with the connection, so DUP
     // alone does not prove that it is the same message. The handler can change or transfer the bytes, so read them first.
     const content = retain ? 0 : checksum(payload);
+    // A retained message counts by its topic, but it has also taken the identifier from an earlier message.
+    if (retain && messageId !== undefined) forget(messageId);
     const earlier = remembered.get(key);
     let record: Failures;
     if (earlier !== undefined && (retain || (dup && earlier.topic === topic && earlier.content === content))) record = earlier;
     else {
-      if (earlier !== undefined) earlier.replaced = true;
-      record = { topic, content, count: 0, replaced: false };
-      remembered.delete(key);
+      forget(key);
+      record = { topic, content, count: 0, running: 0, replaced: false };
       remembered.set(key, record);
-      evict();
+      if (remembered.size > maxRemembered) forgetOldest();
     }
+    record.running++;
     try {
-      await handler(message);
-    } catch (error) {
-      const failures = ++record.count;
-      // A delivery of the same message that succeeded in the meantime removed the record, and its key can be taken again.
-      if (!record.replaced && (remembered.get(key) ?? record) === record) {
-        remembered.delete(key);
-        remembered.set(key, record);
-        evict();
+      try {
+        await handler(message);
+      } catch (error) {
+        const failures = ++record.count;
+        if (!record.replaced) {
+          remembered.delete(key);
+          remembered.set(key, record);
+        }
+        if (failures < maxFailures) throw error;
+        await onGiveUp(message, error, failures);
       }
-      if (failures < maxFailures) throw error;
-      await onGiveUp(message, error, failures);
+      record.count = 0;
+    } finally {
+      record.running--;
+      if (record.count === 0 && record.running === 0 && !record.replaced) remembered.delete(key);
     }
-    record.count = 0;
-    if (remembered.get(key) === record) remembered.delete(key);
   };
   return limited;
 }

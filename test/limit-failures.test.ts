@@ -341,6 +341,36 @@ test('an overlapping delivery of a message that succeeded once keeps its own fai
   expect(givenUp).toEqual([2]);
 });
 
+test('a success between overlapping deliveries does not split their count', async () => {
+  const { start, givenUp } = controlled(2);
+  const first = start({});
+  await start({ dup: true }).succeed();
+  const third = start({ dup: true });
+  expect(await first.fail()).toBe('failed');
+  expect(await third.fail()).toBe('done');
+  expect(givenUp).toEqual([2]);
+});
+
+test('a late failure does not return after a success and a newer message', async () => {
+  const { start, givenUp } = controlled(2);
+  const first = start({});
+  await start({ dup: true }).succeed();
+  await start({}).succeed();
+  expect(await first.fail()).toBe('failed');
+  expect(await start({ dup: true }).fail()).toBe('failed');
+  expect(givenUp).toEqual([]);
+});
+
+test('a retained message takes the Packet Identifier from an earlier message', async () => {
+  const { call, givenUp, succeed } = direct(2);
+  expect(await call({ messageId: 7 })).toBe('failed');
+  succeed(true);
+  expect(await call({ messageId: 7, topic: 'state', retain: true })).toBe('done');
+  succeed(false);
+  expect(await call({ messageId: 7, dup: true })).toBe('failed');
+  expect(givenUp).toEqual([]);
+});
+
 test('refuses a handler that batch made', () => {
   expect(() =>
     limitFailures(
