@@ -280,8 +280,8 @@ export interface ReconnectOptions<Bytes extends Uint8Array = Uint8Array> {
 /** Why the last attempt or session failed. It has no message and no cause, because both can hold a URL or a credential. */
 export interface ReconnectFailure {
   /**
-   * `create` when the function that builds the factory failed, `connect` when no session opened, and `session` when an open
-   * session ended.
+   * `create` when the client got no factory, because the function that builds it failed or a session file refused a reset.
+   * `connect` when no session opened, and `session` when an open session ended.
    */
   readonly stage: 'create' | 'connect' | 'session';
   /** The code of an `MqttError`. Absent for any other error, such as one of a socket. */
@@ -344,7 +344,8 @@ export interface ReconnectingClient<Bytes extends Uint8Array = Uint8Array> {
   /**
    * With `resume`, start a new session on the next attempt. That attempt drops the stored QoS 1 and QoS 2 publications, lists them in
    * `dropped` of the next `connected` event and sends Clean Start true until the client has accepted a CONNACK. A
-   * connected session keeps running. It has no effect without `resume`.
+   * connected session keeps running. It has no effect without `resume`. With a session file or an outbox, the client stops
+   * with reason `fatal` if the `clientId` in the options is missing or is not the one that the file belongs to.
    */
   resetSession(): void;
 }

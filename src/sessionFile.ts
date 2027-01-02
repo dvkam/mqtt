@@ -243,7 +243,7 @@ function bind(
     drop(clientId) {
       // The next attempt would refuse another Client Identifier too, but only after the owner lost what it has to continue.
       if (clientId !== undefined) {
-        if (clientId === '') throw invalid('A reset of an MQTT session file needs a clientId in the options');
+        if (clientId === '') throw invalid('resetSession() with an MQTT session file or outbox needs a clientId in the options');
         const owner = memory.state.clientId;
         const error = unavailable(clientId);
         if (error) throw error;
