@@ -11,6 +11,7 @@ This is the first version on npm and a release candidate for 1.0.0. It contains 
 - The client speaks MQTT 5. Use `createTcpClient` from `durable-mqtt` for TCP and TLS in Node, `createWebSocketClient` from `durable-mqtt/ws` for WebSocket in Node, and `createBrowserClient` from [`durable-mqtt/browser`](docs/browser-client.md) in a browser. You can also supply [your own byte transport](docs/byte-transport.md).
 - [`withJoinedWrites(writer)`](docs/byte-transport.md#join-writes) combines up to eight chunks per native call on a custom transport. Chunks over 8,192 bytes leave immediately.
 - A [reconnecting client](docs/reconnect.md) restores the subscriptions that you pass in its `subscriptions` option. It retries temporary failures without a limit unless you set `maxAttempts`. It also retries when a message handler fails.
+- When the reconnecting client stops, its [`stopped` event](docs/reconnect.md#retries) names the reason. The event has an `error` for every reason except `disconnect`.
 - A refused login stops the reconnecting client. Set [`retryLogin`](docs/reconnect.md#fresh-credentials-for-each-attempt) to the CONNACK reasons that it should retry, for example `[0x86]` when `create` fetches a new token for each attempt.
 - Log in with a user name and password, with [SCRAM-SHA-256 or SCRAM-SHA-512](docs/authentication.md#log-in-with-scram) from `durable-mqtt/scram`, or with [your own provider](docs/authentication.md) for enhanced authentication from `durable-mqtt/auth`. With the last two, `session.reauthenticate()` renews the credentials on an open connection.
 - [`client.status()`](docs/reconnect.md#read-the-current-state) of a reconnecting client returns the connection state, the last failure and how many messages wait or have no acknowledgment.
@@ -40,7 +41,7 @@ This is the first version on npm and a release candidate for 1.0.0. It contains 
 ### Sessions
 
 - Set `resume: true` and a positive `sessionExpiryInterval` on a reconnecting client to [continue unfinished QoS 1 and QoS 2 exchanges](docs/reconnect.md#resuming-the-session) after a lost connection, when the broker kept the session. The client reports the messages that it had to drop. Once it has accepted a CONNACK, it continues that session, even if the connection ends at once. The state lives in memory.
-- A [session file](docs/session-file.md) on Node from `durable-mqtt/session-file` keeps the state, so a new process can continue the session. The file belongs to one Client Identifier, and `resetSession()` with another one changes nothing in it.
+- A [session file](docs/session-file.md) on Node from `durable-mqtt/session-file` keeps the state, so a new process can continue the session. A session file or an outbox belongs to one Client Identifier. If the `clientId` in the options is missing or differs, `resetSession()` stops the reconnecting client with reason `fatal` and deletes nothing.
 
 ### Platforms and types
 

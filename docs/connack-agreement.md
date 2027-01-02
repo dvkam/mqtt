@@ -22,7 +22,7 @@ A failure before the transport takes the write leaves the state as it was. So do
 
 A successful connection with an empty requested client ID requires a nonempty Assigned Client Identifier. The session rejects NUL, unpaired surrogates and strings exceeding 65,535 UTF-8 bytes, including at custom decoded transports. These checks preserve valid surrogate pairs and U+FEFF.
 
-For a named client, the client library accepts an identical redundant Assigned Client Identifier and rejects a changed or empty identity. This is an identity-consistency policy. The specification describes assignment for empty requested IDs but does not explicitly prohibit an identical redundant assignment for a named client.
+For a named client, the client accepts an identical redundant Assigned Client Identifier and rejects a changed or empty identity. This is an identity-consistency policy. The specification describes assignment for empty requested IDs but does not explicitly prohibit an identical redundant assignment for a named client.
 
 The constructor captures the requested client ID before listener registration. Both CONNECT and agreement checks use that snapshot. Mutating caller options during registration or after send cannot change it. Validation consumes reply metadata synchronously, without retaining mutable authentication or assignment fields for later acceptance.
 

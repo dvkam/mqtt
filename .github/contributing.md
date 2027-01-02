@@ -33,7 +33,7 @@ Compare installed baseline and candidate packages with the same workload, as [Pa
 
 ## Releases and governance
 
-Add an entry to [CHANGELOG.md](../CHANGELOG.md) under "Unreleased" when an application can notice your change. Update [the supported platforms](../docs/support.md) when CI starts or stops checking a version. CI runs `npm publish --dry-run` on the tarball of each change.
+Add an entry to [CHANGELOG.md](../CHANGELOG.md) under "Unreleased" when an application can notice your change. If the changelog has no such section, add it above the newest version. Update [the supported platforms](../docs/support.md) when CI starts or stops checking a version. CI runs `npm publish --dry-run` on the tarball of each change.
 
 The package is called `durable-mqtt`. [Releasing the package](../docs/releasing.md) describes how a version gets to npm. The tarball artifact of a CI run is for tests and is not an npm release.
 
